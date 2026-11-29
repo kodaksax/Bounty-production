@@ -58,6 +58,8 @@ const ALERT_DEFER_DELAY = 100;
 
 // Breathing room kept between the card and the top of the keyboard.
 const CARD_KEYBOARD_MARGIN = 24;
+/** Most of the card the notice + message box may take; the rest stays for the job. */
+const ACTION_NOTES_MAX_SHARE = 0.32;
 
 // Type for detail rows in Additional Details section
 interface DetailRow {
@@ -1019,6 +1021,15 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
 
             {/* Apply section - message input + button */}
             <View style={styles.actionContainer}>
+              {/* Capped so the job (and its take-home) keeps room to scroll
+                  above it at large text sizes; the button stays pinned. At 200%
+                  text this section used to fill the whole card. */}
+              <ScrollView
+                style={{ maxHeight: Math.round(cardHeight * ACTION_NOTES_MAX_SHARE) }}
+                keyboardShouldPersistTaps="handled"
+                nestedScrollEnabled
+                testID="detail-offer-notes"
+              >
               {!isOwnBounty && (
                 <TrustSafetyNotice message={hasApplied
                   ? getApplicationSafetyMessage({ bounty, viewerId: currentUserId, requestStatus })
@@ -1044,6 +1055,7 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
               {!hasApplied && !isOwnBounty && takeHomeReady && !!toldEitherWay && (
                 <View style={styles.toldWrap}><ToldEitherWay text={toldEitherWay} /></View>
               )}
+              </ScrollView>
               <TouchableOpacity accessibilityRole="button"
                 style={[
                   styles.acceptButton,

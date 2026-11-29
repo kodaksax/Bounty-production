@@ -136,6 +136,24 @@ describe('job detail (the modal the feed opens)', () => {
     expect(queryByTestId('detail-take-home-how-paid')).toBeNull();
   });
 
+  it('the notice and message box are capped so the job keeps room at large text; the button stays outside', () => {
+    // 200% text on staging (195x422): the pinned section filled the whole card
+    // and the take-home could not be reached.
+    mockProfile.loading = false;
+    const { getByTestId, getByText } = render(<BountyDetailModal bounty={detail()} onClose={jest.fn()} />);
+    const notes = getByTestId('detail-offer-notes');
+    const style = Array.isArray(notes.props.style) ? Object.assign({}, ...notes.props.style) : notes.props.style;
+    expect(typeof style.maxHeight).toBe('number');
+    expect(style.maxHeight).toBeGreaterThan(0);
+    let node: { parent?: unknown; props?: { testID?: string } } | null = getByText('Offer to do this job') as never;
+    let insideNotes = false;
+    while (node) {
+      if (node.props?.testID === 'detail-offer-notes') insideNotes = true;
+      node = (node.parent as typeof node) ?? null;
+    }
+    expect(insideNotes).toBe(false);
+  });
+
   it('the poster viewing their own job sees no take-home', () => {
     mockProfile.loading = false;
     const { queryByTestId } = render(
