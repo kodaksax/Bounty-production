@@ -605,7 +605,13 @@ export function ChatDetailScreen({
               )}
               {/* Glass composer (iOS-style): a round "+" button beside a pill
                   input. Frosted with expo-blur (already in the native build);
-                  a hairline light rim and soft shadow give the glass edge. */}
+                  a hairline light rim and soft shadow give the glass edge.
+                  On web each BlurView is an absolutely positioned div with
+                  backdrop-filter, so it ignores taps (pointerEvents="none")
+                  and the TextInput is positioned with a zIndex
+                  (s.inlineTextInput) to paint above it. Without both, the
+                  blur covered the text box: it blurred the placeholder and
+                  took every click (Whole-Job Test E2E-03). */}
               <View style={s.inputRow}>
                 <TouchableOpacity
                   style={[s.glass, s.attachButton]}
@@ -615,7 +621,12 @@ export function ChatDetailScreen({
                   accessibilityRole="button"
                   accessibilityLabel="Add attachment"
                 >
-                  <BlurView intensity={40} tint={theme.isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
+                  <BlurView
+                    pointerEvents="none"
+                    intensity={40}
+                    tint={theme.isDark ? 'dark' : 'light'}
+                    style={StyleSheet.absoluteFill}
+                  />
                   {isPicking || isUploading ? (
                     <ActivityIndicator size="small" color={theme.primary} />
                   ) : (
@@ -623,7 +634,12 @@ export function ChatDetailScreen({
                   )}
                 </TouchableOpacity>
                 <View style={[s.glass, s.inputPill]}>
-                  <BlurView intensity={40} tint={theme.isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
+                  <BlurView
+                    pointerEvents="none"
+                    intensity={40}
+                    tint={theme.isDark ? 'dark' : 'light'}
+                    style={StyleSheet.absoluteFill}
+                  />
                   <TextInput
                     ref={inputRef}
                     style={s.inlineTextInput}
@@ -929,6 +945,12 @@ function makeStyles(t: AppTheme) {
       color: t.text,
     },
     inlineTextInput: {
+      // Above the pill's absolute-fill BlurView. react-native-web gives View
+      // and Text `position: relative` but not TextInput, and a positioned
+      // blur paints over a non-positioned textarea whatever the order.
+      // (Native already defaults to relative; this changes nothing there.)
+      position: 'relative',
+      zIndex: 1,
       flex: 1,
       color: t.text,
       fontSize: 16,
