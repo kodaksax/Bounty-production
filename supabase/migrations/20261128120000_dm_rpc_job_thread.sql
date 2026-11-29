@@ -1,9 +1,12 @@
 -- Migration: dm_rpc_job_thread
 --
--- PROPOSED — NOT APPLIED. Waiting for "go"; staging first, never production
--- without a separate go. Rollback: supabase/rollbacks/staging/
--- 20261128120000_dm_rpc_job_thread.down.sql (restores the live body below
--- as read from staging on 2026-11-28).
+-- STAGING: applied 2026-11-28 on the user's go (ledger version
+-- 20261128120000). PRODUCTION: NOT applied; needs its own go.
+-- Rollback: supabase/rollbacks/staging/20261128120000_dm_rpc_job_thread.down.sql
+-- (restores the body that was live on staging before this ran).
+-- Verified on staging after applying (helper 16 / poster 08): tap job -> tap
+-- thread 7f75adc3, dry-cleaning job -> 7b03a55e, no job -> their oldest
+-- conversation 70a81ce7; no conversation created; grants unchanged.
 --
 -- Why: every job has its own conversation (fn_bounty_thread_id,
 -- 20261009000000), but rpc_get_or_create_dm_conversation matches on the PAIR
