@@ -115,6 +115,7 @@ const TYPE_CATEGORY: Record<string, Category> = {
   bounty_location_nudge: 'marketplace',
   application_pending_reminder: 'marketplace', application_expired: 'marketplace',
   application_bounty_closed: 'marketplace', application_closure_digest: 'marketplace',
+  offer_not_chosen: 'marketplace',
   rating_reminder: 'marketplace',
   message: 'messages',
   payment: 'payments', payout_paid: 'payments', payout_failed: 'payments', payout_canceled: 'payments',

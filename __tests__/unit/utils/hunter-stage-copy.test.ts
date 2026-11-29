@@ -5,6 +5,7 @@
  * line with the flag on and off, and the offer sheet and job facts.
  */
 import { calculateHunterEarnings, PLATFORM_FEE_PERCENT } from '../../../lib/constants/fees';
+import { JARGON } from '../../helpers/jargon';
 import {
   describeHunterStage,
   describeJobFacts,
@@ -177,19 +178,69 @@ describe('H.10 — approved', () => {
 });
 
 describe('problems', () => {
-  it('X.1: not chosen — nothing was held', () => {
+  it('X.1: not chosen — the offer is closed and nothing was charged', () => {
     const v = describeHunterStage(input('rejected', { bounty: { amount: 80, status: 'in_progress' } }), NOW);
     expect(v).toEqual(
       expect.objectContaining({
         screenId: 'X.1',
         stage: 'Not going ahead',
         now: 'Jordan chose someone else.',
-        means: "Thanks for offering. This job isn't taking offers any more.",
-        money: { kind: 'none', text: 'Nothing was held, so nothing changes in your wallet.' },
+        means: 'Your offer is closed.',
+        money: { kind: 'none', text: 'Nothing was charged to you.' },
       })
     );
     expect(v.primary?.label).toBe('Find more work');
     expect(v.secondary.map((a) => a.label)).toEqual(['Remove from my list']);
+  });
+
+  // The row a real hire leaves (staging, 2026-11-28): the other offers are
+  // closed as 'system_bounty_closed', and the lifecycle's headline is
+  // "Another hunter was selected". The page used to show that headline.
+  it('X.1 after a real hire says the poster chose someone else, in plain words', () => {
+    const v = describeHunterStage(
+      input('rejected', {
+        bounty: { amount: 80, status: 'in_progress', accepted_by: 'someone-else' },
+        requestStatus: 'rejected',
+        requestRejectionSource: 'system_bounty_closed',
+        lifecycle: {
+          status: 'rejected',
+          headline: 'Another hunter was selected',
+          explanation: 'Jordan chose someone else for this bounty, so your application is closed.',
+          nextStep: 'Nothing is owed either way — there are other bounties open now.',
+          tone: 'neutral',
+          waitingOn: 'nobody',
+        } as any,
+      }),
+      NOW
+    );
+    expect([v.now, v.means, v.money?.text]).toEqual(['Jordan chose someone else.', 'Your offer is closed.', 'Nothing was charged to you.']);
+    for (const text of [v.stage, v.now, v.means, v.money?.text, v.primary?.label, ...v.secondary.map((a) => a.label)]) {
+      expect(text ?? '').not.toMatch(JARGON);
+    }
+  });
+
+  it('X.1 still finished after the hire (completed job) says the same', () => {
+    const v = describeHunterStage(
+      input('rejected', { bounty: { amount: 80, status: 'completed', accepted_by: 'someone-else' }, requestRejectionSource: 'system_bounty_closed' }),
+      NOW
+    );
+    expect(v.now).toBe('Jordan chose someone else.');
+  });
+
+  it('X.1 after a cancel does not say someone else was chosen', () => {
+    const v = describeHunterStage(
+      input('rejected', { bounty: { amount: 80, status: 'cancelled', accepted_by: null }, requestRejectionSource: 'system_bounty_closed' }),
+      NOW
+    );
+    expect(v.now).not.toMatch(/chose someone else/);
+  });
+
+  it('X.1 for an offer that timed out before a hire keeps the time-out reason', () => {
+    const v = describeHunterStage(
+      input('rejected', { bounty: { amount: 80, status: 'in_progress', accepted_by: 'someone-else' }, requestRejectionSource: 'system_expiry' }),
+      NOW
+    );
+    expect(v.now).not.toMatch(/chose someone else/);
   });
 
   it('X.1 after a system closure does not say someone else was chosen', () => {

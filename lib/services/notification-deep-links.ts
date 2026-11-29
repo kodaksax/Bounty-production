@@ -50,6 +50,10 @@ export function supportsActionSheet(ctx: NotificationDeepLinkContext, notificati
   if (ctx.type === 'payout_setup_required' || ctx.type === 'release_waiting_on_hunter') {
     return false;
   }
+  // Nothing to decide: tapping it opens the job, which says the offer closed.
+  if (ctx.type === 'offer_not_chosen') {
+    return false;
+  }
   const category = ctx.category ?? categoryForNotificationType(ctx.type);
   return category === 'marketplace' || category === 'messages' || category === 'payments';
 }
