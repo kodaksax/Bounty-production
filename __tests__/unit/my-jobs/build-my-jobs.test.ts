@@ -25,9 +25,10 @@ describe('buildMyJobs — jobs you posted', () => {
     expect(job.side).toBe('posted');
     expect(job.rank).toBe(JOB_RANK.newOffers);
     expect(job.needsYou).toBe(true);
+    // The job page's own words (jobStage): the same sentence, the same button.
     expect(job.status.text).toBe('3 people want to help');
-    expect(job.detail).toContain('You only pay when you choose.');
-    expect(job.cta).toEqual({ label: 'Review the 3 people', target: { kind: 'workspace', side: 'posted', bountyId: 'b1' } });
+    expect(job.detail).toContain('You only pay when you choose someone.');
+    expect(job.cta).toEqual({ label: 'See each person', target: { kind: 'workspace', side: 'posted', bountyId: 'b1' } });
     expect(job.pendingOfferCount).toBe(3);
     // Waited longest = the first offer.
     expect(job.attentionSince).toBe('2026-11-18T09:00:00Z');
@@ -40,7 +41,7 @@ describe('buildMyJobs — jobs you posted', () => {
     const { jobs } = buildMyJobs(
       makeInput({ postedBounties: [b], pendingApplicationsByBounty: new Map([['b1', [request({ bounty: b, hunter_id: 'h1' })]]]) })
     );
-    expect(jobs[0].detail).toBe('See who they are, then choose one person.');
+    expect(jobs[0].detail).toBe('They read your job and offered to do it for $60. Look at them, then decide.');
     const waiting = buildMyJobs(makeInput({ postedBounties: [bounty({ id: 'b2' })] })).jobs[0];
     expect(waiting.detail).not.toMatch(/paid/);
     const prepaid = buildMyJobs(makeInput({ postedBounties: [bounty({ id: 'b3', funding_mode: 'at_post' })] })).jobs[0];
@@ -71,8 +72,9 @@ describe('buildMyJobs — jobs you posted', () => {
     ).jobs;
     expect(job.rank).toBe(JOB_RANK.waiting);
     expect(job.unread).toBe(0);
-    // The name is still known from that conversation.
-    expect(job.status.text).toBe('Lee is working on it');
+    // The name is still known from that conversation. No hire time, so the
+    // phase is unknown: "is your helper", never "working" (as on the job page).
+    expect(job.status.text).toBe('Lee is your helper');
   });
 
   it('a single offer reads in the singular', () => {
@@ -81,7 +83,7 @@ describe('buildMyJobs — jobs you posted', () => {
       makeInput({ postedBounties: [b], pendingApplicationsByBounty: new Map([['b1', [request({ bounty: b, hunter_id: 'h1' })]]]) })
     );
     expect(jobs[0].status.text).toBe('1 person wants to help');
-    expect(jobs[0].cta.label).toBe('Review the offer');
+    expect(jobs[0].cta.label).toBe('See this person');
   });
 
   it('a job paid at posting does not claim "you only pay when you choose"', () => {
@@ -90,12 +92,14 @@ describe('buildMyJobs — jobs you posted', () => {
       makeInput({ postedBounties: [b], pendingApplicationsByBounty: new Map([['b1', [request({ bounty: b, hunter_id: 'h1' })]]]) })
     );
     expect(jobs[0].detail).not.toContain('only pay when');
-    expect(jobs[0].detail).toContain('already held by Bounty');
+    expect(jobs[0].detail).toContain('Your $60 is with Bounty.');
   });
 
-  it('an open job with no offers is "Waiting for offers" and does not need you', () => {
+  it('an open job with no offers says so and does not need you', () => {
+    // Posted five days ago: the job page's B ("No one has offered yet").
     const { jobs } = buildMyJobs(makeInput({ postedBounties: [bounty({ id: 'b1' })] }));
-    expect(jobs[0].status.text).toBe('Waiting for offers');
+    expect(jobs[0].status.text).toBe('No one has offered yet');
+    expect(jobs[0].stageKey).toBe('posted');
     expect(jobs[0].needsYou).toBe(false);
     expect(jobs[0].rank).toBe(JOB_RANK.waiting);
     expect(jobs[0].cta.target).toEqual({ kind: 'workspace', side: 'posted', bountyId: 'b1' });
@@ -120,7 +124,9 @@ describe('buildMyJobs — jobs you posted', () => {
     const [job] = buildMyJobs(input).jobs;
     expect(job.rank).toBe(JOB_RANK.waitingOnYou);
     expect(job.status.text).toBe('Ada says the job is done');
-    expect(job.detail).toBe('Ada sent a note and 3 photos. Check the work, then decide about payment.');
+    expect(job.detail).toBe(
+      'Ada sent a note and 3 photos. Look at them, and check the work yourself if you can. Your $60 is with Bounty. Nobody is paid until you approve.'
+    );
     expect(job.cta).toEqual({ label: 'Review the completed work', target: { kind: 'workspace', side: 'posted', bountyId: 'b1' } });
     expect(job.contextLine).toBe('Ada is your helper · $60');
   });
@@ -171,8 +177,8 @@ describe('buildMyJobs — jobs you posted', () => {
     );
     const byId = Object.fromEntries(jobs.map((j) => [j.bountyId, j]));
     expect(byId.w.contextLine).toBe('You chose a helper · $60');
-    expect(byId.w.status.text).toBe('Your helper is working on it');
-    expect(byId.d.status.text).toBe('Released to your helper');
+    expect(byId.w.status.text).toBe('You chose a helper');
+    expect(byId.d.status.text).toBe('Done. Released to your helper');
   });
 
   it('a cancellation request outranks everything', () => {
@@ -210,22 +216,33 @@ describe('buildMyJobs — work you are doing and offers', () => {
     ).jobs;
     expect(job.side).toBe('doing');
     expect(job.rank).toBe(JOB_RANK.waitingOnYou);
-    expect(job.status.text).toBe('Jordan chose you');
+    expect(job.status.text).toBe('Jordan chose you for this job');
     // Take-home is the shared fee math, never a hard-coded percentage.
     expect(job.contextLine).toBe(`Jordan K. · you get ${formatJobAmount(calculateHunterEarnings(80).net)}`);
-    expect(job.cta).toEqual({ label: 'Agree a time', target: { kind: 'thread', side: 'doing', bountyId: 'tv' } });
+    expect(job.cta).toEqual({ label: 'Message Jordan', target: { kind: 'thread', side: 'doing', bountyId: 'tv' } });
     expect(job.historyLine).toBe('You offered Tuesday · chosen today');
   });
 
-  it('a job the poster hired for is work underway after the hunter messages', () => {
+  it('a job the poster hired for is work underway after the helper messages', () => {
     const b = bounty({ id: 'b1', status: 'in_progress', accepted_by: 'ada' });
-    const [job] = buildMyJobs(
-      makeInput({
-        postedBounties: [b],
-        conversations: [conversation({ id: 'c1', bountyId: 'b1', name: 'Ada R.', participantIds: [ME, 'ada'], lastMessage: 'Saturday at 9' })],
-      })
-    ).jobs;
-    expect(job.status.text).toBe('Ada is working on it');
+    const input = makeInput({
+      postedBounties: [b],
+      conversations: [
+        conversation({
+          id: 'c1',
+          bountyId: 'b1',
+          name: 'Ada R.',
+          participantIds: [ME, 'ada'],
+          lastMessage: 'Saturday at 9',
+          myLastMessageAt: null,
+          otherLastMessageAt: '2026-11-21T09:00:00Z',
+        }),
+      ],
+    });
+    input.getHireTime = () => '2026-11-20T10:00:00Z';
+    const [job] = buildMyJobs(input).jobs;
+    expect(job.stageKey).toBe('working');
+    expect(job.status.text).toBe('Ada is working on your job');
   });
 
   it('the automatic "you have been selected" message is not coordination', () => {
@@ -242,8 +259,8 @@ describe('buildMyJobs — work you are doing and offers', () => {
         ],
       })
     ).jobs;
-    expect(job.status.text).toBe('Jordan chose you');
-    expect(job.cta.label).toBe('Agree a time');
+    expect(job.status.text).toBe('Jordan chose you for this job');
+    expect(job.cta.label).toBe('Message Jordan');
   });
 
   it('accepted work past its deadline needs you, with the warning', () => {
@@ -281,13 +298,23 @@ describe('buildMyJobs — work you are doing and offers', () => {
     expect(job.status.text).toBe('Bounty is looking into it');
   });
 
-  it('once they have talked, the job is work happening', () => {
+  it('once the helper has written, the job is work happening', () => {
     const [job] = buildMyJobs(
       makeInput({
-        hunterRequests: [request({ bounty: tv, status: 'accepted' })],
-        conversations: [conversation({ id: 'c', bountyId: 'tv', participantIds: [ME, POSTER], lastMessage: 'Saturday at 10' })],
+        hunterRequests: [request({ bounty: tv, status: 'accepted', accepted_at: '2026-11-20T10:00:00Z' } as never)],
+        conversations: [
+          conversation({
+            id: 'c',
+            bountyId: 'tv',
+            participantIds: [ME, POSTER],
+            lastMessage: 'Saturday at 10',
+            myLastMessageAt: '2026-11-21T09:00:00Z',
+            otherLastMessageAt: null,
+          }),
+        ],
       })
     ).jobs;
+    expect(job.stageKey).toBe('working');
     expect(job.rank).toBe(JOB_RANK.working);
     expect(job.needsYou).toBe(false);
     expect(job.cta).toEqual({ label: "Tell Jordan it's done", target: { kind: 'workspace', side: 'doing', bountyId: 'tv' } });
@@ -301,7 +328,8 @@ describe('buildMyJobs — work you are doing and offers', () => {
       })
     ).jobs;
     expect(job.status.text).toBe('Jordan is checking your work');
-    expect(job.detail).toMatch(/^Not paid yet\./);
+    expect(job.detail).toContain('Not paid yet.');
+    expect(job.detail).not.toMatch(/\bpaid (to|you)\b|was paid/i);
     expect(job.rank).toBe(JOB_RANK.waiting);
   });
 
@@ -325,8 +353,10 @@ describe('buildMyJobs — work you are doing and offers', () => {
     const takeHome = formatJobAmount(calculateHunterEarnings(80).net);
     expect(job.finished).toBe(true);
     expect(job.rank).toBe(JOB_RANK.finished);
-    expect(job.status.text).toBe(`You earned ${takeHome}`);
-    expect(job.detail).toBe(`Your work was approved and ${takeHome} was added to your balance.`);
+    expect(job.status.text).toBe(`Jordan approved. You earned ${takeHome}`);
+    expect(job.detail).toBe(
+      `Jordan said the job is done, and Bounty released the payment to you. ${takeHome} is in your Bounty wallet. Wallet shows when you can move it to your bank.`
+    );
     expect(job.detail).not.toContain('$80');
   });
 
@@ -346,11 +376,11 @@ describe('buildMyJobs — work you are doing and offers', () => {
     expect(model.jobs).toHaveLength(0);
     const groups = groupOffers(model.offers);
     expect(groups.waiting.map((o) => o.bountyId)).toEqual(['wardrobe']);
-    expect(groups.waiting[0].statusText).toBe("Sofia hasn't chosen yet");
+    expect(groups.waiting[0].statusText).toBe('Your offer is with Sofia');
     expect(groups.waiting[0].subtitle).toBe('Sofia L. · sent Thursday');
-    expect(groups.waiting[0].detail).toMatch(/^Nothing is held\./);
+    expect(groups.waiting[0].detail).toMatch(/^Nothing is held yet\./);
     const closed = Object.fromEntries(groups.not_going_ahead.map((o) => [o.bountyId, o.statusText]));
-    expect(closed).toEqual({ sofa: 'Dan chose someone else', shelves: 'Closed: no answer in time' });
+    expect(closed).toEqual({ sofa: 'Dan chose someone else', shelves: 'Your offer closed' });
   });
 
   it('only says someone else was chosen when someone was', () => {
@@ -368,8 +398,9 @@ describe('buildMyJobs — work you are doing and offers', () => {
     );
     const text = Object.fromEntries(offers.map((o) => [o.bountyId, o.statusText]));
     expect(text).toEqual({
-      gone: 'This job was cancelled',
-      late: 'This job closed',
+      // The helper's job page says the same (the lifecycle's own words).
+      gone: 'Cancelled',
+      late: 'Deadline passed',
       no: "Kim didn't go ahead with your offer",
     });
   });

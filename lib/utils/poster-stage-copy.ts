@@ -93,6 +93,11 @@ export interface PosterStageInput {
     silentSince: string | null;
     othersClosed?: readonly string[];
   } | null;
+  /**
+   * When the helper was chosen, if known, for a hired job whose `hired` reads
+   * aren't in yet (jobStage then says "hired", never "working").
+   */
+  hiredAt?: string | null;
   /** A payment to hire this person is still confirming (E.3). */
   paymentConfirmingFor?: string | null;
   /** The poster arrived straight from publishing it. */
@@ -208,12 +213,15 @@ function openJobMoney(input: PosterStageInput, amount: string): { money: StageMo
         checkAgain: true,
       };
     default:
-      // Not read (e.g. nothing to charge): pay-when-you-choose unless it was paid at posting.
+      // Not read (My Jobs, the chat): the job's funding mode says it. An
+      // unknown mode claims neither, so it can never deny a real payment.
       return {
         money:
           input.bounty.funding_mode === 'at_post'
             ? { kind: 'held', text: posterHeldLine(amount) }
-            : { kind: 'none', text: POSTER_UNPAID },
+            : input.bounty.funding_mode === 'at_accept'
+              ? { kind: 'none', text: POSTER_UNPAID }
+              : null,
         checkAgain: false,
       };
   }
@@ -283,6 +291,7 @@ export function describePosterStage(input: PosterStageInput): PosterStageView {
     return {
       ...base,
       screenId: 'J.2',
+      stageKey: 'paused',
       step: 4,
       stage: 'Paused · Bounty is reviewing',
       now: 'Bounty is looking into it.',
@@ -313,6 +322,7 @@ export function describePosterStage(input: PosterStageInput): PosterStageView {
     return {
       ...base,
       screenId: 'J.3',
+      stageKey: 'cancel_requested',
       step: JOB_STEP.working,
       stage: stepDetail(JOB_STEP.working, `${Helper} asked to cancel`),
       now: `${Helper} asked to cancel.`,
@@ -327,12 +337,35 @@ export function describePosterStage(input: PosterStageInput): PosterStageView {
     };
   }
 
+  // J.3b — the poster asked to cancel, or a request is open and who asked
+  // isn't known. Before this the page said "working" while My Jobs said
+  // "Cancellation requested" (refactor/single-job-stage).
+  if (input.cancellation?.requesterType === 'poster' || (!input.cancellation && lifecycle.status === 'cancellation_requested')) {
+    const mine = input.cancellation?.requesterType === 'poster';
+    return {
+      ...base,
+      screenId: 'J.3',
+      stageKey: 'cancel_requested',
+      step: JOB_STEP.working,
+      stage: stepDetail(JOB_STEP.working, mine ? 'You asked to cancel' : 'Asked to cancel'),
+      now: mine ? 'You asked to cancel.' : 'A request to cancel is open.',
+      means: mine
+        ? `${Helper} will answer your request. Until then the job carries on as it is.`
+        : 'Nothing changes until the request is answered.',
+      money: held,
+      after: null,
+      primary: action('message', `Message ${helper}`, 'quiet', 'chat-bubble-outline'),
+      show: NO_BLOCKS,
+    };
+  }
+
   // I.2 — approved, the payment is finishing. The submission says approved but
   // the job row doesn't say completed yet (lifecycle.paying). Never "working".
   if (lifecycle.paying) {
     return {
       ...base,
       screenId: 'I.2',
+      stageKey: 'paying',
       step: JOB_STEP.finished,
       stage: stepDetail(JOB_STEP.finished, honor ? 'Finishing up' : `Paying ${helper}`),
       now: input.payingSlow ? "We're confirming the payment." : honor ? `You approved ${helper}'s work.` : `Paying ${helper}…`,
@@ -354,6 +387,7 @@ export function describePosterStage(input: PosterStageInput): PosterStageView {
       return {
         ...base,
         screenId: 'H',
+        stageKey: 'reviewing',
         step: JOB_STEP.reviewing,
         stage: stepLine(JOB_STEP.reviewing),
         now: `${Helper} says the job is done.`,
@@ -374,6 +408,7 @@ export function describePosterStage(input: PosterStageInput): PosterStageView {
         return {
           ...base,
           screenId: 'G',
+          stageKey: 'change_requested',
           step: JOB_STEP.working,
           stage: stepLine(JOB_STEP.working),
           now: `You asked ${helper} for a change.`,
@@ -397,6 +432,7 @@ export function describePosterStage(input: PosterStageInput): PosterStageView {
         return {
           ...base,
           screenId: 'E.2',
+          stageKey: 'silent',
           step: JOB_STEP.working,
           stage: stepDetail(JOB_STEP.working, `Waiting to hear from ${helper}`),
           now: day ? `You haven't heard from ${helper} since ${day}.` : `You haven't heard from ${helper}.`,
@@ -418,9 +454,11 @@ export function describePosterStage(input: PosterStageInput): PosterStageView {
         return {
           ...base,
           screenId: 'G.0',
+          stageKey: 'hired',
           step: JOB_STEP.working,
           stage: stepDetail(JOB_STEP.working, 'Hired'),
-          now: `${Helper} is your helper.`,
+          // Without a name, "Your helper is your helper." said nothing.
+          now: helperFull ? `${Helper} is your helper.` : 'You chose a helper.',
           means: [chose, closed ? `${closed}.` : null].filter(Boolean).join(' ') || `You chose ${helper}.`,
           money: held,
           after: `Agree a day and time with ${helper}.`,
@@ -431,6 +469,7 @@ export function describePosterStage(input: PosterStageInput): PosterStageView {
       return {
         ...base,
         screenId: 'G',
+        stageKey: 'working',
         step: JOB_STEP.working,
         stage: stepLine(JOB_STEP.working),
         now: `${Helper} is working on your job.`,
@@ -450,6 +489,7 @@ export function describePosterStage(input: PosterStageInput): PosterStageView {
         return {
           ...base,
           screenId: 'E.3',
+          stageKey: 'payment_confirming',
           step: JOB_STEP.choosing,
           stage: stepLine(JOB_STEP.choosing),
           now: pending.now,
@@ -469,6 +509,7 @@ export function describePosterStage(input: PosterStageInput): PosterStageView {
           ...base,
           more,
           screenId: 'C',
+          stageKey: 'choosing',
           step: JOB_STEP.choosing,
           stage: stepLine(JOB_STEP.choosing),
           now: n === 1 ? '1 person wants to help.' : `${n} people want to help.`,
@@ -491,6 +532,7 @@ export function describePosterStage(input: PosterStageInput): PosterStageView {
           ...base,
           more,
           screenId: 'A',
+          stageKey: 'posted',
           step: JOB_STEP.posted,
           stage: stepLine(JOB_STEP.posted),
           now: 'Your job is live.',
@@ -507,6 +549,7 @@ export function describePosterStage(input: PosterStageInput): PosterStageView {
         more,
         moreOpen: true,
         screenId: 'B',
+        stageKey: 'posted',
         step: JOB_STEP.posted,
         stage: stepLine(JOB_STEP.posted),
         now: 'No one has offered yet.',
@@ -525,6 +568,7 @@ export function describePosterStage(input: PosterStageInput): PosterStageView {
         return {
           ...base,
           screenId: 'I.3',
+          stageKey: 'releasing',
           step: JOB_STEP.finished,
           stage: stepLine(JOB_STEP.finished),
           now: 'You approved the work.',
@@ -540,6 +584,7 @@ export function describePosterStage(input: PosterStageInput): PosterStageView {
       return {
         ...base,
         screenId: 'I.3',
+        stageKey: 'finished',
         step: JOB_STEP.finished,
         stage: stepLine(JOB_STEP.finished),
         now: honor ? `Done. ${Helper} finished the job.` : `Done. Released to ${helper}.`,
@@ -562,6 +607,7 @@ export function describePosterStage(input: PosterStageInput): PosterStageView {
       return {
         ...base,
         screenId: 'past',
+        stageKey: lifecycle.status === 'deadline_passed' ? 'deadline_passed' : 'closed',
         step: hired ? JOB_STEP.working : JOB_STEP.posted,
         stage: stepDetail(hired ? JOB_STEP.working : JOB_STEP.posted, lifecycle.headline),
         now: `${lifecycle.headline}.`,

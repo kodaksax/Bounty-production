@@ -489,12 +489,13 @@ export function useMyJobsData(userId: string | undefined): MyJobsData {
       conversations,
       hiddenBountyIds: hiddenIds,
       getLifecycle,
+      getOverlay: getLifecycleOverlay,
       getSubmission: getLatestSubmission,
       getHireTime,
       publicNames: publicNames.byId,
       lastPersonMessages: lastPersonMessages.byId,
     })
-  }, [userId, ready, postedWithFunding, hunterRequests, applicantsByBounty, conversations, hiddenIds, getLifecycle, getLatestSubmission, getHireTime, publicNames.byId, lastPersonMessages.byId])
+  }, [userId, ready, postedWithFunding, hunterRequests, applicantsByBounty, conversations, hiddenIds, getLifecycle, getLifecycleOverlay, getLatestSubmission, getHireTime, publicNames.byId, lastPersonMessages.byId])
 
   const markHiddenLocally = React.useCallback((bountyId: string | number) => {
     const key = String(bountyId)

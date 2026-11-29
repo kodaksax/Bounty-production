@@ -46,10 +46,10 @@ describe('helper side (Ray, two jobs from Lee)', () => {
     ]);
     // The tap job: hired, nothing said about it yet. (Before thread per job
     // it read "You're doing this job" from the dry-cleaning message.)
-    expect(cards.get('tap')!.status.text).toBe('Lee chose you');
-    expect(cards.get('tap')!.detail).toMatch(/^Agree a time with Lee\./);
+    expect(cards.get('tap')!.status.text).toBe('Lee chose you for this job');
+    expect(cards.get('tap')!.detail).toMatch(/^Message Lee to agree a day and time\./);
     // The dry-cleaning job, where he did write: working.
-    expect(cards.get('dry')!.status.text).toBe("You're doing this job");
+    expect(cards.get('dry')!.status.text).toBe("You're doing Lee's job");
   });
 
   it('counts both jobs as live with Lee', () => {

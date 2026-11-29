@@ -12,6 +12,7 @@ import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { calculateHunterEarnings } from '../../lib/constants/fees';
 import { formatJobAmount } from '../../lib/my-jobs/format';
 import type { IconName } from '../../lib/my-jobs/types';
+import type { MoneyKind } from '../../lib/utils/stage-copy-types';
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext';
 import { FOCUS, type PosterPalette } from '../../lib/themes/poster-palette';
 import type { BountyThreadRole, PinnedCardCopy } from '../../lib/utils/bounty-thread-events';
@@ -31,18 +32,28 @@ export interface JobStripInput {
   };
   counterpartName: string;
   paymentState?: 'released' | 'pending' | 'unknown' | null;
+  /**
+   * The kind of the job stage's money line (jobStage: the status row's own
+   * answer). "Held" is said only when the stage says Bounty holds the money,
+   * and never while the stage is still loading (null).
+   */
+  moneyKind?: MoneyKind | null;
 }
 
-/** "You're doing this · $80 held by Bounty". Says "held" only once someone is chosen. */
-export function describeJobStrip({ role, viewerId, counterpartId, bounty, counterpartName, paymentState }: JobStripInput): { side: WorkspaceSide; icon: IconName; text: string } {
+/**
+ * "You're doing this · $80 held by Bounty". Who the viewer is on the job
+ * comes from the job row; "held" only from the stage (moneyKind).
+ */
+export function describeJobStrip({ role, viewerId, counterpartId, bounty, counterpartName, paymentState, moneyKind }: JobStripInput): { side: WorkspaceSide; icon: IconName; text: string } {
   const honor = !!bounty.is_for_honor;
   const amount = honor ? null : formatJobAmount(bounty.amount);
   const status = String(bounty.status ?? '');
+  const held = moneyKind === 'held';
   const working = status === 'in_progress' || status === 'cancellation_requested';
   const hired = !!bounty.accepted_by;
   const completed = status === 'completed' || (status === 'archived' && !!bounty.completed_at);
   if (role === 'poster') {
-    if (hired && working) return { side: 'posted', icon: 'assignment-ind', text: amount ? `You posted this · ${amount} held by Bounty` : 'You posted this' };
+    if (hired && working) return { side: 'posted', icon: 'assignment-ind', text: amount && held ? `You posted this · ${amount} held by Bounty` : 'You posted this' };
     if (hired && completed) {
       const helper = counterpartId && String(counterpartId) === String(bounty.accepted_by) && counterpartName.trim()
         ? counterpartName.trim()
@@ -60,7 +71,7 @@ export function describeJobStrip({ role, viewerId, counterpartId, bounty, counte
     return { side: 'posted', icon: 'assignment-ind', text: amount ? `You posted this · ${amount}` : 'You posted this' };
   }
   const chosen = hired && !!viewerId && String(bounty.accepted_by) === String(viewerId);
-  if (chosen && working) return { side: 'doing', icon: 'construction', text: amount ? `You're doing this · ${amount} held by Bounty` : "You're doing this" };
+  if (chosen && working) return { side: 'doing', icon: 'construction', text: amount && held ? `You're doing this · ${amount} held by Bounty` : "You're doing this" };
   if (chosen && completed) {
     const net = formatJobAmount(calculateHunterEarnings(bounty.amount).net);
     return {

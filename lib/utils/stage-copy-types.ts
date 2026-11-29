@@ -29,9 +29,53 @@ export interface StageAction<K extends string = string> {
   icon?: string;
 }
 
+/**
+ * Which moment of the job this is, the same word on every surface and, where
+ * the moment is shared, on both sides (lib/utils/job-stage.ts). Screen ids
+ * ("G", "H.7") name a layout; a stage key names the moment, so My Jobs, the
+ * job page and the chat can be checked against each other
+ * (__tests__/contract/job-stage-surfaces.test.ts).
+ *
+ *   posted              live, no offers (poster)
+ *   choosing            offers are in (poster) / my offer is waiting (helper)
+ *   payment_confirming  the poster's payment to hire is still confirming
+ *   not_chosen          my offer didn't go ahead (helper)
+ *   hired               chosen, not a word from the helper yet
+ *   working             the helper is in touch, no work sent yet
+ *   silent              no word from the helper past the threshold
+ *   change_requested    the poster asked for a change
+ *   reviewing           work sent, the poster is checking it
+ *   paying              approved, the job row hasn't read back finished
+ *   releasing           finished, the release is still settling
+ *   finished            finished and released (or for honor)
+ *   paused              a problem was reported
+ *   cancel_requested    a request to cancel is open
+ *   deadline_passed     the job's deadline went by
+ *   closed              cancelled, taken down, removed, or no longer open to me
+ */
+export type StageKey =
+  | 'posted'
+  | 'choosing'
+  | 'payment_confirming'
+  | 'not_chosen'
+  | 'hired'
+  | 'working'
+  | 'silent'
+  | 'change_requested'
+  | 'reviewing'
+  | 'paying'
+  | 'releasing'
+  | 'finished'
+  | 'paused'
+  | 'cancel_requested'
+  | 'deadline_passed'
+  | 'closed';
+
 export interface StageViewModel<K extends string = string> {
   /** The handoff's screen id ("C", "H.7"): used in tests and analytics. */
   screenId: string;
+  /** The moment, as every surface names it. */
+  stageKey: StageKey;
   /** Position on the five-step bar. */
   step: 1 | 2 | 3 | 4 | 5;
   /** "Step 2 of 5 · Choosing someone to help". */

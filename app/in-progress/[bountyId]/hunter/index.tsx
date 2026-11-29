@@ -31,7 +31,8 @@ import { bountyRequestService } from '../../../../lib/services/bounty-request-se
 import { trackWorkspacePrimaryTapped } from '../../../../lib/services/focus-analytics';
 import { useAppThemeContext } from '../../../../lib/themes/AppThemeContext';
 import { getUserFriendlyError } from '../../../../lib/utils/error-messages';
-import { describeHunterStage, type HunterActionKey } from '../../../../lib/utils/hunter-stage-copy';
+import { type HunterActionKey } from '../../../../lib/utils/hunter-stage-copy';
+import { jobStage } from '../../../../lib/utils/job-stage';
 
 const FEED_ROUTE = `${ROUTES.TABS.BOUNTY_APP}?tab=bounty`;
 const MY_JOBS_ROUTE = bountyAppTabPath('messages', 'inProgress');
@@ -63,6 +64,7 @@ export default function HunterFlowIndex() {
     submission,
     hasDispute,
     disputeId,
+    cancellation,
     isLoading,
     error,
     notFound,
@@ -228,7 +230,7 @@ export default function HunterFlowIndex() {
   const payingSlow = usePayingSlow(!!state?.paying, routeBountyId);
   const view = useMemo(() => {
     if (!bounty || !state) return null;
-    return describeHunterStage({
+    return jobStage('hunter', {
       bounty: bounty as any,
       lifecycle: state,
       posterName: otherParty.name,
@@ -236,9 +238,10 @@ export default function HunterFlowIndex() {
       requestRejectionSource,
       submission,
       hasDispute,
+      cancellation: cancellation ? { requesterType: cancellation.requesterType } : null,
       payingSlow,
-    });
-  }, [bounty, state, otherParty.name, requestStatus, requestRejectionSource, submission, hasDispute, payingSlow]);
+    }).view;
+  }, [bounty, state, otherParty.name, requestStatus, requestRejectionSource, submission, hasDispute, cancellation, payingSlow]);
 
   const onAction = useCallback(
     (key: HunterActionKey) => {
@@ -263,6 +266,9 @@ export default function HunterFlowIndex() {
         case 'see_report':
         case 'add_info':
           handlers.view_dispute?.();
+          return;
+        case 'respond_cancellation':
+          router.push(`/bounty/${routeBountyId}/cancellation-response` as never);
           return;
         default:
           return;

@@ -47,7 +47,8 @@ export type HunterActionKey =
   | 'find_work'
   | 'remove'
   | 'see_report'
-  | 'add_info';
+  | 'add_info'
+  | 'respond_cancellation';
 
 export type HunterSide = 'offered' | 'doing' | 'did';
 
@@ -81,6 +82,12 @@ export interface HunterStageInput {
     poster_feedback?: string | null;
   } | null;
   hasDispute: boolean;
+  /**
+   * The open request to cancel, when there is one and who asked is known.
+   * Absent while the lifecycle still says a request is open: who asked
+   * isn't claimed.
+   */
+  cancellation?: { requesterType: 'poster' | 'hunter' } | null;
   /** True when this hunter opened the dispute, false when the poster did. */
   disputeOpenedByViewer?: boolean | null;
   /** The review window's deadline, already gated on FOCUS_POLICY.reviewWindow. */
@@ -173,6 +180,7 @@ export function describeHunterStage(input: HunterStageInput, now: Date = new Dat
     return {
       ...base,
       screenId: 'X.4',
+      stageKey: 'paused',
       side: 'doing',
       step: 4,
       stage: 'Paused · Bounty is reviewing',
@@ -188,11 +196,45 @@ export function describeHunterStage(input: HunterStageInput, now: Date = new Dat
     };
   }
 
+  // A request to cancel is open on work this helper was chosen for. Before
+  // this the helper's page fell back to the resolver's words ("A request to
+  // cancel this bounty is open") (refactor/single-job-stage).
+  const chosen = input.requestStatus === 'accepted' || input.requestStatus == null;
+  if (chosen && (input.cancellation || lifecycle.status === 'cancellation_requested')) {
+    const by = input.cancellation?.requesterType ?? null;
+    return {
+      ...base,
+      screenId: 'X.3',
+      stageKey: 'cancel_requested',
+      side: 'doing',
+      step: JOB_STEP.working,
+      stage: stepDetail(
+        JOB_STEP.working,
+        by === 'hunter' ? 'You asked to cancel' : by === 'poster' ? `${Poster} asked to cancel` : 'Asked to cancel'
+      ),
+      now: by === 'hunter' ? 'You asked to cancel.' : by === 'poster' ? `${Poster} asked to cancel.` : 'A request to cancel is open.',
+      means:
+        by === 'hunter'
+          ? `${Poster} will answer your request. Until then the job carries on as it is.`
+          : by === 'poster'
+            ? `Look at ${posterS} request and answer it.`
+            : 'Nothing changes until the request is answered.',
+      money: held,
+      after: null,
+      primary:
+        by === 'poster'
+          ? action('respond_cancellation', SHARED_THREAD_CARD.cancelRespond, 'primary')
+          : action('message', `Message ${poster}`, 'quiet', 'chat-bubble-outline'),
+      show: NO_BLOCKS,
+    };
+  }
+
   // The poster approved; the job row hasn't read back finished yet.
   if (lifecycle.paying) {
     return {
       ...base,
       screenId: 'H.10',
+      stageKey: 'paying',
       side: 'did',
       step: 5,
       stage: stepDetail(JOB_STEP.finished, honor ? 'Approved' : 'Payment on its way'),
@@ -216,6 +258,7 @@ export function describeHunterStage(input: HunterStageInput, now: Date = new Dat
         more: [action('withdraw', 'Withdraw my offer', 'danger', 'undo')],
         moreOpen: true,
         screenId: 'H.3',
+        stageKey: 'choosing',
         side: 'offered',
         step: JOB_STEP.choosing,
         stage: stepLine(JOB_STEP.choosing),
@@ -245,6 +288,7 @@ export function describeHunterStage(input: HunterStageInput, now: Date = new Dat
         return {
           ...base,
           screenId: 'X.1',
+          stageKey: 'not_chosen',
           side: 'offered',
           step: JOB_STEP.choosing,
           stage: 'Not going ahead',
@@ -265,6 +309,7 @@ export function describeHunterStage(input: HunterStageInput, now: Date = new Dat
         return {
           ...base,
           screenId: 'X.1',
+          stageKey: 'not_chosen',
           side: 'offered',
           step: JOB_STEP.choosing,
           stage: 'Not going ahead',
@@ -277,15 +322,23 @@ export function describeHunterStage(input: HunterStageInput, now: Date = new Dat
           show: NO_BLOCKS,
         };
       }
+      // Closed by itself (no answer in time, the job closed) or the poster said
+      // no. "Chose someone else" is only ever said when someone was chosen
+      // (above); the resolver's "Application closed" isn't plain words.
       const systemClosed = typeof input.requestRejectionSource === 'string' && input.requestRejectionSource.startsWith('system_');
       return {
         ...base,
         screenId: 'X.1',
+        stageKey: 'not_chosen',
         side: 'offered',
         step: JOB_STEP.choosing,
         stage: 'Not going ahead',
-        now: systemClosed ? `${lifecycle.headline}.` : `${Poster} chose someone else.`,
-        means: systemClosed ? lifecycle.explanation : "Thanks for offering. This job isn't taking offers any more.",
+        now: timedOut ? 'Your offer closed.' : systemClosed ? 'This job closed.' : `${Poster} didn't go ahead with your offer.`,
+        means: timedOut
+          ? `${Poster} didn't answer in time, so it closed by itself.`
+          : systemClosed
+            ? 'Your offer is closed.'
+            : "Thanks for offering. This job isn't taking offers any more.",
         money: { kind: 'none', text: 'Nothing was held, so nothing changes in your wallet.' },
         after: null,
         primary: action('find_work', 'Find more work', 'primary'),
@@ -302,6 +355,7 @@ export function describeHunterStage(input: HunterStageInput, now: Date = new Dat
       return {
         ...base,
         screenId: 'H.9',
+        stageKey: 'reviewing',
         side: 'doing',
         step: 4,
         stage: stepLine(JOB_STEP.reviewing),
@@ -329,6 +383,7 @@ export function describeHunterStage(input: HunterStageInput, now: Date = new Dat
           ...base,
           more: [action('cant_do', "I can't do this job any more", 'danger', 'event-busy')],
           screenId: 'M.3',
+          stageKey: 'change_requested',
           side: 'doing',
           step: 3,
           stage: stepLine(JOB_STEP.working, 'doing'),
@@ -348,6 +403,7 @@ export function describeHunterStage(input: HunterStageInput, now: Date = new Dat
           ...base,
           more: [action('cant_do', "I can't do this job any more", 'danger', 'event-busy')],
           screenId: 'H.7',
+          stageKey: 'silent',
           side: 'doing',
           step: 3,
           stage: stepDetail(JOB_STEP.working, `${Poster} is waiting to hear from you`),
@@ -366,6 +422,7 @@ export function describeHunterStage(input: HunterStageInput, now: Date = new Dat
           ...base,
           more: [action('cant_do', "I can't do this job any more", 'danger', 'event-busy')],
           screenId: 'H.7',
+          stageKey: 'hired',
           side: 'doing',
           step: 3,
           stage: stepDetail(JOB_STEP.working, 'Hired'),
@@ -382,6 +439,7 @@ export function describeHunterStage(input: HunterStageInput, now: Date = new Dat
         ...base,
         more: [action('cant_do', "I can't do this job any more", 'danger', 'event-busy')],
         screenId: 'H.7',
+        stageKey: 'working',
         side: 'doing',
         step: 3,
         stage: stepLine(JOB_STEP.working, 'doing'),
@@ -401,6 +459,7 @@ export function describeHunterStage(input: HunterStageInput, now: Date = new Dat
         return {
           ...base,
           screenId: 'H.10',
+          stageKey: 'releasing',
           side: 'did',
           step: 5,
           stage: stepLine(JOB_STEP.finished),
@@ -416,6 +475,7 @@ export function describeHunterStage(input: HunterStageInput, now: Date = new Dat
       return {
         ...base,
         screenId: 'H.10',
+        stageKey: 'finished',
         side: 'did',
         step: 5,
         stage: stepLine(JOB_STEP.finished),
@@ -441,6 +501,7 @@ export function describeHunterStage(input: HunterStageInput, now: Date = new Dat
       return {
         ...base,
         screenId: 'past',
+        stageKey: lifecycle.status === 'deadline_passed' ? 'deadline_passed' : 'closed',
         side: input.requestStatus === 'accepted' ? 'doing' : 'offered',
         step: input.requestStatus === 'accepted' ? JOB_STEP.working : JOB_STEP.posted,
         stage: lifecycle.headline,

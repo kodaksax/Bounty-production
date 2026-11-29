@@ -35,7 +35,8 @@ import { firstName, formatJobAmount } from '../../../../lib/my-jobs/format';
 import { useWorksBothSides } from '../../../../lib/my-jobs/side-labels-store';
 import { bountyAppTabPath } from '../../../../lib/navigation/bounty-app-tab';
 import { trackWorkspacePrimaryTapped } from '../../../../lib/services/focus-analytics';
-import { describeHunterStage, hunterReceiptRows, type HunterActionKey } from '../../../../lib/utils/hunter-stage-copy';
+import { hunterReceiptRows, type HunterActionKey } from '../../../../lib/utils/hunter-stage-copy';
+import { jobStage } from '../../../../lib/utils/job-stage';
 
 export default function HunterPayoutScreen() {
   const { theme } = useAppThemeContext();
@@ -252,8 +253,9 @@ export default function HunterPayoutScreen() {
   const payingSlow = usePayingSlow(!!lifecycle.state?.paying, routeBountyId);
   const view = React.useMemo(() => {
     if (!bounty || !lifecycle.state) return null;
-    return describeHunterStage({
+    return jobStage('hunter', {
       payingSlow,
+      cancellation: lifecycle.cancellation ? { requesterType: lifecycle.cancellation.requesterType } : null,
       bounty: bounty as any,
       lifecycle: lifecycle.state,
       posterName: lifecycle.otherParty.name,
@@ -262,8 +264,8 @@ export default function HunterPayoutScreen() {
       hasDispute: lifecycle.hasDispute,
       reviewDeadline: reviewDeadline ? reviewDeadline.deadline : null,
       reviewEscalated: pendingEscalated,
-    });
-  }, [bounty, lifecycle.state, lifecycle.otherParty.name, lifecycle.submission, lifecycle.hasDispute, request?.status, reviewDeadline, pendingEscalated, payingSlow]);
+    }).view;
+  }, [bounty, lifecycle.state, lifecycle.otherParty.name, lifecycle.submission, lifecycle.hasDispute, lifecycle.cancellation, request?.status, reviewDeadline, pendingEscalated, payingSlow]);
 
   // H.9: "Sent to Jordan." straight after sending the work.
   React.useEffect(() => {
@@ -302,6 +304,9 @@ export default function HunterPayoutScreen() {
           return;
         case 'message':
           openThread();
+          return;
+        case 'respond_cancellation':
+          if (routeBountyId) router.push(`/bounty/${routeBountyId}/cancellation-response` as never);
           return;
         case 'see_wallet':
           router.push(bountyAppTabPath('wallet') as never);
