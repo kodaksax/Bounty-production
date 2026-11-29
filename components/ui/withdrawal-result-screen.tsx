@@ -28,7 +28,7 @@ export type WithdrawalMethod = 'standard' | 'instant';
 // why a payout that already left Stripe never reached the bank/card.
 const REQUEST_ERROR_MESSAGES: Record<string, string> = {
   account_not_eligible: 'Withdrawals are unavailable while your account is under review. Contact support for details.',
-  connect_not_onboarded: 'Your payout account is not set up yet. Please complete Stripe Connect onboarding.',
+  connect_not_onboarded: "You haven't set up where your money goes yet. Do that from your Wallet, then try again.",
   payouts_disabled: 'Payouts are currently disabled on your account. Please review your payout details and try again.',
   insufficient_balance: 'Insufficient available balance. Part of your balance may be on hold or already reserved.',
   balance_frozen: 'Your balance is temporarily frozen due to an open payment dispute.',
