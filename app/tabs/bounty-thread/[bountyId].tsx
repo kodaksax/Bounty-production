@@ -63,6 +63,7 @@ import { isPhase2Bounty, isV3Bounty } from '../../../lib/utils/payment-architect
 import { useWallet } from '../../../lib/wallet-context';
 import { ChatDetailScreen, type ChatTimelineItem } from '../chat-detail-screen';
 import { withAlpha } from '../../../lib/utils';
+import { JOB_CHAT_COPY } from '../../../lib/utils/job-chat-copy';
 import { showToast } from '../../../lib/toast';
 
 export default function BountyThreadRoute() {
@@ -363,13 +364,13 @@ function BountyThreadScreen() {
     }));
   }, [bounty, events, role, counterpartName, popIds, busyEventId, onCardAction, pinned]);
 
-  // ---- Conversation (the DM between the pair) ----
+  // ---- Conversation (this job's thread with them) ----
   const canStartChat = !!counterpart && (role === 'poster' || isAcceptedHunter);
   const startChat = useCallback(async () => {
     if (!viewerId || !counterpart || !bounty) return;
     setStartingChat(true);
     try {
-      const conv = await supabaseMessaging.getOrCreateConversation(
+      const conv = await supabaseMessaging.getOrCreateJobThread(
         String(viewerId),
         String(counterpart.id),
         String(bounty.id)
@@ -475,6 +476,31 @@ function BountyThreadScreen() {
         }}
         onOpenJob={openWorkspace}
       />
+      {thread.otherJobs.length > 0 && counterpart ? (
+        <View style={s.otherJobs} testID="thread-other-jobs">
+          <Text style={s.otherJobsHeading}>
+            {JOB_CHAT_COPY.otherJobsWith(otherFirst, thread.otherJobs.length)}
+          </Text>
+          {thread.otherJobs.map(job => (
+            <TouchableOpacity
+              key={job.bountyId}
+              style={s.otherJobRow}
+              accessibilityRole="link"
+              accessibilityLabel={JOB_CHAT_COPY.openOtherJob(job.title)}
+              onPress={() => {
+                const params: Record<string, string> = { bountyId: job.bountyId, role: job.role };
+                if (job.role === 'poster') params.with = counterpart.id;
+                router.push({ pathname: '/tabs/bounty-thread/[bountyId]', params } as never);
+              }}
+            >
+              <Text style={s.otherJobTitle} numberOfLines={3}>
+                {job.title}
+              </Text>
+              <MaterialIcons name="chevron-right" size={24} color={theme.primaryLight} />
+            </TouchableOpacity>
+          ))}
+        </View>
+      ) : null}
       <View style={s.bannerTop}>
         {lifecycle && <StatusBadge status={lifecycle.status} />}
         <Text style={s.bannerText} numberOfLines={1}>
@@ -691,6 +717,19 @@ function makeStyles(t: AppTheme) {
       gap: 8,
       paddingHorizontal: 16,
     },
+    otherJobs: { paddingHorizontal: 16, gap: 4 },
+    otherJobsHeading: { color: t.textSecondary, fontSize: 15, fontWeight: '600' },
+    otherJobRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      minHeight: 48,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      borderRadius: 12,
+      backgroundColor: t.surfaceSecondary,
+    },
+    otherJobTitle: { flex: 1, color: t.primaryLight, fontSize: 17, fontWeight: '600' },
     bannerText: { flex: 1, color: t.text, fontSize: 13, fontWeight: '600' },
     bannerAmount: { color: t.primaryLight, fontSize: 16, fontWeight: '800' },
     toolRow: { gap: 8, paddingHorizontal: 16 },

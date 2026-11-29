@@ -192,7 +192,8 @@ export default function HunterWorkInProgressScreen() {
           return;
         }
 
-        conv = await messageService.getOrCreateConversation([String(bounty.user_id)], '', routeBountyId || undefined);
+        // This job's thread with the poster, never an older job's.
+        conv = await messageService.getOrCreateJobConversation(String(bounty.user_id), '', routeBountyId || undefined);
         if (!isCurrentSend()) return;
         setConversation(conv);
       }

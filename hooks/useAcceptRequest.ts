@@ -435,8 +435,8 @@ export function useAcceptRequest({
         // If creating the conversation in Supabase fails, fall back to the local persistent layer
         // so the user still has a conversation to coordinate in the app.
         try {
-          const localConv = await messageService.getOrCreateConversation(
-            [hunterIdForConv],
+          const localConv = await messageService.getOrCreateJobConversation(
+            String(hunterIdForConv),
             request.profile?.username || 'Hunter',
             String(bountyId)
           )
@@ -525,8 +525,8 @@ export function useAcceptRequest({
         text: 'Retry Messaging Setup',
         onPress: async () => {
           try {
-            const conversation = await messageService.getOrCreateConversation(
-              [String(hunterIdForConv)],
+            const conversation = await messageService.getOrCreateJobConversation(
+              String(hunterIdForConv),
               request.profile?.username || 'Hunter',
               String(bountyId)
             )
