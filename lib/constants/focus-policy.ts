@@ -34,7 +34,16 @@ export const FOCUS_POLICY = {
    * Until that notification exists (prompt 7), the hired stage says only that
    * their offers are closed; true adds "and they've been told".
    */
-  othersToldOnHire: false,
+  othersToldOnHire: true,
+  /**
+   * When the not-chosen notice started (ISO time 20261128200000 was applied to
+   * production). The hired stage says "and they've been told" only for hires
+   * at or after it: the Hired stage lasts until the helper writes, so a job
+   * hired before the notice existed would otherwise claim it too. Null (not
+   * yet applied, or unknown): never says it. Set it in the same change that
+   * records the production apply.
+   */
+  othersToldSince: null as string | null,
   /**
    * 4b: seconds before the quick confirm hires, and charges the balance or
    * saved card, by itself. Built at the product owner's direction (2026-11-23);
