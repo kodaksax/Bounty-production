@@ -11,6 +11,11 @@
  * never says a wallet credit was paid to a bank.
  *
  * Copy is the handoff's with live names and amounts. Gaps, recorded in the PR:
+ *  - When the poster chooses someone else, each other helper gets one
+ *    offer_not_chosen notice (fn_notify_offer_not_chosen, in the hire's own
+ *    transaction) and X.1 says so.
+ *  - DESIGN-GAP: "has seen your offer" stays hidden while application_viewed
+ *    is analytics only.
  *  - "We'll tell you either way" shows on the offer screens (H.2 and the feed's
  *    job detail) only behind FOCUS_POLICY.othersToldOnHire: no notification is
  *    sent yet when the poster chooses someone else (prompt 7 builds it and
@@ -61,7 +66,7 @@ export interface HunterStageView extends StageViewModel<HunterActionKey> {
 }
 
 export interface HunterStageInput {
-  bounty: { amount?: number | null; is_for_honor?: boolean | null; status?: string | null };
+  bounty: { amount?: number | null; is_for_honor?: boolean | null; status?: string | null; accepted_by?: string | null };
   lifecycle: Pick<BountyLifecycleState, 'status' | 'headline' | 'explanation' | 'nextStep' | 'tone' | 'waitingOn'> &
     Partial<Pick<BountyLifecycleState, 'paying'>>;
   posterName: string | null;
@@ -215,6 +220,50 @@ export function describeHunterStage(input: HunterStageInput, now: Date = new Dat
       };
 
     case 'rejected': {
+      // Someone else was hired: the job names its helper, or has moved past
+      // choosing. A hire closes the other offers as 'system_bounty_closed',
+      // the same source as a cancel, so the source alone can't tell them apart.
+      // An offer that had already timed out closed for that reason, not this.
+      const timedOut = input.requestRejectionSource === 'system_expiry' || input.requestRejectionSource === 'system_poster_absent';
+      const someoneElseChosen =
+        !timedOut &&
+        (!!input.bounty.accepted_by || input.bounty.status === 'in_progress' || input.bounty.status === 'completed');
+      if (someoneElseChosen) {
+        return {
+          ...base,
+          screenId: 'X.1',
+          side: 'offered',
+          step: JOB_STEP.choosing,
+          stage: 'Not going ahead',
+          now: `${Poster} chose someone else.`,
+          means: 'Your offer is closed.',
+          // Verified: offering never charges a helper. The only charge at a
+          // hire is the poster's card (accept-bounty-request, posterId).
+          money: { kind: 'none', text: 'Nothing was charged to you.' },
+          after: null,
+          primary: action('find_work', 'Find more work', 'primary'),
+          secondary: [action('remove', 'Remove from my list', 'text')],
+          show: NO_BLOCKS,
+        };
+      }
+      // The poster cancelled the job while the offer was open (the same words
+      // as the cancel notice, fn_reject_pending_requests_on_bounty_close).
+      if (!timedOut && input.bounty.status === 'cancelled') {
+        return {
+          ...base,
+          screenId: 'X.1',
+          side: 'offered',
+          step: JOB_STEP.choosing,
+          stage: 'Not going ahead',
+          now: `${Poster} cancelled this job.`,
+          means: 'Your offer is closed.',
+          money: { kind: 'none', text: 'Nothing was charged to you.' },
+          after: null,
+          primary: action('find_work', 'Find more work', 'primary'),
+          secondary: [action('remove', 'Remove from my list', 'text')],
+          show: NO_BLOCKS,
+        };
+      }
       const systemClosed = typeof input.requestRejectionSource === 'string' && input.requestRejectionSource.startsWith('system_');
       return {
         ...base,
