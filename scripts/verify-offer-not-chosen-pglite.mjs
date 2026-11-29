@@ -346,7 +346,7 @@ async function run(phase) {
   if (phase === 'migration') {
     const types = (await db.query(`SELECT array_agg(m[1] ORDER BY o) v FROM pg_constraint c,
       regexp_matches(pg_get_constraintdef(c.oid), '''([^'']+)''::text', 'g') WITH ORDINALITY AS x(m, o) WHERE c.conname = 'notifications_type_check'`)).rows[0].v;
-    check('the type list is the repo list (20261027120000) plus offer_not_chosen', JSON.stringify(types) === JSON.stringify([...REPO_TYPES, 'offer_not_chosen']), types);
+    check('the type list is the repo list (20261027120000) plus moderation_alert and offer_not_chosen', JSON.stringify(types) === JSON.stringify([...REPO_TYPES, 'moderation_alert', 'offer_not_chosen']), types);
     const grants = (await db.query(`SELECT has_function_privilege('authenticated', 'public.fn_notify_offer_not_chosen(uuid,uuid,uuid,text,text)', 'EXECUTE') a,
       has_function_privilege('anon', 'public.fn_notify_offer_not_chosen(uuid,uuid,uuid,text,text)', 'EXECUTE') b,
       has_function_privilege('authenticated', 'public.fn_job_poster_first_name(uuid)', 'EXECUTE') c,

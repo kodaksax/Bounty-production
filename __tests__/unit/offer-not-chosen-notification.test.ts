@@ -142,10 +142,12 @@ describe('the type list', () => {
     return Array.from(body.matchAll(/'([a-z_]+)'/g), (m) => m[1]);
   };
 
-  test("is the repo's list (20261027120000) plus offer_not_chosen, not the live one", () => {
+  test("is the repo's list (20261027120000) plus moderation_alert and offer_not_chosen, not the live one", () => {
     const proof = code(read('supabase/migrations/20261027120000_bounty_proof_pages.sql'));
     expect(list(proof).length).toBeGreaterThan(40);
-    expect(list(migration)).toEqual([...list(proof), 'offer_not_chosen']);
+    // moderation_alert: 20261106200100, live on staging and production since
+    // 2026-11-07 but not on main. moderation-sweep sends it.
+    expect(list(migration)).toEqual([...list(proof), 'moderation_alert', 'offer_not_chosen']);
   });
 });
 

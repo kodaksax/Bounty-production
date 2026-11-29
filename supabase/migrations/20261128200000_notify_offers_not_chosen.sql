@@ -63,10 +63,13 @@
 --   producers and are not touched.
 --
 --   3. notifications_type_check is rebuilt from the repo's list
---      (20261027120000_bounty_proof_pages.sql) plus offer_not_chosen, not
---      from the live list. Compare the target's live list first: a type live
+--      (20261027120000_bounty_proof_pages.sql), plus moderation_alert
+--      (20261106200100, live on staging and production since 2026-11-07 but
+--      only on an unmerged branch), plus offer_not_chosen. Not from the live
+--      list. Compare the target's live list first
+--      (scripts/ops/notify-not-chosen-prod-check.sql, part 4): a type live
 --      there but missing here is dropped, and the ADD fails if rows of it
---      exist. On staging 2026-11-28 that was moderation_alert (0 rows).
+--      exist. Staging 2026-11-28: no difference beyond offer_not_chosen.
 --
 -- Deploy order: process-notification first (it knows offer_not_chosen is
 -- push/in-app only), then this migration. If this lands first, the deployed
@@ -98,7 +101,7 @@ BEGIN
   END IF;
 END $$;
 
--- ─── 1. The type list: the repo's, plus offer_not_chosen ────────────────────
+-- ─── 1. The type list: the repo's, plus moderation_alert and offer_not_chosen
 ALTER TABLE public.notifications DROP CONSTRAINT IF EXISTS notifications_type_check;
 ALTER TABLE public.notifications ADD CONSTRAINT notifications_type_check CHECK (type = ANY (ARRAY[
   'application', 'acceptance', 'completion', 'payment', 'message', 'follow',
@@ -114,6 +117,9 @@ ALTER TABLE public.notifications ADD CONSTRAINT notifications_type_check CHECK (
   'application_bounty_closed', 'payout_setup_required', 'release_waiting_on_hunter',
   'bounty_location_nudge', 'application_closure_digest',
   'proof_consent_request',
+  -- 20261106200100_notifications_moderation_alert_type.sql (live on staging
+  -- and production since 2026-11-07, not on main): moderation-sweep sends it.
+  'moderation_alert',
   'offer_not_chosen'
 ]::text[]));
 

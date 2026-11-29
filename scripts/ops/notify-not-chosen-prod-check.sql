@@ -93,6 +93,7 @@ WITH migration_list(t) AS (
     'application_bounty_closed', 'payout_setup_required', 'release_waiting_on_hunter',
     'bounty_location_nudge', 'application_closure_digest',
     'proof_consent_request',
+    'moderation_alert',
     'offer_not_chosen'])
 ),
 live(t) AS (
