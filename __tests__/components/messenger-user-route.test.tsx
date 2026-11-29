@@ -8,6 +8,8 @@ const mockGetOrCreateConversation = jest.fn();
 const mockGetMessages = jest.fn();
 const mockMarkAsRead = jest.fn();
 const mockSubscribeToMessages = jest.fn(() => jest.fn());
+const mockFetchPairJobs = jest.fn();
+let mockScreenProps: any = null;
 
 jest.mock('expo-router', () => ({
   useLocalSearchParams: () => ({ userId: 'other-user-id' }),
@@ -16,9 +18,10 @@ jest.mock('expo-router', () => ({
 
 jest.mock('app/tabs/full-chat-detail-screen', () => ({
   __esModule: true,
-  default: ({ conversation }: { conversation: { id: string } }) => (
-    <Text>{conversation.id}</Text>
-  ),
+  default: (props: { conversation: { id: string } }) => {
+    mockScreenProps = props;
+    return <Text>{props.conversation.id}</Text>;
+  },
 }));
 
 jest.mock('../../lib/services/message-service', () => ({
@@ -34,6 +37,10 @@ jest.mock('../../lib/services/supabase-messaging', () => ({
   subscribeToMessages: (...args: any[]) => mockSubscribeToMessages(...args),
 }));
 
+jest.mock('../../lib/services/pair-jobs', () => ({
+  fetchPairJobs: (...args: any[]) => mockFetchPairJobs(...args),
+}));
+
 jest.mock('../../lib/utils/data-utils', () => ({
   getCurrentUserId: () => 'current-user-id',
 }));
@@ -43,9 +50,11 @@ import UserConversationRoute from '../../app/tabs/messenger/user/[userId]';
 describe('UserConversationRoute', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockScreenProps = null;
+    mockFetchPairJobs.mockResolvedValue([]);
   });
 
-  it('marks every backing conversation read and subscribes to non-primary threads', async () => {
+  it('marks every backing conversation read and subscribes to every thread with them', async () => {
     mockGetFullConversationWithUser.mockResolvedValue({
       id: 'full-current-user-id-other-user-id',
       realConversationId: 'conv-new',
@@ -63,9 +72,58 @@ describe('UserConversationRoute', () => {
       expect(mockMarkAsRead).toHaveBeenCalledWith('conv-new', 'current-user-id')
     );
     expect(mockMarkAsRead).toHaveBeenCalledWith('conv-old', 'current-user-id');
-    expect(mockSubscribeToMessages).toHaveBeenCalledTimes(1);
+    // Every thread: the screen sends to a job's thread, not to the newest one,
+    // so it no longer covers "the primary" for the route.
+    expect(mockSubscribeToMessages).toHaveBeenCalledTimes(2);
+    expect(mockSubscribeToMessages).toHaveBeenCalledWith('conv-new', expect.any(Function));
     expect(mockSubscribeToMessages).toHaveBeenCalledWith('conv-old', expect.any(Function));
     expect(mockGetOrCreateConversation).not.toHaveBeenCalled();
     expect(mockGetMessages).not.toHaveBeenCalled();
+  });
+
+  it('hands the screen each job thread with whether it is live, and the plain ones', async () => {
+    mockGetFullConversationWithUser.mockResolvedValue({
+      id: 'full-current-user-id-other-user-id',
+      realConversationId: 'dry-thread',
+      backingConversationIds: ['dry-thread', 'tap-thread', 'dm'],
+      threads: [
+        { id: 'dry-thread', bountyId: 'dry', createdAt: '2026-11-25T00:12:32Z' },
+        { id: 'tap-thread', bountyId: 'tap', createdAt: '2026-11-25T00:12:33Z' },
+        { id: 'dm', bountyId: null, createdAt: '2026-11-01T00:00:00Z' },
+      ],
+      isGroup: false,
+      name: 'Conversation',
+      participantIds: ['current-user-id', 'other-user-id'],
+      messages: [],
+    });
+    mockFetchPairJobs.mockResolvedValue([
+      { bountyId: 'dry', title: 'Pick up my dry cleaning', status: 'in_progress', acceptedBy: 'current-user-id', posterId: 'other-user-id', createdAt: '2026-11-24T11:00:00Z' },
+      { bountyId: 'tap', title: 'Fix a dripping kitchen tap', status: 'completed', acceptedBy: 'current-user-id', posterId: 'other-user-id', createdAt: '2026-11-24T10:00:00Z' },
+    ]);
+    render(<UserConversationRoute />);
+    await waitFor(() => expect(mockScreenProps).not.toBeNull());
+    expect(mockFetchPairJobs).toHaveBeenCalledWith(['dry', 'tap']);
+    expect(mockScreenProps.jobThreads).toEqual([
+      { conversationId: 'dry-thread', bountyId: 'dry', title: 'Pick up my dry cleaning', live: true, jobCreatedAt: '2026-11-24T11:00:00Z' },
+      { conversationId: 'tap-thread', bountyId: 'tap', title: 'Fix a dripping kitchen tap', live: false, jobCreatedAt: '2026-11-24T10:00:00Z' },
+    ]);
+    expect(mockScreenProps.plainThreads).toEqual([{ conversationId: 'dm', createdAt: '2026-11-01T00:00:00Z' }]);
+  });
+
+  it('a failed job read is a failed load, never "no live jobs"', async () => {
+    mockGetFullConversationWithUser.mockResolvedValue({
+      id: 'full',
+      realConversationId: 'dry-thread',
+      backingConversationIds: ['dry-thread'],
+      threads: [{ id: 'dry-thread', bountyId: 'dry', createdAt: null }],
+      isGroup: false,
+      name: 'Conversation',
+      participantIds: ['current-user-id', 'other-user-id'],
+      messages: [],
+    });
+    mockFetchPairJobs.mockRejectedValue(new Error('offline'));
+    const ui = render(<UserConversationRoute />);
+    await waitFor(() => expect(ui.getByText('Unable to load conversation.')).toBeTruthy());
+    expect(mockScreenProps).toBeNull();
   });
 });

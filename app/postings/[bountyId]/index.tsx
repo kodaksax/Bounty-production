@@ -1083,6 +1083,9 @@ export default function BountyDashboard() {
 
       <FourQuestions now={view.now} means={view.means} money={view.money} after={view.after} moneyTestID="bounty-payment-state" />
 
+      {/* E2E-17: the same deadline the helper sees, only while FOCUS_POLICY.reviewWindow is set. */}
+      {view.show.deadline ? <NoteBox tone="i" icon="schedule" text={view.show.deadline} testID="review-deadline" /> : null}
+
       {view.show.helperIdLine && helperName && typeof otherParty.idVerified === 'boolean' ? (
         <IdCheckLine name={helperName} verified={otherParty.idVerified} />
       ) : null}

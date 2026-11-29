@@ -99,6 +99,8 @@ export interface CompletionSubmission {
   status: 'pending' | 'approved' | 'rejected' | 'revision_requested';
   poster_feedback?: string;
   revision_count?: number;
+  /** Set by fn_process_completion_review_window when overdue work goes to a person at Bounty. */
+  review_escalated_at?: string | null;
 }
 
 export interface ProofItem {
@@ -990,17 +992,22 @@ export const completionService = {
         if (submission?.bounty_id) {
           try {
             const { messageService } = await import('./message-service');
+            const hunterId = String(submission.hunter_id);
             const all = await messageService.getConversations();
+            // This job's thread WITH this helper: a poster's job also has a
+            // thread with every person who made an offer, so the job alone
+            // could pick someone else's.
             let bountyConversation = all.find(
-              c => String(c.bountyId) === String(submission.bounty_id)
+              c =>
+                String(c.bountyId) === String(submission.bounty_id) &&
+                !c.isGroup &&
+                (c.participantIds || []).map(String).includes(hunterId)
             );
             // Fallback: attempt to create a conversation if none exists yet
             if (!bountyConversation) {
               try {
-                const posterId = getCurrentUserId();
-                const hunterId = String(submission.hunter_id);
-                bountyConversation = await messageService.getOrCreateConversation(
-                  [hunterId, posterId],
+                bountyConversation = await messageService.getOrCreateJobConversation(
+                  hunterId,
                   `Bounty ${submission.bounty_id}`,
                   submission.bounty_id
                 );

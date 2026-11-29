@@ -139,7 +139,7 @@ export function FloatingTabBar({
       style={[s.container, { bottom: getBarBottom(insets.bottom) }]}
     >
       <View style={s.bar}>
-        <BlurView intensity={50} tint={theme.isDark ? "dark" : "light"} style={StyleSheet.absoluteFill} />
+        <BlurView pointerEvents="none" intensity={50} tint={theme.isDark ? "dark" : "light"} style={StyleSheet.absoluteFill} />
         <View style={s.row} onLayout={onRowLayout}>
           {tabWidth > 0 && isKnownTab && (
             <Animated.View

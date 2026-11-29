@@ -120,7 +120,7 @@ export function ApplicantsSheet({ visible, jobTitle, applicants, allPending, onC
       scrollable={false}
       testID="applicants-sheet"
     >
-      <Text style={s.hint}>Look at each person, then then choose one.</Text>
+      <Text style={s.hint}>Look at each person, then choose one.</Text>
       <FlatList
         data={rows}
         keyExtractor={(row) => row.key}

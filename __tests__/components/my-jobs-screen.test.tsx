@@ -196,6 +196,8 @@ describe('My Jobs — the featured job', () => {
   it('Who offered (from a link) opens each person in the workspace', async () => {
     await renderMyJobs({ initialTab: 'requests' });
     const sheet = await screen.findByTestId('applicants-sheet');
+    // E2E-19: the hint once read "then then choose one".
+    expect(within(sheet).getByText('Look at each person, then choose one.')).toBeTruthy();
     expect(screen.getByText('“Hi, I\'m Ana”')).toBeTruthy();
     expect(mockListViews.mock.calls.at(-1)![0].enabled).toBe(true);
     // An applicant's row never offers to delete the whole job (audit 2026-11-14, fix 5).
@@ -229,6 +231,67 @@ describe('My Jobs — the featured job', () => {
     await renderMyJobs();
     const card = await screen.findByTestId('featured-job-card');
     await waitFor(() => expect(within(card).getByTestId('side-label-doing')).toBeTruthy());
+  });
+});
+
+describe('My Jobs — the card itself opens the job (E2E-15)', () => {
+  const TV = { id: 'b-tv', status: 'in_progress', title: 'Mount a TV', amount: 80, poster_id: 'jordan', username: 'Jordan K.', accepted_by: 'me', created_at: now };
+
+  it("poster: tapping the photo or the words opens the job's page", async () => {
+    await renderMyJobs();
+    const card = await screen.findByTestId('featured-job-card');
+    fireEvent.press(within(card).getByText('Clear the garage'));
+    expect(mockPush).toHaveBeenCalledTimes(1);
+    expect(mockPush).toHaveBeenLastCalledWith({ pathname: '/postings/[bountyId]', params: { bountyId: 'b-garage' } });
+  });
+
+  it('the photo is part of the same tap target', async () => {
+    await renderMyJobs();
+    const card = await screen.findByTestId('featured-job-card');
+    fireEvent.press(within(card).getByTestId('featured-job-flag'));
+    expect(mockPush).toHaveBeenCalledTimes(1);
+    expect(mockPush).toHaveBeenLastCalledWith({ pathname: '/postings/[bountyId]', params: { bountyId: 'b-garage' } });
+  });
+
+  it("helper: tapping the words opens the helper's side of the job", async () => {
+    mockGetByUserId.mockResolvedValue([]);
+    mockBatch.mockResolvedValue([]);
+    mockHunterRequests.mockResolvedValue([{ id: 'r-tv', bounty_id: 'b-tv', hunter_id: 'me', status: 'accepted', created_at: now, bounty: TV }]);
+    await renderMyJobs();
+    const card = await screen.findByTestId('featured-job-card');
+    await waitFor(() => expect(within(card).getByText('Mount a TV')).toBeTruthy());
+    fireEvent.press(within(card).getByTestId('featured-job-status'));
+    expect(mockPush).toHaveBeenCalledTimes(1);
+    expect(mockPush).toHaveBeenLastCalledWith({ pathname: '/in-progress/[bountyId]/hunter', params: { bountyId: 'b-tv' } });
+  });
+
+  it('the main button still does its own thing, once', async () => {
+    mockGetByUserId.mockResolvedValue([{ ...GARAGE, status: 'in_progress', accepted_by: 'ada' }]);
+    mockBatch.mockResolvedValue([]);
+    mockConversations = [{ id: 'c', bountyId: 'b-garage', isGroup: false, name: 'Ada R.', participantIds: ['me', 'ada'], lastMessage: 'Saturday at 9', unread: 0 }];
+    await renderMyJobs();
+    // The main button goes to the chat, not the job page.
+    fireEvent.press(await screen.findByText('Message Ada'));
+    expect(mockPush).toHaveBeenCalledTimes(1);
+    expect(mockPush.mock.calls[0][0]).toMatchObject({ pathname: '/tabs/bounty-thread/[bountyId]' });
+  });
+
+  it('"Other options" and its actions still work without leaving the tab', async () => {
+    await renderMyJobs();
+    fireEvent.press(await screen.findByTestId('featured-job-options'));
+    expect(screen.getByTestId('featured-job-options').props.accessibilityState).toMatchObject({ expanded: true });
+    fireEvent.press(screen.getByTestId('manage-action-edit'));
+    expect(alertSpy.mock.calls.at(-1)![0]).toBe('Details are locked');
+    expect(mockPush).not.toHaveBeenCalled();
+  });
+
+  it('a screen reader hears the card as one button with the whole story', async () => {
+    await renderMyJobs();
+    const body = await screen.findByTestId('featured-job-body');
+    expect(body.props.accessibilityRole).toBe('button');
+    expect(body.props.accessibilityLabel).toContain('Clear the garage.');
+    expect(body.props.accessibilityLabel).toContain('2 people want to help');
+    expect(body.props.accessibilityHint).toBe('Opens the job.');
   });
 });
 

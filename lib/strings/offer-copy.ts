@@ -1,0 +1,53 @@
+/**
+ * Words for a helper offering to do a job: the feed card's button, the job
+ * detail's offer button and the alerts around sending an offer
+ * (components/bounty-list-item.tsx, components/bountydetailmodal.tsx,
+ * components/application-pitch-modal.tsx).
+ *
+ * Plain-language standard: "job", "helper", "offer". Never "apply",
+ * "application", "bounty" as a noun or "hunter" (__tests__/helpers/jargon.ts).
+ */
+export const OFFER_COPY = {
+  /** Feed card button (was "View & Apply"). */
+  seeJob: 'See job',
+  seeJobLabel: (title: string) => `See job: ${title}`,
+  /** Under the poster's name on the feed card (was "posted a bounty"). */
+  postedAJob: 'posted a job',
+  /** Job detail's button (was "Apply for Bounty" / "Application Submitted"). */
+  offer: 'Offer to do this job',
+  offerSent: 'Offer sent',
+  messagePlaceholder: 'Add a short message to the poster (optional)…',
+
+  confirmTitle: 'Send your offer?',
+  confirmSend: 'Send offer',
+  cancel: 'Cancel',
+
+  sentTitle: 'Offer sent',
+  seeOffer: 'See your offer',
+  ok: 'OK',
+
+  verifyEmailTitle: 'Check your email first',
+  verifyEmailBody: "Please confirm your email before you offer to do a job. We've sent a link to your inbox.",
+  genericFailTitle: "Couldn't send your offer",
+  genericFailBody: 'Please try again.',
+  ownJobTitle: 'This is your job',
+  ownJobBody: "You can't offer to do your own job.",
+  takenTitle: 'Someone is already doing this job',
+  takenBody: 'The poster already chose a helper.',
+
+  networkTitle: 'Connection problem',
+  networkBody: "Your offer may have gone through. Tap Check and we'll look.",
+  check: 'Check',
+  retry: 'Try again',
+  foundTitle: 'Your offer was sent',
+  notFoundTitle: "We couldn't find your offer",
+  notFoundBody: "It didn't go through. Do you want to try again?",
+  checkFailTitle: "We couldn't check your offer",
+  checkFailBody: 'Please try again.',
+
+  /** Offer sheet (H.2) pitch field. */
+  pitchEncouraged: 'Offers with a note get chosen more often.',
+  pitchTooShort: (min: number) => `Write at least ${min} characters to send this offer.`,
+  pitchLabel: 'Your note to the poster',
+  pitchPlaceholder: 'Share your experience with the poster…',
+} as const;

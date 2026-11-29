@@ -67,6 +67,21 @@ export function shouldUseStripeNativeFunding(): boolean {
 }
 
 /**
+ * Whether approving this job will credit the helper's Bounty wallet balance
+ * (v1: wallet /release → apply_release_tx on profiles.balance), from which they
+ * withdraw to a bank once Stripe payouts are set up.
+ *
+ * False for jobs funded Stripe-native (v2/v3): those release by a Stripe
+ * Transfer straight to the helper's connected account, and v3 holds the money
+ * until payouts are set up, so "goes to your Bounty wallet ... once you've set
+ * up" would be false there. Also false when this build funds new jobs
+ * Stripe-native, since an open job's version is only fixed when the poster pays.
+ */
+export function releasesToBountyWallet(bounty: BountyVersionFields | null | undefined): boolean {
+  return !shouldUseStripeNativeFunding() && getBountyPaymentArchitectureVersion(bounty) === 1;
+}
+
+/**
  * Statuses in which a paid bounty's escrow is still held — the funds are
  * neither released to a hunter nor refunded to the poster.
  */

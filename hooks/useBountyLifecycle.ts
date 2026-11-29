@@ -429,6 +429,7 @@ export function useBountyLifecycle(
             requestPosterInteracted: shown.requestPosterInteracted,
             submissionStatus: shown.submission?.status ?? null,
             submittedAt: shown.submission?.submitted_at ?? null,
+            reviewEscalatedAt: (shown.submission as { review_escalated_at?: string | null } | null | undefined)?.review_escalated_at ?? null,
             submissionIsMine:
               !!currentUserId && !!shown.submission && String(shown.submission.hunter_id) === String(currentUserId),
             applicationCount: shown.applicationCount,
