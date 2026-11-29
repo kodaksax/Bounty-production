@@ -32,18 +32,18 @@ import { releasesToBountyWallet } from '../../../lib/utils/payment-architecture'
 jest.mock('../../../lib/config', () => ({ config: { features: { paymentArchitectureVersion: '1' } } }));
 const mockConfig: { features: { paymentArchitectureVersion: string } } = jest.requireMock('../../../lib/config').config;
 
-/** The fee percent the v1/v2/v3 releases read when the secret is unset (5). */
+/** The fee percent the v1/v2/v3 releases read when the secret is unset (8, production's rate). */
 const SERVER_PCT = platformFeePercentFromEnv(undefined);
 
 describe('client take-home rounds like the server release', () => {
   it.each([
-    // [gross, fee, take-home] — the brief's values, worked by hand.
-    [30, 1.5, 28.5],
-    [35, 1.75, 33.25],
-    [33.33, 1.67, 31.66], // 166.65¢ fee rounds half up to 167¢
-    [0.99, 0.05, 0.94], // 4.95¢ → 5¢
-    [10_000, 500, 9_500],
-    [123_456.78, 6_172.84, 117_283.94],
+    // [gross, fee, take-home] — the brief's values at 8%, worked by hand.
+    [30, 2.4, 27.6],
+    [35, 2.8, 32.2],
+    [33.33, 2.67, 30.66], // 266.64¢ fee rounds to 267¢
+    [0.99, 0.08, 0.91], // 7.92¢ → 8¢
+    [10_000, 800, 9_200],
+    [123_456.78, 9_876.54, 113_580.24],
   ])('$%p → fee $%p, you get $%p, same as splitPlatformFeeDollars', (gross, fee, net) => {
     const client = calculateHunterEarnings(gross);
     const server = splitPlatformFeeDollars(gross, SERVER_PCT);
@@ -53,10 +53,13 @@ describe('client take-home rounds like the server release', () => {
     expect(server.hunterAmount).toBe(net);
   });
 
-  it('matches what staging actually credited (wallet_transactions type=release, 2026-11-14…25)', () => {
+  it('the server split matches what staging actually credited (wallet_transactions type=release, 2026-11-14…25)', () => {
     // Read-only query on staging gwumwpoomwvkjyibdmpj, 2026-11-28: bounty
     // amount → credited amount. Every one is a 5% deduction, so staging's
-    // PLATFORM_FEE_PERCENT secret is 5.
+    // PLATFORM_FEE_PERCENT secret is 5. Production deducts 8% (owner,
+    // 2026-11-29) and the app shows 8%, so this checks the release's
+    // rounding against real credits at staging's own rate.
+    const STAGING_PCT = 5;
     const observed: [number, number][] = [
       [25, 23.75],
       [60, 57],
@@ -67,7 +70,7 @@ describe('client take-home rounds like the server release', () => {
       [5, 4.75],
     ];
     for (const [gross, credited] of observed) {
-      expect(calculateHunterEarnings(gross).net).toBe(credited);
+      expect(splitPlatformFeeDollars(gross, STAGING_PCT).hunterAmount).toBe(credited);
     }
   });
 
@@ -88,19 +91,19 @@ describe('job detail and offer sheet: Pays / Bounty\'s fee / You get', () => {
     const t = describeTakeHome({ amount: 35, posterName: 'Lee', releasesToWallet: true });
     expect(t?.rows).toEqual([
       { label: 'Pays', value: '$35.00' },
-      { label: "Bounty's fee (5%)", value: '−\u2060$1.75' },
-      { label: 'You get', value: '$33.25', strong: true },
+      { label: "Bounty's fee (8%)", value:'−\u2060$2.80' },
+      { label: 'You get', value: '$32.20', strong: true },
     ]);
     expect(t?.howPaid).toBe(
-      "When Lee says the job is done, $33.25 goes to your Bounty wallet. You can move it to your bank (1–3 business days) once you've added your bank."
+      "When Lee says the job is done, $32.20 goes to your Bounty wallet. You can move it to your bank (1–3 business days) once you've added your bank."
     );
   });
 
   it.each([
-    [30, '$30.00', '−\u2060$1.50', '$28.50'],
-    [33.33, '$33.33', '−\u2060$1.67', '$31.66'],
-    [0.99, '$0.99', '−\u2060$0.05', '$0.94'],
-    [10_000, '$10,000.00', '−\u2060$500.00', '$9,500.00'],
+    [30, '$30.00', '−\u2060$2.40', '$27.60'],
+    [33.33, '$33.33', '−\u2060$2.67', '$30.66'],
+    [0.99, '$0.99', '−\u2060$0.08', '$0.91'],
+    [10_000, '$10,000.00', '−\u2060$800.00', '$9,200.00'],
   ])('$%p reads %s / %s / %s', (amount, pays, fee, net) => {
     const t = describeTakeHome({ amount, posterName: 'Lee', releasesToWallet: true });
     expect(t?.rows.map((r) => r.value)).toEqual([pays, fee, net]);
@@ -114,7 +117,7 @@ describe('job detail and offer sheet: Pays / Bounty\'s fee / You get', () => {
   });
 
   it('no poster name reads as a plain sentence', () => {
-    expect(describeTakeHome({ amount: 35, posterName: null, releasesToWallet: true })?.howPaid).toMatch(/^When the poster says the job is done, \$33\.25/);
+    expect(describeTakeHome({ amount: 35, posterName: null, releasesToWallet: true })?.howPaid).toMatch(/^When the poster says the job is done, \$32\.20/);
     expect(describeTakeHome({ amount: 35, posterName: '  ', releasesToWallet: true })?.howPaid).toMatch(/^When the poster says/);
   });
 
@@ -139,9 +142,9 @@ describe('job detail and offer sheet: Pays / Bounty\'s fee / You get', () => {
 });
 
 describe('receipt (H.10) uses the same fee name as before hire', () => {
-  it("\"Bounty's fee (5%)\", not \"Service fee\"", () => {
+  it("\"Bounty's fee (8%)\", not \"Service fee\"", () => {
     const rows = hunterReceiptRows('Lee', 35);
-    expect(rows.map((r) => r.label)).toEqual(['Lee paid', "Bounty's fee (5%)", 'You get']);
+    expect(rows.map((r) => r.label)).toEqual(['Lee paid', "Bounty's fee (8%)", 'You get']);
     expect(rows[1].label).toBe(describeTakeHome({ amount: 35, posterName: 'Lee', releasesToWallet: true })?.rows[1].label);
     for (const r of rows) expect(`${r.label} ${r.value}`).not.toMatch(JARGON);
   });
@@ -172,9 +175,9 @@ describe('the release path decides the sentence', () => {
 });
 
 describe('feed card', () => {
-  it('keeps the reward and adds "You get $28.50"', () => {
-    expect(feedTakeHome(30)).toBe('You get $28.50');
-    expect(feedTakeHome(35)).toBe('You get $33.25');
+  it('keeps the reward and adds "You get $27.60"', () => {
+    expect(feedTakeHome(30)).toBe('You get $27.60');
+    expect(feedTakeHome(35)).toBe('You get $32.20');
   });
 
   it('no line for honor or unpriced jobs', () => {

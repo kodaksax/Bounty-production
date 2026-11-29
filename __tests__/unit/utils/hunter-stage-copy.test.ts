@@ -91,7 +91,7 @@ describe('without the poster’s name', () => {
       ['You can withdraw', 'Any time before the poster chooses.'],
     ]);
     // The take-home moved to its own rows (feat/helper-take-home).
-    expect(sheet.takeHome?.rows.map((r) => r.value)).toEqual(['$80.00', '−\u2060$4.00', '$76.00']);
+    expect(sheet.takeHome?.rows.map((r) => r.value)).toEqual(['$80.00', '−\u2060$6.40', '$73.60']);
   });
 });
 
@@ -190,8 +190,8 @@ describe('H.10 — approved', () => {
     const split = calculateHunterEarnings(80);
     expect(hunterReceiptRows('Jordan K.', 80)).toEqual([
       { label: 'Jordan paid', value: '$80' },
-      { label: `Bounty's fee (${PLATFORM_FEE_PERCENT}%)`, value: `−\u2060$${split.fee}` },
-      { label: 'You get', value: `$${split.net}`, strong: true },
+      { label: `Bounty's fee (${PLATFORM_FEE_PERCENT}%)`, value: `−\u2060${formatJobAmount(split.fee)}` },
+      { label: 'You get', value: formatJobAmount(split.net), strong: true },
     ]);
   });
 
@@ -315,8 +315,8 @@ describe('H.1 / H.2', () => {
     ]);
     expect(sheet.takeHome?.rows).toEqual([
       { label: 'Pays', value: '$80.00' },
-      { label: `Bounty's fee (${PLATFORM_FEE_PERCENT}%)`, value: '−\u2060$4.00' },
-      { label: 'You get', value: `${NET}.00`, strong: true },
+      { label: `Bounty's fee (${PLATFORM_FEE_PERCENT}%)`, value: '−\u2060$6.40' },
+      { label: 'You get', value: '$73.60', strong: true },
     ]);
     expect(sheet.field).toBe('Why you? (optional)');
     expect(sheet.send).toBe('Send offer');
