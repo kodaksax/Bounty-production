@@ -19,6 +19,14 @@ jest.mock('expo-router', () => ({
   useRouter: () => ({ push: mockPush, replace: jest.fn(), back: jest.fn() }),
 }));
 jest.mock('../../hooks/useBountyThread', () => ({ useBountyThread: () => mockThread }));
+jest.mock('../../hooks/useJobWorkspaceData', () => ({
+  useHireTime: () => ({ at: null, loaded: true }),
+  useJobConversation: () => ({
+    loaded: true, messagesKnown: true, messages: [], lastFromOther: null, firstTalk: null,
+    awaitingReplySince: null, conversationId: null, reload: jest.fn(),
+  }),
+  useClosedOffers: () => ({ names: [], ready: true }),
+}));
 jest.mock('../../hooks/useValidUserId', () => ({ useValidUserId: () => 'poster-1' }));
 jest.mock('../../hooks/use-auth-context', () => ({ useAuthContext: () => ({ session: null }) }));
 jest.mock('../../hooks/useAcceptFunding', () => ({

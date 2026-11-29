@@ -797,7 +797,6 @@ function makeStyles(t: AppTheme) {
       backgroundColor: t.surfaceSecondary,
     },
     otherJobTitle: { flex: 1, color: t.primaryLight, fontSize: 17, fontWeight: '600' },
-    bannerText: { flex: 1, color: t.text, fontSize: 13, fontWeight: '600' },
     bannerText: { flex: 1, color: t.text, fontSize: 15, fontWeight: '600' },
     // Loading bar where the stage line goes, one line of text tall.
     bannerLoading: { flex: 1, height: 16, borderRadius: 6, backgroundColor: t.surfaceSecondary },
