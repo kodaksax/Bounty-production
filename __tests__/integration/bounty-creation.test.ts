@@ -136,6 +136,7 @@ describe('Bounty Creation Integration Tests', () => {
         location: '',
         timeline: '',
         skills_required: '',
+        work_type: 'in_person',
       };
 
       const result = await bountyService.create(bountyData);
@@ -173,6 +174,7 @@ describe('Bounty Creation Integration Tests', () => {
         location: '',
         timeline: '',
         skills_required: '',
+        work_type: 'in_person',
       };
 
       // Expect the service to throw rate limit error
@@ -231,6 +233,7 @@ describe('Bounty Creation Integration Tests', () => {
         location: '',
         timeline: '',
         skills_required: '',
+        work_type: 'in_person',
       };
 
       const result = await bountyService.create(bountyData);
@@ -298,6 +301,7 @@ describe('Bounty Creation Integration Tests', () => {
         location: '',
         timeline: '',
         skills_required: '',
+        work_type: 'in_person',
       };
 
       const result = await bountyService.create(bountyData);
