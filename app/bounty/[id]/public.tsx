@@ -55,7 +55,7 @@ import { FactsList, NoteBox } from '../../../components/poster/blocks';
 import { firstName } from '../../../lib/my-jobs/format';
 import { describeJobFacts, describeTakeHome } from '../../../lib/utils/hunter-stage-copy';
 import { releasesToBountyWallet } from '../../../lib/utils/payment-architecture';
-import { TakeHomeBox } from '../../../components/hunter/take-home-box';
+import { howPaymentWorks, TakeHomeBox } from '../../../components/hunter/take-home-box';
 import { formatDistanceWords } from '../../../lib/utils/poster-stage-copy';
 
 export default function PublicBountyDetail() {
@@ -587,7 +587,7 @@ export default function PublicBountyDetail() {
                 posterName: (bounty as any).username ?? null,
                 releasesToWallet: releasesToBountyWallet(bounty as any),
               })}
-              howItWorksSurface="hunter_earnings"
+              onHowItWorks={howPaymentWorks(router, 'hunter_earnings')}
               testID="job-take-home"
             />
           ) : null}

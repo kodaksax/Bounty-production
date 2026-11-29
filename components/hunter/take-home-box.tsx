@@ -4,7 +4,7 @@
  * (bountydetailmodal), the public job page and the offer sheet so all three
  * say the same thing. Copy: describeTakeHome (lib/utils/hunter-stage-copy.ts).
  */
-import { useRouter, type Href } from 'expo-router';
+import type { Href } from 'expo-router';
 import * as React from 'react';
 import { useMemo } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
@@ -17,26 +17,24 @@ import { ReceiptRows } from '../poster/blocks';
 export function TakeHomeBox({
   takeHome,
   showHowPaid = true,
-  howItWorksSurface,
+  onHowItWorks,
   testID = 'take-home',
 }: {
   takeHome: TakeHome | null;
   /** False until every read the sentence depends on (the poster's name) has returned. */
   showHowPaid?: boolean;
   /**
-   * Shows "How payment works" and tags the explainer it opens with this
-   * surface (trust_content_viewed.surface). The public job page passes
-   * 'hunter_earnings', the tag of the HunterEarningsCard link this replaces,
-   * so the event keeps its name, properties and moment (a tap on the link,
-   * sent when /legal/how-it-works opens). Left out elsewhere so no other
-   * screen starts reporting as hunter_earnings.
+   * Shows "How payment works" and runs this on tap. The public job page
+   * passes howPaymentWorks(router, 'hunter_earnings'), the HunterEarningsCard
+   * link this replaces, so trust_content_viewed keeps its name, properties
+   * and moment (a tap on the link, sent when /legal/how-it-works opens).
+   * Left out elsewhere so no other screen starts reporting as hunter_earnings.
    */
-  howItWorksSurface?: string;
+  onHowItWorks?: () => void;
   testID?: string;
 }) {
   const { theme } = useAppThemeContext();
   const s = useMemo(() => makeStyles(theme.poster), [theme.poster]);
-  const router = useRouter();
   if (!takeHome) return null;
   return (
     <View style={s.wrap} testID={testID}>
@@ -46,12 +44,9 @@ export function TakeHomeBox({
           {takeHome.howPaid}
         </Text>
       ) : null}
-      {howItWorksSurface ? (
+      {onHowItWorks ? (
         <TouchableOpacity
-          onPress={() => {
-            markTrustContentSurface(howItWorksSurface);
-            router.push('/legal/how-it-works' as Href);
-          }}
+          onPress={onHowItWorks}
           accessibilityRole="link"
           accessibilityLabel="Learn how payment works"
           hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
@@ -66,6 +61,18 @@ export function TakeHomeBox({
 }
 
 export const HOW_PAYMENT_WORKS = 'How payment works';
+
+/**
+ * The tap handler HunterEarningsCard's link had, unchanged: tag the next
+ * explainer with `surface`, then open it. Takes the router so this file
+ * doesn't load expo-router.
+ */
+export function howPaymentWorks(router: { push: (href: Href) => void }, surface: string): () => void {
+  return () => {
+    markTrustContentSurface(surface);
+    router.push('/legal/how-it-works' as Href);
+  };
+}
 
 /** "We'll tell you either way …", near the offer button. Renders nothing while the flag is off. */
 export function ToldEitherWay({ text, testID = 'offer-told-either-way' }: { text: string | null; testID?: string }) {

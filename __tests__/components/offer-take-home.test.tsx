@@ -51,7 +51,7 @@ import { BountyDetailModal } from '../../components/bountydetailmodal';
 // eslint-disable-next-line import/first
 import { ApplicationPitchModal } from '../../components/application-pitch-modal';
 // eslint-disable-next-line import/first
-import { TakeHomeBox } from '../../components/hunter/take-home-box';
+import { howPaymentWorks, TakeHomeBox } from '../../components/hunter/take-home-box';
 // eslint-disable-next-line import/first
 import { consumeTrustContentSurface, trackTrustContentViewed } from '../../lib/analytics/trust-content';
 // eslint-disable-next-line import/first
@@ -290,7 +290,9 @@ describe('public job page: the old earnings card is gone, its analytics are not'
   it('"How payment works" tags the explainer hunter_earnings, then opens it: same event, properties and moment', () => {
     mockPush.mockClear();
     (analyticsService.trackEvent as jest.Mock).mockClear();
-    const { getByText } = render(<TakeHomeBox takeHome={take} howItWorksSurface="hunter_earnings" testID="job-take-home" />);
+    const { getByText } = render(
+      <TakeHomeBox takeHome={take} onHowItWorks={howPaymentWorks({ push: mockPush }, 'hunter_earnings')} testID="job-take-home" />
+    );
     // Nothing is sent when the rows render (the old card sent nothing either).
     expect(analyticsService.trackEvent).not.toHaveBeenCalled();
     fireEvent.press(getByText('How payment works'));
@@ -311,7 +313,7 @@ describe('public job page: the old earnings card is gone, its analytics are not'
   it('the public page renders the take-home with that tag, for anyone but the poster, and no longer the old card', () => {
     const src = fs.readFileSync(path.join(__dirname, '../../app/bounty/[id]/public.tsx'), 'utf8');
     expect(src).not.toMatch(/<HunterEarningsCard|hunter-earnings-card/);
-    expect(src).toMatch(/\{!isOwnBounty \? \(\s*<TakeHomeBox[\s\S]*?howItWorksSurface="hunter_earnings"/);
+    expect(src).toMatch(/\{!isOwnBounty \? \(\s*<TakeHomeBox[\s\S]*?onHowItWorks=\{howPaymentWorks\(router, 'hunter_earnings'\)\}/);
     expect(fs.existsSync(path.join(__dirname, '../../components/ui/hunter-earnings-card.tsx'))).toBe(false);
   });
 });
