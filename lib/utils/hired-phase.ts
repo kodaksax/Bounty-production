@@ -59,9 +59,26 @@ export interface ThreadMessage {
  * no type is a text (the column's default).
  */
 export function isPersonMessage(m: Pick<ThreadMessage, 'text' | 'messageType'>): boolean {
-  const type = m.messageType ?? 'text';
-  if (!(PERSON_MESSAGE_TYPES as readonly string[]).includes(type)) return false;
+  if (isServerMessage(m)) return false;
   return !isHireWelcomeMessage(m.text);
+}
+
+/**
+ * A message the server wrote, not a person: any message_type outside
+ * PERSON_MESSAGE_RULE.types (today 'system', the event cards "Applied to
+ * this bounty.", "Accepted the application.", "Submitted the work for
+ * review.", "Released the payment."). Decided by type alone, never by
+ * matching text. A row with no type is a text (the column's default).
+ *
+ * THE filter for not drawing server messages as a person's chat bubble: the
+ * job chat uses it (each of those moments already has its own timeline card,
+ * built from the same database row), and the Messages list should reuse this
+ * function, not a copy. The app's hire welcome is a 'text' message and is
+ * not affected: it follows its own rule (isHireWelcomeMessage).
+ */
+export function isServerMessage(m: Pick<ThreadMessage, 'messageType'>): boolean {
+  const type = m.messageType ?? 'text';
+  return !(PERSON_MESSAGE_TYPES as readonly string[]).includes(type);
 }
 
 const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];

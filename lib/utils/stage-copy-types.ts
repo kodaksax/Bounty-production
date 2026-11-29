@@ -49,3 +49,32 @@ export interface StageViewModel<K extends string = string> {
   /** "More" starts open (H.3: withdrawing is the one thing a hunter can do). */
   moreOpen?: boolean;
 }
+
+// ── The job chat's timeline cards ─────────────────────────────────────────
+
+/** What one timeline card says (components/bounty-inbox/interactive-message-card.tsx). */
+export interface ThreadCardCopy {
+  label: string;
+  title: string;
+  subtitle?: string;
+  cta?: string;
+}
+
+/** One card's facts, as each side's copy function reads them. */
+export interface ThreadCardInput {
+  kind: string;
+  /** The viewer took this step. */
+  mine: boolean;
+  live: boolean;
+  /** The card's action for the viewer, when it has one. */
+  action: string | null;
+  meta?: Record<string, unknown> | null;
+  /** The other person's public name; null when it couldn't be found. */
+  otherName: string | null;
+  /** The job's own title. */
+  title: string;
+  amount: number | null | undefined;
+  isForHonor: boolean;
+  /** The release as the server reports it (completed jobs only). */
+  paymentState?: 'released' | 'pending' | 'unknown' | null;
+}

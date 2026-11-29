@@ -364,7 +364,7 @@ export function MyBountyProgressCarousel({
               testID="feed-my-bounty-progress-tab"
             >
               {!transparentTab && (
-                <BlurView intensity={40} tint={palette.blurTint} style={StyleSheet.absoluteFill} />
+                <BlurView pointerEvents="none" intensity={40} tint={palette.blurTint} style={StyleSheet.absoluteFill} />
               )}
               <View style={[styles.tabDot, largeTab && styles.tabDotLarge]} />
               {largeTab && (
@@ -477,7 +477,7 @@ export function MyBountyProgressBanner({ bounty, stage, position, onPress, onHid
       }}
       testID="feed-my-bounty-progress"
     >
-      <BlurView intensity={40} tint={palette.blurTint} style={StyleSheet.absoluteFill} />
+      <BlurView pointerEvents="none" intensity={40} tint={palette.blurTint} style={StyleSheet.absoluteFill} />
       <View style={styles.headerRow}>
         <View style={styles.headerText}>
           <Text style={styles.headline} numberOfLines={1}>

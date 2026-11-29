@@ -21,7 +21,7 @@ import { getBountyPaymentSettlementStates } from 'lib/services/bounty-payments-s
 import type { Bounty } from 'lib/services/database.types';
 import { disputeService } from 'lib/services/dispute-service';
 import * as supabaseMessaging from 'lib/services/supabase-messaging';
-import { userProfileService } from 'lib/services/userProfile';
+import { fetchPublicPeople, usableName } from 'lib/services/public-names';
 import { supabase } from 'lib/supabase';
 import type { BountyDispute, Conversation } from 'lib/types';
 import type { BountyThreadEvent, BountyThreadRole } from 'lib/utils/bounty-thread-events';
@@ -33,7 +33,12 @@ import { JOB_CHAT_COPY } from 'lib/utils/job-chat-copy';
 
 export interface BountyThreadCounterpart {
   id: string;
-  name: string;
+  /**
+   * Their public name. Null when it couldn't be found: callers say "your
+   * helper" / "the poster", never a stored placeholder like '@user_unknown'
+   * or a made-up "Hunter".
+   */
+  name: string | null;
   avatar: string | null;
 }
 
@@ -171,7 +176,11 @@ export function useBountyThread({ bountyId, role, viewerId, counterpartId }: Use
         viewerId
           ? supabaseMessaging.fetchConversations(String(viewerId)).catch(() => [] as Conversation[])
           : Promise.resolve([] as Conversation[]),
-        otherId ? userProfileService.getProfile(otherId).catch(() => null) : Promise.resolve(null),
+        // public_profiles, not userProfileService.getProfile: that one can
+        // answer with a locally cached profile, including the viewer's own.
+        otherId
+          ? fetchPublicPeople([otherId]).then((m) => m.get(otherId) ?? null).catch(() => null)
+          : Promise.resolve(null),
         countsOffers
           ? bountyRequestService
               .getAll({ bountyId: String(b.id), status: 'pending' })
@@ -211,13 +220,11 @@ export function useBountyThread({ bountyId, role, viewerId, counterpartId }: Use
         setOtherJobs([]);
       }
       if (otherId) {
+        // Never bounties.username: it is a copy that defaults to '@user_unknown'.
         setCounterpart({
           id: otherId,
-          name:
-            (profile as any)?.username ||
-            (mine as any)?.profile?.username ||
-            (role === 'poster' ? 'Hunter' : (b as any).username || 'Poster'),
-          avatar: (profile as any)?.avatar || (mine as any)?.profile?.avatar || null,
+          name: profile?.name ?? usableName((mine as any)?.profile?.username) ?? null,
+          avatar: profile?.avatar || (mine as any)?.profile?.avatar || null,
         });
       } else {
         setCounterpart(null);
