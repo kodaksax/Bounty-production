@@ -33,7 +33,6 @@ import { sinceDay, type HiredPhase } from './hired-phase';
 import { JOB_STEP, stepDetail, stepLine } from './job-steps';
 import { formatClock } from './poster-stage-copy';
 import { reviewDeadlineSentence } from './review-deadline';
-import type { StageAction, StageMoney, StageViewModel } from './stage-copy-types';
 import type { StageAction, StageMoney, StageViewModel, ThreadCardCopy, ThreadCardInput } from './stage-copy-types';
 import { SHARED_THREAD_CARD } from './shared-job-copy';
 

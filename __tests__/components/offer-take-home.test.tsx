@@ -10,6 +10,7 @@ import { act, fireEvent, render } from '@testing-library/react-native';
 import * as React from 'react';
 import { Dimensions } from 'react-native';
 import { JARGON } from '../helpers/jargon';
+import { FOCUS_POLICY } from '../../lib/constants/focus-policy';
 
 const mockProfile: { profile: { username: string } | null; loading: boolean } = { profile: null, loading: true };
 
@@ -187,10 +188,16 @@ describe('job detail (the modal the feed opens)', () => {
     expect(queryByTestId('detail-take-home')).toBeNull();
   });
 
-  it('"We\'ll tell you either way" is not shown while othersToldOnHire is off', () => {
+  it('"We\'ll tell you either way" follows othersToldOnHire', () => {
     mockProfile.loading = false;
     const { queryByTestId } = render(<BountyDetailModal bounty={detail()} onClose={jest.fn()} />);
-    expect(queryByTestId('offer-told-either-way')).toBeNull();
+    if (FOCUS_POLICY.othersToldOnHire) {
+      expect(queryByTestId('offer-told-either-way')?.props.children).toBe(
+        "We'll tell you either way, as soon as Lee decides."
+      );
+    } else {
+      expect(queryByTestId('offer-told-either-way')).toBeNull();
+    }
   });
 
   it('nothing on the offer area uses jargon', () => {
@@ -242,7 +249,13 @@ describe('offer sheet (public job page)', () => {
     expect(getByTestId('offer-take-home-how-paid').props.children).toBe(
       "When Lee says the job is done, $33.25 goes to your Bounty wallet. You can move it to your bank (1–3 business days) once you've added your bank."
     );
-    expect(queryByTestId('offer-told-either-way')).toBeNull();
+    if (FOCUS_POLICY.othersToldOnHire) {
+      expect(queryByTestId('offer-told-either-way')?.props.children).toBe(
+        "We'll tell you either way, as soon as Lee decides."
+      );
+    } else {
+      expect(queryByTestId('offer-told-either-way')).toBeNull();
+    }
   });
 
   it('no wallet sentence when the release goes another way', () => {

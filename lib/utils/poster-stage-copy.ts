@@ -25,7 +25,6 @@ import { JOB_STEP, stepDetail, stepLine } from './job-steps';
 import { describeIdLine } from './id-check-copy';
 import { DEFAULT_REQUEST_EXPIRY_HOURS, formatExpiryWindow } from './request-expiry';
 import { getReviewDeadline, reviewDeadlineSentence } from './review-deadline';
-import type { StageAction, StageMoney, StageViewModel } from './stage-copy-types';
 import type { StageAction, StageMoney, StageViewModel, ThreadCardCopy, ThreadCardInput } from './stage-copy-types';
 import { SHARED_THREAD_CARD } from './shared-job-copy';
 import { MIN_RATING_SAMPLE } from './trust-summary';
