@@ -493,7 +493,7 @@ export function formatCents(dollars: number): string {
 }
 
 export interface TakeHome {
-  /** "Pays $35.00 / Bounty's fee (5%) −$1.75 / You get $33.25". */
+  /** "Pays $35.00 / Bounty's fee (8%) −$2.80 / You get $32.20". */
   rows: { label: string; value: string; strong?: boolean }[];
   /** How the money reaches the helper; null where the release path isn't the wallet. */
   howPaid: string | null;

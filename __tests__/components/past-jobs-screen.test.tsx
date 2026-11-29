@@ -9,6 +9,7 @@ import fs from 'fs';
 import path from 'path';
 import React from 'react';
 import { calculateHunterEarnings } from '../../lib/constants/fees';
+import { formatJobAmount } from '../../lib/my-jobs/format';
 import { lightTheme } from '../../lib/themes/lightTheme';
 
 const mockPush = jest.fn();
@@ -90,7 +91,8 @@ const plantsJob = {
 };
 const openJob = { id: 'p-3', title: 'Still open', amount: 10, status: 'open', poster_id: 'me', created_at: older };
 
-const net80 = `$${calculateHunterEarnings(80).net}`;
+// The app's own money format: a fractional take-home reads "$73.60", not "$73.6".
+const net80 = formatJobAmount(calculateHunterEarnings(80).net);
 
 function bothSides() {
   mockGetByUserId.mockResolvedValue([gateJob, plantsJob, openJob]);
