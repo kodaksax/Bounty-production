@@ -5,6 +5,7 @@
  * stage-aware help options.
  */
 import { FOCUS_POLICY } from '../../../lib/constants/focus-policy';
+import { JARGON as SHARED_JARGON } from '../../helpers/jargon';
 import { getHelpOptions, helpSubtitle } from '../../../lib/utils/help-options';
 import {
   describeApplicant,
@@ -489,4 +490,69 @@ it('jargon: hired, silent (with and without policy sentences) and working read i
   FOCUS_POLICY.supportReplyTime = null;
   FOCUS_POLICY.disputeRefundDestination = null;
   FOCUS_POLICY.othersToldOnHire = false;
+});
+
+describe('H — how long the poster has to check the work (E2E-17)', () => {
+  const HOUR = 3600e3;
+  const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  // Sent Saturday noon (local), so the 72h window closes Tuesday noon.
+  const sent = new Date(2026, 10, 21, 12, 0);
+  const review = (over: Partial<PosterStageInput> = {}) =>
+    describePosterStage(
+      input({
+        bounty: HIRED,
+        lifecycle: lifecycle('review_needed'),
+        helperName: 'Ray B.',
+        submission: { status: 'pending', proof_items: [], submitted_at: sent.toISOString() },
+        openJobCharge: null,
+        now: new Date(sent.getTime() + HOUR),
+        ...over,
+      })
+    );
+
+  afterEach(() => {
+    FOCUS_POLICY.reviewWindow = null;
+  });
+
+  it('says nothing while the window is unset (the default)', () => {
+    expect(FOCUS_POLICY.reviewWindow).toBeNull();
+    expect(review().show.deadline).toBeNull();
+  });
+
+  it('names the day the window closes and what happens then', () => {
+    FOCUS_POLICY.reviewWindow = 72;
+    const due = new Date(sent.getTime() + 72 * HOUR);
+    expect(review().show.deadline).toBe(
+      `You have until ${WEEKDAYS[due.getDay()]} at 12:00 pm to check Ray's work. If you don't answer by then, a person at Bounty will look at it.`
+    );
+  });
+
+  it('once it has passed, says a person at Bounty is looking and the poster can still decide', () => {
+    FOCUS_POLICY.reviewWindow = 72;
+    expect(review({ now: new Date(sent.getTime() + 100 * HOUR) }).show.deadline).toBe(
+      "You didn't answer by yesterday at 12:00 pm, so a person at Bounty is looking at it. You can still approve the work or ask for a change."
+    );
+  });
+
+  it('follows the policy hours, and falls back to "your helper" with no name', () => {
+    FOCUS_POLICY.reviewWindow = 48;
+    expect(review({ helperName: null }).show.deadline).toBe(
+      "You have until Monday at 12:00 pm to check your helper's work. If you don't answer by then, a person at Bounty will look at it."
+    );
+  });
+
+  it('no deadline without a send time, or once the work is no longer waiting', () => {
+    FOCUS_POLICY.reviewWindow = 72;
+    expect(review({ submission: { status: 'pending', proof_items: [], submitted_at: null } }).show.deadline).toBeNull();
+    expect(review({ submission: { status: 'approved', proof_items: [], submitted_at: sent.toISOString() } }).show.deadline).toBeNull();
+  });
+
+  it('jargon: both deadline sentences read in plain words', () => {
+    FOCUS_POLICY.reviewWindow = 72;
+    for (const hours of [1, 100]) {
+      const text = review({ now: new Date(sent.getTime() + hours * HOUR) }).show.deadline!;
+      expect(text).toBeTruthy();
+      expect(text).not.toMatch(SHARED_JARGON);
+    }
+  });
 });

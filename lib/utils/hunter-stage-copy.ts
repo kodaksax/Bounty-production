@@ -26,6 +26,7 @@ import type { BountyLifecycleState } from './bounty-lifecycle';
 import { sinceDay, type HiredPhase } from './hired-phase';
 import { JOB_STEP, stepDetail, stepLine } from './job-steps';
 import { formatClock } from './poster-stage-copy';
+import { reviewDeadlineDay } from './review-deadline';
 import type { StageAction, StageMoney, StageViewModel } from './stage-copy-types';
 
 export type HunterActionKey =
@@ -51,7 +52,7 @@ export interface HunterStageView extends StageViewModel<HunterActionKey> {
     lastMessage: boolean;
     receipt: boolean;
     rating: boolean;
-    /** The review deadline line (only when REVIEW_WINDOW_ENABLED). */
+    /** The review deadline line (only when FOCUS_POLICY.reviewWindow is set). */
     deadline: string | null;
     /** The change the poster asked for, quoted (M.3 in the workspace). */
     changeRequested: string | null;
@@ -75,7 +76,7 @@ export interface HunterStageInput {
   hasDispute: boolean;
   /** True when this hunter opened the dispute, false when the poster did. */
   disputeOpenedByViewer?: boolean | null;
-  /** The review window's deadline, already gated on REVIEW_WINDOW_ENABLED. */
+  /** The review window's deadline, already gated on FOCUS_POLICY.reviewWindow. */
   reviewDeadline?: Date | null;
   /** Server-authoritative fee for a completed release, when known. */
   actualFee?: number | null;
@@ -120,10 +121,21 @@ const NO_BLOCKS: HunterStageView['show'] = {
   changeRequested: null,
 };
 
-/** "Jordan has until Tuesday at 12:40 pm to approve the work or raise a problem. …" */
-export function reviewDeadlineLine(poster: string, deadline: Date, now: Date = new Date()): string {
-  const when = [formatJobDay(deadline.toISOString(), now), formatClock(deadline.toISOString())].filter(Boolean).join(' at ');
-  return `${poster} has until ${when} to approve the work or raise a problem. If they don't respond, Bounty reviews it.`;
+/**
+ * E2E-17. "Lee has until Friday at 3:00 pm to check your work. If Lee doesn't
+ * answer by then, a person at Bounty will look at it." Says only what
+ * fn_process_completion_review_window does at the deadline (see
+ * FOCUS_POLICY.reviewWindow): a person takes it over; nothing is paid or
+ * refunded by itself.
+ */
+export function reviewDeadlineLine(posterFirstName: string | null, deadline: Date, now: Date = new Date()): string {
+  const Poster = posterFirstName ?? 'The poster';
+  const poster = posterFirstName ?? 'the poster';
+  const when = `${reviewDeadlineDay(deadline, now)} at ${formatClock(deadline.toISOString())}`;
+  if (now.getTime() >= deadline.getTime()) {
+    return `${Poster} didn't answer by ${when}, so a person at Bounty is looking at your work. ${Poster} can still approve it.`;
+  }
+  return `${Poster} has until ${when} to check your work. If ${poster} doesn't answer by then, a person at Bounty will look at it.`;
 }
 
 export function describeHunterStage(input: HunterStageInput, now: Date = new Date()): HunterStageView {
@@ -249,7 +261,10 @@ export function describeHunterStage(input: HunterStageInput, now: Date = new Dat
         // Verified: trg_completion_review_notification notifies on both outcomes.
         after: "You'll get a notification either way.",
         primary: action('message', `Message ${poster}`, 'quiet', 'chat-bubble-outline'),
-        show: { ...NO_BLOCKS, deadline: input.reviewDeadline ? reviewDeadlineLine(Poster, input.reviewDeadline, now) : null },
+        show: {
+          ...NO_BLOCKS,
+          deadline: input.reviewDeadline ? reviewDeadlineLine(firstName(posterFull), input.reviewDeadline, now) : null,
+        },
       };
     }
 

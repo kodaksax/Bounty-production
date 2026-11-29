@@ -42,6 +42,23 @@ export const FOCUS_POLICY = {
    * null turns 4b off and every hire uses screen E.
    */
   quickConfirmSeconds: 7 as number | null,
+  /**
+   * E2E-17 / trust-spine T6: hours the poster has to check work the helper
+   * sent before a person at Bounty takes it over. When set, both job pages
+   * show the deadline (H on the poster side, H.9 on the helper's); null hides
+   * it there and everywhere else REVIEW_WINDOW_ENABLED gates (that flag is
+   * derived from this value).
+   *
+   * Must equal completion_review_policy.window_hours (72 on staging since
+   * 2026-10-20). What the server does, and so all the copy may say:
+   * fn_process_completion_review_window (cron every 15 min, migration
+   * 20261002120100) reminds the poster at +24h and +48h; at the deadline it
+   * opens a trust_review_queue item, pages Bounty's admins and tells both
+   * people support is reviewing. It never approves, releases or refunds
+   * anything, and the poster can still approve or ask for a change.
+   * Set it once the same cron is confirmed live on production.
+   */
+  reviewWindow: null as number | null,
 };
 
 /** The handoff's wording for J.2, with its placeholders. */

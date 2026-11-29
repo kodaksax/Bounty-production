@@ -4,6 +4,7 @@
  * step, the fee and take-home from calculateHunterEarnings, the review-window
  * line with the flag on and off, and the offer sheet and job facts.
  */
+import { JARGON } from '../../helpers/jargon';
 import { calculateHunterEarnings, PLATFORM_FEE_PERCENT } from '../../../lib/constants/fees';
 import {
   describeHunterStage,
@@ -135,11 +136,28 @@ describe('H.9 — waiting for approval', () => {
     expect(describeHunterStage(input('submitted_for_review', { submission: submitted, reviewDeadline: null }), NOW).show.deadline).toBeNull();
   });
 
-  it('review window on: says when, and that Bounty reviews it', () => {
-    const deadline = new Date('2026-11-24T12:40:00Z');
-    const v = describeHunterStage(input('submitted_for_review', { submission: submitted, reviewDeadline: deadline }), NOW);
-    expect(v.show.deadline).toBe(reviewDeadlineLine('Jordan', deadline, NOW));
-    expect(v.show.deadline).toMatch(/^Jordan has until .+ to approve the work or raise a problem\. If they don't respond, Bounty reviews it\.$/);
+  it('review window on: names the day it closes (not "today") and what happens then (E2E-17)', () => {
+    const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+    const now = new Date(2026, 10, 21, 13, 0); // Saturday
+    const deadline = new Date(2026, 10, 24, 12, 40); // Tuesday, three days on
+    const v = describeHunterStage(input('submitted_for_review', { submission: submitted, reviewDeadline: deadline }), now);
+    expect(v.show.deadline).toBe(
+      `Jordan has until ${WEEKDAYS[deadline.getDay()]} at 12:40 pm to check your work. If Jordan doesn't answer by then, a person at Bounty will look at it.`
+    );
+  });
+
+  it('review window passed: a person at Bounty is looking, and the poster can still approve', () => {
+    const deadline = new Date(2026, 10, 24, 12, 40);
+    expect(reviewDeadlineLine('Jordan', deadline, new Date(2026, 10, 25, 9, 0))).toBe(
+      "Jordan didn't answer by yesterday at 12:40 pm, so a person at Bounty is looking at your work. Jordan can still approve it."
+    );
+  });
+
+  it('review window with no poster name reads as a sentence', () => {
+    const deadline = new Date(2026, 10, 22, 9, 5);
+    const line = reviewDeadlineLine(null, deadline, new Date(2026, 10, 21, 13, 0));
+    expect(line).toBe("The poster has until tomorrow at 9:05 am to check your work. If the poster doesn't answer by then, a person at Bounty will look at it.");
+    expect(line).not.toMatch(JARGON);
   });
 });
 

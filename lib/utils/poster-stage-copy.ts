@@ -24,6 +24,7 @@ import type { BountyLifecycleState } from './bounty-lifecycle';
 import { JOB_STEP, stepDetail, stepLine } from './job-steps';
 import { describeIdLine } from './id-check-copy';
 import { DEFAULT_REQUEST_EXPIRY_HOURS, formatExpiryWindow } from './request-expiry';
+import { getReviewDeadline, reviewDeadlineDay } from './review-deadline';
 import type { StageAction, StageMoney, StageViewModel } from './stage-copy-types';
 import { MIN_RATING_SAMPLE } from './trust-summary';
 
@@ -114,6 +115,8 @@ export interface PosterStageView extends StageViewModel<PosterActionKey> {
     checkPaymentAgain: boolean;
     /** The hired helper's ID line (id-check-copy.ts), on the hired stage. */
     helperIdLine: boolean;
+    /** When the review window closes (E2E-17); only when FOCUS_POLICY.reviewWindow is set. */
+    deadline: string | null;
   };
 }
 
@@ -144,6 +147,22 @@ export function formatClock(iso: string | null | undefined): string | null {
   const h = d.getHours();
   const m = String(d.getMinutes()).padStart(2, '0');
   return `${h % 12 === 0 ? 12 : h % 12}:${m} ${h < 12 ? 'am' : 'pm'}`;
+}
+
+/**
+ * E2E-17. "You have until Friday at 3:00 pm to check Ray's work. If you don't
+ * answer by then, a person at Bounty will look at it." Says only what
+ * fn_process_completion_review_window does at the deadline (see
+ * FOCUS_POLICY.reviewWindow): a person takes it over, nothing is paid or
+ * refunded by itself, and the poster can still decide.
+ */
+export function posterReviewDeadlineLine(helperFirstName: string | null, deadline: Date, now: Date = new Date()): string {
+  const helpers = helperFirstName ? `${helperFirstName}'s` : "your helper's";
+  const when = `${reviewDeadlineDay(deadline, now)} at ${formatClock(deadline.toISOString())}`;
+  if (now.getTime() >= deadline.getTime()) {
+    return `You didn't answer by ${when}, so a person at Bounty is looking at it. You can still approve the work or ask for a change.`;
+  }
+  return `You have until ${when} to check ${helpers} work. If you don't answer by then, a person at Bounty will look at it.`;
 }
 
 function imageCount(proofItems: unknown[] | null | undefined): number {
@@ -202,7 +221,16 @@ const NO_BLOCKS: PosterStageView['show'] = {
   rating: false,
   checkPaymentAgain: false,
   helperIdLine: false,
+  deadline: null,
 };
+
+/** The deadline line for a pending submission, or null while the window is unset. */
+function reviewDeadlineFor(input: PosterStageInput, helperFirstName: string | null, now: Date): string | null {
+  if (FOCUS_POLICY.reviewWindow === null) return null;
+  if (input.submission?.status && input.submission.status !== 'pending') return null;
+  const deadline = getReviewDeadline(input.submission?.submitted_at);
+  return deadline ? posterReviewDeadlineLine(helperFirstName, deadline, now) : null;
+}
 
 /**
  * The poster workspace for one job. Order matters: a dispute or a helper's
@@ -315,7 +343,7 @@ export function describePosterStage(input: PosterStageInput): PosterStageView {
         money: held,
         after: honor ? 'You decide whether to approve it.' : 'You decide whether to approve and pay.',
         primary: action('review_work', 'Review the completed work', 'primary'),
-        show: { ...NO_BLOCKS, proofPhotos: n > 0 },
+        show: { ...NO_BLOCKS, proofPhotos: n > 0, deadline: reviewDeadlineFor(input, firstName(helperFull), now) },
       };
     }
 

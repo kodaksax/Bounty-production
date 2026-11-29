@@ -6,12 +6,15 @@
  * (supabase/migrations/20261002120100_review_window_and_recourse_queue.sql)
  * reminds the poster at +24h / +48h and hands the bounty to Bounty support at
  * +72h. This file only renders that deadline, so both sides read the same
- * sentence. Keep REVIEW_WINDOW_HOURS equal to completion_review_policy.window_hours.
+ * sentence. The window's hours come from FOCUS_POLICY.reviewWindow, which must
+ * equal completion_review_policy.window_hours; REVIEW_WINDOW_HOURS is the
+ * server's default, used only while that value is unset.
  *
  * Phase A: support reviews an overdue submission; nothing is released
  * automatically. Do not promise automatic payment in this copy.
  */
 
+import { FOCUS_POLICY } from '../constants/focus-policy';
 import { REVIEW_WINDOW_ENABLED } from '../feature-flags';
 
 export const REVIEW_WINDOW_HOURS = 72;
@@ -25,7 +28,8 @@ export function getReviewDeadline(submittedAt: string | Date | null | undefined)
   if (!submittedAt) return null;
   const start = submittedAt instanceof Date ? submittedAt : new Date(submittedAt);
   if (Number.isNaN(start.getTime())) return null;
-  return new Date(start.getTime() + REVIEW_WINDOW_HOURS * 60 * 60 * 1000);
+  const hours = FOCUS_POLICY.reviewWindow ?? REVIEW_WINDOW_HOURS;
+  return new Date(start.getTime() + hours * 60 * 60 * 1000);
 }
 
 function startOfDay(d: Date): number {
@@ -39,19 +43,24 @@ function clock(d: Date): string {
 }
 
 /**
- * "today at 3:00 PM", "tomorrow at 9:05 AM", "Friday at 3:00 PM",
- * "yesterday at …", or "Oct 9 at 3:00 PM" beyond a week. Device-local time.
+ * The deadline's day, either side of now: "today", "tomorrow", "Friday",
+ * "yesterday", "last Friday", or "Oct 9" beyond a week. Device-local time.
+ * (formatJobDay in lib/my-jobs/format.ts only looks back, so it would call a
+ * deadline three days away "today".)
  */
-export function formatReviewDeadline(deadline: Date, now: Date = new Date()): string {
+export function reviewDeadlineDay(deadline: Date, now: Date = new Date()): string {
   const days = Math.round((startOfDay(deadline) - startOfDay(now)) / DAY_MS);
-  let day: string;
-  if (days === 0) day = 'today';
-  else if (days === 1) day = 'tomorrow';
-  else if (days === -1) day = 'yesterday';
-  else if (days > 1 && days < 7) day = WEEKDAYS[deadline.getDay()];
-  else if (days < -1 && days > -7) day = `last ${WEEKDAYS[deadline.getDay()]}`;
-  else day = `${MONTHS[deadline.getMonth()]} ${deadline.getDate()}`;
-  return `${day} at ${clock(deadline)}`;
+  if (days === 0) return 'today';
+  if (days === 1) return 'tomorrow';
+  if (days === -1) return 'yesterday';
+  if (days > 1 && days < 7) return WEEKDAYS[deadline.getDay()];
+  if (days < -1 && days > -7) return `last ${WEEKDAYS[deadline.getDay()]}`;
+  return `${MONTHS[deadline.getMonth()]} ${deadline.getDate()}`;
+}
+
+/** "today at 3:00 PM", "tomorrow at 9:05 AM", "Friday at 3:00 PM", … */
+export function formatReviewDeadline(deadline: Date, now: Date = new Date()): string {
+  return `${reviewDeadlineDay(deadline, now)} at ${clock(deadline)}`;
 }
 
 export interface ReviewDeadlineStatus {
