@@ -742,6 +742,16 @@
         "authenticated"
       ]
     },
+    {
+      "signature": "get_job_story(uuid)",
+      "forbid_execute": [
+        "anon",
+        "PUBLIC"
+      ],
+      "require_execute": [
+        "authenticated"
+      ]
+    },
     { "signature": "proof_public_get(text)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "proof_public_list(text,text[],integer,integer)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "proof_public_index()", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
