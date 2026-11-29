@@ -65,7 +65,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 const HOW_PAID_30 =
-  "When Lee says the job is done, $28.50 goes to your Bounty wallet. You can move it to your bank (1–3 business days) once you've added your bank.";
+  "When Lee says the job is done, $27.60 goes to your Bounty wallet. You can move it to your bank (1–3 business days) once you've added your bank.";
 
 function detail(over: Record<string, unknown> = {}) {
   return {
@@ -91,12 +91,12 @@ afterEach(() => {
 });
 
 describe('feed card', () => {
-  it('keeps the reward, adds "You get $28.50", and says "See job"', () => {
+  it('keeps the reward, adds "You get $27.60", and says "See job"', () => {
     const { getByText, queryByText, getByTestId, getByLabelText } = render(
       <BountyListItem id="job-1" title="Mow the lawn" username="Lee" price={30} distance={2} />
     );
     expect(getByText('$30')).toBeTruthy();
-    expect(getByTestId('feed-take-home').props.children).toBe('You get $28.50');
+    expect(getByTestId('feed-take-home').props.children).toBe('You get $27.60');
     expect(getByText('See job')).toBeTruthy();
     expect(getByLabelText('See job: Mow the lawn')).toBeTruthy();
     expect(queryByText('View & Apply')).toBeNull();
@@ -120,10 +120,10 @@ describe('job detail (the modal the feed opens)', () => {
     expect(rows.children).toHaveLength(3);
     expect(getByText('Pays')).toBeTruthy();
     expect(getByText('$30.00')).toBeTruthy();
-    expect(getByText("Bounty's fee (5%)")).toBeTruthy();
-    expect(getByText('−\u2060$1.50')).toBeTruthy();
+    expect(getByText("Bounty's fee (8%)")).toBeTruthy();
+    expect(getByText('−\u2060$2.40')).toBeTruthy();
     expect(getByText('You get')).toBeTruthy();
-    expect(getByText('$28.50')).toBeTruthy();
+    expect(getByText('$27.60')).toBeTruthy();
     expect(getByTestId('detail-take-home-how-paid').props.children).toBe(HOW_PAID_30);
     expect(getByText('Offer to do this job')).toBeTruthy();
     expect(queryByText('Apply for Bounty')).toBeNull();
@@ -228,7 +228,7 @@ describe('offer sheet (public job page)', () => {
       <ApplicationPitchModal
         visible
         bounty={{ amount: 35, is_for_honor: false }}
-        netEarnings={33.25}
+        netEarnings={32.2}
         grossAmount={35}
         isSubmitting={false}
         onCancel={jest.fn()}
@@ -240,14 +240,14 @@ describe('offer sheet (public job page)', () => {
     );
   }
 
-  it('$35: Pays $35.00 / Bounty\'s fee (5%) −$1.75 / You get $33.25, then how it reaches them', () => {
+  it('$35: Pays $35.00 / Bounty\'s fee (8%) −$2.80 / You get $32.20, then how it reaches them', () => {
     const { getByText, getByTestId, queryByTestId } = sheet(true);
     expect(getByText('$35.00')).toBeTruthy();
-    expect(getByText("Bounty's fee (5%)")).toBeTruthy();
-    expect(getByText('−\u2060$1.75')).toBeTruthy();
-    expect(getByText('$33.25')).toBeTruthy();
+    expect(getByText("Bounty's fee (8%)")).toBeTruthy();
+    expect(getByText('−\u2060$2.80')).toBeTruthy();
+    expect(getByText('$32.20')).toBeTruthy();
     expect(getByTestId('offer-take-home-how-paid').props.children).toBe(
-      "When Lee says the job is done, $33.25 goes to your Bounty wallet. You can move it to your bank (1–3 business days) once you've added your bank."
+      "When Lee says the job is done, $32.20 goes to your Bounty wallet. You can move it to your bank (1–3 business days) once you've added your bank."
     );
     if (FOCUS_POLICY.othersToldOnHire) {
       expect(queryByTestId('offer-told-either-way')?.props.children).toBe(
@@ -260,7 +260,7 @@ describe('offer sheet (public job page)', () => {
 
   it('no wallet sentence when the release goes another way', () => {
     const { queryByTestId, getByText } = sheet(false);
-    expect(getByText('$33.25')).toBeTruthy();
+    expect(getByText('$32.20')).toBeTruthy();
     expect(queryByTestId('offer-take-home-how-paid')).toBeNull();
   });
 
@@ -285,7 +285,7 @@ describe('offer sheet (public job page)', () => {
       <ApplicationPitchModal
         visible
         bounty={{ amount: 35 }}
-        netEarnings={33.25}
+        netEarnings={32.2}
         grossAmount={35}
         isSubmitting={false}
         onCancel={jest.fn()}
