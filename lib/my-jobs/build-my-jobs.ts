@@ -27,6 +27,7 @@ import {
   peopleWant,
 } from './format';
 import { isHireWelcomeMessage } from '../messaging/hire-welcome';
+import { usableName } from '../services/public-names';
 import { FOCUS_POLICY } from '../constants/focus-policy';
 import { resolveHiredPhase, sinceDay, type HiredPhaseResult } from '../utils/hired-phase';
 import type { JobRank, JobSide, JobStatusLine, JobTarget, MyJob, MyJobsModel, MyOffer } from './types';
@@ -47,6 +48,19 @@ export interface BuildMyJobsInput {
   getSubmission: (bountyId: string) => CompletionSubmission | null | undefined;
   /** When the helper was chosen on a job the viewer posted (the accepted offer's accepted_at). */
   getHireTime?: (bountyId: string) => string | null | undefined;
+  /**
+   * The other person's public name by user id (lib/services/public-names.ts).
+   * Preferred over a conversation's name, and bounties.username is never
+   * used: it is a stored copy that defaults to '@user_unknown' (E2E-13).
+   */
+  publicNames?: ReadonlyMap<string, string>;
+  /**
+   * The last message a PERSON sent in each conversation, by conversation id
+   * (lib/services/last-person-message.ts): never the server's event cards
+   * ("Applied to this bounty.") or the app's hire welcome (E2E-12). Absent:
+   * no quote, rather than the conversation's raw last message.
+   */
+  lastPersonMessages?: ReadonlyMap<string, string | null>;
   now?: Date;
 }
 
@@ -100,8 +114,7 @@ function pairConversations(
 }
 
 function conversationName(conv: Conversation | null | undefined): string | null {
-  const name = conv?.name?.trim();
-  return name && name !== 'Unknown' ? name : null;
+  return usableName(conv?.name);
 }
 
 /**
@@ -115,20 +128,31 @@ function findCounterpart(
   conversations: readonly Conversation[],
   viewerId: string,
   counterpartId: string | null,
-  bountyId: string
+  bountyId: string,
+  publicNames?: ReadonlyMap<string, string>
 ): { thread: Conversation | null; pair: Conversation[]; name: string | null } {
   const pair = pairConversations(conversations, viewerId, counterpartId);
   const thread = pair.find((c) => String(c.bountyId) === bountyId) ?? null;
-  return { thread, pair, name: conversationName(thread) ?? pair.map((c) => conversationName(c)).find(Boolean) ?? null };
+  const publicName = counterpartId ? usableName(publicNames?.get(String(counterpartId))) : null;
+  return {
+    thread,
+    pair,
+    name: publicName ?? conversationName(thread) ?? pair.map((c) => conversationName(c)).find(Boolean) ?? null,
+  };
 }
 
 /**
  * True once the two people have actually written to each other on this job.
- * The automatic "You've been selected" message opens the thread but isn't
- * coordination, so it doesn't count.
+ * The automatic "You've been selected" message and the server's event cards
+ * ("Applied to this bounty.") open the thread but aren't coordination.
  */
-function hasCoordinated(thread: Conversation | null): boolean {
-  return !!thread?.lastMessage && !isHireWelcomeMessage(thread.lastMessage);
+function hasCoordinated(thread: Conversation | null, lastPersonMessages?: ReadonlyMap<string, string | null>): boolean {
+  if (!thread) return false;
+  if (thread.myLastMessageAt !== undefined || thread.otherLastMessageAt !== undefined) {
+    return !!(thread.myLastMessageAt || thread.otherLastMessageAt);
+  }
+  if (lastPersonMessages?.has(thread.id)) return !!lastPersonMessages.get(thread.id);
+  return !!thread.lastMessage && !isHireWelcomeMessage(thread.lastMessage);
 }
 
 /**
@@ -215,14 +239,17 @@ function withUnread(
   name: string | null,
   side: JobSide,
   bountyId: string,
-  withId: string | null
+  withId: string | null,
+  lastPersonMessages?: ReadonlyMap<string, string | null>
 ): JobDraft {
   if (!conv || (conv.unread ?? 0) <= 0 || draft.rank <= JOB_RANK.newMessage) return draft;
   const who = name ?? 'Someone';
   return {
     rank: JOB_RANK.newMessage,
     status: { icon: 'chat-bubble-outline', text: `${who} sent you a message`, tone: 'action' },
-    detail: quote(conv.lastMessage) ?? draft.detail,
+    // Only what a person wrote (E2E-12): the conversation's raw last message
+    // can be the server's "Applied to this bounty." in the helper's name.
+    detail: quote(lastPersonMessages?.get(conv.id) ?? null) ?? draft.detail,
     cta: { label: name ? `Reply to ${name}` : 'Reply', target: { kind: 'thread', side, bountyId, withId } },
     attentionSince: conv.updatedAt ?? draft.attentionSince,
   };
@@ -236,7 +263,7 @@ function buildPostedJob(bounty: Bounty, input: BuildMyJobsInput): MyJob {
   const lifecycle = input.getLifecycle(bounty, 'owner');
   const offers = bounty.status === 'open' ? input.pendingApplicationsByBounty.get(bountyId) ?? [] : [];
   const helperId = bounty.accepted_by ? String(bounty.accepted_by) : null;
-  const { thread: conv, pair, name: helperFull } = findCounterpart(input.conversations, input.viewerId, helperId, bountyId);
+  const { thread: conv, pair, name: helperFull } = findCounterpart(input.conversations, input.viewerId, helperId, bountyId, input.publicNames);
   const helper = firstName(helperFull);
   const helperLabel = helper ?? 'Your helper';
   const amount = formatJobAmount(bounty.amount, bounty.is_for_honor);
@@ -399,7 +426,7 @@ function buildPostedJob(bounty: Bounty, input: BuildMyJobsInput): MyJob {
     };
   }
 
-  if (!finished) draft = withUnread(draft, conv, helper, 'posted', bountyId, helperId);
+  if (!finished) draft = withUnread(draft, conv, helper, 'posted', bountyId, helperId, input.lastPersonMessages);
 
   const posted = formatJobDay(bounty.created_at, now);
   const newestOffer = formatJobDay(latest(...offers.map((o) => o.created_at)), now);
@@ -437,8 +464,8 @@ function buildDoingJob(request: BountyRequestWithDetails, input: BuildMyJobsInpu
   const bountyId = String(bounty.id);
   const lifecycle = input.getLifecycle(bounty, 'hunter');
   const posterId = String(bounty.poster_id || bounty.user_id || '') || null;
-  const { thread: conv, pair, name: threadName } = findCounterpart(input.conversations, input.viewerId, posterId, bountyId);
-  const posterFull = bounty.username?.trim() || threadName;
+  // Never bounties.username: a stored copy that defaults to '@user_unknown'.
+  const { thread: conv, pair, name: posterFull } = findCounterpart(input.conversations, input.viewerId, posterId, bountyId, input.publicNames);
   const poster = firstName(posterFull);
   const posterLabel = poster ?? 'The poster';
   const honor = !!bounty.is_for_honor;
@@ -534,7 +561,7 @@ function buildDoingJob(request: BountyRequestWithDetails, input: BuildMyJobsInpu
       cta: { label: poster ? `Message ${poster}` : 'Message the poster', target: thread },
       attentionSince: silent.silentSince ?? request.updated_at ?? updatedAt(bounty),
     };
-  } else if (myPhase ? myPhase.phase === 'hired' : !hasCoordinated(conv)) {
+  } else if (myPhase ? myPhase.phase === 'hired' : !hasCoordinated(conv, input.lastPersonMessages)) {
     // Chosen, and nothing said yet: agreeing a time comes first. (On the
     // fallback conversation list, "nothing said" is the older last-message test.)
     draft = {
@@ -560,7 +587,7 @@ function buildDoingJob(request: BountyRequestWithDetails, input: BuildMyJobsInpu
     };
   }
 
-  if (!finished) draft = withUnread(draft, conv, poster, 'doing', bountyId, null);
+  if (!finished) draft = withUnread(draft, conv, poster, 'doing', bountyId, null, input.lastPersonMessages);
 
   const offered = formatJobDay(request.created_at, now);
   const chosen = formatJobDay(request.updated_at, now);
@@ -593,7 +620,9 @@ function buildDoingJob(request: BountyRequestWithDetails, input: BuildMyJobsInpu
 function buildOffer(request: BountyRequestWithDetails, lifecycle: BountyLifecycleState, input: BuildMyJobsInput): MyOffer {
   const now = input.now ?? new Date();
   const bounty = request.bounty;
-  const posterFull = bounty.username?.trim() || null;
+  const posterId = String(bounty.poster_id || bounty.user_id || '');
+  // Never bounties.username: a stored copy that defaults to '@user_unknown'.
+  const posterFull = (posterId ? usableName(input.publicNames?.get(posterId)) : null) ?? null;
   const poster = firstName(posterFull);
   const sent = formatJobDay(request.created_at, now);
   const base = {

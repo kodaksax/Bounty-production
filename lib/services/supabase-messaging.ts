@@ -941,17 +941,10 @@ export function subscribeToMessages(
           filter: `conversation_id=eq.${conversationId}`,
         },
         payload => {
-          const message: Message = {
-            id: payload.new.id,
-            conversationId: payload.new.conversation_id,
-            senderId: payload.new.sender_id,
-            text: payload.new.text,
-            createdAt: payload.new.created_at,
-            status: 'sent',
-            mediaUrl: payload.new.media_url ?? payload.new.attachment_url ?? undefined,
-            replyTo: payload.new.reply_to,
-            isPinned: payload.new.is_pinned,
-          };
+          // The same mapping as a fetched row, so a live message keeps its
+          // message_type: a server event card arriving in realtime must not
+          // read as a person's text (lib/utils/hired-phase.ts isServerMessage).
+          const message: Message = messageFromRow(payload.new);
           listeners.forEach(fn => fn(message));
         }
       )

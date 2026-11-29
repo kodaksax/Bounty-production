@@ -18,15 +18,15 @@ export const MESSAGE_FONT_SIZE = {
   /** Emoji-only messages, drawn large with no bubble */
   emojiOnly: 44,
   /** "Replying to" sender name inside a reply quote */
-  quoteSender: 11,
+  quoteSender: 14,
   /** Quoted text inside a reply quote */
-  quoteText: 12,
+  quoteText: 14,
   /** "Pinned" badge */
-  pinnedBadge: 10,
+  pinnedBadge: 14,
   /** File name on a non-previewable attachment chip */
-  fileName: 13,
+  fileName: 14,
   /** "Retry" under a failed message */
-  retry: 12,
+  retry: 14,
 } as const;
 
 /** The message a reply quotes, resolved by the screen from the thread. */

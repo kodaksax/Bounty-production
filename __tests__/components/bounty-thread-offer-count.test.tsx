@@ -14,6 +14,12 @@ jest.mock('expo-router', () => ({
   useRouter: () => ({ push: jest.fn(), replace: jest.fn(), back: jest.fn() }),
 }));
 jest.mock('../../hooks/useBountyThread', () => ({ useBountyThread: () => mockThread }));
+// The stage line's extra reads (hire time, the pair's messages, closed offers): loaded, nothing found.
+jest.mock('../../hooks/useJobWorkspaceData', () => ({
+  useHireTime: () => ({ at: null, loaded: true }),
+  useJobConversation: () => ({ loaded: true, messagesKnown: true, messages: [], lastFromOther: null, firstTalk: null, awaitingReplySince: null, conversationId: null, reload: jest.fn() }),
+  useClosedOffers: () => ({ names: [], ready: true }),
+}));
 jest.mock('../../hooks/useValidUserId', () => ({ useValidUserId: () => 'poster-1' }));
 jest.mock('../../hooks/use-auth-context', () => ({ useAuthContext: () => ({ session: null }) }));
 jest.mock('../../hooks/useAcceptFunding', () => ({
@@ -70,25 +76,25 @@ describe('Bounty thread offer count', () => {
   it('shows the bounty\'s real count: three offers say three', () => {
     mockThread = threadWith(3);
     render(<BountyThreadRoute />);
-    expect(screen.getByText('3 hunters applied')).toBeTruthy();
-    expect(screen.queryByText('1 hunter applied')).toBeNull();
+    expect(screen.getByText('3 people want to help.')).toBeTruthy();
+    expect(screen.queryByText('1 person wants to help.')).toBeNull();
   });
 
   it('one offer says one', () => {
     mockThread = threadWith(1);
     render(<BountyThreadRoute />);
-    expect(screen.getByText('1 hunter applied')).toBeTruthy();
+    expect(screen.getByText('1 person wants to help.')).toBeTruthy();
   });
 
   it("after passing on this hunter, the others' offers still count", () => {
     mockThread = threadWith(2, 'rejected');
     render(<BountyThreadRoute />);
-    expect(screen.getByText('2 hunters applied')).toBeTruthy();
+    expect(screen.getByText('2 people want to help.')).toBeTruthy();
   });
 
   it('if the count could not be read, the offer on screen still counts', () => {
     mockThread = threadWith(null);
     render(<BountyThreadRoute />);
-    expect(screen.getByText('1 hunter applied')).toBeTruthy();
+    expect(screen.getByText('1 person wants to help.')).toBeTruthy();
   });
 });

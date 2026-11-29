@@ -42,7 +42,8 @@ export type BountyThreadAction =
   | 'view_payout' // hunter: open the payout receipt
   | 'respond_cancellation' // other party: respond to a cancellation request
   | 'view_cancellation' // requester: check on a cancellation request
-  | 'view_dispute'; // either: open the dispute
+  | 'view_dispute' // either: open the dispute
+  | 'see_job_money'; // poster: after a cancellation, the job page says where their money is
 
 export interface BountyThreadEvent {
   id: string;
@@ -297,7 +298,8 @@ export function buildBountyThreadEvents(input: BountyThreadInput): BountyThreadE
         kind: 'cancellation_resolved',
         at: at(cancellation.updated_at),
         actor: requester === 'hunter' ? 'poster' : 'hunter',
-        action: null,
+        // The card says nothing about money; the poster's job page does.
+        action: role === 'poster' && cancellation.status === 'accepted' ? 'see_job_money' : null,
         live: false,
         note: cancellation.response_message ?? null,
         meta: { outcome: cancellation.status },
