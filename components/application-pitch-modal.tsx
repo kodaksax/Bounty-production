@@ -65,7 +65,6 @@ export function ApplicationPitchModal({
 }: ApplicationPitchModalProps) {
   const { theme } = useAppThemeContext();
   const styles = React.useMemo(() => makeStyles(theme), [theme]);
-  const modalContentHeight = useModalContentHeight();
 
   const [pitch, setPitch] = React.useState('');
   // Set the first time a required pitch is submitted too short, so the button
@@ -127,7 +126,7 @@ export function ApplicationPitchModal({
 
   return (
     <AppModal visible={visible} onRequestClose={onCancel} variant="sheet" dismissable={!isSubmitting}>
-      <View style={[styles.card, modalContentHeight != null && { maxHeight: modalContentHeight }]}>
+      <SheetCard style={styles.card}>
         <ScrollView
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
@@ -192,8 +191,24 @@ export function ApplicationPitchModal({
             <PosterButton kind="neutral" label={sheet.cancel} onPress={onCancel} disabled={isSubmitting} testID="offer-cancel" />
           </View>
         </ScrollView>
-      </View>
+      </SheetCard>
     </AppModal>
+  );
+}
+
+/**
+ * The sheet's card, capped to the height AppModal leaves (window minus
+ * keyboard) so its ScrollView scrolls. It must render inside AppModal: the
+ * height comes from AppModal's context, and reading it from the component
+ * that renders AppModal always returned null, so the card was never capped
+ * and its top (title, take-home) went off-screen once it outgrew the window.
+ */
+function SheetCard({ style, children }: { style: object; children: React.ReactNode }) {
+  const modalContentHeight = useModalContentHeight();
+  return (
+    <View style={[style, modalContentHeight != null && { maxHeight: modalContentHeight }]} testID="offer-sheet-card">
+      {children}
+    </View>
   );
 }
 

@@ -226,6 +226,21 @@ describe('offer sheet (public job page)', () => {
     expect(queryByTestId('offer-take-home-how-paid')).toBeNull();
   });
 
+  it('the sheet is capped to the space AppModal leaves, so its top (title, take-home) stays reachable', () => {
+    // Staging 390x844: the title sat 110px above the screen and the sheet did
+    // not scroll, because the cap was read outside AppModal's context (null).
+    const { getByText } = sheet(true);
+    // The card is the title's nearest ancestor with the sheet's rounded top.
+    const flat = (n: { props?: { style?: unknown } }) =>
+      Object.assign({}, ...[n.props?.style].flat(Infinity as 1).filter(Boolean)) as Record<string, unknown>;
+    let node = getByText('Offer to do “Mow the lawn”') as unknown as { parent?: unknown; props?: { style?: unknown } } | null;
+    while (node && flat(node).borderTopLeftRadius !== 20) node = (node.parent as typeof node) ?? null;
+    expect(node).not.toBeNull();
+    const style = flat(node!);
+    expect(typeof style.maxHeight).toBe('number');
+    expect(style.maxHeight).toBeGreaterThan(0);
+  });
+
   it('send still sends', () => {
     const onSubmit = jest.fn();
     const { getByText } = render(
