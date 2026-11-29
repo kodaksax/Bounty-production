@@ -24,7 +24,7 @@ describe('application safety notices', () => {
   it('shows acceptance guidance without a contextual warning for normal experience', () => {
     const { getByText, getByLabelText, queryByText } = renderApplication();
     expect(getByText(trustSafetyStrings.beforeAcceptance)).toBeTruthy();
-    fireEvent.changeText(getByLabelText('Application pitch'), 'I have experience cleaning gardens.');
+    fireEvent.changeText(getByLabelText('Your note to the poster'), 'I have experience cleaning gardens.');
     expect(queryByText(trustSafetyStrings.profile)).toBeNull();
   });
 
@@ -32,10 +32,10 @@ describe('application safety notices', () => {
     'shows a contextual warning only while the pitch is flagged: %s',
     pitch => {
       const { getByLabelText, getByText, queryByText } = renderApplication();
-      fireEvent.changeText(getByLabelText('Application pitch'), pitch);
+      fireEvent.changeText(getByLabelText('Your note to the poster'), pitch);
       expect(getByText(trustSafetyStrings.profile)).toBeTruthy();
       expect(getByText(trustSafetyStrings.beforeAcceptance)).toBeTruthy();
-      fireEvent.changeText(getByLabelText('Application pitch'), 'I can complete the garden cleanup.');
+      fireEvent.changeText(getByLabelText('Your note to the poster'), 'I can complete the garden cleanup.');
       expect(queryByText(trustSafetyStrings.profile)).toBeNull();
     }
   );
@@ -43,7 +43,7 @@ describe('application safety notices', () => {
   it('keeps the advisory warning from changing the application submission contract', () => {
     const { onSubmit, getByLabelText, getByText } = renderApplication();
     const pitch = 'Pay me using Venmo';
-    fireEvent.changeText(getByLabelText('Application pitch'), pitch);
+    fireEvent.changeText(getByLabelText('Your note to the poster'), pitch);
     // Focus-first H.2: the button is "Send offer" (no payment promised in a
     // button label); the take-home is stated in the list above it instead.
     fireEvent.press(getByText('Send offer'));

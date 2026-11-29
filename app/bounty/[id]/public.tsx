@@ -54,7 +54,9 @@ import { BountyRequirementsSummary } from '../../../components/bounty-requiremen
 import { withAlpha } from '../../../lib/utils';
 import { FactsList, NoteBox } from '../../../components/poster/blocks';
 import { firstName } from '../../../lib/my-jobs/format';
-import { describeJobFacts } from '../../../lib/utils/hunter-stage-copy';
+import { describeJobFacts, describeTakeHome } from '../../../lib/utils/hunter-stage-copy';
+import { releasesToBountyWallet } from '../../../lib/utils/payment-architecture';
+import { TakeHomeBox } from '../../../components/hunter/take-home-box';
 import { formatDistanceWords } from '../../../lib/utils/poster-stage-copy';
 
 export default function PublicBountyDetail() {
@@ -558,6 +560,15 @@ export default function PublicBountyDetail() {
               ) : (
                 <BountyStatusPanel state={lifecycle} role={viewerRole} variant="banner" />
               )}
+              <TakeHomeBox
+                takeHome={describeTakeHome({
+                  amount: bounty.amount,
+                  isForHonor: bounty.is_for_honor,
+                  posterName: (bounty as any).username ?? null,
+                  releasesToWallet: releasesToBountyWallet(bounty as any),
+                })}
+                testID="job-take-home"
+              />
               <FactsList
                 testID="job-facts"
                 rows={describeJobFacts({
@@ -730,6 +741,7 @@ export default function PublicBountyDetail() {
           grossAmount={calculateHunterEarnings(bounty.amount).gross}
           jobTitle={bounty.title}
           posterName={(bounty as any).username ?? null}
+          releasesToWallet={releasesToBountyWallet(bounty as any)}
           isSubmitting={isApplying}
           onCancel={() => setShowPitchModal(false)}
           onSubmit={submitApplication}

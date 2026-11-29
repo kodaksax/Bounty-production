@@ -48,6 +48,10 @@ import { getApplicationSafetyMessage } from '../lib/utils/bounty-lifecycle'
 import { detectOffPlatformRisk } from '../lib/utils/off-platform-risk'
 import { withAlpha } from '../lib/utils';
 import { useSingleFlightCallback } from 'hooks/useSingleFlight'
+import { OFFER_COPY } from '../lib/strings/offer-copy'
+import { describeTakeHome, offerToldEitherWay } from '../lib/utils/hunter-stage-copy'
+import { releasesToBountyWallet } from '../lib/utils/payment-architecture'
+import { TakeHomeBox, ToldEitherWay } from './hunter/take-home-box'
 
 // Alert defer delay to allow React to process state updates before showing alert
 const ALERT_DEFER_DELAY = 100;
@@ -99,6 +103,8 @@ interface BountyDetailModalProps {
     deadline?: string
     status?: string
     is_for_honor?: boolean
+    /** bounties.payment_architecture_version: decides the "how you get paid" sentence. */
+    payment_architecture_version?: number | null
     category?: string
     requirements_payload?: import('../lib/capabilities').BountyRequirementsInput | null
     created_at?: string
@@ -341,6 +347,23 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
 
   const postedAgo = formatPostedAgo(bounty.created_at)
   const isOwnBounty = currentUserId != null && posterId != null && String(currentUserId) === String(posterId)
+  // The take-home names the poster ("When Lee says the job is done") and
+  // depends on how the job pays out, so the sentence waits for both reads:
+  // the poster's profile, and the detail fetch when the payload lacked the
+  // payment version. The rows themselves need only the amount.
+  const posterNameForCopy = bounty.username || normalizedPoster?.username || null
+  const takeHomeReady =
+    (!!bounty.username || !profileLoading) &&
+    !(bounty.payment_architecture_version == null && isLoadingAttachments)
+  const takeHome = isOwnBounty
+    ? null
+    : describeTakeHome({
+        amount: bounty.price,
+        isForHonor: bounty.is_for_honor,
+        posterName: posterNameForCopy,
+        releasesToWallet: releasesToBountyWallet(bounty),
+      })
+  const toldEitherWay = offerToldEitherWay(posterNameForCopy)
 
   // Empty/whitespace-only descriptions hide the whole section (header included)
   // rather than rendering a bare "Description" heading over nothing.
@@ -506,10 +529,10 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
     if (!isEmailVerified) {
       claimFailed('not_eligible')
       Alert.alert(
-        'Email verification required',
-        "Please verify your email to apply for bounties. We've sent a verification link to your inbox.",
+        OFFER_COPY.verifyEmailTitle,
+        OFFER_COPY.verifyEmailBody,
         [
-          { text: 'OK', style: 'default' }
+          { text: OFFER_COPY.ok, style: 'default' }
         ]
       )
       return
@@ -517,21 +540,21 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
 
     if (!currentUserId || !bounty.id) {
       claimFailed('validation')
-      Alert.alert("Couldn't apply", "Please try again.")
+      Alert.alert(OFFER_COPY.genericFailTitle, OFFER_COPY.genericFailBody)
       return
     }
 
     // Check if user is trying to apply to their own bounty
     if (posterId === currentUserId) {
       claimFailed('not_eligible')
-      Alert.alert('Cannot Apply', 'You cannot apply to your own bounty.')
+      Alert.alert(OFFER_COPY.ownJobTitle, OFFER_COPY.ownJobBody)
       return
     }
 
     // Check if bounty is already taken
     if (bounty.status === 'in_progress' || bounty.status === 'completed') {
       claimFailed('already_claimed')
-      Alert.alert('Bounty Already Taken', 'This bounty has already been accepted by another hunter.')
+      Alert.alert(OFFER_COPY.takenTitle, OFFER_COPY.takenBody)
       return
     }
 
@@ -539,9 +562,9 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
       // The ZIP prompt (if needed) comes first, so the saved point is on the
       // profile before the insert measures distance from it.
       void applyLocationGate.run({ bountyId: String(bounty.id), workType: bounty.work_type }, () => {
-        Alert.alert('Send application?', trustSafetyStrings.beforeAcceptance, [
-          { text: 'Cancel', style: 'cancel' },
-          { text: 'Apply', onPress: () => handleApplyForBounty(true) },
+        Alert.alert(OFFER_COPY.confirmTitle, trustSafetyStrings.beforeAcceptance, [
+          { text: OFFER_COPY.cancel, style: 'cancel' },
+          { text: OFFER_COPY.confirmSend, onPress: () => handleApplyForBounty(true) },
         ])
       })
       return
@@ -590,7 +613,7 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
           alertTimeoutRef.current = setTimeout(() => {
             if (!isMountedRef.current) return
             Alert.alert(
-              'Application Submitted',
+              OFFER_COPY.sentTitle,
               getApplicationSafetyMessage({
                 bounty,
                 viewerId: currentUserId,
@@ -599,13 +622,13 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
               }),
               [
                 {
-                  text: 'View application',
+                  text: OFFER_COPY.seeOffer,
                   onPress: () => {
                     router.push(`/in-progress/${bounty.id}/hunter`)
                     setTimeout(() => handleClose(), 50)
                   },
                 },
-                { text: 'OK' },
+                { text: OFFER_COPY.ok },
               ]
             )
           }, ALERT_DEFER_DELAY)
@@ -620,11 +643,11 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
 
       // Show network-style message offering to check if the request exists
       Alert.alert(
-        'Network issue',
-        'Network issue — request may have been received; checking...',
+        OFFER_COPY.networkTitle,
+        OFFER_COPY.networkBody,
         [
           {
-            text: 'Check',
+            text: OFFER_COPY.check,
             onPress: async () => {
               try {
                 setIsApplying(true)
@@ -635,28 +658,28 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
                   setRequestStatus(requests[0].status)
                   const latestBounty = await bountyService.getById(bounty.id)
                   if (latestBounty) setDetailBounty({ ...bounty, ...latestBounty } as any)
-                  Alert.alert('Application Found', getApplicationSafetyMessage({
+                  Alert.alert(OFFER_COPY.foundTitle, getApplicationSafetyMessage({
                     bounty: latestBounty ?? bounty,
                     viewerId: currentUserId,
                     requestStatus: requests[0].status,
                   }), [
-                    { text: 'OK', onPress: () => { router.push(`/in-progress/${bounty.id}/hunter`); setTimeout(() => handleClose(), 50) } }
+                    { text: OFFER_COPY.ok, onPress: () => { router.push(`/in-progress/${bounty.id}/hunter`); setTimeout(() => handleClose(), 50) } }
                   ])
                 } else {
-                  Alert.alert('Not Found', 'No application found for your account. Would you like to retry?', [
-                    { text: 'Retry', onPress: () => handleApplyForBounty() },
-                    { text: 'Cancel' },
+                  Alert.alert(OFFER_COPY.notFoundTitle, OFFER_COPY.notFoundBody, [
+                    { text: OFFER_COPY.retry, onPress: () => handleApplyForBounty() },
+                    { text: OFFER_COPY.cancel },
                   ])
                 }
               } catch (checkErr) {
                 setIsApplying(false)
                 console.error('Error checking application existence:', checkErr)
-                Alert.alert("Couldn't verify application status", "Please try again.")
+                Alert.alert(OFFER_COPY.checkFailTitle, OFFER_COPY.checkFailBody)
               }
             }
           },
-          { text: 'Retry', onPress: () => handleApplyForBounty() },
-          { text: 'OK', style: 'cancel' }
+          { text: OFFER_COPY.retry, onPress: () => handleApplyForBounty() },
+          { text: OFFER_COPY.ok, style: 'cancel' }
         ],
         { cancelable: true }
       )
@@ -665,10 +688,10 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
       setIsApplying(false)
       claimFailed('network')
       Alert.alert(
-        'Network issue',
-        'Network issue — request may have been received; checking...',
+        OFFER_COPY.networkTitle,
+        OFFER_COPY.networkBody,
         [
-          { text: 'Check', onPress: async () => {
+          { text: OFFER_COPY.check, onPress: async () => {
             try {
               setIsApplying(true)
               const requests = await bountyRequestService.getAll({ bountyId: bounty.id, userId: currentUserId })
@@ -678,27 +701,27 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
                 setRequestStatus(requests[0].status)
                 const latestBounty = await bountyService.getById(bounty.id)
                 if (latestBounty) setDetailBounty({ ...bounty, ...latestBounty } as any)
-                Alert.alert('Application Found', getApplicationSafetyMessage({
+                Alert.alert(OFFER_COPY.foundTitle, getApplicationSafetyMessage({
                   bounty: latestBounty ?? bounty,
                   viewerId: currentUserId,
                   requestStatus: requests[0].status,
                 }), [
-                  { text: 'OK', onPress: () => { router.push(`/in-progress/${bounty.id}/hunter`); setTimeout(() => handleClose(), 50) } }
+                  { text: OFFER_COPY.ok, onPress: () => { router.push(`/in-progress/${bounty.id}/hunter`); setTimeout(() => handleClose(), 50) } }
                 ])
               } else {
-                Alert.alert('Not Found', 'No application found for your account. Would you like to retry?', [
-                  { text: 'Retry', onPress: () => handleApplyForBounty() },
-                  { text: 'Cancel' },
+                Alert.alert(OFFER_COPY.notFoundTitle, OFFER_COPY.notFoundBody, [
+                  { text: OFFER_COPY.retry, onPress: () => handleApplyForBounty() },
+                  { text: OFFER_COPY.cancel },
                 ])
               }
             } catch (checkErr) {
               setIsApplying(false)
               console.error('Error checking application existence:', checkErr)
-              Alert.alert("Couldn't verify application status", "Please try again.")
+              Alert.alert(OFFER_COPY.checkFailTitle, OFFER_COPY.checkFailBody)
             }
           } },
-          { text: 'Retry', onPress: () => handleApplyForBounty() },
-          { text: 'OK', style: 'cancel' }
+          { text: OFFER_COPY.retry, onPress: () => handleApplyForBounty() },
+          { text: OFFER_COPY.ok, style: 'cancel' }
         ],
         { cancelable: true }
       )
@@ -881,6 +904,10 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
                     )}
                   </View>
 
+                  <View style={styles.takeHomeContainer}>
+                    <TakeHomeBox takeHome={takeHome} showHowPaid={takeHomeReady} testID="detail-take-home" />
+                  </View>
+
                   {/* Funding state + poster evidence, for anyone deciding whether
                       to apply. Not shown to the poster on their own bounty. */}
                   {!isOwnBounty && (
@@ -1000,7 +1027,7 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
               {!hasApplied && (
                 <TextInput
                   style={styles.messageInput}
-                  placeholder="Add a short message to the poster (optional)…"
+                  placeholder={OFFER_COPY.messagePlaceholder}
                   placeholderTextColor={theme.textDisabled}
                   value={applicationMessage}
                   onChangeText={setApplicationMessage}
@@ -1014,6 +1041,9 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
               {!hasApplied && detectOffPlatformRisk(applicationMessage) && (
                 <TrustSafetyNotice message={trustSafetyStrings.profile} urgent />
               )}
+              {!hasApplied && !isOwnBounty && takeHomeReady && !!toldEitherWay && (
+                <View style={styles.toldWrap}><ToldEitherWay text={toldEitherWay} /></View>
+              )}
               <TouchableOpacity accessibilityRole="button"
                 style={[
                   styles.acceptButton,
@@ -1026,7 +1056,7 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
                   <ActivityIndicator size="small" color="#fff" />
                 ) : (
                   <Text style={styles.acceptButtonText}>
-                    {hasApplied ? 'Application Submitted' : 'Apply for Bounty'}
+                    {hasApplied ? OFFER_COPY.offerSent : OFFER_COPY.offer}
                   </Text>
                 )}
               </TouchableOpacity>
@@ -1195,6 +1225,9 @@ function makeStyles(theme: AppTheme) {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    marginBottom: 16,
+  },
+  takeHomeContainer: {
     marginBottom: 16,
   },
   onlineText: {
@@ -1398,6 +1431,7 @@ function makeStyles(theme: AppTheme) {
   },
   acceptButton: {
     width: '100%',
+    minHeight: 56,
     paddingVertical: 16,
     backgroundColor: theme.primary,
     borderRadius: 12,
@@ -1415,8 +1449,11 @@ function makeStyles(theme: AppTheme) {
   },
   acceptButtonText: {
     color: '#ffffff',
-    fontWeight: '500',
-    fontSize: 16,
+    fontWeight: '700',
+    fontSize: 17,
+  },
+  toldWrap: {
+    marginBottom: 10,
   },
   messageInput: {
     backgroundColor: theme.surfaceSecondary,
@@ -1424,7 +1461,7 @@ function makeStyles(theme: AppTheme) {
     borderWidth: 1,
     borderColor: theme.border,
     color: theme.text,
-    fontSize: 14,
+    fontSize: 17,
     padding: 12,
     minHeight: 72,
     marginBottom: 10,

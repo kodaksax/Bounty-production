@@ -15,6 +15,8 @@ import { BountyDetailModal } from './bountydetailmodal';
 import { useModalOrigin } from './ui/app-modal';
 import { Avatar, AvatarFallback, AvatarImage } from './ui/avatar';
 import { withAlpha } from '../lib/utils';
+import { OFFER_COPY } from '../lib/strings/offer-copy';
+import { feedTakeHome } from '../lib/utils/hunter-stage-copy';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
@@ -27,6 +29,8 @@ export interface BountyListItemProps {
   location?: string | null;
   description?: string;
   isForHonor?: boolean;
+  /** bounties.payment_architecture_version, for the job detail's "how you get paid". */
+  paymentArchitectureVersion?: number | null;
   user_id?: string | null;
   work_type?: 'online' | 'in_person';
   poster_avatar?: string | null;
@@ -65,6 +69,7 @@ function BountyListItemComponent({
   location,
   description,
   isForHonor,
+  paymentArchitectureVersion,
   user_id,
   work_type,
   poster_avatar,
@@ -254,6 +259,9 @@ function BountyListItemComponent({
               <>
                 <Text style={s.priceLabel}>Reward</Text>
                 <Text style={s.priceValue}>${price}</Text>
+                {!!feedTakeHome(price) && (
+                  <Text style={s.takeHome} testID="feed-take-home">{feedTakeHome(price)}</Text>
+                )}
               </>
             )}
           </View>
@@ -263,9 +271,9 @@ function BountyListItemComponent({
             onPress={handleBountyPress}
             activeOpacity={0.85}
             accessibilityRole="button"
-            accessibilityLabel={`View bounty: ${title}`}
+            accessibilityLabel={OFFER_COPY.seeJobLabel(title)}
           >
-            <Text style={s.applyButtonText}>View & Apply</Text>
+            <Text style={s.applyButtonText}>{OFFER_COPY.seeJob}</Text>
             <MaterialIcons name="arrow-forward" size={18} color="#fff" />
           </TouchableOpacity>
         </View>
@@ -286,6 +294,7 @@ function BountyListItemComponent({
             work_type,
             poster_avatar: poster_avatar ?? undefined,
             is_for_honor: isForHonor,
+            payment_architecture_version: paymentArchitectureVersion ?? undefined,
             category,
             created_at: createdAt,
             position_in_list: position,
@@ -310,6 +319,7 @@ export const BountyListItem = React.memo(
     prev.location === next.location &&
     prev.description === next.description &&
     prev.isForHonor === next.isForHonor &&
+    prev.paymentArchitectureVersion === next.paymentArchitectureVersion &&
     prev.user_id === next.user_id &&
     prev.work_type === next.work_type &&
     prev.poster_avatar === next.poster_avatar &&
@@ -521,8 +531,10 @@ function makeStyles(t: AppTheme) {
     // Footer
     footer: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       alignItems: 'center',
       justifyContent: 'space-between',
+      gap: 12,
       backgroundColor: t.surfaceRaised,
       borderRadius: 20,
       padding: 16,
@@ -533,7 +545,7 @@ function makeStyles(t: AppTheme) {
       gap: 2,
     },
     priceLabel: {
-      fontSize: 12,
+      fontSize: 14,
       fontWeight: '600',
       color: t.textSecondary,
       textTransform: 'uppercase',
@@ -543,6 +555,11 @@ function makeStyles(t: AppTheme) {
       fontSize: 26,
       fontWeight: '800',
       color: t.primaryLight,
+    },
+    takeHome: {
+      fontSize: 15,
+      fontWeight: '700',
+      color: t.text,
     },
     priceValueHonor: {
       fontSize: 16,
@@ -556,12 +573,13 @@ function makeStyles(t: AppTheme) {
       backgroundColor: t.primary,
       paddingHorizontal: 20,
       paddingVertical: 14,
+      minHeight: 48,
       borderRadius: 12,
     },
     applyButtonText: {
       color: '#ffffff',
       fontWeight: '700',
-      fontSize: 15,
+      fontSize: 17,
     },
   });
 }
