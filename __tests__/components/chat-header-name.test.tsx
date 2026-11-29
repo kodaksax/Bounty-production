@@ -80,12 +80,21 @@ function chat(participantIds: string[], name = 'Your bounty', extra: Record<stri
 }
 
 describe('chat header name', () => {
-  it("a job thread whose other person hasn't loaded never shows the viewer's own name", () => {
-    // [bountyId].tsx's placeholder conversation before the counterpart loads.
+  it("a conversation listing only the viewer never shows the viewer's own name, nor loads forever", () => {
+    // The job thread's placeholder conversation passes headerTitle (next
+    // tests). Without it (the Messages routes), a viewer-only list means the
+    // other person deleted the chat on their side (#1032 review).
     const ui = chat(['hal']);
     expect(ui.queryByText('hal_himself')).toBeNull();
     expect(ui.queryByText('Your bounty')).toBeNull();
-    expect(ui.getByTestId('chat-header-name-loading')).toBeTruthy();
+    expect(ui.queryByTestId('chat-header-name-loading')).toBeNull();
+    expect(ui.getByText('Unknown person')).toBeTruthy();
+  });
+
+  it('the other person deleted the chat: the conversation keeps its own name', () => {
+    const ui = chat(['hal'], 'ana_from_list');
+    expect(ui.queryByTestId('chat-header-name-loading')).toBeNull();
+    expect(ui.getByText('ana_from_list')).toBeTruthy();
   });
 
   it('names the other participant from their own profile', () => {
@@ -114,6 +123,11 @@ describe('resolveChatHeaderName', () => {
   it('waits while the other person is unknown or loading', () => {
     expect(resolveChatHeaderName({ ...base, otherUserId: null })).toBeNull();
     expect(resolveChatHeaderName({ ...base, profileLoading: true })).toBeNull();
+    expect(resolveChatHeaderName({ ...base, profileLoading: true, viewerKnown: true })).toBeNull();
+  });
+  it('with the viewer known and nobody else listed, names the conversation instead of waiting', () => {
+    expect(resolveChatHeaderName({ ...base, otherUserId: null, viewerKnown: true })).toBe('ana_from_list');
+    expect(resolveChatHeaderName({ ...base, otherUserId: null, viewerKnown: true, conversationName: 'Unknown' })).toBe('Unknown person');
   });
   it('never shows a placeholder as a name', () => {
     for (const placeholder of ['Unknown', 'Your bounty', 'Your job', '']) {

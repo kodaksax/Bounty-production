@@ -190,6 +190,7 @@ export function ChatDetailScreen({
     otherUserId: otherUserId ?? null,
     profileUsername: otherProfile?.username ?? null,
     profileLoading: otherProfileLoading,
+    viewerKnown: !!currentUserId,
   })
   const nameForText = displayName ?? 'them'
   const avatarUrl = !conversation.isGroup && otherProfile?.avatar
@@ -774,6 +775,11 @@ const PLACEHOLDER_NAMES = new Set(['', 'unknown', 'your bounty', 'your job'])
  *    null, never the viewer's own profile.
  *  - Once the profile read is done without a username, the conversation's
  *    own name is used unless it is a placeholder.
+ *  - With the viewer known and nobody else in the participant list (the
+ *    other person deleted the chat on their side, which hides their
+ *    participant row, or left Bounty), there is no one to look up: the
+ *    conversation's name or "Unknown person", never an endless loading bar
+ *    (#1032 review).
  */
 export function resolveChatHeaderName(args: {
   headerTitle?: string | null
@@ -782,13 +788,16 @@ export function resolveChatHeaderName(args: {
   otherUserId: string | null
   profileUsername: string | null
   profileLoading: boolean
+  /** The signed-in viewer is known, so a missing otherUserId means "nobody else", not "not yet". */
+  viewerKnown?: boolean
 }): string | null {
   if (args.headerTitle !== undefined) return args.headerTitle?.trim() || null
   const conversationName = args.conversationName?.trim() ?? ''
   const usable = PLACEHOLDER_NAMES.has(conversationName.toLowerCase()) ? null : conversationName
   if (args.isGroup) return usable ?? 'Group chat'
   if (args.profileUsername?.trim()) return args.profileUsername.trim()
-  if (!args.otherUserId || args.profileLoading) return null
+  if (!args.otherUserId) return args.viewerKnown ? usable ?? 'Unknown person' : null
+  if (args.profileLoading) return null
   return usable ?? 'Unknown person'
 }
 
