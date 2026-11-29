@@ -119,6 +119,15 @@ describe('after being chosen', () => {
     expect(v.primary?.label).toBe('Send updated work');
     expect(v.show.changeRequested).toBe('Move it 5 cm left.');
   });
+
+  it('"The story so far" on the working stages (as the poster sees it), and not before the hire or after the work is sent', () => {
+    const working = describeHunterStage(input('in_progress'), NOW);
+    const changeAsked = describeHunterStage(input('in_progress', { submission: { status: 'revision_requested' } }), NOW);
+    expect(working.show.story).toBe(true);
+    expect(changeAsked.show.story).toBe(true);
+    expect(describeHunterStage(input('applied'), NOW).show.story).toBe(false);
+    expect(describeHunterStage(input('submitted_for_review', { submission: { status: 'pending' } }), NOW).show.story).toBe(false);
+  });
 });
 
 describe('H.9 — waiting for approval', () => {

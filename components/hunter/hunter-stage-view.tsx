@@ -21,6 +21,7 @@ import {
   OtherOptions,
   ReceiptRows,
   StageFooter,
+  StorySoFar,
   StageToast,
   WorkspaceHeader,
   WorkspaceLayout,
@@ -50,6 +51,8 @@ export interface HunterStageViewProps {
   yourNote?: string | null;
   /** H.7: the poster's latest message. */
   lastMessage?: { text: string; at: string } | null;
+  /** H.7 / M.3: "The story so far" (lib/utils/job-story-copy.ts). */
+  story?: { when: string; what: string }[] | null;
   /** H.10. */
   receipt?: { label: string; value: string; strong?: boolean }[] | null;
   /** H.10: RateCounterpartyCard. */
@@ -139,6 +142,8 @@ export function HunterStageScreen(props: HunterStageViewProps) {
           testID="last-poster-message"
         />
       ) : null}
+
+      {view.show.story && props.story ? <StorySoFar items={props.story} /> : null}
 
       {view.show.receipt && props.receipt ? <ReceiptRows rows={props.receipt} testID="hunter-receipt" /> : null}
       {props.rating}

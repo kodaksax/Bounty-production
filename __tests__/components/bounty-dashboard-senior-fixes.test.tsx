@@ -44,6 +44,9 @@ const mockDismissBanner = jest.fn();
 let mockHireLoaded = true;
 let mockHireAt: string | null = null;
 let mockConversationLoaded = true;
+// The event-log story (get_job_story) read.
+let mockStoryStatus: 'idle' | 'loading' | 'ready' | 'failed' = 'ready';
+let mockStoryRows: any[] = [];
 const mockFundingRequirement = jest.fn();
 const mockPush = jest.fn();
 const mockPlan = jest.fn();
@@ -153,6 +156,10 @@ jest.mock('../../hooks/useUnresolvedDeposit', () => ({
 jest.mock('../../hooks/useHireBanner', () => ({
   useHireBanner: () => ({ name: mockHireBannerName, ready: true, show: jest.fn(), dismiss: mockDismissBanner }),
 }));
+jest.mock('../../hooks/useJobStory', () => ({
+  useJobStory: (_id: unknown, enabled = true) =>
+    enabled ? { rows: mockStoryRows, status: mockStoryStatus, reload: jest.fn() } : { rows: [], status: 'idle', reload: jest.fn() },
+}));
 jest.mock('../../hooks/useJobWorkspaceData', () => ({
   useJobConversation: () => ({
     conversationId: null,
@@ -238,6 +245,8 @@ beforeEach(() => {
   mockHireLoaded = true;
   mockHireAt = null;
   mockConversationLoaded = true;
+  mockStoryStatus = 'ready';
+  mockStoryRows = [];
   // A real server reply for this at_accept job: nothing funded.
   mockFundingRequirement.mockResolvedValue({ bountyId: 'b1', fundingMode: 'at_accept', alreadyFunded: false });
   mockPlan.mockResolvedValue({ refundAmount: 0, destination: null });
@@ -851,5 +860,72 @@ describe('QA pass 2: resilience (2026-11-15)', () => {
     openOtherOptions();
     await screen.findByText(/You haven't paid anything yet\./);
     expect(screen.getByTestId('bounty-payment-state').props.accessibilityLiveRegion).toBe('polite');
+  });
+});
+
+describe('The story so far, from the event log', () => {
+  const DAY = 86_400_000;
+  const at = (daysAgo: number) => new Date(Date.now() - daysAgo * DAY).toISOString();
+  const row = (kind: string, daysAgo: number, extra: Record<string, unknown> = {}) => ({
+    kind,
+    at: at(daysAgo),
+    actor: null,
+    amount: null,
+    revision: null,
+    isEstimate: false,
+    ...extra,
+  });
+  const hired = () => {
+    mockBounty = { ...OPEN_AT_ACCEPT, status: 'in_progress', accepted_by: 'hunter-1', created_at: at(3) };
+    mockOtherParty = { id: 'hunter-1', name: 'ana_hunts', avatar: null };
+    mockHireAt = at(1);
+  };
+  const storyText = () => {
+    const out: string[] = [];
+    const walk = (n: any) => (typeof n === 'string' ? out.push(n) : (n?.children ?? []).forEach(walk));
+    walk(screen.getByTestId('story-so-far'));
+    return out.join(' | ');
+  };
+
+  it("tells what the server recorded: the helper's offer and the money held", () => {
+    hired();
+    mockStoryRows = [
+      row('posted', 3, { actor: 'you' }),
+      row('offer', 2, { actor: 'helper' }),
+      row('chosen', 1, { actor: 'you' }),
+      row('paid_in', 1, { actor: 'you', amount: 60 }),
+    ];
+    render(<BountyDashboard />);
+    expect(storyText()).toContain('ana_hunts made an offer');
+    expect(storyText()).toContain('You chose ana_hunts and paid $60 into Bounty');
+  });
+
+  it('says nothing about money the server has no record of (the old rebuild said "paid" from the funding mode)', () => {
+    hired();
+    mockStoryRows = [row('posted', 3, { actor: 'you' }), row('chosen', 1, { actor: 'you' })];
+    render(<BountyDashboard />);
+    expect(storyText()).toContain('You chose ana_hunts');
+    expect(storyText()).not.toMatch(/paid/);
+  });
+
+  it('only if the read failed: the job timestamps, as before', () => {
+    hired();
+    mockStoryStatus = 'failed';
+    render(<BountyDashboard />);
+    expect(storyText()).toContain('You posted the job');
+    expect(storyText()).toContain('You chose ana_hunts and paid $60 into Bounty');
+    expect(storyText()).not.toContain('made an offer');
+  });
+
+  it('while the read is out: the loader, never one story and then another', () => {
+    hired();
+    mockStoryStatus = 'loading';
+    const view = render(<BountyDashboard />);
+    expect(screen.getByText('Loading your job…')).toBeTruthy();
+    expect(screen.queryByTestId('story-so-far')).toBeNull();
+    mockStoryStatus = 'ready';
+    mockStoryRows = [row('posted', 3, { actor: 'you' }), row('offer', 2, { actor: 'helper' })];
+    view.rerender(<BountyDashboard />);
+    expect(storyText()).toContain('ana_hunts made an offer');
   });
 });

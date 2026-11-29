@@ -57,6 +57,8 @@ export interface HunterStageView extends StageViewModel<HunterActionKey> {
     yourNote: boolean;
     askedFor: boolean;
     lastMessage: boolean;
+    /** "The story so far" (lib/utils/job-story-copy.ts), as on the poster's working stages. */
+    story: boolean;
     receipt: boolean;
     rating: boolean;
     /** The review deadline line (only when FOCUS_POLICY.reviewWindow is set). */
@@ -124,6 +126,7 @@ const NO_BLOCKS: HunterStageView['show'] = {
   yourNote: false,
   askedFor: false,
   lastMessage: false,
+  story: false,
   receipt: false,
   rating: false,
   deadline: null,
@@ -338,7 +341,7 @@ export function describeHunterStage(input: HunterStageInput, now: Date = new Dat
           after: null,
           primary: action('tell_done', 'Send updated work', 'primary'),
           secondary: [action('message', `Message ${poster}`, 'secondary', 'chat-bubble-outline')],
-          show: { ...NO_BLOCKS, changeRequested: feedback, askedFor: true },
+          show: { ...NO_BLOCKS, changeRequested: feedback, askedFor: true, story: true },
         };
       }
       // The poster hasn't heard from this helper for the silence threshold.
@@ -357,7 +360,7 @@ export function describeHunterStage(input: HunterStageInput, now: Date = new Dat
           after: `When it's done, take a photo or two and tell ${poster} it's done.`,
           primary: action('message', `Message ${poster}`, 'primary', 'chat-bubble-outline'),
           secondary: [action('tell_done', `Tell ${poster} it's done`, 'secondary')],
-          show: { ...NO_BLOCKS, askedFor: true, lastMessage: true },
+          show: { ...NO_BLOCKS, askedFor: true, lastMessage: true, story: true },
         };
       }
       // Just chosen, nothing said yet: the next step is agreeing a time.
@@ -375,7 +378,7 @@ export function describeHunterStage(input: HunterStageInput, now: Date = new Dat
           after: `When it's done, take a photo or two and tell ${poster} it's done.`,
           primary: action('message', `Message ${poster}`, 'primary', 'chat-bubble-outline'),
           secondary: [action('tell_done', `Tell ${poster} it's done`, 'secondary')],
-          show: { ...NO_BLOCKS, askedFor: true },
+          show: { ...NO_BLOCKS, askedFor: true, story: true },
         };
       }
       return {
@@ -391,7 +394,7 @@ export function describeHunterStage(input: HunterStageInput, now: Date = new Dat
         after: `${Poster} checks the work and approves it.`,
         primary: action('tell_done', `Tell ${poster} it's done`, 'primary'),
         secondary: [action('message', `Message ${poster}`, 'secondary', 'chat-bubble-outline')],
-        show: { ...NO_BLOCKS, askedFor: true, lastMessage: true },
+        show: { ...NO_BLOCKS, askedFor: true, lastMessage: true, story: true },
       };
     }
 

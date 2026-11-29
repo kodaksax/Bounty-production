@@ -61,6 +61,7 @@ jest.mock('../../hooks/useBountyLifecycle', () => {
   return { useBountyLifecycle: () => value };
 });
 jest.mock('../../hooks/use-auth-context', () => ({ useAuthContext: () => ({ session: { user: { id: 'hunter' } } }) }));
+jest.mock('../../hooks/useJobStory', () => ({ useJobStory: () => ({ rows: [], status: 'failed', reload: jest.fn() }) }));
 jest.mock('../../hooks/useJobWorkspaceData', () => ({
   useJobConversation: () => ({ conversationId: null, lastFromOther: null, messages: [], messagesKnown: true, loaded: true, reload: mockReload }),
   useJobProblemRecords: () => ({ cancellation: null, dispute: null }),
