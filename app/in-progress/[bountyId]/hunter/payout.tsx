@@ -57,6 +57,8 @@ export default function HunterPayoutScreen() {
   const [isProcessing, setIsProcessing] = useState(false);
   // submitted_at of this hunter's submission while it waits on the poster.
   const [pendingSubmittedAt, setPendingSubmittedAt] = useState<string | null>(null);
+  // Set once the server hands overdue work to a person (review_escalated_at).
+  const [pendingEscalated, setPendingEscalated] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const worksBothSides = useWorksBothSides(currentUserId);
 
@@ -100,14 +102,15 @@ export default function HunterPayoutScreen() {
       // The review deadline is informational: never block the screen on it.
       completionService
         .getSubmission(id)
-        .then((submission) =>
-          setPendingSubmittedAt(
-            submission?.status === 'pending' && String(submission.hunter_id) === String(currentUserId)
-              ? (submission.submitted_at ?? null)
-              : null
-          )
-        )
-        .catch(() => setPendingSubmittedAt(null));
+        .then((submission) => {
+          const mine = submission?.status === 'pending' && String(submission.hunter_id) === String(currentUserId);
+          setPendingSubmittedAt(mine ? (submission?.submitted_at ?? null) : null);
+          setPendingEscalated(mine && !!submission?.review_escalated_at);
+        })
+        .catch(() => {
+          setPendingSubmittedAt(null);
+          setPendingEscalated(false);
+        });
 
       // Check if hunter has an accepted request for this bounty
       const requests = await bountyRequestService.getAll({
@@ -258,8 +261,9 @@ export default function HunterPayoutScreen() {
       submission: lifecycle.submission,
       hasDispute: lifecycle.hasDispute,
       reviewDeadline: reviewDeadline ? reviewDeadline.deadline : null,
+      reviewEscalated: pendingEscalated,
     });
-  }, [bounty, lifecycle.state, lifecycle.otherParty.name, lifecycle.submission, lifecycle.hasDispute, request?.status, reviewDeadline, payingSlow]);
+  }, [bounty, lifecycle.state, lifecycle.otherParty.name, lifecycle.submission, lifecycle.hasDispute, request?.status, reviewDeadline, pendingEscalated, payingSlow]);
 
   // H.9: "Sent to Jordan." straight after sending the work.
   React.useEffect(() => {

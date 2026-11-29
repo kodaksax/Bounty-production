@@ -146,11 +146,23 @@ describe('H.9 — waiting for approval', () => {
     );
   });
 
-  it('review window passed: a person at Bounty is looking, and the poster can still approve', () => {
+  it('review window passed, not yet escalated: a person will look soon, and the poster can still approve', () => {
     const deadline = new Date(2026, 10, 24, 12, 40);
     expect(reviewDeadlineLine('Jordan', deadline, new Date(2026, 10, 25, 9, 0))).toBe(
+      "Jordan didn't answer by yesterday at 12:40 pm, so a person at Bounty will look at your work soon. Jordan can still approve it."
+    );
+  });
+
+  it('review window passed and escalated (review_escalated_at): a person at Bounty is looking', () => {
+    const deadline = new Date(2026, 10, 24, 12, 40);
+    expect(reviewDeadlineLine('Jordan', deadline, new Date(2026, 10, 25, 9, 0), true)).toBe(
       "Jordan didn't answer by yesterday at 12:40 pm, so a person at Bounty is looking at your work. Jordan can still approve it."
     );
+    const v = describeHunterStage(
+      input('submitted_for_review', { submission: submitted, reviewDeadline: deadline, reviewEscalated: true }),
+      new Date(2026, 10, 25, 9, 0)
+    );
+    expect(v.show.deadline).toMatch(/so a person at Bounty is looking at your work\./);
   });
 
   it('review window with no poster name reads as a sentence', () => {

@@ -24,7 +24,7 @@ import type { BountyLifecycleState } from './bounty-lifecycle';
 import { JOB_STEP, stepDetail, stepLine } from './job-steps';
 import { describeIdLine } from './id-check-copy';
 import { DEFAULT_REQUEST_EXPIRY_HOURS, formatExpiryWindow } from './request-expiry';
-import { getReviewDeadline, reviewDeadlineDay } from './review-deadline';
+import { getReviewDeadline, reviewDeadlineSentence } from './review-deadline';
 import type { StageAction, StageMoney, StageViewModel } from './stage-copy-types';
 import { MIN_RATING_SAMPLE } from './trust-summary';
 
@@ -62,7 +62,13 @@ export interface PosterStageInput {
   helperName: string | null;
   /** Pending offers. */
   applicantCount: number;
-  submission?: { status?: string | null; proof_items?: unknown[] | null; submitted_at?: string | null } | null;
+  submission?: {
+    status?: string | null;
+    proof_items?: unknown[] | null;
+    submitted_at?: string | null;
+    /** Set by fn_process_completion_review_window when a person at Bounty takes it over. */
+    review_escalated_at?: string | null;
+  } | null;
   hasDispute: boolean;
   /** True when this poster opened the dispute, false when the helper did, null when unknown. */
   disputeOpenedByViewer?: boolean | null;
@@ -151,18 +157,18 @@ export function formatClock(iso: string | null | undefined): string | null {
 
 /**
  * E2E-17. "You have until Friday at 3:00 pm to check Ray's work. If you don't
- * answer by then, a person at Bounty will look at it." Says only what
- * fn_process_completion_review_window does at the deadline (see
- * FOCUS_POLICY.reviewWindow): a person takes it over, nothing is paid or
- * refunded by itself, and the poster can still decide.
+ * answer by then, a person at Bounty will look at it." The sentence itself is
+ * reviewDeadlineSentence's (review-deadline.ts), shared with every other
+ * screen that shows this deadline. `escalated`: the server has handed it to
+ * a person (completion_submissions.review_escalated_at is set).
  */
-export function posterReviewDeadlineLine(helperFirstName: string | null, deadline: Date, now: Date = new Date()): string {
-  const helpers = helperFirstName ? `${helperFirstName}'s` : "your helper's";
-  const when = `${reviewDeadlineDay(deadline, now)} at ${formatClock(deadline.toISOString())}`;
-  if (now.getTime() >= deadline.getTime()) {
-    return `You didn't answer by ${when}, so a person at Bounty is looking at it. You can still approve the work or ask for a change.`;
-  }
-  return `You have until ${when} to check ${helpers} work. If you don't answer by then, a person at Bounty will look at it.`;
+export function posterReviewDeadlineLine(
+  helperFirstName: string | null,
+  deadline: Date,
+  now: Date = new Date(),
+  escalated = false
+): string {
+  return reviewDeadlineSentence({ viewer: 'poster', otherName: helperFirstName, deadline, escalated, now });
 }
 
 function imageCount(proofItems: unknown[] | null | undefined): number {
@@ -229,7 +235,9 @@ function reviewDeadlineFor(input: PosterStageInput, helperFirstName: string | nu
   if (FOCUS_POLICY.reviewWindow === null) return null;
   if (input.submission?.status && input.submission.status !== 'pending') return null;
   const deadline = getReviewDeadline(input.submission?.submitted_at);
-  return deadline ? posterReviewDeadlineLine(helperFirstName, deadline, now) : null;
+  return deadline
+    ? posterReviewDeadlineLine(helperFirstName, deadline, now, !!input.submission?.review_escalated_at)
+    : null;
 }
 
 /**

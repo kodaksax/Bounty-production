@@ -527,9 +527,22 @@ describe('H — how long the poster has to check the work (E2E-17)', () => {
     );
   });
 
-  it('once it has passed, says a person at Bounty is looking and the poster can still decide', () => {
+  it('once it has passed, before the server escalates: a person will look soon; the poster can still decide', () => {
     FOCUS_POLICY.reviewWindow = 72;
     expect(review({ now: new Date(sent.getTime() + 100 * HOUR) }).show.deadline).toBe(
+      "You didn't answer by yesterday at 12:00 pm, so a person at Bounty will look at it soon. You can still approve the work or ask for a change."
+    );
+  });
+
+  it('says a person "is looking" only once review_escalated_at is set', () => {
+    FOCUS_POLICY.reviewWindow = 72;
+    const escalated = {
+      status: 'pending',
+      proof_items: [],
+      submitted_at: sent.toISOString(),
+      review_escalated_at: new Date(sent.getTime() + 72.2 * HOUR).toISOString(),
+    };
+    expect(review({ submission: escalated, now: new Date(sent.getTime() + 100 * HOUR) }).show.deadline).toBe(
       "You didn't answer by yesterday at 12:00 pm, so a person at Bounty is looking at it. You can still approve the work or ask for a change."
     );
   });

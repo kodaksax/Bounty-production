@@ -26,7 +26,7 @@ import type { BountyLifecycleState } from './bounty-lifecycle';
 import { sinceDay, type HiredPhase } from './hired-phase';
 import { JOB_STEP, stepDetail, stepLine } from './job-steps';
 import { formatClock } from './poster-stage-copy';
-import { reviewDeadlineDay } from './review-deadline';
+import { reviewDeadlineSentence } from './review-deadline';
 import type { StageAction, StageMoney, StageViewModel } from './stage-copy-types';
 
 export type HunterActionKey =
@@ -78,6 +78,8 @@ export interface HunterStageInput {
   disputeOpenedByViewer?: boolean | null;
   /** The review window's deadline, already gated on FOCUS_POLICY.reviewWindow. */
   reviewDeadline?: Date | null;
+  /** The server has handed the overdue work to a person (completion_submissions.review_escalated_at). */
+  reviewEscalated?: boolean;
   /** Server-authoritative fee for a completed release, when known. */
   actualFee?: number | null;
   canRate?: boolean;
@@ -123,19 +125,18 @@ const NO_BLOCKS: HunterStageView['show'] = {
 
 /**
  * E2E-17. "Lee has until Friday at 3:00 pm to check your work. If Lee doesn't
- * answer by then, a person at Bounty will look at it." Says only what
- * fn_process_completion_review_window does at the deadline (see
- * FOCUS_POLICY.reviewWindow): a person takes it over; nothing is paid or
- * refunded by itself.
+ * answer by then, a person at Bounty will look at it." The sentence itself is
+ * reviewDeadlineSentence's (review-deadline.ts), shared with every other
+ * screen that shows this deadline. `escalated`: the server has handed it to
+ * a person (completion_submissions.review_escalated_at is set).
  */
-export function reviewDeadlineLine(posterFirstName: string | null, deadline: Date, now: Date = new Date()): string {
-  const Poster = posterFirstName ?? 'The poster';
-  const poster = posterFirstName ?? 'the poster';
-  const when = `${reviewDeadlineDay(deadline, now)} at ${formatClock(deadline.toISOString())}`;
-  if (now.getTime() >= deadline.getTime()) {
-    return `${Poster} didn't answer by ${when}, so a person at Bounty is looking at your work. ${Poster} can still approve it.`;
-  }
-  return `${Poster} has until ${when} to check your work. If ${poster} doesn't answer by then, a person at Bounty will look at it.`;
+export function reviewDeadlineLine(
+  posterFirstName: string | null,
+  deadline: Date,
+  now: Date = new Date(),
+  escalated = false
+): string {
+  return reviewDeadlineSentence({ viewer: 'hunter', otherName: posterFirstName, deadline, escalated, now });
 }
 
 export function describeHunterStage(input: HunterStageInput, now: Date = new Date()): HunterStageView {
@@ -263,7 +264,9 @@ export function describeHunterStage(input: HunterStageInput, now: Date = new Dat
         primary: action('message', `Message ${poster}`, 'quiet', 'chat-bubble-outline'),
         show: {
           ...NO_BLOCKS,
-          deadline: input.reviewDeadline ? reviewDeadlineLine(firstName(posterFull), input.reviewDeadline, now) : null,
+          deadline: input.reviewDeadline
+            ? reviewDeadlineLine(firstName(posterFull), input.reviewDeadline, now, !!input.reviewEscalated)
+            : null,
         },
       };
     }

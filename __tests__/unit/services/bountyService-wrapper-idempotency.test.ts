@@ -16,6 +16,8 @@ jest.mock('../../../lib/services/bounty-service', () => ({
   bountyService: {
     create: jest.fn(),
   },
+  // The real check: createBounty runs it before the offline queue (E2E-20).
+  assertWorkType: jest.requireActual('../../../lib/services/bounty-service').assertWorkType,
 }));
 
 jest.mock('../../../lib/services/analytics-service', () => ({
@@ -219,5 +221,38 @@ describe('bountyService.createBounty (wrapper idempotency)', () => {
 
     expect(result).toEqual({ bounty, created: true });
     expect(baseBountyService.create).toHaveBeenCalledTimes(2);
+  });
+});
+
+// E2E-20 review: offline, the composer queues its own payload, past
+// baseBountyService.create's check. A draft without a work type must fail at
+// the tap, not after reconnect (where replay refuses it and the job never posts).
+describe('bountyService.createBounty: work type before the offline queue', () => {
+  const { offlineQueueService } = require('../../../lib/services/offline-queue-service');
+  const { WORK_TYPE_REQUIRED } = jest.requireActual('../../../lib/services/bounty-service');
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    __resetIdempotencyCacheForTests();
+  });
+  afterEach(() => {
+    offlineQueueService.getOnlineStatus.mockReturnValue(true);
+  });
+
+  it('offline without a work type: rejected, never queued', async () => {
+    offlineQueueService.getOnlineStatus.mockReturnValue(false);
+    await expect(bountyService.createBounty(makeDraft({ workType: undefined as any }))).rejects.toThrow(WORK_TYPE_REQUIRED);
+    expect(offlineQueueService.enqueue).not.toHaveBeenCalled();
+    expect(baseBountyService.create).not.toHaveBeenCalled();
+  });
+
+  it('offline with a work type: queued as before', async () => {
+    offlineQueueService.getOnlineStatus.mockReturnValue(false);
+    const { bounty, created } = await bountyService.createBounty(makeDraft({ workType: 'in_person', location: 'Austin, TX' }));
+    expect(created).toBe(true);
+    expect(String(bounty.id)).toMatch(/^temp-/);
+    expect(offlineQueueService.enqueue).toHaveBeenCalledWith('bounty', expect.objectContaining({
+      bounty: expect.objectContaining({ work_type: 'in_person' }),
+    }));
   });
 });

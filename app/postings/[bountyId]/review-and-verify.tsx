@@ -497,7 +497,10 @@ export default function ReviewAndVerifyScreen() {
 
   const reviewDeadline =
     reviewSubmission?.status === 'pending'
-      ? getReviewDeadlineStatus(reviewSubmission.submitted_at, 'poster')
+      ? getReviewDeadlineStatus(reviewSubmission.submitted_at, 'poster', new Date(), {
+          otherName: hunterProfile?.username ?? null,
+          escalatedAt: reviewSubmission.review_escalated_at ?? null,
+        })
       : null;
 
   if (isLoading) {
