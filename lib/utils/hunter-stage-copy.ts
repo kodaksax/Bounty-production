@@ -408,6 +408,12 @@ export function hunterHeaderMeta(amount: number | null | undefined, isForHonor: 
 
 // ── H.1 / H.2 / X.2 — the public job page and the offer sheet ────────────
 
+/**
+ * U+2060 WORD JOINER: keeps "−" on the same line as "$1.75". At 200% text the
+ * fee value wrapped between them (staging, offer sheet at 195px).
+ */
+export const NO_BREAK = '\u2060';
+
 /** Always to the cent ("$35.00"), so the three take-home rows line up. */
 export function formatCents(dollars: number): string {
   return new Intl.NumberFormat('en-US', {
@@ -460,7 +466,7 @@ export function describeTakeHome(args: {
   return {
     rows: [
       { label: 'Pays', value: formatCents(split.gross) },
-      { label: `Bounty's fee (${effectiveFeePercent(split.gross, split.fee)}%)`, value: `−${formatCents(split.fee)}` },
+      { label: `Bounty's fee (${effectiveFeePercent(split.gross, split.fee)}%)`, value: `−${NO_BREAK}${formatCents(split.fee)}` },
       { label: 'You get', value: net, strong: true },
     ],
     // DESIGN-GAP: the brief's "once you've set up payouts" uses a word the

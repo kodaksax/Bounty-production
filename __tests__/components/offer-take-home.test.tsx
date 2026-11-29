@@ -104,7 +104,7 @@ describe('job detail (the modal the feed opens)', () => {
     expect(getByText('Pays')).toBeTruthy();
     expect(getByText('$30.00')).toBeTruthy();
     expect(getByText("Bounty's fee (5%)")).toBeTruthy();
-    expect(getByText('−$1.50')).toBeTruthy();
+    expect(getByText('−\u2060$1.50')).toBeTruthy();
     expect(getByText('You get')).toBeTruthy();
     expect(getByText('$28.50')).toBeTruthy();
     expect(getByTestId('detail-take-home-how-paid').props.children).toBe(HOW_PAID_30);
@@ -212,7 +212,7 @@ describe('offer sheet (public job page)', () => {
     const { getByText, getByTestId, queryByTestId } = sheet(true);
     expect(getByText('$35.00')).toBeTruthy();
     expect(getByText("Bounty's fee (5%)")).toBeTruthy();
-    expect(getByText('−$1.75')).toBeTruthy();
+    expect(getByText('−\u2060$1.75')).toBeTruthy();
     expect(getByText('$33.25')).toBeTruthy();
     expect(getByTestId('offer-take-home-how-paid').props.children).toBe(
       "When Lee says the job is done, $33.25 goes to your Bounty wallet. You can move it to your bank (1–3 business days) once you've added your bank."

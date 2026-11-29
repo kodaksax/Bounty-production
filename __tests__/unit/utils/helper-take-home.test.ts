@@ -87,7 +87,7 @@ describe('job detail and offer sheet: Pays / Bounty\'s fee / You get', () => {
     const t = describeTakeHome({ amount: 35, posterName: 'Lee', releasesToWallet: true });
     expect(t?.rows).toEqual([
       { label: 'Pays', value: '$35.00' },
-      { label: "Bounty's fee (5%)", value: '−$1.75' },
+      { label: "Bounty's fee (5%)", value: '−\u2060$1.75' },
       { label: 'You get', value: '$33.25', strong: true },
     ]);
     expect(t?.howPaid).toBe(
@@ -96,10 +96,10 @@ describe('job detail and offer sheet: Pays / Bounty\'s fee / You get', () => {
   });
 
   it.each([
-    [30, '$30.00', '−$1.50', '$28.50'],
-    [33.33, '$33.33', '−$1.67', '$31.66'],
-    [0.99, '$0.99', '−$0.05', '$0.94'],
-    [10_000, '$10,000.00', '−$500.00', '$9,500.00'],
+    [30, '$30.00', '−\u2060$1.50', '$28.50'],
+    [33.33, '$33.33', '−\u2060$1.67', '$31.66'],
+    [0.99, '$0.99', '−\u2060$0.05', '$0.94'],
+    [10_000, '$10,000.00', '−\u2060$500.00', '$9,500.00'],
   ])('$%p reads %s / %s / %s', (amount, pays, fee, net) => {
     const t = describeTakeHome({ amount, posterName: 'Lee', releasesToWallet: true });
     expect(t?.rows.map((r) => r.value)).toEqual([pays, fee, net]);
