@@ -99,6 +99,8 @@ export interface CompletionSubmission {
   status: 'pending' | 'approved' | 'rejected' | 'revision_requested';
   poster_feedback?: string;
   revision_count?: number;
+  /** Set by fn_process_completion_review_window when overdue work goes to a person at Bounty. */
+  review_escalated_at?: string | null;
 }
 
 export interface ProofItem {

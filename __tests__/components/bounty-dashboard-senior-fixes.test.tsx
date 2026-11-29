@@ -25,11 +25,13 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import React from 'react';
 import { Alert } from 'react-native';
+import { FOCUS_POLICY } from '../../lib/constants/focus-policy';
 import { resolveBountyLifecycle } from '../../lib/utils/bounty-lifecycle';
 import { lightTheme } from '../../lib/themes/lightTheme';
 
 let mockBounty: any;
 let mockLifecycleArgs: Record<string, unknown> = {};
+let mockSubmission: Record<string, unknown> | null = null;
 let mockOtherParty: { id: string | null; name: string | null; avatar: string | null };
 let mockParams: Record<string, string> = { bountyId: 'b1' };
 let mockApplicationCount = 0;
@@ -103,7 +105,7 @@ jest.mock('../../hooks/useBountyLifecycle', () => ({
     state: resolveBountyLifecycle({ bounty: mockBounty, role: 'poster', ...mockLifecycleArgs } as any),
     otherParty: mockOtherParty,
     applicationCount: mockApplicationCount,
-    submission: null,
+    submission: mockSubmission,
     isLoading: false,
     error: null,
     notFound: false,
@@ -227,6 +229,7 @@ beforeEach(() => {
   mockParams = { bountyId: 'b1' };
   mockBounty = { ...OPEN_AT_ACCEPT };
   mockLifecycleArgs = {};
+  mockSubmission = null;
   mockOtherParty = { id: null, name: null, avatar: null };
   mockApplicationCount = 0;
   mockApplicantsReady = true;
@@ -503,6 +506,34 @@ describe('Fix 3: completion review', () => {
       expect.objectContaining({ pathname: '/postings/[bountyId]/review-and-verify' })
     );
     expect(mockApproveAndRelease).not.toHaveBeenCalled();
+  });
+});
+
+describe('E2E-17: how long the poster has to check the work', () => {
+  const submittedAt = new Date(Date.now() - 2 * 3600e3).toISOString();
+  function renderReview() {
+    mockBounty = { ...OPEN_AT_ACCEPT, status: 'in_progress', accepted_by: 'hunter-1' };
+    mockLifecycleArgs = { submissionStatus: 'pending' };
+    mockSubmission = { id: 's1', status: 'pending', proof_items: [], submitted_at: submittedAt, hunter_id: 'hunter-1' };
+    render(<BountyDashboard />);
+  }
+
+  afterEach(() => {
+    FOCUS_POLICY.reviewWindow = null;
+  });
+
+  it('shows nothing while FOCUS_POLICY.reviewWindow is unset', () => {
+    renderReview();
+    expect(screen.getByLabelText('Review the completed work')).toBeTruthy();
+    expect(screen.queryByTestId('review-deadline')).toBeNull();
+  });
+
+  it('shows the deadline and what happens after it once the window is set', () => {
+    FOCUS_POLICY.reviewWindow = 72;
+    renderReview();
+    expect(within(screen.getByTestId('review-deadline')).getByText(
+      /^You have until .+ to check .+ work\. If you don't answer by then, a person at Bounty will look at it\.$/
+    )).toBeTruthy();
   });
 });
 

@@ -78,3 +78,21 @@ export function getFeaturedFlag(job: Pick<MyJob, 'finished' | 'needsYou' | 'rank
   }
   return { kind: 'ok', text: 'Nothing to do yet', icon: 'hourglass-empty' };
 }
+
+/**
+ * The featured card's photo and words are one tap target (E2E-15), so a
+ * screen reader hears them as one button: the flag, whose job, the title,
+ * what's happening, and the money and story lines when there are any.
+ */
+export function featuredCardOpenLabel(
+  job: Pick<MyJob, 'contextLine' | 'title' | 'status' | 'detail' | 'historyLine'>,
+  flagText: string
+): string {
+  return [flagText, job.contextLine, job.title, job.status.text, job.detail, job.historyLine]
+    .map((part) => part?.trim().replace(/[.!?]$/, ''))
+    .filter(Boolean)
+    .join('. ')
+    .concat('.');
+}
+
+export const FEATURED_CARD_OPEN_HINT = 'Opens the job.';

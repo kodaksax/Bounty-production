@@ -305,6 +305,8 @@ export function MyJobsScreen({ initialTab, linkBountyId, setActiveScreen, isActi
             manageActions={getJobManageActions(featuredJob)}
             onPrimary={() => openTarget(featuredJob.cta.target)}
             onManageAction={(action) => runManageAction(action, featuredJob)}
+            // E2E-15: the photo and words open the job's own page, whatever the main button does.
+            onOpenCard={() => openTarget({ kind: 'workspace', side: featuredJob.side, bountyId: featuredJob.bountyId })}
             onOpenJob={
               featuredJob.cta.target.kind === 'thread'
                 ? () => openTarget({ kind: 'workspace', side: featuredJob.side, bountyId: featuredJob.bountyId })

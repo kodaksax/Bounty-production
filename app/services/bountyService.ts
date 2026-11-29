@@ -1,7 +1,7 @@
 import type { BountyDraft } from 'app/hooks/useBountyDraft';
 import { requirementsFingerprint, validateRequirements } from '../../lib/capabilities';
 import { analyticsService } from 'lib/services/analytics-service';
-import { bountyService as baseBountyService } from 'lib/services/bounty-service';
+import { assertWorkType, bountyService as baseBountyService } from 'lib/services/bounty-service';
 import type { Bounty } from 'lib/services/database.types';
 import { performanceService } from 'lib/services/performance-service';
 import { offlineQueueService } from 'lib/services/offline-queue-service';
@@ -241,6 +241,11 @@ export const bountyService = {
         // sending it is safe even from a hostile client.
         ...(options.fundingMode === 'at_accept' ? { funding_mode: 'at_accept' as const } : {}),
       };
+
+      // E2E-20: the composer queues this payload itself when offline, past
+      // baseBountyService.create's check, so check it here: a create without
+      // work_type fails now, with the message, rather than after reconnect.
+      assertWorkType(payload);
 
       // If offline, enqueue the bounty for later processing and return an optimistic temp object
       const isOnline = offlineQueueService.getOnlineStatus();

@@ -27,7 +27,7 @@ jest.mock('../../../lib/services/websocket-adapter', () => ({
 }));
 
 // After mocks are in place, import the service under test
-const { bountyService } = require('../../../lib/services/bounty-service');
+const { bountyService, WORK_TYPE_REQUIRED } = require('../../../lib/services/bounty-service');
 const { supabase } = require('../../../lib/supabase');
 const NetInfo = require('@react-native-community/netinfo');
 const { validateTitle } = require('../../../lib/utils/bounty-validation');
@@ -180,7 +180,7 @@ describe('bountyService', () => {
     supabase.from.mockReturnValue({ insert });
     const fetchSpy = jest.spyOn(global, 'fetch');
     try {
-      await expect(bountyService.create({ title: 'Organize household items', requirements_payload: payload })).rejects.toThrow('Task capabilities are unavailable');
+      await expect(bountyService.create({ title: 'Organize household items', work_type: 'in_person', requirements_payload: payload })).rejects.toThrow('Task capabilities are unavailable');
       expect(insert).toHaveBeenCalledTimes(1);
       expect(insert.mock.calls[0][0].requirements_payload).toEqual(payload);
       expect(fetchSpy).not.toHaveBeenCalled();
@@ -198,7 +198,7 @@ describe('bountyService', () => {
     (validateTitle as jest.Mock).mockReturnValue(null);
     (NetInfo.fetch as jest.Mock).mockResolvedValue({ isConnected: false });
     const payload = { taxonomy_version: 1, task_id: 'organize_items', terms: [] };
-    await bountyService.create({ title: 'Organize household items', requirements_payload: payload });
+    await bountyService.create({ title: 'Organize household items', work_type: 'in_person', requirements_payload: payload });
     expect(offlineQueueService.enqueue).toHaveBeenCalledWith('bounty', {
       bounty: expect.objectContaining({ requirements_payload: payload }),
     });
@@ -208,10 +208,49 @@ describe('bountyService', () => {
     (validateTitle as jest.Mock).mockReturnValue(null);
     (NetInfo.fetch as jest.Mock).mockResolvedValue({ isConnected: false });
 
-    const queued = await bountyService.create({ title: 'Offline bounty' });
+    const queued = await bountyService.create({ title: 'Offline bounty', work_type: 'online' });
     expect(offlineQueueService.enqueue).toHaveBeenCalledWith('bounty', expect.any(Object));
     expect(queued).toHaveProperty('status', 'open');
     expect(typeof queued.id).toBe('number');
+  });
+
+  // E2E-20: bounties.work_type defaults to 'online' in the database, so a create
+  // without it would quietly turn an in-person job "Online".
+  describe('work_type is required on every create', () => {
+    const realFetch = (global as any).fetch;
+    beforeEach(() => {
+      jest.clearAllMocks();
+      (validateTitle as jest.Mock).mockReturnValue(null);
+      (global as any).fetch = jest.fn();
+    });
+    afterAll(() => {
+      (global as any).fetch = realFetch;
+    });
+
+    it('create without work_type: never inserts, queues or relays', async () => {
+      (NetInfo.fetch as jest.Mock).mockResolvedValue({ isConnected: true });
+      await expect(bountyService.create({ title: 'Fix the gate', poster_id: 'poster-1' } as any)).rejects.toThrow(WORK_TYPE_REQUIRED);
+      expect(supabase.from).not.toHaveBeenCalledWith('bounties');
+      expect((global as any).fetch).not.toHaveBeenCalled();
+    });
+
+    it('offline create without work_type is never queued', async () => {
+      (NetInfo.fetch as jest.Mock).mockResolvedValue({ isConnected: false });
+      await expect(bountyService.create({ title: 'Fix the gate' } as any)).rejects.toThrow(WORK_TYPE_REQUIRED);
+      expect(offlineQueueService.enqueue).not.toHaveBeenCalled();
+    });
+
+    it('a queued bounty without work_type is not inserted on replay', async () => {
+      await expect(bountyService.processQueuedBounty({ title: 'Fix the gate', poster_id: 'poster-1' } as any)).rejects.toThrow(WORK_TYPE_REQUIRED);
+      expect(supabase.from).not.toHaveBeenCalled();
+      expect((global as any).fetch).not.toHaveBeenCalled();
+    });
+
+    it('rejects anything but online / in_person', async () => {
+      (NetInfo.fetch as jest.Mock).mockResolvedValue({ isConnected: false });
+      await expect(bountyService.create({ title: 'Fix the gate', work_type: 'remote' } as any)).rejects.toThrow(WORK_TYPE_REQUIRED);
+      await expect(bountyService.create({ title: 'Fix the gate', work_type: 'in_person' } as any)).resolves.toBeTruthy();
+    });
   });
 
   it('update rejects an invalid id with a plain reason instead of returning null', async () => {
@@ -392,6 +431,7 @@ describe('bountyService', () => {
     const created = await bountyService.create({
       title: 'test create',
       poster_id: 'poster-1',
+      work_type: 'online',
     } as any);
     expect(created).not.toBeNull();
     expect((created as any).id).toBe(100);

@@ -406,6 +406,7 @@ function BountyThreadScreen() {
       cancellationRequestedByRole: cancellation?.requesterType ?? null,
       otherPartyName: otherName,
       submittedAt: submission?.submitted_at ?? null,
+      reviewEscalatedAt: submission?.review_escalated_at ?? null,
     });
   }, [bounty, role, viewerId, request, submission, hasActiveDispute, cancellation, otherName, posterOfferCount]);
 

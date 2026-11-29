@@ -1,3 +1,5 @@
+import { FOCUS_POLICY } from './constants/focus-policy';
+
 // Feature flags for phased rollout
 export const FOLLOW_FEATURE_ENABLED = false; // Toggle to enable follow/follower functionality
 export const HUNTER_CAPABILITIES_ENABLED = false;
@@ -11,11 +13,12 @@ export const ONBOARDING_SKIP_AUTH_ENABLED = false;
 
 // The poster's 72-hour review window: "You have until … If you don't
 // respond, Bounty reviews it" / "Bounty support is reviewing this"
-// (lib/utils/review-deadline.ts, and the matching dispute-reason help text).
-// Nothing backs that promise until migrations
-// 20261002120000_escrow_recourse_states and
-// 20261002120100_review_window_and_recourse_queue are applied — as of
-// 2026-10-19 they are applied on neither staging nor production, and no
-// cron reviews overdue work. Flip to true in the same release that applies
-// both on production (a JS-only change, so OTA-safe). (SBA-10)
-export const REVIEW_WINDOW_ENABLED = false;
+// (lib/utils/review-deadline.ts, the job pages' deadline lines, and the
+// matching dispute-reason help text). One switch: FOCUS_POLICY.reviewWindow
+// (lib/constants/focus-policy.ts), so the job pages and the older screens
+// can't disagree. On staging the window's cron has been live since
+// 2026-10-20 (checked 2026-11-29: last run succeeded, 21 overdue
+// submissions queued for support, none approved by it). Set the policy value
+// in the release that confirms the same on production (JS-only, OTA-safe).
+// (SBA-10, E2E-17)
+export const REVIEW_WINDOW_ENABLED = FOCUS_POLICY.reviewWindow !== null;

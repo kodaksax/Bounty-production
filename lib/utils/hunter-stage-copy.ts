@@ -32,6 +32,7 @@ import type { BountyLifecycleState } from './bounty-lifecycle';
 import { sinceDay, type HiredPhase } from './hired-phase';
 import { JOB_STEP, stepDetail, stepLine } from './job-steps';
 import { formatClock } from './poster-stage-copy';
+import { reviewDeadlineSentence } from './review-deadline';
 import type { StageAction, StageMoney, StageViewModel, ThreadCardCopy, ThreadCardInput } from './stage-copy-types';
 import { SHARED_THREAD_CARD } from './shared-job-copy';
 
@@ -58,7 +59,7 @@ export interface HunterStageView extends StageViewModel<HunterActionKey> {
     lastMessage: boolean;
     receipt: boolean;
     rating: boolean;
-    /** The review deadline line (only when REVIEW_WINDOW_ENABLED). */
+    /** The review deadline line (only when FOCUS_POLICY.reviewWindow is set). */
     deadline: string | null;
     /** The change the poster asked for, quoted (M.3 in the workspace). */
     changeRequested: string | null;
@@ -82,8 +83,10 @@ export interface HunterStageInput {
   hasDispute: boolean;
   /** True when this hunter opened the dispute, false when the poster did. */
   disputeOpenedByViewer?: boolean | null;
-  /** The review window's deadline, already gated on REVIEW_WINDOW_ENABLED. */
+  /** The review window's deadline, already gated on FOCUS_POLICY.reviewWindow. */
   reviewDeadline?: Date | null;
+  /** The server has handed the overdue work to a person (completion_submissions.review_escalated_at). */
+  reviewEscalated?: boolean;
   /** Server-authoritative fee for a completed release, when known. */
   actualFee?: number | null;
   canRate?: boolean;
@@ -127,10 +130,20 @@ const NO_BLOCKS: HunterStageView['show'] = {
   changeRequested: null,
 };
 
-/** "Jordan has until Tuesday at 12:40 pm to approve the work or raise a problem. …" */
-export function reviewDeadlineLine(poster: string, deadline: Date, now: Date = new Date()): string {
-  const when = [formatJobDay(deadline.toISOString(), now), formatClock(deadline.toISOString())].filter(Boolean).join(' at ');
-  return `${poster} has until ${when} to approve the work or raise a problem. If they don't respond, Bounty reviews it.`;
+/**
+ * E2E-17. "Lee has until Friday at 3:00 pm to check your work. If Lee doesn't
+ * answer by then, a person at Bounty will look at it." The sentence itself is
+ * reviewDeadlineSentence's (review-deadline.ts), shared with every other
+ * screen that shows this deadline. `escalated`: the server has handed it to
+ * a person (completion_submissions.review_escalated_at is set).
+ */
+export function reviewDeadlineLine(
+  posterFirstName: string | null,
+  deadline: Date,
+  now: Date = new Date(),
+  escalated = false
+): string {
+  return reviewDeadlineSentence({ viewer: 'hunter', otherName: posterFirstName, deadline, escalated, now });
 }
 
 export function describeHunterStage(input: HunterStageInput, now: Date = new Date()): HunterStageView {
@@ -300,7 +313,12 @@ export function describeHunterStage(input: HunterStageInput, now: Date = new Dat
         // Verified: trg_completion_review_notification notifies on both outcomes.
         after: "You'll get a notification either way.",
         primary: action('message', `Message ${poster}`, 'quiet', 'chat-bubble-outline'),
-        show: { ...NO_BLOCKS, deadline: input.reviewDeadline ? reviewDeadlineLine(Poster, input.reviewDeadline, now) : null },
+        show: {
+          ...NO_BLOCKS,
+          deadline: input.reviewDeadline
+            ? reviewDeadlineLine(firstName(posterFull), input.reviewDeadline, now, !!input.reviewEscalated)
+            : null,
+        },
       };
     }
 

@@ -38,7 +38,8 @@ function bothSides() {
   );
 }
 
-const SUPPORT_PROMISE = /Bounty support is reviewing|Bounty reviews it|support reviews it anyway|Bounty is reviewing/;
+// Also the shared deadline sentence (reviewDeadlineSentence): none of it while the window is off.
+const SUPPORT_PROMISE = /Bounty support is reviewing|Bounty reviews it|support reviews it anyway|Bounty is reviewing|a person at Bounty (is looking|will look)/;
 
 it('defaults off', () => {
   expect(REVIEW_WINDOW_ENABLED).toBe(false);

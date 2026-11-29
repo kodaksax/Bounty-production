@@ -48,6 +48,7 @@ const createTestBounty = (overrides: Partial<any> = {}) => ({
   timeline: '1 week',
   skills_required: 'Testing',
   poster_id: 'user-123',
+  work_type: 'in_person' as const,
   ...overrides,
 });
 

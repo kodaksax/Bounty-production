@@ -154,6 +154,20 @@ const MIN_TITLE_LENGTH_FOR_DUPLICATE_CHECK = 10; // Minimum title length for sub
  */
 // Using `escapeIlike` and `quotePostgrestValue` from lib/utils/postgrest-utils
 
+/**
+ * E2E-20: bounties.work_type has a database default of 'online', so a create
+ * that leaves it out turns an in-person job "Online" (no distance on offers,
+ * no address). Every create says which it is; a missing one is a bug in the
+ * caller, so it fails loudly rather than quietly becoming 'online'.
+ */
+export const WORK_TYPE_REQUIRED = 'Choose whether the job is in person or online.';
+export function assertWorkType(bounty: { work_type?: unknown }): void {
+  if (bounty.work_type !== 'online' && bounty.work_type !== 'in_person') {
+    logger.error('Bounty create without work_type', { work_type: bounty.work_type });
+    throw new Error(WORK_TYPE_REQUIRED);
+  }
+}
+
 export const bountyService = {
   /**
    * When each bounty is funded ('at_post' or 'at_accept'), for a list of the
@@ -886,6 +900,9 @@ export const bountyService = {
         throw new Error(contactInfoError);
       }
 
+      // Before the offline queue too, so a bad payload is never queued.
+      assertWorkType(bounty);
+
       // Spam prevention: rate limiting - max 10 bounties per day
       const posterId = (bounty as any).poster_id || (bounty as any).user_id;
       if (posterId && isSupabaseConfigured) {
@@ -1051,7 +1068,7 @@ export const bountyService = {
                 status: (normalized as any).status || 'open',
                 timeline: (normalized as any).timeline ?? '',
                 skills_required: (normalized as any).skills_required ?? '',
-                work_type: (normalized as any).work_type || 'online',
+                work_type: normalized.work_type,
               })
             ),
           });
@@ -1399,6 +1416,7 @@ export const bountyService = {
   async processQueuedBounty(bounty: Omit<Bounty, 'id' | 'created_at'>): Promise<Bounty | null> {
     // Use direct create logic without offline queueing
     try {
+      assertWorkType(bounty);
       if (bounty.requirements_payload !== undefined) {
         validateRequirements(bounty.requirements_payload);
         if (!isSupabaseConfigured) throw new Error(CAPABILITY_UNAVAILABLE);
@@ -1460,7 +1478,7 @@ export const bountyService = {
             status: (bounty as any).status || 'open',
             timeline: (bounty as any).timeline ?? '',
             skills_required: (bounty as any).skills_required ?? '',
-            work_type: (bounty as any).work_type || 'online',
+            work_type: bounty.work_type,
           }),
         });
         if (!relayResp.ok) {

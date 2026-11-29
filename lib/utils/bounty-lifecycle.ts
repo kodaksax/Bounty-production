@@ -198,6 +198,8 @@ export interface BountyLifecycleInput {
    * 72-hour review window, which both sides see (lib/utils/review-deadline.ts).
    */
   submittedAt?: string | null;
+  /** completion_submissions.review_escalated_at: a person at Bounty has taken overdue work over. */
+  reviewEscalatedAt?: string | null;
   /** Clock override, for tests. */
   now?: Date;
 }
@@ -390,6 +392,7 @@ export function resolveBountyLifecycle(input: BountyLifecycleInput): BountyLifec
     otherPartyName = null,
     paymentState = null,
     submittedAt = null,
+    reviewEscalatedAt = null,
     now,
   } = input;
 
@@ -398,7 +401,10 @@ export function resolveBountyLifecycle(input: BountyLifecycleInput): BountyLifec
   const revisionRequested = submissionStatus === 'revision_requested';
   const review =
     submissionPending && role !== 'visitor'
-      ? getReviewDeadlineStatus(submittedAt, isPoster ? 'poster' : 'hunter', now ?? new Date())
+      ? getReviewDeadlineStatus(submittedAt, isPoster ? 'poster' : 'hunter', now ?? new Date(), {
+          otherName: otherPartyName,
+          escalatedAt: reviewEscalatedAt,
+        })
       : null;
 
   const status = getBountyDisplayStatus({

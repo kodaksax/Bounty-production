@@ -24,6 +24,7 @@ import type { BountyLifecycleState } from './bounty-lifecycle';
 import { JOB_STEP, stepDetail, stepLine } from './job-steps';
 import { describeIdLine } from './id-check-copy';
 import { DEFAULT_REQUEST_EXPIRY_HOURS, formatExpiryWindow } from './request-expiry';
+import { getReviewDeadline, reviewDeadlineSentence } from './review-deadline';
 import type { StageAction, StageMoney, StageViewModel, ThreadCardCopy, ThreadCardInput } from './stage-copy-types';
 import { SHARED_THREAD_CARD } from './shared-job-copy';
 import { MIN_RATING_SAMPLE } from './trust-summary';
@@ -62,7 +63,13 @@ export interface PosterStageInput {
   helperName: string | null;
   /** Pending offers. */
   applicantCount: number;
-  submission?: { status?: string | null; proof_items?: unknown[] | null; submitted_at?: string | null } | null;
+  submission?: {
+    status?: string | null;
+    proof_items?: unknown[] | null;
+    submitted_at?: string | null;
+    /** Set by fn_process_completion_review_window when a person at Bounty takes it over. */
+    review_escalated_at?: string | null;
+  } | null;
   hasDispute: boolean;
   /** True when this poster opened the dispute, false when the helper did, null when unknown. */
   disputeOpenedByViewer?: boolean | null;
@@ -115,6 +122,8 @@ export interface PosterStageView extends StageViewModel<PosterActionKey> {
     checkPaymentAgain: boolean;
     /** The hired helper's ID line (id-check-copy.ts), on the hired stage. */
     helperIdLine: boolean;
+    /** When the review window closes (E2E-17); only when FOCUS_POLICY.reviewWindow is set. */
+    deadline: string | null;
   };
 }
 
@@ -145,6 +154,22 @@ export function formatClock(iso: string | null | undefined): string | null {
   const h = d.getHours();
   const m = String(d.getMinutes()).padStart(2, '0');
   return `${h % 12 === 0 ? 12 : h % 12}:${m} ${h < 12 ? 'am' : 'pm'}`;
+}
+
+/**
+ * E2E-17. "You have until Friday at 3:00 pm to check Ray's work. If you don't
+ * answer by then, a person at Bounty will look at it." The sentence itself is
+ * reviewDeadlineSentence's (review-deadline.ts), shared with every other
+ * screen that shows this deadline. `escalated`: the server has handed it to
+ * a person (completion_submissions.review_escalated_at is set).
+ */
+export function posterReviewDeadlineLine(
+  helperFirstName: string | null,
+  deadline: Date,
+  now: Date = new Date(),
+  escalated = false
+): string {
+  return reviewDeadlineSentence({ viewer: 'poster', otherName: helperFirstName, deadline, escalated, now });
 }
 
 function imageCount(proofItems: unknown[] | null | undefined): number {
@@ -215,7 +240,18 @@ const NO_BLOCKS: PosterStageView['show'] = {
   rating: false,
   checkPaymentAgain: false,
   helperIdLine: false,
+  deadline: null,
 };
+
+/** The deadline line for a pending submission, or null while the window is unset. */
+function reviewDeadlineFor(input: PosterStageInput, helperFirstName: string | null, now: Date): string | null {
+  if (FOCUS_POLICY.reviewWindow === null) return null;
+  if (input.submission?.status && input.submission.status !== 'pending') return null;
+  const deadline = getReviewDeadline(input.submission?.submitted_at);
+  return deadline
+    ? posterReviewDeadlineLine(helperFirstName, deadline, now, !!input.submission?.review_escalated_at)
+    : null;
+}
 
 /**
  * The poster workspace for one job. Order matters: a dispute or a helper's
@@ -328,7 +364,7 @@ export function describePosterStage(input: PosterStageInput): PosterStageView {
         money: held,
         after: honor ? 'You decide whether to approve it.' : 'You decide whether to approve and pay.',
         primary: action('review_work', 'Review the completed work', 'primary'),
-        show: { ...NO_BLOCKS, proofPhotos: n > 0 },
+        show: { ...NO_BLOCKS, proofPhotos: n > 0, deadline: reviewDeadlineFor(input, firstName(helperFull), now) },
       };
     }
 
