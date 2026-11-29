@@ -489,8 +489,8 @@ describe('Message Service - E2E Encryption', () => {
       // Opening the DM used to do three sequential lookups and then a
       // messages request per conversation before anything rendered.
       const { select, eq1, is, eq2 } = mockSharedConversations([
-        { conversation_id: CONV_OLD, conversations: { id: CONV_OLD, is_group: false, updated_at: '2026-01-01T00:00:00Z' } },
-        { conversation_id: CONV_NEW, conversations: { id: CONV_NEW, is_group: false, updated_at: '2026-02-01T00:00:00Z' } },
+        { conversation_id: CONV_OLD, conversations: { id: CONV_OLD, is_group: false, updated_at: '2026-01-01T00:00:00Z', created_at: '2025-12-01T00:00:00Z', bounty_id: null } },
+        { conversation_id: CONV_NEW, conversations: { id: CONV_NEW, is_group: false, updated_at: '2026-02-01T00:00:00Z', created_at: '2026-01-15T00:00:00Z', bounty_id: 'job-1' } },
       ]);
       mockSupabaseMessaging.fetchMessagesForConversations.mockResolvedValue([
         { id: 'm1', conversationId: CONV_OLD, senderId: 'other-user-id', text: 'first', createdAt: '2026-01-01T00:00:00Z' },
@@ -501,7 +501,8 @@ describe('Message Service - E2E Encryption', () => {
 
       expect(supabase.from).toHaveBeenCalledTimes(1);
       expect(supabase.from).toHaveBeenCalledWith('conversation_participants');
-      expect(select).toHaveBeenCalledWith('conversation_id, conversations!inner(id, is_group, updated_at)');
+      // Each thread's job comes in the same query (thread per job).
+      expect(select).toHaveBeenCalledWith('conversation_id, conversations!inner(id, is_group, updated_at, created_at, bounty_id)');
       expect(eq1).toHaveBeenCalledWith('user_id', 'other-user-id');
       expect(is).toHaveBeenCalledWith('deleted_at', null);
       expect(eq2).toHaveBeenCalledWith('conversations.is_group', false);
@@ -514,6 +515,12 @@ describe('Message Service - E2E Encryption', () => {
       expect(result?.backingConversationIds).toEqual([CONV_NEW, CONV_OLD]);
       expect(result?.messages.map(m => m.id)).toEqual(['m1', 'm2']);
       expect(result?.lastMessage).toBe('latest');
+      // Which job each thread is about, so the combined view sends to a job's
+      // thread rather than to realConversationId.
+      expect(result?.threads).toEqual([
+        { id: CONV_NEW, bountyId: 'job-1', createdAt: '2026-01-15T00:00:00Z' },
+        { id: CONV_OLD, bountyId: null, createdAt: '2025-12-01T00:00:00Z' },
+      ]);
     });
 
     it('returns null when the users share no 1:1 conversation', async () => {

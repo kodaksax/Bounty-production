@@ -305,8 +305,15 @@ export interface Conversation {
 
 export interface FullConversation extends Conversation {
   messages: Message[];
+  /**
+   * The conversation the combined view reads live while no job is chosen.
+   * NOT where messages go: the combined Chat view picks a job's thread
+   * (lib/messaging/job-chat-target.ts).
+   */
   realConversationId: string;
   backingConversationIds?: string[];
+  /** Each backing conversation with the job it is about (null: no job). */
+  threads?: { id: string; bountyId: string | null; createdAt: string | null }[];
 }
 
 /**

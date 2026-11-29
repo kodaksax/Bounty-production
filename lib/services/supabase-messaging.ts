@@ -739,6 +739,31 @@ export async function createConversation(
 }
 
 /**
+ * The conversation for ONE job between the viewer and the other person.
+ *
+ * Every job has its own thread (fn_bounty_thread_id), and repeat poster–helper
+ * pairs share several jobs, so a job's chat must never fall back to "any
+ * conversation the two share" — that is how a helper's message about one job
+ * landed in another job's thread (Whole-Job Test, 2026-11-24).
+ * rpc_create_conversation returns the job's thread when the other person has
+ * an offer on it or was chosen for it (migration 20261010000000), and
+ * get_or_create_dm_conversation would not: it matches on the pair alone.
+ *
+ * With no job id this is a person-to-person conversation, which the pair
+ * lookup still serves.
+ */
+export async function getOrCreateJobThread(
+  userId: string,
+  otherUserId: string,
+  bountyId?: string | null
+): Promise<Conversation> {
+  const safeBountyId =
+    bountyId && bountyId !== 'undefined' && UUID_RE.test(String(bountyId)) ? String(bountyId) : null;
+  if (!safeBountyId) return getOrCreateConversation(userId, otherUserId);
+  return createConversation([String(userId), String(otherUserId)], false, safeBountyId, String(userId));
+}
+
+/**
  * Get or create a 1:1 conversation — single source of truth.
  *
  * Delegates to the `rpc_get_or_create_dm_conversation` SECURITY DEFINER
@@ -941,17 +966,10 @@ export function subscribeToMessages(
           filter: `conversation_id=eq.${conversationId}`,
         },
         payload => {
-          const message: Message = {
-            id: payload.new.id,
-            conversationId: payload.new.conversation_id,
-            senderId: payload.new.sender_id,
-            text: payload.new.text,
-            createdAt: payload.new.created_at,
-            status: 'sent',
-            mediaUrl: payload.new.media_url ?? payload.new.attachment_url ?? undefined,
-            replyTo: payload.new.reply_to,
-            isPinned: payload.new.is_pinned,
-          };
+          // The same mapping as a fetched row, so a live message keeps its
+          // message_type: a server event card arriving in realtime must not
+          // read as a person's text (lib/utils/hired-phase.ts isServerMessage).
+          const message: Message = messageFromRow(payload.new);
           listeners.forEach(fn => fn(message));
         }
       )

@@ -261,16 +261,16 @@ export function getApplicationSafetyMessage({
     bounty.status === 'in_progress'
   ) {
     return bounty.is_for_honor
-      ? `${trustSafetyStrings.acceptedWork} This is an honor bounty; no funds are held or paid.`
+      ? `${trustSafetyStrings.acceptedWork} This job is for honor, so no money is held or paid.`
       : trustSafetyStrings.acceptedWork;
   }
   if (requestStatus === 'pending' && bounty.status === 'open' && !bounty.accepted_by) {
     return submitted ? trustSafetyStrings.applicationSent : trustSafetyStrings.pendingApplication;
   }
   if (requestStatus === 'rejected' || ['completed', 'cancelled', 'archived', 'deleted'].includes(bounty.status ?? '')) {
-    return 'This application is no longer awaiting acceptance. Check its status on Bounty; do not start new work.';
+    return 'This offer is no longer waiting for the poster. Check the job on Bounty; don’t start new work.';
   }
-  return 'Check your application status on Bounty before starting work. A chat message is not official acceptance.';
+  return 'Check your offer on Bounty before starting work. A chat message doesn’t mean you’ve been chosen.';
 }
 
 /**

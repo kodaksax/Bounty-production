@@ -16,6 +16,11 @@
  *    transaction) and X.1 says so.
  *  - DESIGN-GAP: "has seen your offer" stays hidden while application_viewed
  *    is analytics only.
+ *  - "We'll tell you either way" shows on the offer screens (H.2 and the feed's
+ *    job detail) only behind FOCUS_POLICY.othersToldOnHire: no notification is
+ *    sent yet when the poster chooses someone else (prompt 7 builds it and
+ *    turns the flag on). H.3 still leaves it out. "has seen your offer" stays
+ *    hidden while application_viewed is analytics only.
  *  - DESIGN-GAP: "You're mounting Jordan's TV today" (H.7) becomes "You're doing
  *    {Poster}'s job": the verb is job-specific.
  *  - DESIGN-GAP: pronouns in sample copy become names.
@@ -27,7 +32,8 @@ import type { BountyLifecycleState } from './bounty-lifecycle';
 import { sinceDay, type HiredPhase } from './hired-phase';
 import { JOB_STEP, stepDetail, stepLine } from './job-steps';
 import { formatClock } from './poster-stage-copy';
-import type { StageAction, StageMoney, StageViewModel } from './stage-copy-types';
+import type { StageAction, StageMoney, StageViewModel, ThreadCardCopy, ThreadCardInput } from './stage-copy-types';
+import { SHARED_THREAD_CARD } from './shared-job-copy';
 
 export type HunterActionKey =
   | 'back_to_jobs'
@@ -433,13 +439,13 @@ export function describeHunterStage(input: HunterStageInput, now: Date = new Dat
   }
 }
 
-/** The receipt on H.10: "{Poster} paid $X · Service fee (N%) −$F · You get $Y". */
+/** The receipt on H.10: "{Poster} paid $X · Bounty's fee (N%) −$F · You get $Y" (the fee's name before hire too). */
 export function hunterReceiptRows(posterName: string | null, amount: number | null | undefined, actualFee?: number | null) {
   const m = hunterMoney(amount, actualFee);
   const Poster = firstName(posterName) ?? 'The poster';
   return [
     { label: `${Poster} paid`, value: m.gross },
-    { label: `Service fee (${m.percent})`, value: `−${m.fee}` },
+    { label: `Bounty's fee (${m.percent})`, value: `−${NO_BREAK}${m.fee}` },
     { label: 'You get', value: m.net, strong: true },
   ];
 }
@@ -452,11 +458,89 @@ export function hunterHeaderMeta(amount: number | null | undefined, isForHonor: 
 
 // ── H.1 / H.2 / X.2 — the public job page and the offer sheet ────────────
 
+/**
+ * U+2060 WORD JOINER: keeps "−" on the same line as "$1.75". At 200% text the
+ * fee value wrapped between them (staging, offer sheet at 195px).
+ */
+export const NO_BREAK = '\u2060';
+
+/** Always to the cent ("$35.00"), so the three take-home rows line up. */
+export function formatCents(dollars: number): string {
+  return new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency: 'USD',
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(Number.isFinite(dollars) ? dollars : 0);
+}
+
+export interface TakeHome {
+  /** "Pays $35.00 / Bounty's fee (5%) −$1.75 / You get $33.25". */
+  rows: { label: string; value: string; strong?: boolean }[];
+  /** How the money reaches the helper; null where the release path isn't the wallet. */
+  howPaid: string | null;
+}
+
+/**
+ * "We'll tell you either way, as soon as Lee decides." on the offer screens,
+ * paid or honor. Null until FOCUS_POLICY.othersToldOnHire: the people not
+ * chosen aren't told yet, so the promise would be false (prompt 7).
+ */
+export function offerToldEitherWay(posterName: string | null): string | null {
+  if (!FOCUS_POLICY.othersToldOnHire) return null;
+  return `We'll tell you either way, as soon as ${firstName(posterName) ?? 'the poster'} decides.`;
+}
+
+/**
+ * What a helper takes home, shown before they offer (job detail, offer sheet).
+ * The split is calculateHunterEarnings', which rounds exactly as the server's
+ * release does (supabase/functions/_shared/platform-fee.ts). Null for honor
+ * jobs and jobs with no amount.
+ *
+ * `releasesToWallet` (releasesToBountyWallet in payment-architecture.ts) gates
+ * the wallet sentence: it is only true of the v1 release, which credits the
+ * Bounty wallet. The 1–3 business days is the standard withdrawal's own
+ * estimate (withdraw-with-bank-screen / withdraw-method-select).
+ */
+export function describeTakeHome(args: {
+  amount: number | null | undefined;
+  isForHonor?: boolean | null;
+  posterName: string | null;
+  releasesToWallet: boolean;
+}): TakeHome | null {
+  if (args.isForHonor) return null;
+  const split = calculateHunterEarnings(args.amount);
+  if (split.gross <= 0) return null;
+  const poster = firstName(args.posterName) ?? 'the poster';
+  const net = formatCents(split.net);
+  return {
+    rows: [
+      { label: 'Pays', value: formatCents(split.gross) },
+      { label: `Bounty's fee (${effectiveFeePercent(split.gross, split.fee)}%)`, value: `−${NO_BREAK}${formatCents(split.fee)}` },
+      { label: 'You get', value: net, strong: true },
+    ],
+    // DESIGN-GAP: the brief's "once you've set up payouts" uses a word the
+    // plain-language standard rules out; "added your bank" says the same step.
+    howPaid: args.releasesToWallet
+      ? `When ${poster} says the job is done, ${net} goes to your Bounty wallet. You can move it to your bank (1–3 business days) once you've added your bank.`
+      : null,
+  };
+}
+
+/** The feed card's "You get $28.50", or null for honor and unpriced jobs. */
+export function feedTakeHome(amount: number | null | undefined, isForHonor?: boolean | null): string | null {
+  if (isForHonor) return null;
+  const split = calculateHunterEarnings(amount);
+  return split.gross > 0 ? `You get ${formatCents(split.net)}` : null;
+}
+
 export function describeOfferSheet(args: {
   title: string | null | undefined;
   posterName: string | null;
   amount: number | null | undefined;
   isForHonor?: boolean | null;
+  /** releasesToBountyWallet(job). */
+  releasesToWallet?: boolean;
 }) {
   const Poster = firstName(args.posterName) ?? 'The poster';
   const poster = firstName(args.posterName) ?? 'the poster';
@@ -469,16 +553,19 @@ export function describeOfferSheet(args: {
     // DESIGN-GAP: the handoff's "Offer to mount Jordan's TV" needs a verb phrase
     // the app doesn't have; the job's own title stands in.
     title: title ? `Offer to do “${title}”` : 'Offer to do this job',
+    takeHome: describeTakeHome({
+      amount: args.amount,
+      isForHonor: honor,
+      posterName: args.posterName,
+      releasesToWallet: !!args.releasesToWallet,
+    }),
+    toldEitherWay: offerToldEitherWay(args.posterName),
     label: `IF ${POSTER} CHOOSES YOU`,
+    // The take-home rows above say what they get; the list says what happens.
     items: honor
       ? [{ icon: 'undo', title: 'You can withdraw', detail: `Any time before ${poster} chooses.` }]
       : [
           { icon: 'lock', title: `${PosterS} ${m.gross} is held by Bounty`, detail: 'Before you start, so you know the money is there.' },
-          {
-            icon: 'account-balance-wallet',
-            title: `You get ${m.net} when ${poster} approves`,
-            detail: `${m.gross} minus the ${m.percent} service fee.`,
-          },
           { icon: 'undo', title: 'You can withdraw', detail: `Any time before ${poster} chooses.` },
         ],
     field: 'Why you? (optional)',
@@ -487,7 +574,10 @@ export function describeOfferSheet(args: {
   };
 }
 
-/** H.1's facts rows. Distance only when known; "Online" for online jobs. */
+/**
+ * H.1's facts rows. Distance only when known; "Online" for online jobs. The
+ * money for a paid job is describeTakeHome's, rendered above these rows.
+ */
 export function describeJobFacts(args: {
   posterName: string | null;
   amount: number | null | undefined;
@@ -496,17 +586,128 @@ export function describeJobFacts(args: {
   distanceText?: string | null;
   dueText?: string | null;
 }) {
-  const Poster = firstName(args.posterName) ?? 'The poster';
   const rows: { icon: string; label: string; value: string }[] = [];
   if (args.isForHonor) {
     rows.push({ icon: 'favorite', label: 'Reward', value: 'For honor' });
-  } else {
-    const m = hunterMoney(args.amount);
-    rows.push({ icon: 'payments', label: `${Poster} pays`, value: m.gross });
-    rows.push({ icon: 'account-balance-wallet', label: 'You get', value: `${m.net} after the ${m.percent} fee` });
   }
   if (args.online) rows.push({ icon: 'computer', label: 'Where', value: 'Online' });
   else if (args.distanceText) rows.push({ icon: 'place', label: 'Where', value: args.distanceText });
   if (args.dueText) rows.push({ icon: 'event', label: 'When', value: args.dueText });
   return rows;
+}
+
+// ── The job chat, helper side (/tabs/bounty-thread/[bountyId]?role=hunter) ──
+// The helper's words in the chat with a poster, matching the helper's job
+// pages above and My Jobs. Strings both sides see come from shared-job-copy.ts.
+
+export const HUNTER_THREAD_COPY = {
+  /** The chip and the header button: both open the helper's job page. */
+  seeJob: 'See the job',
+  lockedComposer: (poster: string) => `You can message ${poster} once they message you or choose you.`,
+  messageButton: (poster: string) => `Message ${poster}`,
+  withdrawButton: 'Withdraw my offer',
+  withdrawTitle: 'Withdraw your offer?',
+  withdrawBody: (poster: string) => `${poster} won't see your offer any more.`,
+  withdrawConfirm: 'Withdraw',
+  withdrawFailed: "Couldn't withdraw your offer",
+  removeButton: 'Remove from my list',
+  removeTitle: 'Remove from your list?',
+  removeBody: "This job comes off your list. You can't undo this.",
+  removeConfirm: 'Remove',
+  removeFailed: "Couldn't remove it",
+  tryAgain: 'Please try again.',
+  cancelPending: 'Cancellation pending',
+  requestCancel: 'Request cancellation',
+  waitingOnReply: (poster: string) => `Waiting on ${poster} to respond to your request.`,
+  reportOpenTitle: 'A problem report is open',
+  reportOpenBody: "Bounty is looking into this job, so it's settled there.",
+  cancelNotYetTitle: 'Not available yet',
+  cancelNotYetBody: "You can ask to cancel once you've been chosen and the job has started.",
+  cardEyebrow: (poster: string) => `${poster}'s job`,
+  hiredNote: (poster: string) => `When the job is done, tell ${poster} it's done and send a photo or two.`,
+} as const;
+
+/** The poster as the helper's chat names them: their public name, or "the poster". */
+export function hunterThreadPoster(otherName: string | null): { name: string; Name: string } {
+  const name = otherName?.trim() || null;
+  return { name: name ?? 'the poster', Name: name ?? 'The poster' };
+}
+
+/**
+ * The helper's words for one timeline card. Labels and anything else both
+ * sides see are shared-job-copy.ts's.
+ */
+export function hunterThreadCard(input: ThreadCardInput): ThreadCardCopy {
+  const S = SHARED_THREAD_CARD;
+  const { name, Name } = hunterThreadPoster(input.otherName);
+  switch (input.kind) {
+    case 'posted':
+      return { label: S.postedLabel, title: input.title };
+    case 'applied':
+      return { label: S.offerLabel, title: 'You offered to help', ...(input.live ? { subtitle: `Waiting for ${name} to choose` } : {}) };
+    case 'application_declined':
+      return {
+        label: S.offerLabel,
+        title: input.meta?.hiredSomeoneElse
+          ? `${Name} chose someone else`
+          : input.meta?.systemClosed
+            ? S.offerClosed
+            : `${Name} didn't go ahead with your offer`,
+      };
+    case 'hired':
+      // No money line: the strip above says what Bounty holds, from the job's state.
+      return {
+        label: S.hiredLabel,
+        title: `${Name} chose you`,
+        ...(input.action === 'submit_work' ? { cta: `Tell ${name} it's done` } : {}),
+      };
+    case 'work_submitted':
+      return {
+        label: Number(input.meta?.revisionCount ?? 0) > 0 ? S.resubmittedLabel : '',
+        title: "You said it's done",
+        ...(input.live ? { subtitle: `Waiting for ${name} to check it` } : {}),
+      };
+    case 'revision_requested':
+      return {
+        label: '',
+        title: `${Name} asked for changes`,
+        ...(input.action === 'resubmit_work' ? { cta: 'Send updated work' } : {}),
+      };
+    case 'paid': {
+      if (input.isForHonor) return { label: S.honorLabel, title: S.honorTitle };
+      const released = input.paymentState === 'released';
+      const net = formatJobAmount(calculateHunterEarnings(input.amount).net);
+      return {
+        label: released ? S.releasedLabel : S.payingLabel,
+        title: formatJobAmount(input.amount),
+        // Released only once the server says so, as on the helper's payout page.
+        subtitle: released ? `${net} released to your wallet` : `${Name} approved the work. We're confirming the payment.`,
+        ...(input.action === 'view_payout' ? { cta: 'See the payment' } : {}),
+      };
+    }
+    case 'cancellation_requested':
+      return {
+        label: S.cancelLabel,
+        title: input.mine ? 'You asked to cancel' : `${Name} asked to cancel`,
+        ...(input.live && input.mine ? { subtitle: `Waiting on ${name}` } : {}),
+        ...(input.action === 'respond_cancellation'
+          ? { cta: S.cancelRespond }
+          : input.action === 'view_cancellation'
+            ? { cta: S.cancelViewRequest }
+            : {}),
+      };
+    case 'cancellation_resolved':
+      return input.meta?.outcome === 'accepted'
+        ? { label: S.cancelLabel, title: S.cancelApprovedTitle }
+        : { label: S.cancelLabel, title: S.cancelDeclinedTitle, subtitle: S.cancelDeclinedSubtitle };
+    case 'dispute_opened':
+      return {
+        label: S.disputeLabel,
+        title: input.mine ? S.disputeMine : S.disputeTheirs(Name),
+        subtitle: input.live ? S.disputeLive : S.disputeClosed,
+        cta: S.disputeCta,
+      };
+    default:
+      return { label: S.update, title: S.update };
+  }
 }
