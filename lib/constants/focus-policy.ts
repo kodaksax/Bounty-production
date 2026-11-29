@@ -34,7 +34,7 @@ export const FOCUS_POLICY = {
    * Until that notification exists (prompt 7), the hired stage says only that
    * their offers are closed; true adds "and they've been told".
    */
-  othersToldOnHire: false,
+  othersToldOnHire: true,
   /**
    * 4b: seconds before the quick confirm hires, and charges the balance or
    * saved card, by itself. Built at the product owner's direction (2026-11-23);
