@@ -36,6 +36,7 @@ import { useWorksBothSides } from '../../../../lib/my-jobs/side-labels-store';
 import { bountyAppTabPath } from '../../../../lib/navigation/bounty-app-tab';
 import { trackWorkspacePrimaryTapped } from '../../../../lib/services/focus-analytics';
 import { describeHunterStage, hunterReceiptRows, type HunterActionKey } from '../../../../lib/utils/hunter-stage-copy';
+import { HelperPayoutSetup } from '../../../../components/wallet/payout-setup-card';
 
 export default function HunterPayoutScreen() {
   const { theme } = useAppThemeContext();
@@ -368,6 +369,9 @@ export default function HunterPayoutScreen() {
           : []
       }
     >
+      {/* Waiting for approval, or paid, with nowhere to send the money yet. */}
+      {!bounty.is_for_honor ? <HelperPayoutSetup testID="job-payout-setup" /> : null}
+
       {/* Payout Status */}
       {!bounty.is_for_honor && (
         <TrustSafetyNotice message={trustSafetyStrings.paymentProtection} />

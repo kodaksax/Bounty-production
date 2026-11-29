@@ -15,7 +15,7 @@ export const trustSafetyStrings = {
   paidCompletion: 'Complete this paid bounty through Bounty’s payment flow. Don’t settle it elsewhere.',
   posterHire: 'Hire through Bounty before work begins. Keep the agreement and payment here—an informal arrangement is not official acceptance.',
   general: 'Stay on Bounty to stay protected. Keep communication, agreements, and payments here.',
-  paymentProtection: 'Bounty’s payment protections apply only to payments handled through Bounty. Never pay or accept payment elsewhere.',
+  paymentProtection: 'Bounty’s payment protections cover only payments made through Bounty. Never pay or take payment anywhere else.',
   posting: 'Keep this bounty on Bounty. Remove contact details or instructions to arrange payment elsewhere.',
   profile: 'Show your experience—not instructions to contact or pay you elsewhere. Keep job agreements on Bounty.',
   /** Pay-at-accept promise. Shown at post time and on the hire sheet; true only for at_accept bounties. */
