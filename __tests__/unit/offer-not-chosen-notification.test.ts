@@ -1,5 +1,5 @@
 /**
- * The people not chosen are told (Whole-Job Test, prompt 7;
+ * Helpers are told what happened to their offer (Whole-Job Test, prompt 7;
  * 20261128200000_notify_offers_not_chosen.sql).
  *
  * Behaviour runs against real Postgres in
@@ -18,7 +18,7 @@ import { isEmailSuppressedType } from '../../supabase/functions/process-notifica
 import { JARGON } from '../helpers/jargon';
 
 const ROOT = path.join(__dirname, '../..');
-const read = (p: string) => fs.readFileSync(path.join(ROOT, p), 'utf8');
+const read = (p: string) => fs.readFileSync(path.join(ROOT, p), 'utf8').replace(/\r\n/g, '\n');
 const code = (sql: string) =>
   sql
     .split('\n')
@@ -28,11 +28,19 @@ const code = (sql: string) =>
 const migration = code(read('supabase/migrations/20261128200000_notify_offers_not_chosen.sql'));
 const processNotification = read('supabase/functions/process-notification/index.ts');
 
-/** The hire branch of the new trigger function, up to its ELSE. */
-const hirePath = migration.slice(
-  migration.indexOf("IF NEW.status::text = 'in_progress' AND NEW.accepted_by IS NOT NULL THEN"),
-  migration.indexOf('    ELSE\n      WITH closed AS')
-);
+const between = (from: string, to: string) => {
+  const start = migration.indexOf(from);
+  const end = migration.indexOf(to, start + from.length);
+  if (start < 0 || end < 0) throw new Error(`migration section not found: ${from}`);
+  return migration.slice(start, end);
+};
+
+const HIRE = "IF NEW.status::text = 'in_progress' AND NEW.accepted_by IS NOT NULL THEN";
+const CANCEL = "ELSIF NEW.status::text = 'cancelled' THEN";
+const hirePath = between(HIRE, CANCEL);
+const cancelPath = between(CANCEL, 'ELSE\n      WITH closed AS');
+const noticeFn = between('CREATE OR REPLACE FUNCTION public.fn_notify_offer_not_chosen(', '$function$;');
+const acceptancePath = between('IF (TG_OP = \'UPDATE\' AND OLD.status = \'pending\' AND NEW.status = \'accepted\') THEN', 'RETURN NEW;');
 
 describe('tapping the notice opens the job', () => {
   const ctx = { type: 'offer_not_chosen', data: { bountyId: 'b-1', applicationId: 'r-1', type: 'offer_not_chosen' } };
@@ -46,7 +54,7 @@ describe('tapping the notice opens the job', () => {
   });
 });
 
-describe('one in-app row and one push, never an email', () => {
+describe('not chosen: one in-app row and one push, never an email', () => {
   test('marketplace, in the app and in the worker', () => {
     expect(categoryForNotificationType('offer_not_chosen')).toBe('marketplace');
     expect(processNotification).toMatch(/offer_not_chosen:\s*'marketplace'/);
@@ -56,23 +64,19 @@ describe('one in-app row and one push, never an email', () => {
     expect(isEmailSuppressedType('offer_not_chosen')).toBe(true);
   });
 
-  test('the database writes the in-app row and tells the worker not to write another', () => {
-    expect(migration).toMatch(/INSERT INTO public\.notifications \(user_id, type, category, title, body, data, read, count\)\s*VALUES \(p_hunter_id, 'offer_not_chosen', 'marketplace', v_title, v_body, v_data, false, 1\)/);
-    expect(migration).toMatch(/v_data \|\| jsonb_build_object\('skipInApp', true\)/);
+  test('the database writes the in-app row, unread, and tells the worker not to write another', () => {
+    expect(noticeFn).toMatch(/VALUES \(p_hunter_id, 'offer_not_chosen', 'marketplace', v_title, v_body, v_data, false, 1\)/);
+    expect(noticeFn).toMatch(/v_data \|\| jsonb_build_object\('skipInApp', true\)/);
     expect(processNotification).toMatch(/const skipInApp = outboxData\.skipInApp === true/);
   });
 
   test('never a requestId (that would show the poster Accept / Decline)', () => {
-    expect(migration).toMatch(/'applicationId', p_request_id/);
-    expect(migration).not.toMatch(/'requestId'/);
+    expect(noticeFn).toMatch(/'applicationId', p_request_id/);
+    expect(noticeFn).not.toMatch(/'requestId'|'request_id'/);
   });
 });
 
 describe('who is told', () => {
-  test('only a hire: in_progress with a named helper', () => {
-    expect(hirePath.length).toBeGreaterThan(0);
-  });
-
   test('the chosen helper is left for the RPC to accept', () => {
     expect(hirePath).toMatch(/AND br\.hunter_id <> NEW\.accepted_by/);
     expect(hirePath).toMatch(/AND br\.id IS DISTINCT FROM NEW\.accepted_request_id/);
@@ -83,35 +87,83 @@ describe('who is told', () => {
   });
 
   test('once per helper per job', () => {
-    expect(migration).toMatch(/n\.user_id = p_hunter_id AND n\.type = 'offer_not_chosen' AND n\.data ->> 'bountyId' = p_bounty_id::text/);
-    expect(migration).toMatch(/o\.recipients \? p_hunter_id::text/);
+    expect(noticeFn).toMatch(/n\.user_id = p_hunter_id AND n\.type = 'offer_not_chosen' AND n\.data ->> 'bountyId' = p_bounty_id::text/);
+    expect(noticeFn).toMatch(/o\.recipients \? p_hunter_id::text/);
   });
 
-  test('a cancel or expiry keeps the SBA-09 path, unchanged', () => {
-    expect(migration).toMatch(/ELSE\s+WITH closed AS[\s\S]*'application_bounty_closed'/);
+  test('archive and delete keep the SBA-09 path, unchanged', () => {
+    expect(migration).toMatch(/ELSE\n {6}WITH closed AS[\s\S]*'Application no longer available'[\s\S]*'application_bounty_closed'/);
   });
 
-  test('clients cannot call the notice function', () => {
+  test('clients cannot call the new functions', () => {
     expect(migration).toMatch(/REVOKE ALL ON FUNCTION public\.fn_notify_offer_not_chosen\(uuid, uuid, uuid, text, text\) FROM PUBLIC, anon, authenticated/);
+    expect(migration).toMatch(/REVOKE ALL ON FUNCTION public\.fn_job_poster_first_name\(uuid\) FROM PUBLIC, anon, authenticated/);
   });
 });
 
-describe('copy', () => {
+describe('the chosen helper is told, in plain words', () => {
+  test('title is the job; body names the poster and the next step', () => {
+    expect(acceptancePath).toMatch(/COALESCE\(v_job, 'You got the job'\)/);
+    expect(acceptancePath).toMatch(/' chose you'/);
+    expect(acceptancePath).toMatch(/'\. Next: message ' \|\| COALESCE\(v_poster, 'the poster'\) \|\| ' to agree a day and time\.'/);
+    expect(acceptancePath).not.toMatch(/Bounty Accepted|application/);
+  });
+
+  test('the type and payload are unchanged, so the app still routes it', () => {
+    expect(acceptancePath).toMatch(/jsonb_build_object\('bounty_id', NEW\.bounty_id, 'request_id', NEW\.id, 'type', 'acceptance'\)/);
+  });
+
+  test('no jargon', () => {
+    expect("Lee chose you for 'Rake leaves in my front yard'. Next: message Lee to agree a day and time.").not.toMatch(JARGON);
+  });
+});
+
+describe('a cancel: still held for the 17:00 digest, but unread and plain', () => {
+  test('the notice asks the hold for an unread row, and the hold honours it', () => {
+    expect(cancelPath).toMatch(/'inAppUnread', true/);
+    expect(migration).toMatch(/NOT COALESCE\(\(NEW\.data ->> 'inAppUnread'\)::boolean, false\)/);
+  });
+
+  test('it stays application_bounty_closed, so SBA-09 holds it (no immediate push)', () => {
+    expect(cancelPath).toMatch(/'type', 'application_bounty_closed'/);
+  });
+
+  test('copy', () => {
+    expect(cancelPath).toMatch(/' cancelled'/);
+    expect(cancelPath).toMatch(/'\. Your offer is closed\. Nothing was charged to you\.'/);
+    expect("Lee cancelled 'Rake leaves in my front yard'. Your offer is closed. Nothing was charged to you.").not.toMatch(JARGON);
+  });
+});
+
+describe('the type list', () => {
+  const list = (sql: string) => {
+    const start = sql.indexOf('ADD CONSTRAINT notifications_type_check');
+    const body = sql.slice(start, sql.indexOf(']::text[]', start));
+    return Array.from(body.matchAll(/'([a-z_]+)'/g), (m) => m[1]);
+  };
+
+  test("is the repo's list (20261027120000) plus offer_not_chosen, not the live one", () => {
+    const proof = code(read('supabase/migrations/20261027120000_bounty_proof_pages.sql'));
+    expect(list(proof).length).toBeGreaterThan(40);
+    expect(list(migration)).toEqual([...list(proof), 'offer_not_chosen']);
+  });
+});
+
+describe('not-chosen copy', () => {
   test('the sentence, with the name and job filled in', () => {
-    expect(migration).toMatch(/' chose someone else'/);
-    expect(migration).toMatch(/' for ''' \|\| btrim\(p_job_title\) \|\| ''''/);
-    expect(migration).toMatch(/'\. Your offer is closed\.'/);
+    expect(noticeFn).toMatch(/' chose someone else'/);
+    expect(noticeFn).toMatch(/' for ''' \|\| btrim\(p_job_title\) \|\| ''''/);
+    expect(noticeFn).toMatch(/'\. Your offer is closed\.'/);
   });
 
   test('no jargon in what the helper reads', () => {
-    const sample = "Lee chose someone else for 'Rake leaves in my front yard'. Your offer is closed.";
-    expect(sample).not.toMatch(JARGON);
+    expect("Lee chose someone else for 'Rake leaves in my front yard'. Your offer is closed.").not.toMatch(JARGON);
     expect('The poster chose someone else. Your offer is closed.').not.toMatch(JARGON);
   });
 });
 
 const pgliteDir = process.env.PGLITE_DIR;
-(pgliteDir ? test : test.skip)('real Postgres: fails on the old function, passes on the migration', () => {
+(pgliteDir ? test : test.skip)('real Postgres: fails on the old functions, passes on the migration', () => {
   const out = execFileSync(process.execPath, [path.join(ROOT, 'scripts/verify-offer-not-chosen-pglite.mjs')], {
     env: { ...process.env, PGLITE_DIR: pgliteDir },
     encoding: 'utf8',

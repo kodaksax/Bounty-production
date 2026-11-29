@@ -227,12 +227,25 @@ describe('problems', () => {
     expect(v.now).toBe('Jordan chose someone else.');
   });
 
-  it('X.1 after a cancel does not say someone else was chosen', () => {
+  it('X.1 after a cancel says the poster cancelled, in plain words, not that someone else was chosen', () => {
     const v = describeHunterStage(
-      input('rejected', { bounty: { amount: 80, status: 'cancelled', accepted_by: null }, requestRejectionSource: 'system_bounty_closed' }),
+      input('rejected', {
+        bounty: { amount: 80, status: 'cancelled', accepted_by: null },
+        requestRejectionSource: 'system_bounty_closed',
+        lifecycle: {
+          status: 'rejected',
+          headline: 'Application closed',
+          explanation: 'This bounty is no longer available, so your application closed automatically.',
+          nextStep: 'There are other bounties open now.',
+          tone: 'neutral',
+          waitingOn: 'nobody',
+        } as any,
+      }),
       NOW
     );
     expect(v.now).not.toMatch(/chose someone else/);
+    expect([v.now, v.means, v.money?.text]).toEqual(['Jordan cancelled this job.', 'Your offer is closed.', 'Nothing was charged to you.']);
+    for (const text of [v.stage, v.now, v.means, v.money?.text]) expect(text ?? '').not.toMatch(JARGON);
   });
 
   it('X.1 for an offer that timed out before a hire keeps the time-out reason', () => {

@@ -36,6 +36,23 @@ const H = {
   16: '00000000-0000-0000-0000-000000000016',
 };
 
+/** notifications_type_check as 20261027120000_bounty_proof_pages.sql leaves it. */
+const REPO_TYPES = [
+  'application', 'acceptance', 'completion', 'payment', 'message', 'follow',
+  'cancellation_request', 'cancellation_accepted', 'cancellation_rejected',
+  'dispute_created', 'dispute_resolved', 'workflow_dispute_created',
+  'stale_bounty', 'stale_bounty_cancelled', 'stale_bounty_reposted', 'update', 'review_needed',
+  'balance_update', 'bounty_nearby', 'bounty_expiry', 'dispute_escalated',
+  'account_warning', 'account_restricted', 'payout_paid', 'payout_failed', 'payout_canceled',
+  'withdrawal_reversed', 'bank_disconnected', 'payout_method_changed',
+  'verification_submitted', 'verification_verified', 'verification_rejected', 'verification_canceled',
+  'marketing_promo', 'reconciliation_alert', 'reconciliation_digest', 'bounty_quality_nudge',
+  'application_pending_reminder', 'application_expired', 'rating_reminder',
+  'application_bounty_closed', 'payout_setup_required', 'release_waiting_on_hunter',
+  'bounty_location_nudge', 'application_closure_digest',
+  'proof_consent_request',
+];
+
 const SCHEMA = `
 CREATE SCHEMA auth;
 CREATE FUNCTION auth.role() RETURNS text LANGUAGE sql STABLE AS $$ SELECT 'service_role'::text $$;
@@ -262,8 +279,10 @@ async function run(phase) {
   check('no "Application no longer available" row on a hire', closedRows === 0, closedRows);
   // A side effect: with its offer still pending, the RPC's pending -> accepted
   // now fires handle_bounty_request_notification's acceptance notice again.
-  const accepted14 = (await db.query(`SELECT count(*)::int c FROM public.notifications_outbox WHERE data->>'type' = 'acceptance' AND recipients->>0 = $1 AND bounty_id = $2`, [H[14], a.bounty])).rows[0].c;
-  check('the chosen helper gets the acceptance notice once', accepted14 === 1, accepted14);
+  const accepted14 = (await db.query(`SELECT title, body FROM public.notifications_outbox WHERE data->>'type' = 'acceptance' AND recipients->>0 = $1 AND bounty_id = $2`, [H[14], a.bounty])).rows;
+  check('the chosen helper gets the acceptance notice once', accepted14.length === 1, accepted14.length);
+  check('acceptance copy: job title, then "Lee chose you … Next: message Lee …"', accepted14[0]?.title === 'Rake leaves in my front yard' &&
+    accepted14[0]?.body === "Lee chose you for 'Rake leaves in my front yard'. Next: message Lee to agree a day and time.", accepted14[0]);
   const others = (await db.query(`SELECT count(*)::int c FROM public.bounty_requests WHERE bounty_id = $1 AND status = 'rejected'`, [a.bounty])).rows[0].c;
   check('the two other offers are closed', others === 2, others);
 
@@ -300,27 +319,49 @@ async function run(phase) {
   await hire(db, q.requests[14]);
   n = await notChosen(db, q.bounty);
   check('no username: "The poster chose someone else"', n.inApp[0]?.body === "The poster chose someone else for 'Rake leaves in my front yard'. Your offer is closed.", n.inApp[0]?.body);
+  const acceptQ = (await db.query(`SELECT body FROM public.notifications_outbox WHERE data->>'type' = 'acceptance' AND bounty_id = $1`, [q.bounty])).rows[0];
+  check('no username: "The poster chose you … message the poster …"',
+    acceptQ?.body === "The poster chose you for 'Rake leaves in my front yard'. Next: message the poster to agree a day and time.", acceptQ?.body);
 
-  // 6. Cancel is unchanged: held for the digest, no offer_not_chosen.
+  // 6. Cancel: still held for the 17:00 digest (no push), in-app row unread and plain.
   const c = await job(db);
   await db.query(`UPDATE public.bounties SET status = 'cancelled' WHERE id = $1`, [c.bounty]);
   n = await notChosen(db, c.bounty);
   const held = (await db.query(`SELECT count(*)::int c FROM public.hunter_closure_items WHERE bounty_id = $1 AND notification_type = 'application_bounty_closed'`, [c.bounty])).rows[0].c;
-  check('cancel: unchanged (3 closures held for the digest, no new notice)', held === 3 && n.inApp.length === 0 && n.push.length === 0, { held, inApp: n.inApp.length });
+  const pushC = (await db.query(`SELECT count(*)::int c FROM public.notifications_outbox WHERE bounty_id = $1`, [c.bounty])).rows[0].c;
+  const rowsC = (await db.query(`SELECT user_id, title, body, read FROM public.notifications WHERE data->>'bountyId' = $1`, [c.bounty])).rows;
+  check('cancel: 3 closures held for the digest, no immediate push, no not-chosen notice',
+    held === 3 && pushC === 0 && n.inApp.length === 0, { held, pushC, notChosen: n.inApp.length });
+  check('cancel: one in-app row per helper, unread', rowsC.length === 3 && rowsC.every((r) => r.read === false), rowsC.map((r) => r.read));
+  check('cancel copy: "Lee cancelled … Nothing was charged to you."', rowsC.length > 0 && rowsC.every((r) => r.title === 'Rake leaves in my front yard' &&
+    r.body === "Lee cancelled 'Rake leaves in my front yard'. Your offer is closed. Nothing was charged to you."), rowsC[0]);
+
+  // 7. Archive keeps the old path: held, read, old copy.
+  const ar = await job(db, { hunters: [13] });
+  await db.query(`UPDATE public.bounties SET status = 'archived' WHERE id = $1`, [ar.bounty]);
+  const rowsA = (await db.query(`SELECT title, read FROM public.notifications WHERE data->>'bountyId' = $1`, [ar.bounty])).rows;
+  check('archive: unchanged (one read "Application no longer available" row)',
+    rowsA.length === 1 && rowsA[0].read === true && rowsA[0].title === 'Application no longer available', rowsA);
 
   if (phase === 'migration') {
-    const types = (await db.query(`SELECT pg_get_constraintdef(oid) d FROM pg_constraint WHERE conname = 'notifications_type_check'`)).rows[0].d;
-    check('the type list keeps every live value and adds offer_not_chosen',
-      ['application', 'acceptance', 'application_closure_digest', 'offer_not_chosen'].every((t) => types.includes(`'${t}'`)), types);
+    const types = (await db.query(`SELECT array_agg(m[1] ORDER BY o) v FROM pg_constraint c,
+      regexp_matches(pg_get_constraintdef(c.oid), '''([^'']+)''::text', 'g') WITH ORDINALITY AS x(m, o) WHERE c.conname = 'notifications_type_check'`)).rows[0].v;
+    check('the type list is the repo list (20261027120000) plus offer_not_chosen', JSON.stringify(types) === JSON.stringify([...REPO_TYPES, 'offer_not_chosen']), types);
     const grants = (await db.query(`SELECT has_function_privilege('authenticated', 'public.fn_notify_offer_not_chosen(uuid,uuid,uuid,text,text)', 'EXECUTE') a,
-      has_function_privilege('anon', 'public.fn_notify_offer_not_chosen(uuid,uuid,uuid,text,text)', 'EXECUTE') b`)).rows[0];
-    check('clients cannot call the notice function', grants.a === false && grants.b === false, grants);
+      has_function_privilege('anon', 'public.fn_notify_offer_not_chosen(uuid,uuid,uuid,text,text)', 'EXECUTE') b,
+      has_function_privilege('authenticated', 'public.fn_job_poster_first_name(uuid)', 'EXECUTE') c,
+      has_function_privilege('anon', 'public.fn_job_poster_first_name(uuid)', 'EXECUTE') d`)).rows[0];
+    check('clients cannot call the new functions', !grants.a && !grants.b && !grants.c && !grants.d, grants);
     // Rollback restores today's behaviour.
     await db.exec(ROLLBACK);
     const r = await job(db, { hunters: [13, 14] });
     await hire(db, r.requests[14]);
     const rb = (await db.query(`SELECT rejection_source FROM public.bounty_requests WHERE id = $1`, [r.requests[14]])).rows[0];
     check('the rollback restores the old function', rb.rejection_source === 'system_bounty_closed', rb);
+    const rbc = await job(db, { hunters: [13] });
+    await db.query(`UPDATE public.bounties SET status = 'cancelled' WHERE id = $1`, [rbc.bounty]);
+    const rbRow = (await db.query(`SELECT title, read FROM public.notifications WHERE data->>'bountyId' = $1`, [rbc.bounty])).rows[0];
+    check('the rollback restores the old cancel row (read, old copy)', rbRow?.read === true && rbRow?.title === 'Application no longer available', rbRow);
   }
   await db.close();
   return results;

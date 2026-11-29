@@ -240,6 +240,24 @@ export function describeHunterStage(input: HunterStageInput, now: Date = new Dat
           show: NO_BLOCKS,
         };
       }
+      // The poster cancelled the job while the offer was open (the same words
+      // as the cancel notice, fn_reject_pending_requests_on_bounty_close).
+      if (!timedOut && input.bounty.status === 'cancelled') {
+        return {
+          ...base,
+          screenId: 'X.1',
+          side: 'offered',
+          step: JOB_STEP.choosing,
+          stage: 'Not going ahead',
+          now: `${Poster} cancelled this job.`,
+          means: 'Your offer is closed.',
+          money: { kind: 'none', text: 'Nothing was charged to you.' },
+          after: null,
+          primary: action('find_work', 'Find more work', 'primary'),
+          secondary: [action('remove', 'Remove from my list', 'text')],
+          show: NO_BLOCKS,
+        };
+      }
       const systemClosed = typeof input.requestRejectionSource === 'string' && input.requestRejectionSource.startsWith('system_');
       return {
         ...base,
