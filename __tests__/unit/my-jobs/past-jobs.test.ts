@@ -5,6 +5,7 @@
  * rating threshold.
  */
 import { calculateHunterEarnings } from '../../../lib/constants/fees';
+import { formatJobAmount } from '../../../lib/my-jobs/format';
 import {
   buildPastJobs,
   describeRatingFact,
@@ -46,7 +47,8 @@ function review(over: Partial<UserRating>): UserRating {
   return { id: 'r', user_id: ME, rater_id: 'x', score: 5, createdAt: SATURDAY, ...over } as UserRating;
 }
 
-const net80 = `$${calculateHunterEarnings(80).net}`;
+// The app's own money format: a fractional take-home reads "$73.60", not "$73.6".
+const net80 = formatJobAmount(calculateHunterEarnings(80).net);
 
 describe('pastOutcome', () => {
   it('finished and cancelled jobs are past jobs; active and removed ones are not', () => {

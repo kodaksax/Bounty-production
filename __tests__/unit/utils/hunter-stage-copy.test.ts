@@ -5,6 +5,7 @@
  * line with the flag on and off, and the offer sheet and job facts.
  */
 import { calculateHunterEarnings, PLATFORM_FEE_PERCENT } from '../../../lib/constants/fees';
+import { formatJobAmount } from '../../../lib/my-jobs/format';
 import {
   describeHunterStage,
   describeJobFacts,
@@ -17,7 +18,8 @@ import {
 } from '../../../lib/utils/hunter-stage-copy';
 
 const NOW = new Date('2026-11-21T12:00:00Z');
-const NET = `$${calculateHunterEarnings(80).net}`;
+// The app's own money format: a fractional take-home reads "$73.60", not "$73.6".
+const NET = formatJobAmount(calculateHunterEarnings(80).net);
 
 function input(status: string, over: Partial<HunterStageInput> = {}): HunterStageInput {
   return {
@@ -157,8 +159,8 @@ describe('H.10 — approved', () => {
     const split = calculateHunterEarnings(80);
     expect(hunterReceiptRows('Jordan K.', 80)).toEqual([
       { label: 'Jordan paid', value: '$80' },
-      { label: `Service fee (${PLATFORM_FEE_PERCENT}%)`, value: `−$${split.fee}` },
-      { label: 'You get', value: `$${split.net}`, strong: true },
+      { label: `Service fee (${PLATFORM_FEE_PERCENT}%)`, value: `−${formatJobAmount(split.fee)}` },
+      { label: 'You get', value: formatJobAmount(split.net), strong: true },
     ]);
   });
 
