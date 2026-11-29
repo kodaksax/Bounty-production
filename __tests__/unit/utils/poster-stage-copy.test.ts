@@ -385,8 +385,10 @@ describe('hired, working, silent (E2E-04, E2E-05)', () => {
       })
     );
   const toldOnHire = FOCUS_POLICY.othersToldOnHire;
+  const toldSince = FOCUS_POLICY.othersToldSince;
   afterEach(() => {
     FOCUS_POLICY.othersToldOnHire = toldOnHire;
+    FOCUS_POLICY.othersToldSince = toldSince;
     FOCUS_POLICY.supportReplyTime = null;
     FOCUS_POLICY.disputeRefundDestination = null;
   });
@@ -397,8 +399,9 @@ describe('hired, working, silent (E2E-04, E2E-05)', () => {
     expect(v.step).toBe(3);
     expect(v.stage).toBe('Step 3 of 5 · Hired');
     expect(v.now).toBe('Ana is your helper.');
-    // As it ships: the people not chosen are told (20261128200000).
-    expect(v.means).toMatch(/^You chose Ana on Wednesday at \d{1,2}:12 (am|pm)\. Ted's and Sam's offers are closed and they've been told\.$/);
+    // As it ships: othersToldSince is null until 20261128200000 is applied to
+    // production, so no hire claims "they've been told" yet.
+    expect(v.means).toMatch(/^You chose Ana on Wednesday at \d{1,2}:12 (am|pm)\. Ted's and Sam's offers are closed\.$/);
     expect(v.money).toEqual({ kind: 'held', text: 'Your $60 is with Bounty. Nobody is paid until you approve.' });
     expect(v.after).toBe('Agree a day and time with Ana.');
     expect(v.primary).toEqual(expect.objectContaining({ key: 'message', label: 'Message Ana', kind: 'primary' }));
@@ -406,10 +409,26 @@ describe('hired, working, silent (E2E-04, E2E-05)', () => {
   });
 
   it("HIRED: \"and they've been told\" only behind othersToldOnHire", () => {
+    FOCUS_POLICY.othersToldSince = '2026-11-18T00:00:00Z';
     FOCUS_POLICY.othersToldOnHire = false;
     expect(at('hired').means).not.toMatch(/been told/);
     FOCUS_POLICY.othersToldOnHire = true;
     expect(at('hired').means).toMatch(/Ted's and Sam's offers are closed and they've been told\./);
+  });
+
+  it("HIRED: \"they've been told\" only for hires at or after the notice started (othersToldSince)", () => {
+    FOCUS_POLICY.othersToldOnHire = true;
+    // Hired 2026-11-18T16:12Z (the fixture).
+    FOCUS_POLICY.othersToldSince = null;
+    expect(at('hired').means).not.toMatch(/been told/);
+    FOCUS_POLICY.othersToldSince = '2026-11-18T16:13:00Z'; // a minute after the hire
+    expect(at('hired').means).not.toMatch(/been told/);
+    FOCUS_POLICY.othersToldSince = '2026-11-18T16:12:00Z'; // the same moment
+    expect(at('hired').means).toMatch(/and they've been told\./);
+    FOCUS_POLICY.othersToldSince = '2026-11-18T16:11:00Z'; // a minute before
+    expect(at('hired').means).toMatch(/and they've been told\./);
+    // No hire time: never claimed.
+    expect(at('hired', { hiredAt: null as any }).means ?? '').not.toMatch(/been told/);
   });
 
   it('HIRED with nobody else offering leaves the closed-offers sentence out', () => {

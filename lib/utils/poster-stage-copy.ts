@@ -193,6 +193,18 @@ function openJobMoney(input: PosterStageInput, amount: string): { money: StageMo
   }
 }
 
+/**
+ * Whether the people not chosen on this hire were told (#1036 review): only
+ * with the notice on, and only for hires at or after it started
+ * (FOCUS_POLICY.othersToldSince). An unknown hire time never claims it.
+ */
+export function othersWereTold(hiredAt: string | null | undefined): boolean {
+  if (!FOCUS_POLICY.othersToldOnHire || !FOCUS_POLICY.othersToldSince || !hiredAt) return false;
+  const hired = Date.parse(hiredAt);
+  const since = Date.parse(FOCUS_POLICY.othersToldSince);
+  return Number.isFinite(hired) && Number.isFinite(since) && hired >= since;
+}
+
 const NO_BLOCKS: PosterStageView['show'] = {
   peopleStrip: false,
   offersCloseNote: null,
@@ -365,7 +377,7 @@ export function describePosterStage(input: PosterStageInput): PosterStageView {
         const day = onDay(input.hired.hiredAt, now);
         const time = formatClock(input.hired.hiredAt);
         const chose = day ? `You chose ${helper} ${day}${time ? ` at ${time}` : ''}.` : null;
-        const closed = othersClosedLine(input.hired.othersClosed ?? [], FOCUS_POLICY.othersToldOnHire);
+        const closed = othersClosedLine(input.hired.othersClosed ?? [], othersWereTold(input.hired.hiredAt));
         return {
           ...base,
           screenId: 'G.0',
