@@ -1476,9 +1476,10 @@ function makeStyles(theme: AppTheme) {
   toldWrap: {
     marginBottom: 10,
   },
+  // scrollContent already pads 16 on each side; more would squeeze the
+  // notice to a word per line at 200% text.
   inlineNotes: {
-    paddingHorizontal: 16,
-    paddingTop: 16,
+    paddingTop: 0,
   },
   messageInput: {
     backgroundColor: theme.surfaceSecondary,
