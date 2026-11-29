@@ -8,6 +8,7 @@
  */
 import { act, fireEvent, render } from '@testing-library/react-native';
 import * as React from 'react';
+import { Dimensions } from 'react-native';
 import { JARGON } from '../helpers/jargon';
 
 const mockProfile: { profile: { username: string } | null; loading: boolean } = { profile: null, loading: true };
@@ -18,7 +19,8 @@ jest.mock('../../components/ui/avatar', () => ({
   AvatarImage: () => null,
   AvatarFallback: ({ children }: { children?: React.ReactNode }) => children ?? null,
 }));
-jest.mock('expo-router', () => ({ useRouter: () => ({ push: jest.fn(), back: jest.fn() }) }));
+const mockPush = jest.fn();
+jest.mock('expo-router', () => ({ useRouter: () => ({ push: mockPush, back: jest.fn() }) }));
 jest.mock('../../hooks/useNormalizedProfile', () => ({ useNormalizedProfile: () => mockProfile }));
 jest.mock('../../hooks/use-auth-context', () => ({
   useAuthContext: () => ({ isEmailVerified: true, session: { user: { id: 'helper-1' } } }),
@@ -48,6 +50,18 @@ import { BountyListItem } from '../../components/bounty-list-item';
 import { BountyDetailModal } from '../../components/bountydetailmodal';
 // eslint-disable-next-line import/first
 import { ApplicationPitchModal } from '../../components/application-pitch-modal';
+// eslint-disable-next-line import/first
+import { TakeHomeBox } from '../../components/hunter/take-home-box';
+// eslint-disable-next-line import/first
+import { consumeTrustContentSurface, trackTrustContentViewed } from '../../lib/analytics/trust-content';
+// eslint-disable-next-line import/first
+import { analyticsService } from '../../lib/services/analytics-service';
+// eslint-disable-next-line import/first
+import { describeTakeHome } from '../../lib/utils/hunter-stage-copy';
+// eslint-disable-next-line import/first
+import * as fs from 'fs';
+// eslint-disable-next-line import/first
+import * as path from 'path';
 
 const HOW_PAID_30 =
   "When Lee says the job is done, $28.50 goes to your Bounty wallet. You can move it to your bank (1–3 business days) once you've added your bank.";
@@ -85,6 +99,8 @@ describe('feed card', () => {
     expect(getByText('See job')).toBeTruthy();
     expect(getByLabelText('See job: Mow the lawn')).toBeTruthy();
     expect(queryByText('View & Apply')).toBeNull();
+    expect(getByText('posted a job')).toBeTruthy();
+    expect(queryByText('posted a bounty')).toBeNull();
   });
 
   it('honor jobs get no take-home line', () => {
@@ -136,22 +152,31 @@ describe('job detail (the modal the feed opens)', () => {
     expect(queryByTestId('detail-take-home-how-paid')).toBeNull();
   });
 
-  it('the notice and message box are capped so the job keeps room at large text; the button stays outside', () => {
-    // 200% text on staging (195x422): the pinned section filled the whole card
-    // and the take-home could not be reached.
-    mockProfile.loading = false;
-    const { getByTestId, getByText } = render(<BountyDetailModal bounty={detail()} onClose={jest.fn()} />);
-    const notes = getByTestId('detail-offer-notes');
-    const style = Array.isArray(notes.props.style) ? Object.assign({}, ...notes.props.style) : notes.props.style;
-    expect(typeof style.maxHeight).toBe('number');
-    expect(style.maxHeight).toBeGreaterThan(0);
-    let node: { parent?: unknown; props?: { testID?: string } } | null = getByText('Offer to do this job') as never;
-    let insideNotes = false;
-    while (node) {
-      if (node.props?.testID === 'detail-offer-notes') insideNotes = true;
-      node = (node.parent as typeof node) ?? null;
-    }
-    expect(insideNotes).toBe(false);
+  describe('large text: the notice and message box scroll with the job; only the button is pinned', () => {
+    // 200% text on staging (195x422): pinned, they filled the whole card and
+    // the job (and its take-home) could not be reached.
+    type Node = { parent?: unknown; props?: { testID?: string } } | null;
+    const within = (node: Node, testID: string) => {
+      for (let n = node; n; n = (n.parent as Node) ?? null) if (n.props?.testID === testID) return true;
+      return false;
+    };
+    const windowAt = (width: number, height: number, fontScale = 1) =>
+      jest.spyOn(Dimensions, 'get').mockReturnValue({ width, height, scale: 2, fontScale });
+    afterEach(() => jest.restoreAllMocks());
+
+    it.each([
+      ['390x844, normal text', 390, 844, 1, false],
+      ["195x422 (the audit's 200% text)", 195, 422, 1, true],
+      ['390x844 with a 2x system font', 390, 844, 2, true],
+    ])('%s → notes scroll with the job: %p', (_l, w, h, scale, inline) => {
+      windowAt(w as number, h as number, scale as number);
+      mockProfile.loading = false;
+      const { getByTestId, getByText } = render(<BountyDetailModal bounty={detail()} onClose={jest.fn()} />);
+      expect(within(getByTestId('detail-offer-notes') as never, 'detail-scroll')).toBe(inline);
+      // The offer button is never inside the scroll.
+      expect(within(getByText('Offer to do this job') as never, 'detail-scroll')).toBe(false);
+      expect(within(getByText('Offer to do this job') as never, 'detail-offer-notes')).toBe(false);
+    });
   });
 
   it('the poster viewing their own job sees no take-home', () => {
@@ -256,5 +281,37 @@ describe('offer sheet (public job page)', () => {
     );
     fireEvent.press(getByText('Send offer'));
     expect(onSubmit).toHaveBeenCalledWith(null);
+  });
+});
+
+describe('public job page: the old earnings card is gone, its analytics are not', () => {
+  const take = describeTakeHome({ amount: 35, posterName: 'Lee', releasesToWallet: true });
+
+  it('"How payment works" tags the explainer hunter_earnings, then opens it: same event, properties and moment', () => {
+    mockPush.mockClear();
+    (analyticsService.trackEvent as jest.Mock).mockClear();
+    const { getByText } = render(<TakeHomeBox takeHome={take} howItWorksSurface="hunter_earnings" testID="job-take-home" />);
+    // Nothing is sent when the rows render (the old card sent nothing either).
+    expect(analyticsService.trackEvent).not.toHaveBeenCalled();
+    fireEvent.press(getByText('How payment works'));
+    expect(mockPush).toHaveBeenCalledWith('/legal/how-it-works');
+    // What app/legal/how-it-works.tsx does when it opens:
+    trackTrustContentViewed('how_it_works', consumeTrustContentSurface());
+    expect(analyticsService.trackEvent).toHaveBeenCalledWith('trust_content_viewed', {
+      topic: 'how_it_works',
+      surface: 'hunter_earnings',
+    });
+  });
+
+  it('job detail and the offer sheet get no link, so nothing new reports as hunter_earnings', () => {
+    const { queryByText } = render(<TakeHomeBox takeHome={take} testID="detail-take-home" />);
+    expect(queryByText('How payment works')).toBeNull();
+  });
+
+  it('the public page renders the take-home with that tag, for anyone but the poster, and no longer the old card', () => {
+    const src = fs.readFileSync(path.join(__dirname, '../../app/bounty/[id]/public.tsx'), 'utf8');
+    expect(src).not.toMatch(/<HunterEarningsCard|hunter-earnings-card/);
+    expect(src).toMatch(/\{!isOwnBounty \? \(\s*<TakeHomeBox[\s\S]*?howItWorksSurface="hunter_earnings"/);
+    expect(fs.existsSync(path.join(__dirname, '../../components/ui/hunter-earnings-card.tsx'))).toBe(false);
   });
 });

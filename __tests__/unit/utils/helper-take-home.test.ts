@@ -21,6 +21,7 @@ import {
   describeTakeHome,
   feedTakeHome,
   formatCents,
+  hunterReceiptRows,
   offerToldEitherWay,
 } from '../../../lib/utils/hunter-stage-copy';
 import { splitPlatformFeeDollars, platformFeePercentFromEnv } from '../../../supabase/functions/_shared/platform-fee';
@@ -134,6 +135,15 @@ describe('job detail and offer sheet: Pays / Bounty\'s fee / You get', () => {
     expect(formatCents(28.5)).toBe('$28.50');
     expect(formatCents(30)).toBe('$30.00');
     expect(formatCents(NaN)).toBe('$0.00');
+  });
+});
+
+describe('receipt (H.10) uses the same fee name as before hire', () => {
+  it("\"Bounty's fee (5%)\", not \"Service fee\"", () => {
+    const rows = hunterReceiptRows('Lee', 35);
+    expect(rows.map((r) => r.label)).toEqual(['Lee paid', "Bounty's fee (5%)", 'You get']);
+    expect(rows[1].label).toBe(describeTakeHome({ amount: 35, posterName: 'Lee', releasesToWallet: true })?.rows[1].label);
+    for (const r of rows) expect(`${r.label} ${r.value}`).not.toMatch(JARGON);
   });
 });
 

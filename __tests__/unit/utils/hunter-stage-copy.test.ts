@@ -158,7 +158,7 @@ describe('H.10 — approved', () => {
     const split = calculateHunterEarnings(80);
     expect(hunterReceiptRows('Jordan K.', 80)).toEqual([
       { label: 'Jordan paid', value: '$80' },
-      { label: `Service fee (${PLATFORM_FEE_PERCENT}%)`, value: `−$${split.fee}` },
+      { label: `Bounty's fee (${PLATFORM_FEE_PERCENT}%)`, value: `−\u2060$${split.fee}` },
       { label: 'You get', value: `$${split.net}`, strong: true },
     ]);
   });

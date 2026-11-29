@@ -389,13 +389,13 @@ export function describeHunterStage(input: HunterStageInput, now: Date = new Dat
   }
 }
 
-/** The receipt on H.10: "{Poster} paid $X · Service fee (N%) −$F · You get $Y". */
+/** The receipt on H.10: "{Poster} paid $X · Bounty's fee (N%) −$F · You get $Y" (the fee's name before hire too). */
 export function hunterReceiptRows(posterName: string | null, amount: number | null | undefined, actualFee?: number | null) {
   const m = hunterMoney(amount, actualFee);
   const Poster = firstName(posterName) ?? 'The poster';
   return [
     { label: `${Poster} paid`, value: m.gross },
-    { label: `Service fee (${m.percent})`, value: `−${m.fee}` },
+    { label: `Bounty's fee (${m.percent})`, value: `−${NO_BREAK}${m.fee}` },
     { label: 'You get', value: m.net, strong: true },
   ];
 }

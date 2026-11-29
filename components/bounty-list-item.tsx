@@ -169,7 +169,7 @@ function BountyListItemComponent({
           </TouchableOpacity>
           <View>
             <Text style={s.posterName}>{resolvedUsername}</Text>
-            <Text style={s.posterLabel}>posted a bounty</Text>
+            <Text style={s.posterLabel}>{OFFER_COPY.postedAJob}</Text>
           </View>
           <View style={s.workTypeBadge}>
             {work_type === 'online' ? (

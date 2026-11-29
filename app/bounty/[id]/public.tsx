@@ -38,7 +38,6 @@ import { StatusPill } from '../../../components/ui/status-pill';
 import { getApplicationSafetyMessage, resolveBountyLifecycle } from '../../../lib/utils/bounty-lifecycle';
 import { trustSafetyStrings } from '../../../lib/strings/trust-safety';
 import { TrustSafetyNotice } from '../../../components/ui/trust-safety-notice';
-import { HunterEarningsCard } from '../../../components/ui/hunter-earnings-card';
 import { calculateHunterEarnings } from '../../../lib/constants/fees';
 import { ROUTES } from '../../../lib/routes';
 import { getUserFriendlyError } from '../../../lib/utils/error-messages';
@@ -560,15 +559,6 @@ export default function PublicBountyDetail() {
               ) : (
                 <BountyStatusPanel state={lifecycle} role={viewerRole} variant="banner" />
               )}
-              <TakeHomeBox
-                takeHome={describeTakeHome({
-                  amount: bounty.amount,
-                  isForHonor: bounty.is_for_honor,
-                  posterName: (bounty as any).username ?? null,
-                  releasesToWallet: releasesToBountyWallet(bounty as any),
-                })}
-                testID="job-take-home"
-              />
               <FactsList
                 testID="job-facts"
                 rows={describeJobFacts({
@@ -583,6 +573,23 @@ export default function PublicBountyDetail() {
             </>
           ) : lifecycle ? (
             <BountyStatusPanel state={lifecycle} role={viewerRole} variant="banner" />
+          ) : null}
+
+          {/* "What will I earn?", answered before the decision. Same rule the
+              HunterEarningsCard it replaces used: anyone but the poster, paid
+              jobs only (TakeHomeBox renders nothing for honor or $0). Its
+              "How payment works" link keeps that card's analytics tag. */}
+          {!isOwnBounty ? (
+            <TakeHomeBox
+              takeHome={describeTakeHome({
+                amount: bounty.amount,
+                isForHonor: bounty.is_for_honor,
+                posterName: (bounty as any).username ?? null,
+                releasesToWallet: releasesToBountyWallet(bounty as any),
+              })}
+              howItWorksSurface="hunter_earnings"
+              testID="job-take-home"
+            />
           ) : null}
 
           {/* Details Section */}
@@ -637,12 +644,6 @@ export default function PublicBountyDetail() {
             ) : null}
           </View>
 
-          {/* "What will I earn?" — answered before the decision, not after.
-              Only for someone who could actually be paid for this: not the
-              poster, and not a for-honor bounty where there is no money. */}
-          {!isOwnBounty && !bounty.is_for_honor ? (
-            <HunterEarningsCard amount={bounty.amount} />
-          ) : null}
 
         </ScrollView>
 

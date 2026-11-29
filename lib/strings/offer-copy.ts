@@ -11,6 +11,8 @@ export const OFFER_COPY = {
   /** Feed card button (was "View & Apply"). */
   seeJob: 'See job',
   seeJobLabel: (title: string) => `See job: ${title}`,
+  /** Under the poster's name on the feed card (was "posted a bounty"). */
+  postedAJob: 'posted a job',
   /** Job detail's button (was "Apply for Bounty" / "Application Submitted"). */
   offer: 'Offer to do this job',
   offerSent: 'Offer sent',

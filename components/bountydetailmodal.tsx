@@ -58,8 +58,10 @@ const ALERT_DEFER_DELAY = 100;
 
 // Breathing room kept between the card and the top of the keyboard.
 const CARD_KEYBOARD_MARGIN = 24;
-/** Most of the card the notice + message box may take; the rest stays for the job. */
-const ACTION_NOTES_MAX_SHARE = 0.32;
+/** Text scale (system font size) at which the offer notes scroll with the job. */
+const NOTES_SCROLL_FONT_SCALE = 1.5;
+/** Card height below which they do too (the audit's 200% text: a 195x422 web viewport). */
+const NOTES_SCROLL_CARD_UNDER = 520;
 
 // Type for detail rows in Additional Details section
 interface DetailRow {
@@ -743,6 +745,43 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
     760,
     Math.max(0, height - keyboardHeight - CARD_KEYBOARD_MARGIN)
   )
+  // At large text the safety notice and message box alone filled the card
+  // (200% text, staging 195x422), leaving no room for the job. There they
+  // scroll with the job instead, and only the offer button stays pinned.
+  // Decided from the window, not the keyboard-shrunk card, so the message box
+  // never jumps while someone is typing in it.
+  const { fontScale = 1 } = Dimensions.get('window')
+  const notesInline =
+    fontScale >= NOTES_SCROLL_FONT_SCALE || Math.min(height * 0.9, 760) < NOTES_SCROLL_CARD_UNDER
+  const offerNotes = (
+    <>
+              {!isOwnBounty && (
+                <TrustSafetyNotice message={hasApplied
+                  ? getApplicationSafetyMessage({ bounty, viewerId: currentUserId, requestStatus })
+                  : trustSafetyStrings.beforeAcceptance} />
+              )}
+              {!hasApplied && (
+                <TextInput
+                  style={styles.messageInput}
+                  placeholder={OFFER_COPY.messagePlaceholder}
+                  placeholderTextColor={theme.textDisabled}
+                  value={applicationMessage}
+                  onChangeText={setApplicationMessage}
+                  multiline
+                  numberOfLines={3}
+                  maxLength={300}
+                  textAlignVertical="top"
+                  editable={!isApplying}
+                />
+              )}
+              {!hasApplied && detectOffPlatformRisk(applicationMessage) && (
+                <TrustSafetyNotice message={trustSafetyStrings.profile} urgent />
+              )}
+              {!hasApplied && !isOwnBounty && takeHomeReady && !!toldEitherWay && (
+                <View style={styles.toldWrap}><ToldEitherWay text={toldEitherWay} /></View>
+              )}
+    </>
+  )
 
   return (
     <AppModal
@@ -783,6 +822,7 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
             {/* Bounty Details - Scrollable content */}
             <ScrollView
               ref={messagesEndRef}
+              testID="detail-scroll"
               style={styles.scrollContainer}
               contentContainerStyle={styles.scrollContent}
               keyboardShouldPersistTaps="handled"
@@ -1017,45 +1057,14 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
                 </View>
               </View>
 
+              {notesInline && (
+                <View style={styles.inlineNotes} testID="detail-offer-notes">{offerNotes}</View>
+              )}
             </ScrollView>
 
             {/* Apply section - message input + button */}
             <View style={styles.actionContainer}>
-              {/* Capped so the job (and its take-home) keeps room to scroll
-                  above it at large text sizes; the button stays pinned. At 200%
-                  text this section used to fill the whole card. */}
-              <ScrollView
-                style={{ maxHeight: Math.round(cardHeight * ACTION_NOTES_MAX_SHARE) }}
-                keyboardShouldPersistTaps="handled"
-                nestedScrollEnabled
-                testID="detail-offer-notes"
-              >
-              {!isOwnBounty && (
-                <TrustSafetyNotice message={hasApplied
-                  ? getApplicationSafetyMessage({ bounty, viewerId: currentUserId, requestStatus })
-                  : trustSafetyStrings.beforeAcceptance} />
-              )}
-              {!hasApplied && (
-                <TextInput
-                  style={styles.messageInput}
-                  placeholder={OFFER_COPY.messagePlaceholder}
-                  placeholderTextColor={theme.textDisabled}
-                  value={applicationMessage}
-                  onChangeText={setApplicationMessage}
-                  multiline
-                  numberOfLines={3}
-                  maxLength={300}
-                  textAlignVertical="top"
-                  editable={!isApplying}
-                />
-              )}
-              {!hasApplied && detectOffPlatformRisk(applicationMessage) && (
-                <TrustSafetyNotice message={trustSafetyStrings.profile} urgent />
-              )}
-              {!hasApplied && !isOwnBounty && takeHomeReady && !!toldEitherWay && (
-                <View style={styles.toldWrap}><ToldEitherWay text={toldEitherWay} /></View>
-              )}
-              </ScrollView>
+              {!notesInline && <View testID="detail-offer-notes">{offerNotes}</View>}
               <TouchableOpacity accessibilityRole="button"
                 style={[
                   styles.acceptButton,
@@ -1466,6 +1475,10 @@ function makeStyles(theme: AppTheme) {
   },
   toldWrap: {
     marginBottom: 10,
+  },
+  inlineNotes: {
+    paddingHorizontal: 16,
+    paddingTop: 16,
   },
   messageInput: {
     backgroundColor: theme.surfaceSecondary,
