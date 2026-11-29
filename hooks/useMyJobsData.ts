@@ -20,6 +20,8 @@ import { filterManagementBounties } from 'lib/utils/bounty-visibility'
 import { bountyHoldsUnreleasedEscrow } from 'lib/utils/payment-architecture'
 import { hideBountyForHunter, loadHunterHiddenBountyIds } from 'lib/utils/hunter-hidden-bounties'
 import { buildMyJobs } from '../lib/my-jobs/build-my-jobs'
+import { fetchLastPersonMessages } from '../lib/services/last-person-message'
+import { fetchPublicNames } from '../lib/services/public-names'
 import type { MyJobsModel } from '../lib/my-jobs/types'
 import { supabase } from '../lib/supabase'
 import { uniqueRealtimeTopic } from '../lib/utils/realtime-topic'
@@ -389,6 +391,78 @@ export function useMyJobsData(userId: string | undefined): MyJobsData {
   }, [userId, hiredIdsKey])
   const getHireTime = React.useCallback((bountyId: string) => hireTimes.byBounty.get(String(bountyId)) ?? null, [hireTimes])
 
+  // The other person's public name on every job (E2E-13): the poster of the
+  // work the viewer offered on or is doing, and the chosen helper on the
+  // viewer's own jobs. Never bounties.username (it defaults to
+  // '@user_unknown'). A failed read leaves names out, so cards say "the
+  // poster" / "your helper" rather than a placeholder.
+  const peopleIdsKey = useMemo(() => {
+    const ids = new Set<string>()
+    for (const r of hunterRequests) {
+      const b = r?.bounty
+      const id = b ? String(b.poster_id || b.user_id || '') : ''
+      if (id) ids.add(id)
+    }
+    for (const b of myBounties) if (b.accepted_by) ids.add(String(b.accepted_by))
+    return Array.from(ids).sort().join(',')
+  }, [hunterRequests, myBounties])
+  const [publicNames, setPublicNames] = useState<{ key: string | null; byId: Map<string, string> }>(() => ({
+    key: null,
+    byId: new Map(),
+  }))
+  useEffect(() => {
+    let cancelled = false
+    const ids = peopleIdsKey ? peopleIdsKey.split(',') : []
+    if (!userId || ids.length === 0) {
+      setPublicNames({ key: peopleIdsKey, byId: new Map() })
+      return
+    }
+    fetchPublicNames(ids)
+      .then((byId) => {
+        if (!cancelled) setPublicNames({ key: peopleIdsKey, byId })
+      })
+      .catch(() => {
+        if (!cancelled) setPublicNames({ key: peopleIdsKey, byId: new Map() })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [userId, peopleIdsKey])
+
+  // What a person last wrote in each conversation My Jobs quotes (the ones
+  // with unread messages), so a quote is never the server's "Applied to this
+  // bounty." (E2E-12). Re-read when one of them gets a new message.
+  const quotedKey = useMemo(
+    () =>
+      conversations
+        .filter((c) => (c.unread ?? 0) > 0)
+        .map((c) => `${c.id}@${c.updatedAt ?? ''}`)
+        .sort()
+        .join(','),
+    [conversations]
+  )
+  const [lastPersonMessages, setLastPersonMessages] = useState<{ key: string | null; byId: Map<string, string | null> }>(
+    () => ({ key: null, byId: new Map() })
+  )
+  useEffect(() => {
+    let cancelled = false
+    const ids = quotedKey ? quotedKey.split(',').map((k) => k.slice(0, k.lastIndexOf('@'))) : []
+    if (!userId || ids.length === 0) {
+      setLastPersonMessages({ key: quotedKey, byId: new Map() })
+      return
+    }
+    fetchLastPersonMessages(ids)
+      .then((byId) => {
+        if (!cancelled) setLastPersonMessages({ key: quotedKey, byId })
+      })
+      .catch(() => {
+        if (!cancelled) setLastPersonMessages({ key: quotedKey, byId: new Map() })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [userId, quotedKey])
+
   // First paint waits for every read a card's stage depends on: jobs, offers,
   // submissions, the dispute/cancellation overlays and the hire times. Until
   // then the tab shows its loader; afterwards refreshes keep the cards on screen.
@@ -398,7 +472,9 @@ export function useMyJobsData(userId: string | undefined): MyJobsData {
       !loadingOffers &&
       submissionsReady &&
       overlaysLoadedKey === `${postedIdsKey}#${liveIdsKey}` &&
-      hireTimes.key === hiredIdsKey)
+      hireTimes.key === hiredIdsKey &&
+      publicNames.key === peopleIdsKey &&
+      lastPersonMessages.key === quotedKey)
   const readyForRef = useRef<string | undefined | null>(null)
   if (inputsReady) readyForRef.current = userId ?? ''
   const ready = readyForRef.current === (userId ?? '')
@@ -415,8 +491,10 @@ export function useMyJobsData(userId: string | undefined): MyJobsData {
       getLifecycle,
       getSubmission: getLatestSubmission,
       getHireTime,
+      publicNames: publicNames.byId,
+      lastPersonMessages: lastPersonMessages.byId,
     })
-  }, [userId, ready, postedWithFunding, hunterRequests, applicantsByBounty, conversations, hiddenIds, getLifecycle, getLatestSubmission, getHireTime])
+  }, [userId, ready, postedWithFunding, hunterRequests, applicantsByBounty, conversations, hiddenIds, getLifecycle, getLatestSubmission, getHireTime, publicNames.byId, lastPersonMessages.byId])
 
   const markHiddenLocally = React.useCallback((bountyId: string | number) => {
     const key = String(bountyId)

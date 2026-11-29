@@ -129,21 +129,56 @@ describe('My Jobs cards', () => {
     expect(card.needsYou).toBe(false);
   });
 
-  it("a reply in the pair's older conversation (a repeat hire) keeps the job off the quiet list", () => {
+  // Thread per job (2026-11-28): another job's thread never speaks for this
+  // one. This used to keep the job off the quiet list, a workaround for
+  // direct messages landing in the wrong job's thread, which no longer happens.
+  it("a reply in another job's thread does not count for this job", () => {
     const job = bounty({ id: 'b1', status: 'in_progress', accepted_by: HELPER, poster_id: ME });
     const input = makeInput({
       postedBounties: [job],
       conversations: [
         // This job's thread: nothing from Ana since the hire.
         { id: 'c', isGroup: false, name: 'Ana', participantIds: [ME, HELPER], bountyId: 'b1', myLastMessageAt: null, otherLastMessageAt: null } as Conversation,
-        // The pair's first conversation, which a direct message reuses: Ana wrote an hour ago.
+        // An older job's thread with Ana: she wrote an hour ago, about that job.
         { id: 'd', isGroup: false, name: 'Ana', participantIds: [ME, HELPER], bountyId: 'old', myLastMessageAt: null, otherLastMessageAt: at(71) } as Conversation,
       ],
       now: NOW,
     });
     input.getHireTime = () => HIRED_AT;
     const card = buildMyJobs(input).jobs[0];
+    expect(card.status.text).toMatch(/^You haven't heard from Ana since /);
+  });
+
+  it('an untagged message from an old app counts when this is their only live job', () => {
+    const job = bounty({ id: 'b1', status: 'in_progress', accepted_by: HELPER, poster_id: ME });
+    const input = makeInput({
+      postedBounties: [job],
+      conversations: [
+        { id: 'c', isGroup: false, name: 'Ana', participantIds: [ME, HELPER], bountyId: 'b1', myLastMessageAt: null, otherLastMessageAt: null } as Conversation,
+        // No job on it (an old app's direct message): Ana wrote an hour ago.
+        { id: 'd', isGroup: false, name: 'Ana', participantIds: [ME, HELPER], myLastMessageAt: null, otherLastMessageAt: at(71) } as Conversation,
+      ],
+      now: NOW,
+    });
+    input.getHireTime = () => HIRED_AT;
+    const card = buildMyJobs(input).jobs[0];
     expect(card.status.text).not.toMatch(/haven't heard/);
+  });
+
+  it('an untagged message counts for neither job when two are live', () => {
+    const a = bounty({ id: 'b1', status: 'in_progress', accepted_by: HELPER, poster_id: ME, title: 'Tap' } as any);
+    const b = bounty({ id: 'b2', status: 'in_progress', accepted_by: HELPER, poster_id: ME, title: 'Dry cleaning' } as any);
+    const input = makeInput({
+      postedBounties: [a, b],
+      conversations: [
+        { id: 'c1', isGroup: false, name: 'Ana', participantIds: [ME, HELPER], bountyId: 'b1', myLastMessageAt: null, otherLastMessageAt: null } as Conversation,
+        { id: 'c2', isGroup: false, name: 'Ana', participantIds: [ME, HELPER], bountyId: 'b2', myLastMessageAt: null, otherLastMessageAt: null } as Conversation,
+        { id: 'd', isGroup: false, name: 'Ana', participantIds: [ME, HELPER], myLastMessageAt: null, otherLastMessageAt: at(71) } as Conversation,
+      ],
+      now: NOW,
+    });
+    input.getHireTime = () => HIRED_AT;
+    for (const card of buildMyJobs(input).jobs) expect(card.status.text).toMatch(/^You haven't heard from Ana since /);
   });
 
   it('on the fallback conversation list (no person-message values) no job is called quiet', () => {

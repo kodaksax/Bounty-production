@@ -1030,7 +1030,9 @@ export function MyPostingExpandable({
         return;
       }
       const supabaseMessaging = await import('../lib/services/supabase-messaging');
-      const targetConversation = await supabaseMessaging.getOrCreateConversation(
+      // This job's own thread with them, never an older job's (the pair
+      // lookup in getOrCreateConversation ignores the job).
+      const targetConversation = await supabaseMessaging.getOrCreateJobThread(
         String(userId),
         String(hunterId),
         String(bounty.id)
@@ -1065,8 +1067,8 @@ export function MyPostingExpandable({
         return;
       }
 
-      const targetConversation = await messageService.getOrCreateConversation(
-        [String(posterId)],
+      const targetConversation = await messageService.getOrCreateJobConversation(
+        String(posterId),
         EMPTY_CONVERSATION_NAME,
         String(bounty.id)
       );

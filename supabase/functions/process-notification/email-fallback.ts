@@ -54,7 +54,9 @@ export function fallbackNeedsBounty(type: string): boolean {
 // per-bounty digest capped at two per bounty; the poster already gets one
 // email per application through the `application` fallback, and a reminder
 // email used to be suppressed by sharing that application's dedupe key.
-export const NO_EMAIL_TYPES = new Set(['application_pending_reminder'])
+// The poster chose someone else (offer_not_chosen, Whole-Job Test prompt 7):
+// one in-app row and one push per helper per job, as asked; no email.
+export const NO_EMAIL_TYPES = new Set(['application_pending_reminder', 'offer_not_chosen'])
 
 export function isEmailSuppressedType(type: string): boolean {
   return NO_EMAIL_TYPES.has(type)

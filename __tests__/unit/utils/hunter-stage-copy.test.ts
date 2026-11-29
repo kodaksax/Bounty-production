@@ -6,6 +6,7 @@
  */
 import { JARGON } from '../../helpers/jargon';
 import { calculateHunterEarnings, PLATFORM_FEE_PERCENT } from '../../../lib/constants/fees';
+import { JARGON } from '../../helpers/jargon';
 import {
   describeHunterStage,
   describeJobFacts,
@@ -86,9 +87,10 @@ describe('without the poster’s name', () => {
     expect(sheet.label).toBe('IF THE POSTER CHOOSES YOU');
     expect(sheet.items.map((i) => [i.title, i.detail])).toEqual([
       ["The poster's $80 is held by Bounty", 'Before you start, so you know the money is there.'],
-      [`You get ${NET} when the poster approves`, `$80 minus the ${PLATFORM_FEE_PERCENT}% service fee.`],
       ['You can withdraw', 'Any time before the poster chooses.'],
     ]);
+    // The take-home moved to its own rows (feat/helper-take-home).
+    expect(sheet.takeHome?.rows.map((r) => r.value)).toEqual(['$80.00', '−\u2060$4.00', '$76.00']);
   });
 });
 
@@ -187,7 +189,7 @@ describe('H.10 — approved', () => {
     const split = calculateHunterEarnings(80);
     expect(hunterReceiptRows('Jordan K.', 80)).toEqual([
       { label: 'Jordan paid', value: '$80' },
-      { label: `Service fee (${PLATFORM_FEE_PERCENT}%)`, value: `−$${split.fee}` },
+      { label: `Bounty's fee (${PLATFORM_FEE_PERCENT}%)`, value: `−\u2060$${split.fee}` },
       { label: 'You get', value: `$${split.net}`, strong: true },
     ]);
   });
@@ -207,19 +209,82 @@ describe('H.10 — approved', () => {
 });
 
 describe('problems', () => {
-  it('X.1: not chosen — nothing was held', () => {
+  it('X.1: not chosen — the offer is closed and nothing was charged', () => {
     const v = describeHunterStage(input('rejected', { bounty: { amount: 80, status: 'in_progress' } }), NOW);
     expect(v).toEqual(
       expect.objectContaining({
         screenId: 'X.1',
         stage: 'Not going ahead',
         now: 'Jordan chose someone else.',
-        means: "Thanks for offering. This job isn't taking offers any more.",
-        money: { kind: 'none', text: 'Nothing was held, so nothing changes in your wallet.' },
+        means: 'Your offer is closed.',
+        money: { kind: 'none', text: 'Nothing was charged to you.' },
       })
     );
     expect(v.primary?.label).toBe('Find more work');
     expect(v.secondary.map((a) => a.label)).toEqual(['Remove from my list']);
+  });
+
+  // The row a real hire leaves (staging, 2026-11-28): the other offers are
+  // closed as 'system_bounty_closed', and the lifecycle's headline is
+  // "Another hunter was selected". The page used to show that headline.
+  it('X.1 after a real hire says the poster chose someone else, in plain words', () => {
+    const v = describeHunterStage(
+      input('rejected', {
+        bounty: { amount: 80, status: 'in_progress', accepted_by: 'someone-else' },
+        requestStatus: 'rejected',
+        requestRejectionSource: 'system_bounty_closed',
+        lifecycle: {
+          status: 'rejected',
+          headline: 'Another hunter was selected',
+          explanation: 'Jordan chose someone else for this bounty, so your application is closed.',
+          nextStep: 'Nothing is owed either way — there are other bounties open now.',
+          tone: 'neutral',
+          waitingOn: 'nobody',
+        } as any,
+      }),
+      NOW
+    );
+    expect([v.now, v.means, v.money?.text]).toEqual(['Jordan chose someone else.', 'Your offer is closed.', 'Nothing was charged to you.']);
+    for (const text of [v.stage, v.now, v.means, v.money?.text, v.primary?.label, ...v.secondary.map((a) => a.label)]) {
+      expect(text ?? '').not.toMatch(JARGON);
+    }
+  });
+
+  it('X.1 still finished after the hire (completed job) says the same', () => {
+    const v = describeHunterStage(
+      input('rejected', { bounty: { amount: 80, status: 'completed', accepted_by: 'someone-else' }, requestRejectionSource: 'system_bounty_closed' }),
+      NOW
+    );
+    expect(v.now).toBe('Jordan chose someone else.');
+  });
+
+  it('X.1 after a cancel says the poster cancelled, in plain words, not that someone else was chosen', () => {
+    const v = describeHunterStage(
+      input('rejected', {
+        bounty: { amount: 80, status: 'cancelled', accepted_by: null },
+        requestRejectionSource: 'system_bounty_closed',
+        lifecycle: {
+          status: 'rejected',
+          headline: 'Application closed',
+          explanation: 'This bounty is no longer available, so your application closed automatically.',
+          nextStep: 'There are other bounties open now.',
+          tone: 'neutral',
+          waitingOn: 'nobody',
+        } as any,
+      }),
+      NOW
+    );
+    expect(v.now).not.toMatch(/chose someone else/);
+    expect([v.now, v.means, v.money?.text]).toEqual(['Jordan cancelled this job.', 'Your offer is closed.', 'Nothing was charged to you.']);
+    for (const text of [v.stage, v.now, v.means, v.money?.text]) expect(text ?? '').not.toMatch(JARGON);
+  });
+
+  it('X.1 for an offer that timed out before a hire keeps the time-out reason', () => {
+    const v = describeHunterStage(
+      input('rejected', { bounty: { amount: 80, status: 'in_progress', accepted_by: 'someone-else' }, requestRejectionSource: 'system_expiry' }),
+      NOW
+    );
+    expect(v.now).not.toMatch(/chose someone else/);
   });
 
   it('X.1 after a system closure does not say someone else was chosen', () => {
@@ -245,8 +310,12 @@ describe('H.1 / H.2', () => {
     expect(sheet.label).toBe('IF JORDAN CHOOSES YOU');
     expect(sheet.items.map((i) => [i.title, i.detail])).toEqual([
       ["Jordan's $80 is held by Bounty", 'Before you start, so you know the money is there.'],
-      [`You get ${NET} when Jordan approves`, `$80 minus the ${PLATFORM_FEE_PERCENT}% service fee.`],
       ['You can withdraw', 'Any time before Jordan chooses.'],
+    ]);
+    expect(sheet.takeHome?.rows).toEqual([
+      { label: 'Pays', value: '$80.00' },
+      { label: `Bounty's fee (${PLATFORM_FEE_PERCENT}%)`, value: '−\u2060$4.00' },
+      { label: 'You get', value: `${NET}.00`, strong: true },
     ]);
     expect(sheet.field).toBe('Why you? (optional)');
     expect(sheet.send).toBe('Send offer');
@@ -257,7 +326,8 @@ describe('H.1 / H.2', () => {
     expect(describeJobFacts({ posterName: 'Jordan', amount: 80, online: true }).map((r) => r.value)).toContain('Online');
     const inPerson = describeJobFacts({ posterName: 'Jordan', amount: 80, distanceText: null });
     expect(inPerson.some((r) => r.label === 'Where')).toBe(false);
-    expect(inPerson.find((r) => r.label === 'You get')?.value).toBe(`${NET} after the ${PLATFORM_FEE_PERCENT}% fee`);
+    // Money is describeTakeHome's now, rendered above the facts.
+    expect(inPerson.some((r) => /pays|You get/.test(r.label))).toBe(false);
   });
 
   it('header meta', () => {

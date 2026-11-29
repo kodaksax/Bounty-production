@@ -15,6 +15,10 @@ jest.mock('../../../lib/services/message-service', () => ({
   messageService: { getMessagesForConversations: (...a: unknown[]) => mockMessages(...a) },
 }));
 jest.mock('../../../lib/services/bounty-request-service', () => ({ bountyRequestService: {} }));
+const mockPairJobs = jest.fn();
+jest.mock('../../../lib/services/pair-jobs', () => ({
+  fetchPairJobs: (...a: unknown[]) => mockPairJobs(...a),
+}));
 jest.mock('../../../lib/services/cancellation-service', () => ({ cancellationService: {} }));
 jest.mock('../../../lib/services/dispute-service', () => ({ disputeService: {} }));
 
@@ -107,23 +111,78 @@ it('another job’s conversation never answers for this job’s last message, re
   expect(result.current.lastFromOther).toBeNull();
 });
 
-it('a reply that landed in the pair’s older conversation still counts for the phase', async () => {
-  // A repeat hire: the direct-message RPC reuses the pair's first conversation.
-  mockConversations.mockResolvedValue([
-    { id: 'c', bountyId: 'b', isGroup: false, participantIds: ['poster', 'ada'] },
-    { id: 'd', bountyId: 'old', isGroup: false, participantIds: ['poster', 'ada'] },
-    { id: 'x', bountyId: 'b', isGroup: false, participantIds: ['poster', 'someone-else'] },
-  ]);
-  mockMessages.mockResolvedValue([WELCOME, msg('ada', 'Saturday works', '2026-11-20T12:00:00Z', 'd')]);
-  const { result } = renderHook(() => useJobConversation({ viewerId: 'poster', otherId: 'ada', bountyId: 'b', since: HIRED }));
-  await waitFor(() => expect(result.current.loaded).toBe(true));
-  // One read for every conversation the two share, and only theirs.
-  expect(mockMessages).toHaveBeenCalledWith(['c', 'd']);
-  expect(result.current.messagesKnown).toBe(true);
-  expect(result.current.messages.map((m) => m.text)).toEqual(['Saturday works']);
-  // The job's own blocks still come from its own thread.
-  expect(result.current.conversationId).toBe('c');
-  expect(result.current.lastFromOther).toBeNull();
+describe('thread per job: which of the pair’s threads count for this job’s stage', () => {
+  const live = (bountyId: string) => ({ bountyId, title: bountyId, status: 'in_progress', acceptedBy: 'ada', posterId: 'poster', createdAt: null });
+
+  async function phaseMessages(conversations: unknown[], messages: unknown[]) {
+    mockConversations.mockResolvedValue(conversations);
+    mockMessages.mockResolvedValue(messages);
+    const { result } = renderHook(() => useJobConversation({ viewerId: 'poster', otherId: 'ada', bountyId: 'b', since: HIRED }));
+    await waitFor(() => expect(result.current.loaded).toBe(true));
+    return result.current;
+  }
+
+  it('a message about job B does not make job A "working"', async () => {
+    // Before thread per job this reply counted for job b (the pair-wide workaround).
+    const c = await phaseMessages(
+      [
+        { id: 'c', bountyId: 'b', isGroup: false, participantIds: ['poster', 'ada'] },
+        { id: 'd', bountyId: 'old', isGroup: false, participantIds: ['poster', 'ada'] },
+        { id: 'x', bountyId: 'b', isGroup: false, participantIds: ['poster', 'someone-else'] },
+      ],
+      [WELCOME, msg('ada', 'Saturday works', '2026-11-20T12:00:00Z', 'd')]
+    );
+    // One read for every conversation the two share, and only theirs.
+    expect(mockMessages).toHaveBeenCalledWith(['c', 'd']);
+    expect(c.messagesKnown).toBe(true);
+    expect(c.messages).toEqual([]);
+    expect(c.conversationId).toBe('c');
+    // No untagged thread, so the jobs were never read.
+    expect(mockPairJobs).not.toHaveBeenCalled();
+  });
+
+  it('the single-live-job case still counts an untagged message from an old app', async () => {
+    mockPairJobs.mockResolvedValue([live('b')]);
+    const c = await phaseMessages(
+      [
+        { id: 'c', bountyId: 'b', isGroup: false, participantIds: ['poster', 'ada'] },
+        { id: 'dm', bountyId: null, isGroup: false, participantIds: ['poster', 'ada'] },
+      ],
+      [msg('ada', 'Asked before the hire', '2026-11-19T12:00:00Z', 'dm'), msg('ada', 'Saturday works', '2026-11-20T12:00:00Z', 'dm')]
+    );
+    expect(mockPairJobs).toHaveBeenCalledWith(['b', 'b']);
+    // Only what was sent after the hire.
+    expect(c.messages.map((m) => m.text)).toEqual(['Saturday works']);
+    // Still not this job's own last message: that comes from its thread only.
+    expect(c.lastFromOther).toBeNull();
+  });
+
+  it('with two live jobs an untagged message counts for neither', async () => {
+    mockPairJobs.mockResolvedValue([live('b'), live('b2')]);
+    const c = await phaseMessages(
+      [
+        { id: 'c', bountyId: 'b', isGroup: false, participantIds: ['poster', 'ada'] },
+        { id: 'c2', bountyId: 'b2', isGroup: false, participantIds: ['poster', 'ada'] },
+        { id: 'dm', isGroup: false, participantIds: ['poster', 'ada'] },
+      ],
+      [msg('ada', 'Saturday works', '2026-11-20T12:00:00Z', 'dm')]
+    );
+    expect(c.messages).toEqual([]);
+    expect(c.messagesKnown).toBe(true);
+  });
+
+  it('a failed job read claims no messages (not "no live jobs")', async () => {
+    mockPairJobs.mockRejectedValue(new Error('offline'));
+    const c = await phaseMessages(
+      [
+        { id: 'c', bountyId: 'b', isGroup: false, participantIds: ['poster', 'ada'] },
+        { id: 'dm', bountyId: null, isGroup: false, participantIds: ['poster', 'ada'] },
+      ],
+      [msg('ada', 'Saturday works', '2026-11-20T12:00:00Z', 'dm')]
+    );
+    expect(c.messagesKnown).toBe(false);
+    expect(c.messages).toEqual([]);
+  });
 });
 
 describe('E2E-04: server event cards are not the helper talking', () => {

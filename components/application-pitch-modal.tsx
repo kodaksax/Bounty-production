@@ -10,6 +10,8 @@ import { detectOffPlatformRisk } from '../lib/utils/off-platform-risk';
 import { describeOfferSheet } from '../lib/utils/hunter-stage-copy';
 import { ConsequenceList } from './poster/blocks';
 import { PosterButton } from './poster/poster-button';
+import { TakeHomeBox, ToldEitherWay } from './hunter/take-home-box';
+import { OFFER_COPY } from '../lib/strings/offer-copy';
 
 export interface ApplicationPitchModalProps {
   visible: boolean;
@@ -35,6 +37,8 @@ export interface ApplicationPitchModalProps {
   /** For "Offer to do …" and "If Jordan chooses you" (Focus-first H.2). */
   jobTitle?: string;
   posterName?: string | null;
+  /** releasesToBountyWallet(job): whether to say the money goes to the Bounty wallet. */
+  releasesToWallet?: boolean;
 }
 
 /**
@@ -57,10 +61,10 @@ export function ApplicationPitchModal({
   onPitchBlocked,
   jobTitle,
   posterName,
+  releasesToWallet = false,
 }: ApplicationPitchModalProps) {
   const { theme } = useAppThemeContext();
   const styles = React.useMemo(() => makeStyles(theme), [theme]);
-  const modalContentHeight = useModalContentHeight();
 
   const [pitch, setPitch] = React.useState('');
   // Set the first time a required pitch is submitted too short, so the button
@@ -116,18 +120,20 @@ export function ApplicationPitchModal({
     posterName: posterName ?? null,
     amount: isForHonor ? null : grossAmount,
     isForHonor,
+    releasesToWallet,
   });
   const primaryLabel = sheet.send;
 
   return (
     <AppModal visible={visible} onRequestClose={onCancel} variant="sheet" dismissable={!isSubmitting}>
-      <View style={[styles.card, modalContentHeight != null && { maxHeight: modalContentHeight }]}>
+      <SheetCard style={styles.card}>
         <ScrollView
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={styles.cardContent}
         >
           <Text style={styles.title} accessibilityRole="header">{sheet.title}</Text>
+          <TakeHomeBox takeHome={sheet.takeHome} testID="offer-take-home" />
           <ConsequenceList
             label={sheet.label}
             items={sheet.items.map((item) => ({ ...item, icon: item.icon as never }))}
@@ -144,26 +150,26 @@ export function ApplicationPitchModal({
           <TextInput
             value={pitch}
             onChangeText={handleChangeText}
-            placeholder="Share your experience with the poster…"
+            placeholder={OFFER_COPY.pitchPlaceholder}
             placeholderTextColor={theme.textDisabled}
             multiline
             numberOfLines={4}
             style={styles.input}
             editable={!isSubmitting}
-            accessibilityLabel="Application pitch"
+            accessibilityLabel={OFFER_COPY.pitchLabel}
             accessibilityHint={prompt}
           />
           {detectOffPlatformRisk(pitch) && (
             <TrustSafetyNotice message={trustSafetyStrings.profile} urgent />
           )}
           {requirement === 'encouraged' && trimmed.length === 0 && (
-            <Text style={styles.encouragedHint}>Applications with a pitch get chosen more often.</Text>
+            <Text style={styles.encouragedHint}>{OFFER_COPY.pitchEncouraged}</Text>
           )}
           {requirement === 'required' && (
             <View style={styles.requiredFooter}>
               {showRequiredError && (
                 <Text style={styles.errorHint} accessibilityRole="alert" accessibilityLiveRegion="assertive">
-                  Write at least {PITCH_REQUIRED_MIN_LENGTH} characters to apply for this bounty.
+                  {OFFER_COPY.pitchTooShort(PITCH_REQUIRED_MIN_LENGTH)}
                 </Text>
               )}
               <Text style={[styles.counter, showRequiredError && styles.counterError]}>
@@ -174,6 +180,7 @@ export function ApplicationPitchModal({
           </View>
 
           <View style={styles.focusActions}>
+            <ToldEitherWay text={sheet.toldEitherWay} />
             <PosterButton
               label={primaryLabel}
               onPress={handleSubmit}
@@ -184,8 +191,24 @@ export function ApplicationPitchModal({
             <PosterButton kind="neutral" label={sheet.cancel} onPress={onCancel} disabled={isSubmitting} testID="offer-cancel" />
           </View>
         </ScrollView>
-      </View>
+      </SheetCard>
     </AppModal>
+  );
+}
+
+/**
+ * The sheet's card, capped to the height AppModal leaves (window minus
+ * keyboard) so its ScrollView scrolls. It must render inside AppModal: the
+ * height comes from AppModal's context, and reading it from the component
+ * that renders AppModal always returned null, so the card was never capped
+ * and its top (title, take-home) went off-screen once it outgrew the window.
+ */
+function SheetCard({ style, children }: { style: object; children: React.ReactNode }) {
+  const modalContentHeight = useModalContentHeight();
+  return (
+    <View style={[style, modalContentHeight != null && { maxHeight: modalContentHeight }]} testID="offer-sheet-card">
+      {children}
+    </View>
   );
 }
 
@@ -205,7 +228,7 @@ function makeStyles(theme: AppTheme) {
     },
     cardContent: { flexGrow: 1, gap: 12 },
     title: {
-      fontSize: 18,
+      fontSize: 20,
       fontWeight: '700',
       color: theme.text,
       marginBottom: 8,
@@ -226,24 +249,24 @@ function makeStyles(theme: AppTheme) {
       marginBottom: 4,
     },
     pitchLabel: {
-      fontSize: 13,
+      fontSize: 14,
       fontWeight: '600',
       color: theme.text,
     },
     requiredTag: {
-      fontSize: 12,
+      fontSize: 14,
       fontWeight: '700',
       color: theme.error,
       textTransform: 'uppercase',
     },
     optionalTag: {
-      fontSize: 12,
+      fontSize: 14,
       fontWeight: '600',
       color: theme.textSecondary,
       textTransform: 'uppercase',
     },
     pitchPrompt: {
-      fontSize: 13,
+      fontSize: 14,
       color: theme.textSecondary,
       marginBottom: 8,
     },
@@ -253,13 +276,13 @@ function makeStyles(theme: AppTheme) {
       borderColor: theme.border,
       borderRadius: 12,
       padding: 12,
-      fontSize: 14,
+      fontSize: 17,
       color: theme.text,
       textAlignVertical: 'top',
       backgroundColor: theme.surfaceSecondary,
     },
     encouragedHint: {
-      fontSize: 12,
+      fontSize: 14,
       color: theme.warning,
       marginTop: 6,
     },
@@ -272,12 +295,12 @@ function makeStyles(theme: AppTheme) {
     },
     errorHint: {
       flex: 1,
-      fontSize: 12,
+      fontSize: 14,
       color: theme.error,
     },
     counter: {
       marginLeft: 'auto',
-      fontSize: 12,
+      fontSize: 14,
       color: theme.textSecondary,
     },
     counterError: {

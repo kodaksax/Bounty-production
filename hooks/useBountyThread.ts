@@ -21,16 +21,24 @@ import { getBountyPaymentSettlementStates } from 'lib/services/bounty-payments-s
 import type { Bounty } from 'lib/services/database.types';
 import { disputeService } from 'lib/services/dispute-service';
 import * as supabaseMessaging from 'lib/services/supabase-messaging';
-import { userProfileService } from 'lib/services/userProfile';
+import { fetchPublicPeople, usableName } from 'lib/services/public-names';
 import { supabase } from 'lib/supabase';
 import type { BountyDispute, Conversation } from 'lib/types';
 import type { BountyThreadEvent, BountyThreadRole } from 'lib/utils/bounty-thread-events';
 import { buildBountyThreadEvents } from 'lib/utils/bounty-thread-events';
 import { uniqueRealtimeTopic } from 'lib/utils/realtime-topic';
+import { isOpenJob, isUntaggedThread, type PairJob } from 'lib/messaging/pair-job-threads';
+import { fetchPairJobs } from 'lib/services/pair-jobs';
+import { JOB_CHAT_COPY } from 'lib/utils/job-chat-copy';
 
 export interface BountyThreadCounterpart {
   id: string;
-  name: string;
+  /**
+   * Their public name. Null when it couldn't be found: callers say "your
+   * helper" / "the poster", never a stored placeholder like '@user_unknown'
+   * or a made-up "Hunter".
+   */
+  name: string | null;
   avatar: string | null;
 }
 
@@ -42,10 +50,26 @@ interface UseBountyThreadArgs {
   counterpartId?: string | null;
 }
 
+/** The 1:1 conversations the viewer has with `counterpartId`. */
+function pairConversations(
+  conversations: Conversation[],
+  viewerId: string | null | undefined,
+  counterpartId: string | null | undefined
+): Conversation[] {
+  if (!viewerId || !counterpartId) return [];
+  return conversations.filter(c => {
+    if (c.isGroup) return false;
+    const parts = (c.participantIds || []).map(String);
+    return parts.includes(String(viewerId)) && parts.includes(String(counterpartId));
+  });
+}
+
 /**
- * Picks the DM for this pair, preferring one created for this bounty. Pairs
- * can have more than one conversation (the accept flow creates a bounty-scoped
- * one); the same precedence MyPostingExpandable used.
+ * This job's conversation with the counterpart, or null. Never another job's:
+ * the two can share several jobs, each with its own thread, and falling back
+ * to "any conversation the two share" showed one job's messages under
+ * another job's header (Whole-Job Test, 2026-11-24). With none yet, the
+ * screen offers to start this job's thread.
  */
 export function findPairConversation(
   conversations: Conversation[],
@@ -53,13 +77,42 @@ export function findPairConversation(
   counterpartId: string | null | undefined,
   bountyId: string
 ): Conversation | null {
-  if (!viewerId || !counterpartId) return null;
-  const pair = conversations.filter(c => {
-    if (c.isGroup) return false;
-    const parts = (c.participantIds || []).map(String);
-    return parts.includes(String(viewerId)) && parts.includes(String(counterpartId));
-  });
-  return pair.find(c => String(c.bountyId) === String(bountyId)) ?? pair[0] ?? null;
+  return (
+    pairConversations(conversations, viewerId, counterpartId).find(
+      c => String(c.bountyId) === String(bountyId)
+    ) ?? null
+  );
+}
+
+/** Another job the two share that is still going, for "Your other job with Lee ›". */
+export interface OtherPairJob {
+  bountyId: string;
+  title: string;
+  /** The viewer's side on that job. */
+  role: BountyThreadRole;
+}
+
+/**
+ * The other jobs the viewer shares with the counterpart that aren't over,
+ * newest first. `jobs` are the records behind the pair's job threads.
+ */
+export function otherOpenPairJobs(
+  pairThreads: readonly Conversation[],
+  jobs: readonly PairJob[],
+  viewerId: string,
+  bountyId: string
+): OtherPairJob[] {
+  const threadJobIds = new Set(
+    pairThreads.filter(c => !isUntaggedThread(c)).map(c => String(c.bountyId))
+  );
+  return jobs
+    .filter(j => threadJobIds.has(j.bountyId) && j.bountyId !== String(bountyId) && isOpenJob(j))
+    .sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''))
+    .map(j => ({
+      bountyId: j.bountyId,
+      title: j.title ?? JOB_CHAT_COPY.untitledJob,
+      role: String(j.posterId) === String(viewerId) ? 'poster' : 'hunter',
+    }));
 }
 
 export function useBountyThread({ bountyId, role, viewerId, counterpartId }: UseBountyThreadArgs) {
@@ -73,6 +126,7 @@ export function useBountyThread({ bountyId, role, viewerId, counterpartId }: Use
   const [dispute, setDispute] = useState<BountyDispute | null>(null);
   const [conversation, setConversation] = useState<Conversation | null>(null);
   const [counterpart, setCounterpart] = useState<BountyThreadCounterpart | null>(null);
+  const [otherJobs, setOtherJobs] = useState<OtherPairJob[]>([]);
   // Poster side, open bounty: how many pending offers the WHOLE bounty has, so
   // the banner says "3 hunters applied" rather than counting only this
   // thread's hunter. Same definition as the job page and the Inbox (pending
@@ -122,7 +176,11 @@ export function useBountyThread({ bountyId, role, viewerId, counterpartId }: Use
         viewerId
           ? supabaseMessaging.fetchConversations(String(viewerId)).catch(() => [] as Conversation[])
           : Promise.resolve([] as Conversation[]),
-        otherId ? userProfileService.getProfile(otherId).catch(() => null) : Promise.resolve(null),
+        // public_profiles, not userProfileService.getProfile: that one can
+        // answer with a locally cached profile, including the viewer's own.
+        otherId
+          ? fetchPublicPeople([otherId]).then((m) => m.get(otherId) ?? null).catch(() => null)
+          : Promise.resolve(null),
         countsOffers
           ? bountyRequestService
               .getAll({ bountyId: String(b.id), status: 'pending' })
@@ -143,14 +201,30 @@ export function useBountyThread({ bountyId, role, viewerId, counterpartId }: Use
       setCancellation(cancel);
       setDispute(disp);
       setConversation(findPairConversation(convs, viewerId, otherId, String(b.id)));
+      // Their other jobs together that are still going, for the link under
+      // the job strip. Read after the thread, and left out if it fails: the
+      // link only adds a way in, so it never claims there are none.
+      const pairThreads = pairConversations(convs, viewerId, otherId);
+      const otherJobIds = pairThreads
+        .filter(c => !isUntaggedThread(c) && String(c.bountyId) !== String(b.id))
+        .map(c => String(c.bountyId));
+      if (viewerId && otherJobIds.length > 0) {
+        void fetchPairJobs(otherJobIds)
+          .then(jobs => {
+            if (!stale()) setOtherJobs(otherOpenPairJobs(pairThreads, jobs, String(viewerId), String(b.id)));
+          })
+          .catch(() => {
+            if (!stale()) setOtherJobs([]);
+          });
+      } else {
+        setOtherJobs([]);
+      }
       if (otherId) {
+        // Never bounties.username: it is a copy that defaults to '@user_unknown'.
         setCounterpart({
           id: otherId,
-          name:
-            (profile as any)?.username ||
-            (mine as any)?.profile?.username ||
-            (role === 'poster' ? 'Hunter' : (b as any).username || 'Poster'),
-          avatar: (profile as any)?.avatar || (mine as any)?.profile?.avatar || null,
+          name: profile?.name ?? usableName((mine as any)?.profile?.username) ?? null,
+          avatar: profile?.avatar || (mine as any)?.profile?.avatar || null,
         });
       } else {
         setCounterpart(null);
@@ -283,6 +357,7 @@ export function useBountyThread({ bountyId, role, viewerId, counterpartId }: Use
     hasActiveDispute,
     conversation,
     setConversation,
+    otherJobs,
     counterpart,
     pendingOfferCount,
     paymentState,

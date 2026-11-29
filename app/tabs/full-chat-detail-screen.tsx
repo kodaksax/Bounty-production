@@ -12,11 +12,13 @@ import {
  Alert,
  FlatList,
  Keyboard,
+ ScrollView,
  StyleSheet,
  Text,
  TextInput,
  TouchableOpacity,
  View,
+ useWindowDimensions,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -44,15 +46,35 @@ import { ChatSafetyWarning } from '../../components/chat-safety-warning';
 import { useChatSendProtection, useChatSendScope } from '../../hooks/use-chat-send-protection';
 import { detectOffPlatformRisk, latestIncomingRisk } from '../../lib/utils/off-platform-risk';
 import { showToast } from '../../lib/toast';
+import {
+ jobLabelBreaks,
+ pickerOptions,
+ resolveChatSendTarget,
+ type JobChatThread,
+ type PlainChatThread,
+} from '../../lib/messaging/job-chat-target';
+import { JOB_CHAT_COPY } from '../../lib/utils/job-chat-copy';
 
 
 interface ChatDetailScreenProps {
  conversation: FullConversation;
+ /** Each job shared with this person, with its own thread. */
+ jobThreads?: JobChatThread[];
+ /** Conversations with them that aren't about a job. */
+ plainThreads?: PlainChatThread[];
  onBack?: () => void;
 }
 
+const NO_JOBS: JobChatThread[] = [];
+const NO_PLAIN: PlainChatThread[] = [];
 
-export function FullChatDetailScreen({ conversation, onBack }: ChatDetailScreenProps) {
+
+export function FullChatDetailScreen({
+ conversation,
+ jobThreads = NO_JOBS,
+ plainThreads = NO_PLAIN,
+ onBack,
+}: ChatDetailScreenProps) {
  const router = useRouter();
  const insets = useSafeAreaInsets();
  const { theme } = useAppThemeContext();
@@ -60,6 +82,28 @@ export function FullChatDetailScreen({ conversation, onBack }: ChatDetailScreenP
 
 
  const currentUserId = useValidUserId();
+
+
+ // Where a message goes (lib/messaging/job-chat-target.ts): a job's own
+ // thread, never "whichever thread changed last". With two or more jobs
+ // going there is no default until the viewer picks one this visit.
+ const [chosenConversationId, setChosenConversationId] = useState<string | null>(null);
+ const [jobPicker, setJobPicker] = useState<null | 'send' | 'change'>(null);
+ const [sendAfterPick, setSendAfterPick] = useState(false);
+ const sendTarget = useMemo(
+   () => resolveChatSendTarget({ jobs: jobThreads, plain: plainThreads, chosenConversationId }),
+   [jobThreads, plainThreads, chosenConversationId]
+ );
+ const sendConversationId =
+   sendTarget.mode === 'fixed'
+     ? sendTarget.conversationId
+     : sendTarget.mode === 'none'
+       ? conversation.realConversationId
+       : null;
+ // Read live: the send target, or (no job chosen yet) the newest thread.
+ const liveConversationId = sendConversationId ?? conversation.realConversationId;
+ const jobOptions = useMemo(() => pickerOptions(jobThreads), [jobThreads]);
+ const { height: windowHeight } = useWindowDimensions();
 
 
  const {
@@ -71,7 +115,7 @@ export function FullChatDetailScreen({ conversation, onBack }: ChatDetailScreenP
    retryMessage,
    pinnedMessage,
    error: sendError,
- } = useMessages(conversation.realConversationId);
+ } = useMessages(liveConversationId);
 
 
  // Merge static history (all past conversations) with live reactive messages
@@ -107,9 +151,11 @@ export function FullChatDetailScreen({ conversation, onBack }: ChatDetailScreenP
  // choreography: index 0 is the bottom of the screen. Data is therefore
  // newest-first; `mergedMessages` stays oldest-first for everything else.
  const listData = useMemo(() => [...mergedMessages].reverse(), [mergedMessages]);
- const typingUsersRef = useTypingIndicator(conversation.realConversationId);
- const confirmSend = useChatSendProtection(conversation.realConversationId);
- const captureSendScope = useChatSendScope(conversation.realConversationId);
+ const typingUsersRef = useTypingIndicator(liveConversationId);
+ const confirmSend = useChatSendProtection(liveConversationId);
+ const captureSendScope = useChatSendScope(liveConversationId);
+ // "About: [job]" above the first message and wherever the job changes.
+ const jobLabels = useMemo(() => jobLabelBreaks(mergedMessages, jobThreads), [mergedMessages, jobThreads]);
  const composerRisk = useMemo(() => detectOffPlatformRisk(inputText), [inputText]);
  const incomingRisk = useMemo(() => latestIncomingRisk(mergedMessages,
    message => currentUserId !== null && message.senderId !== currentUserId &&
@@ -184,6 +230,12 @@ export function FullChatDetailScreen({ conversation, onBack }: ChatDetailScreenP
 
  const handleSend = async () => {
    if (sendInFlight.current) return;
+   // Two or more jobs going and none chosen: ask which, keeping what was
+   // typed. Picking one sends it (handlePickJob).
+   if (!sendConversationId) {
+     if (inputText.trim() || pendingAttachment?.remoteUri) setJobPicker('send');
+     return;
+   }
    const textToSend = inputText.trim();
    const attachment = pendingAttachment;
    // Only ever send the remote URL — `requireRemote` guarantees one exists on
@@ -211,6 +263,23 @@ export function FullChatDetailScreen({ conversation, onBack }: ChatDetailScreenP
    } finally {
      sendInFlight.current = false;
    }
+ };
+
+
+ // The send waiting on "Which job?" runs once the chosen thread is the one
+ // useMessages sends to (the render after the pick).
+ const handleSendRef = useRef(handleSend);
+ handleSendRef.current = handleSend;
+ useEffect(() => {
+   if (!sendAfterPick || !sendConversationId) return;
+   setSendAfterPick(false);
+   void handleSendRef.current();
+ }, [sendAfterPick, sendConversationId]);
+
+ const handlePickJob = (conversationId: string) => {
+   setChosenConversationId(conversationId);
+   if (jobPicker === 'send') setSendAfterPick(true);
+   setJobPicker(null);
  };
 
 
@@ -377,7 +446,9 @@ export function FullChatDetailScreen({ conversation, onBack }: ChatDetailScreenP
 
 
  const renderMessage = useCallback(
-   ({ item: message }: { item: Message }) => (
+   ({ item: message }: { item: Message }) => {
+     const label = jobLabels.get(message.id);
+     const bubble = (
      <MessageBubble
        id={message.id}
        text={message.text}
@@ -392,8 +463,28 @@ export function FullChatDetailScreen({ conversation, onBack }: ChatDetailScreenP
        onMediaPress={handleMediaPress}
        onReplyPress={handleQuotePress}
      />
-   ),
+     );
+     if (!label) return bubble;
+     const text = label.kind === 'job' ? JOB_CHAT_COPY.about(label.title) : JOB_CHAT_COPY.aboutNoJob;
+     return (
+       <View>
+         <View style={s.jobLabelRow} testID="chat-job-label">
+           <Text
+             style={s.jobLabel}
+             accessibilityRole="header"
+             accessibilityLabel={label.kind === 'job' ? JOB_CHAT_COPY.aboutA11y(label.title) : text}
+           >
+             {text}
+           </Text>
+         </View>
+         {bubble}
+       </View>
+     );
+   },
    [
+     jobLabels,
+     s.jobLabelRow,
+     s.jobLabel,
      handleLongPress,
      retryMessage,
      handleMediaPress,
@@ -537,6 +628,63 @@ export function FullChatDetailScreen({ conversation, onBack }: ChatDetailScreenP
          {/* Message Input */}
          <View style={s.inputContainer}>
            <ChatSafetyWarning risk={composerRisk} />
+           {/* Which job this message is about: asked, or shown with a way to change it. */}
+           {jobPicker ? (
+             // Scrolls within half the screen, so at large text sizes the
+             // typed message and "Not now" stay on screen.
+             <ScrollView
+               style={[s.jobPicker, { maxHeight: Math.max(220, Math.round(windowHeight * 0.5)) }]}
+               contentContainerStyle={s.jobPickerContent}
+               testID="chat-which-job"
+             >
+               <Text style={s.jobPickerTitle} accessibilityRole="header">
+                 {JOB_CHAT_COPY.whichJob}
+               </Text>
+               <Text style={s.jobPickerHint}>{JOB_CHAT_COPY.whichJobHint}</Text>
+               {jobOptions.map(job => (
+                 <TouchableOpacity
+                   key={job.conversationId}
+                   style={[s.jobOption, job.conversationId === sendConversationId && s.jobOptionCurrent]}
+                   onPress={() => handlePickJob(job.conversationId)}
+                   accessibilityRole="button"
+                   accessibilityState={{ selected: job.conversationId === sendConversationId }}
+                   testID={`chat-job-option-${job.bountyId}`}
+                 >
+                   <Text style={s.jobOptionText} numberOfLines={3}>{job.title}</Text>
+                 </TouchableOpacity>
+               ))}
+               <TouchableOpacity
+                 style={s.jobPickerCancel}
+                 onPress={() => setJobPicker(null)}
+                 accessibilityRole="button"
+               >
+                 <Text style={s.jobPickerCancelText}>{JOB_CHAT_COPY.notNow}</Text>
+               </TouchableOpacity>
+             </ScrollView>
+           ) : sendTarget.mode === 'ask' ? (
+             <TouchableOpacity
+               style={s.jobChip}
+               onPress={() => setJobPicker('change')}
+               accessibilityRole="button"
+               testID="chat-job-chip"
+             >
+               <MaterialIcons name="work-outline" size={20} color={theme.primaryLight} />
+               <Text style={s.jobChipText} numberOfLines={4}>{JOB_CHAT_COPY.chooseJob}</Text>
+             </TouchableOpacity>
+           ) : sendTarget.mode === 'fixed' && sendTarget.job ? (
+             <TouchableOpacity
+               style={s.jobChip}
+               onPress={() => setJobPicker('change')}
+               disabled={jobOptions.length < 2}
+               accessibilityRole={jobOptions.length < 2 ? 'text' : 'button'}
+               accessibilityHint={jobOptions.length < 2 ? undefined : JOB_CHAT_COPY.change}
+               testID="chat-job-chip"
+             >
+               <MaterialIcons name="work-outline" size={20} color={theme.primaryLight} />
+               <Text style={s.jobChipText} numberOfLines={4}>{JOB_CHAT_COPY.about(sendTarget.job.title)}</Text>
+               {jobOptions.length >= 2 ? <Text style={s.jobChipAction}>{JOB_CHAT_COPY.change}</Text> : null}
+             </TouchableOpacity>
+           ) : null}
            {/* Message being replied to */}
            {replyingTo && (
              <View style={s.replyRow} accessibilityLabel={`Replying to ${senderLabelFor(replyingTo.senderId)}`}>
@@ -905,6 +1053,100 @@ function makeStyles(t: AppTheme) {
    },
    sendButtonDisabled: {
      opacity: 0.4,
+   },
+   jobLabelRow: {
+     alignItems: 'center',
+     marginTop: 12,
+     marginBottom: 6,
+   },
+   jobLabel: {
+     fontSize: 14,
+     fontWeight: '700',
+     color: t.textSecondary,
+     paddingHorizontal: 12,
+     paddingVertical: 4,
+     borderRadius: 12,
+     overflow: 'hidden',
+     backgroundColor: t.surfaceSecondary,
+     textAlign: 'center',
+   },
+   // Wraps: on a narrow screen or at large text "Change" drops below the
+   // job's name instead of squeezing it.
+   jobChip: {
+     flexDirection: 'row',
+     flexWrap: 'wrap',
+     alignItems: 'center',
+     gap: 8,
+     minHeight: 48,
+     marginBottom: 8,
+     paddingHorizontal: 12,
+     paddingVertical: 8,
+     borderRadius: 12,
+     borderWidth: 1,
+     borderColor: t.border,
+     backgroundColor: t.surfaceSecondary,
+   },
+   jobChipText: {
+     flexGrow: 1,
+     flexShrink: 1,
+     flexBasis: 160,
+     fontSize: 16,
+     fontWeight: '600',
+     color: t.text,
+   },
+   jobChipAction: {
+     fontSize: 16,
+     fontWeight: '700',
+     color: t.primaryLight,
+   },
+   jobPicker: {
+     flexGrow: 0,
+     marginBottom: 8,
+     borderRadius: 16,
+     borderWidth: 1,
+     borderColor: t.border,
+     backgroundColor: t.surfaceSecondary,
+   },
+   jobPickerContent: {
+     gap: 8,
+     padding: 12,
+   },
+   jobPickerTitle: {
+     fontSize: 18,
+     fontWeight: '700',
+     color: t.text,
+   },
+   jobPickerHint: {
+     fontSize: 15,
+     color: t.textSecondary,
+   },
+   jobOption: {
+     minHeight: 56,
+     justifyContent: 'center',
+     paddingHorizontal: 16,
+     paddingVertical: 10,
+     borderRadius: 12,
+     borderWidth: 1,
+     borderColor: t.primary,
+     backgroundColor: t.background,
+   },
+   jobOptionCurrent: {
+     borderWidth: 2,
+   },
+   jobOptionText: {
+     fontSize: 17,
+     fontWeight: '600',
+     color: t.text,
+   },
+   jobPickerCancel: {
+     minHeight: 48,
+     alignItems: 'center',
+     justifyContent: 'center',
+   },
+   jobPickerCancelText: {
+     fontSize: 16,
+     fontWeight: '600',
+     color: t.textSecondary,
    },
  })
 }

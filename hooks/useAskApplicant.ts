@@ -29,14 +29,10 @@ interface UseAskApplicantParams {
  * the card passed the handler, so the button never appeared. This hook is that
  * missing handler.
  *
- * The thread is scoped to the bounty (`bountyId` is passed through to
- * `rpc_get_or_create_dm_conversation`) so the conversation carries the job it
- * is about. Note the live RPC still matches an existing 1:1 thread on
- * participants only and ignores `p_bounty_id` in its lookup, so today a
- * poster/hunter pair who have spoken before will land back in their existing
- * thread rather than a per-bounty one. That is tracked separately; passing the
- * id here is correct regardless and is what makes the per-bounty fix a
- * server-side change only.
+ * The thread is this job's own (messageService.getOrCreateJobConversation →
+ * rpc_create_conversation → fn_bounty_thread_id), never an older job's
+ * conversation with the same person: the pair-keyed
+ * rpc_get_or_create_dm_conversation ignores the job in its lookup.
  */
 /**
  * How long taps stay ignored after the messenger push, so taps landing during
@@ -80,8 +76,8 @@ export function useAskApplicant({ bountyRequests }: UseAskApplicantParams) {
       setAskingRequestId(String(requestId));
       let navigated = false;
       try {
-        const conversation = await messageService.getOrCreateConversation(
-          [hunterId],
+        const conversation = await messageService.getOrCreateJobConversation(
+          hunterId,
           '',
           request.bounty_id ? String(request.bounty_id) : undefined
         );
