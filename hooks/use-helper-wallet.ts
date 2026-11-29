@@ -1,0 +1,172 @@
+/**
+ * What the Wallet needs beyond the balance: the jobs Bounty is holding money
+ * for on the signed-in helper's behalf, whether they have ever helped or
+ * posted, and the job names behind each history row.
+ *
+ * Reads only rows the client can already read, with no new RPC:
+ *  - bounties where accepted_by = the viewer (bounties_select_authenticated);
+ *    money is held while the job is in progress (v1 escrows at hire, from the
+ *    poster's ledger, so the helper's own row is the place to look). The same
+ *    rule as bountyHoldsUnreleasedEscrow.
+ *  - completion_submissions for those jobs (completion_submissions_select_hunter)
+ *    for "waiting for approval".
+ *  - public_profiles for the posters' names, as the job page does.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { completionService } from '../lib/services/completion-service';
+import { supabase } from '../lib/supabase';
+import { bountyHoldsUnreleasedEscrow } from '../lib/utils/payment-architecture';
+import type { HeldJobInput, HistoryJob } from '../lib/wallet/helper-wallet';
+import type { WalletTransactionRecord } from '../lib/wallet-context';
+
+interface BountyRow {
+  id: string;
+  title: string | null;
+  amount: number | string | null;
+  is_for_honor: boolean | null;
+  status: string | null;
+  payment_architecture_version: number | null;
+  poster_id: string | null;
+  user_id: string | null;
+}
+
+const BOUNTY_COLUMNS = 'id, title, amount, is_for_honor, status, payment_architecture_version, poster_id, user_id';
+
+/** Held for the helper: chosen, in progress, paid, escrow not yet released or refunded. */
+export function isHeldForHelper(row: Pick<BountyRow, 'status' | 'amount' | 'is_for_honor' | 'payment_architecture_version'>): boolean {
+  if ((row.status ?? '').toLowerCase() !== 'in_progress') return false;
+  return bountyHoldsUnreleasedEscrow({
+    status: row.status,
+    amount: row.amount == null ? null : Number(row.amount),
+    is_for_honor: row.is_for_honor,
+    payment_architecture_version: row.payment_architecture_version,
+  });
+}
+
+const posterOf = (row: Pick<BountyRow, 'poster_id' | 'user_id'>) => row.poster_id ?? row.user_id ?? null;
+
+export interface HelperWallet {
+  heldJobs: HeldJobInput[];
+  /** Ever chosen for a job, or paid for one. Null until loaded. */
+  helperActivity: boolean | null;
+  /** Ever posted a job. Null until loaded. */
+  hasPosted: boolean | null;
+  /** Job title and poster per bounty id, for the history rows. */
+  historyJobs: Map<string, HistoryJob>;
+  loading: boolean;
+  error: string | null;
+  reload: () => Promise<void>;
+}
+
+export function useHelperWallet(
+  userId: string | null | undefined,
+  transactions: WalletTransactionRecord[]
+): HelperWallet {
+  const [doing, setDoing] = useState<BountyRow[] | null>(null);
+  const [hasPosted, setHasPosted] = useState<boolean | null>(null);
+  const [submissionStatus, setSubmissionStatus] = useState<Map<string, string>>(new Map());
+  const [historyBounties, setHistoryBounties] = useState<Map<string, BountyRow>>(new Map());
+  const [names, setNames] = useState<Map<string, string>>(new Map());
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const historyIds = useMemo(
+    () =>
+      Array.from(
+        new Set(transactions.map((tx) => (tx.details.bounty_id != null ? String(tx.details.bounty_id) : '')).filter(Boolean))
+      ).sort(),
+    [transactions]
+  );
+  const historyKey = historyIds.join(',');
+
+  const loadNames = useCallback(async (posterIds: string[]) => {
+    const ids = Array.from(new Set(posterIds.filter(Boolean)));
+    if (ids.length === 0) return new Map<string, string>();
+    const { data, error: e } = await supabase.from('public_profiles').select('id, username').in('id', ids);
+    if (e) throw new Error(e.message);
+    return new Map<string, string>((data ?? []).filter((p: any) => p?.username).map((p: any) => [String(p.id), String(p.username)]));
+  }, []);
+
+  const reload = useCallback(async () => {
+    if (!userId) {
+      setLoading(false);
+      return;
+    }
+    try {
+      const [doingRes, postedRes, historyRes] = await Promise.all([
+        supabase.from('bounties').select(BOUNTY_COLUMNS).eq('accepted_by', userId).limit(200),
+        supabase.from('bounties').select('id', { count: 'exact', head: true }).or(`poster_id.eq.${userId},user_id.eq.${userId}`),
+        historyIds.length > 0
+          ? supabase.from('bounties').select(BOUNTY_COLUMNS).in('id', historyIds)
+          : Promise.resolve({ data: [] as BountyRow[], error: null }),
+      ]);
+      if (doingRes.error) throw new Error(doingRes.error.message);
+      if (postedRes.error) throw new Error(postedRes.error.message);
+      const doingRows = (doingRes.data ?? []) as BountyRow[];
+      // History names are a nicety: a failed read falls back to the row's own text.
+      const historyRows = historyRes.error ? [] : ((historyRes.data ?? []) as BountyRow[]);
+
+      const held = doingRows.filter(isHeldForHelper);
+      const [subs, nameMap] = await Promise.all([
+        held.length > 0
+          ? completionService.getLatestSubmissionsForBounties(held.map((b) => String(b.id)))
+          : Promise.resolve(new Map()),
+        loadNames([...held, ...historyRows].map(posterOf).filter((x): x is string => !!x)).catch(() => new Map<string, string>()),
+      ]);
+      if (!mounted.current) return;
+      setDoing(doingRows);
+      setHasPosted((postedRes.count ?? 0) > 0);
+      setSubmissionStatus(new Map(Array.from(subs.entries()).map(([k, v]: [string, any]) => [k, String(v?.status ?? '')])));
+      setHistoryBounties(new Map(historyRows.map((b) => [String(b.id), b])));
+      setNames(nameMap);
+      setError(null);
+    } catch (e) {
+      console.error('[use-helper-wallet] load failed', e);
+      if (mounted.current) setError("We couldn't load your jobs.");
+    } finally {
+      if (mounted.current) setLoading(false);
+    }
+    // historyKey stands in for historyIds (same ids, stable string).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId, historyKey, loadNames]);
+
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  const heldJobs = useMemo<HeldJobInput[]>(
+    () =>
+      (doing ?? []).filter(isHeldForHelper).map((b) => {
+        const poster = posterOf(b);
+        return {
+          id: String(b.id),
+          title: b.title,
+          amount: b.amount == null ? null : Number(b.amount),
+          posterName: poster ? names.get(poster) ?? null : null,
+          submissionStatus: submissionStatus.get(String(b.id)) ?? null,
+        };
+      }),
+    [doing, names, submissionStatus]
+  );
+
+  const historyJobs = useMemo(() => {
+    const map = new Map<string, HistoryJob>();
+    for (const [id, b] of historyBounties) {
+      const poster = posterOf(b);
+      map.set(id, { title: b.title, posterName: poster ? names.get(poster) ?? null : null });
+    }
+    return map;
+  }, [historyBounties, names]);
+
+  const paidAsHelper = transactions.some((tx) => (tx.type === 'release' || tx.type === 'bounty_received') && tx.amount > 0);
+  const helperActivity = doing == null ? null : doing.length > 0 || paidAsHelper;
+
+  return { heldJobs, helperActivity, hasPosted, historyJobs, loading, error, reload };
+}

@@ -386,7 +386,7 @@ export function PaymentMethodsModal({ isOpen, onClose, onBackdropPress, preferre
                     <Text style={s.emptyText}>
                       {selectedMethodType === 'card'
                         ? 'No cards added yet.\nAdd your first card to get started.'
-                        : 'No bank accounts linked yet.\nAdd one for ACH deposits.'}
+                        : 'No bank accounts linked yet.\nAdd one to pay for jobs from your bank.'}
                     </Text>
                   </View>
                 ) : (
