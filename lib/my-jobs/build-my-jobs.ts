@@ -32,6 +32,7 @@ import { FOCUS_POLICY } from '../constants/focus-policy';
 import { resolveHiredPhase, sinceDay, type HiredPhaseResult } from '../utils/hired-phase';
 import type { JobRank, JobSide, JobStatusLine, JobTarget, MyJob, MyJobsModel, MyOffer } from './types';
 import { JOB_RANK } from './types';
+import { isLiveJob, threadsThatCountForJob } from '../messaging/pair-job-threads';
 
 export interface BuildMyJobsInput {
   viewerId: string;
@@ -72,10 +73,12 @@ function acceptedAtOf(request: BountyRequestWithDetails): string | null {
 /**
  * Hired, nothing sent yet: hired / working / silent, by the same rule as the
  * job pages (lib/utils/hired-phase.ts), from when the helper last sent a
- * message themselves in ANY conversation the pair shares: a direct message
- * can land in an older job's thread (rpc_get_or_create_dm_conversation reuses
- * the pair's existing conversation), and Chat shows them all as one. The hire
- * time bounds it, so a message before the hire never counts as work.
+ * message themselves in the threads that speak for this job
+ * (threadsForStage): its own thread, plus threads with no job on them when
+ * it is the pair's only live job. Another job's thread never counts. The hire
+ * time bounds it, so a message before the hire never counts as work (for an
+ * untagged thread that is the "only after the hire" rule: its latest message
+ * is before the hire only if all of them are).
  *
  * Null (unknown, so no job is called quiet) when the hire time is missing, or
  * when the conversation list doesn't carry the person-message columns
@@ -100,6 +103,39 @@ export function hiredPhaseFromThread(
 
 const PAST_STATUSES = new Set(['completed', 'cancelled', 'archived', 'deleted']);
 
+/**
+ * How many jobs the viewer and `personId` have going together (hired, not
+ * over), from both sides of My Jobs: jobs the viewer posted and gave to them,
+ * and jobs they posted that the viewer was chosen for.
+ */
+export function liveJobCountWith(input: BuildMyJobsInput, personId: string | null): number {
+  if (!personId) return 0;
+  const ids = new Set<string>();
+  const pair: [string, string] = [String(input.viewerId), String(personId)];
+  for (const b of input.postedBounties) {
+    if (String(b.accepted_by ?? '') !== String(personId)) continue;
+    if (isLiveJob({ status: b.status != null ? String(b.status) : null, acceptedBy: String(b.accepted_by) }, pair)) ids.add(String(b.id));
+  }
+  for (const r of input.hunterRequests) {
+    const b = r.bounty;
+    if (!b || String(b.poster_id || b.user_id || '') !== String(personId)) continue;
+    if (String(b.accepted_by ?? '') !== String(input.viewerId)) continue;
+    if (isLiveJob({ status: b.status != null ? String(b.status) : null, acceptedBy: String(b.accepted_by) }, pair)) ids.add(String(b.id));
+  }
+  return ids.size;
+}
+
+/** The pair's threads that speak for one job's stage (lib/messaging/pair-job-threads.ts). */
+function threadsForStage(
+  pair: readonly Conversation[],
+  bountyId: string,
+  input: BuildMyJobsInput,
+  personId: string | null
+): Conversation[] {
+  const { tagged, untagged } = threadsThatCountForJob(pair, bountyId, liveJobCountWith(input, personId));
+  return [...tagged, ...untagged];
+}
+
 function pairConversations(
   conversations: readonly Conversation[],
   viewerId: string,
@@ -122,7 +158,7 @@ function conversationName(conv: Conversation | null | undefined): string | null 
  * unread count and coordination state — another job's conversation with the
  * same person must never mark this one as needing a reply), plus their name,
  * which any conversation with them can supply, and every conversation the
- * two share (for the hired / working / silent phase only).
+ * two share (threadsForStage picks the ones that count for the phase).
  */
 function findCounterpart(
   conversations: readonly Conversation[],
@@ -272,7 +308,7 @@ function buildPostedJob(bounty: Bounty, input: BuildMyJobsInput): MyJob {
   // Hired, working toward a submission: hired / working / silent (null when unknown).
   const helperPhase =
     bounty.status === 'in_progress' && submission?.status !== 'revision_requested'
-      ? hiredPhaseFromThread(pair, 'other', input.getHireTime?.(bountyId), now)
+      ? hiredPhaseFromThread(threadsForStage(pair, bountyId, input, helperId), 'other', input.getHireTime?.(bountyId), now)
       : null;
   const workspace: JobTarget = { kind: 'workspace', side: 'posted', bountyId };
   const thread: JobTarget = { kind: 'thread', side: 'posted', bountyId, withId: helperId };
@@ -473,7 +509,7 @@ function buildDoingJob(request: BountyRequestWithDetails, input: BuildMyJobsInpu
   const takeHome = formatJobAmount(calculateHunterEarnings(bounty.amount).net);
   const submission = input.getSubmission(bountyId);
   // Chosen, nothing sent yet: hired / working / silent from this helper's own messages.
-  const myPhase = hiredPhaseFromThread(pair, 'me', acceptedAtOf(request), now);
+  const myPhase = hiredPhaseFromThread(threadsForStage(pair, bountyId, input, posterId), 'me', acceptedAtOf(request), now);
   const workspace: JobTarget = { kind: 'workspace', side: 'doing', bountyId };
   const thread: JobTarget = { kind: 'thread', side: 'doing', bountyId };
   const finished = PAST_STATUSES.has(String(bounty.status)) || lifecycle.group === 'past';

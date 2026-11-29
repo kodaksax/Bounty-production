@@ -69,6 +69,7 @@ function threadWith(pendingOfferCount: number | null, requestStatus = 'pending')
     loading: false,
     error: null,
     refresh: jest.fn(),
+    otherJobs: [],
   };
 }
 
