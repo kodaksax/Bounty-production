@@ -49,7 +49,7 @@ describe('ApplicationPitchModal required-pitch gate', () => {
     const pitch = 'x'.repeat(PITCH_REQUIRED_MIN_LENGTH);
     const { props, getByLabelText, getByText } = renderModal();
 
-    fireEvent.changeText(getByLabelText('Application pitch'), pitch);
+    fireEvent.changeText(getByLabelText('Your note to the poster'), pitch);
     fireEvent.press(getByText('Send offer'));
 
     expect(props.onPitchBlocked).not.toHaveBeenCalled();
@@ -63,7 +63,7 @@ describe('ApplicationPitchModal required-pitch gate', () => {
     fireEvent.press(getByText('Send offer'));
     expect(queryByText(/Write at least/)).toBeTruthy();
 
-    fireEvent.changeText(getByLabelText('Application pitch'), 'x'.repeat(PITCH_REQUIRED_MIN_LENGTH));
+    fireEvent.changeText(getByLabelText('Your note to the poster'), 'x'.repeat(PITCH_REQUIRED_MIN_LENGTH));
     expect(queryByText(/Write at least/)).toBeNull();
   });
 

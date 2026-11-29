@@ -1516,6 +1516,7 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
         location: formatPublicLocation(item) ?? undefined,
         description: item.description,
         isForHonor: Boolean(item.is_for_honor),
+        paymentArchitectureVersion: (item as { payment_architecture_version?: number | null }).payment_architecture_version ?? null,
         user_id: item.user_id,
         work_type: item.work_type,
         poster_avatar: item.poster_avatar,

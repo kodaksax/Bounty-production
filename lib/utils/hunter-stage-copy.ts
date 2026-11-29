@@ -11,10 +11,11 @@
  * never says a wallet credit was paid to a bank.
  *
  * Copy is the handoff's with live names and amounts. Gaps, recorded in the PR:
- *  - DESIGN-GAP: "We'll tell you either way" (H.3) is left out: no notification is sent
- *    when the poster chooses someone else. TODO(E): a declined notification;
- *    and "has seen your offer" stays hidden while application_viewed is
- *    analytics only.
+ *  - "We'll tell you either way" shows on the offer screens (H.2 and the feed's
+ *    job detail) only behind FOCUS_POLICY.othersToldOnHire: no notification is
+ *    sent yet when the poster chooses someone else (prompt 7 builds it and
+ *    turns the flag on). H.3 still leaves it out. "has seen your offer" stays
+ *    hidden while application_viewed is analytics only.
  *  - DESIGN-GAP: "You're mounting Jordan's TV today" (H.7) becomes "You're doing
  *    {Poster}'s job": the verb is job-specific.
  *  - DESIGN-GAP: pronouns in sample copy become names.
@@ -389,13 +390,13 @@ export function describeHunterStage(input: HunterStageInput, now: Date = new Dat
   }
 }
 
-/** The receipt on H.10: "{Poster} paid $X · Service fee (N%) −$F · You get $Y". */
+/** The receipt on H.10: "{Poster} paid $X · Bounty's fee (N%) −$F · You get $Y" (the fee's name before hire too). */
 export function hunterReceiptRows(posterName: string | null, amount: number | null | undefined, actualFee?: number | null) {
   const m = hunterMoney(amount, actualFee);
   const Poster = firstName(posterName) ?? 'The poster';
   return [
     { label: `${Poster} paid`, value: m.gross },
-    { label: `Service fee (${m.percent})`, value: `−${m.fee}` },
+    { label: `Bounty's fee (${m.percent})`, value: `−${NO_BREAK}${m.fee}` },
     { label: 'You get', value: m.net, strong: true },
   ];
 }
@@ -408,11 +409,89 @@ export function hunterHeaderMeta(amount: number | null | undefined, isForHonor: 
 
 // ── H.1 / H.2 / X.2 — the public job page and the offer sheet ────────────
 
+/**
+ * U+2060 WORD JOINER: keeps "−" on the same line as "$1.75". At 200% text the
+ * fee value wrapped between them (staging, offer sheet at 195px).
+ */
+export const NO_BREAK = '\u2060';
+
+/** Always to the cent ("$35.00"), so the three take-home rows line up. */
+export function formatCents(dollars: number): string {
+  return new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency: 'USD',
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(Number.isFinite(dollars) ? dollars : 0);
+}
+
+export interface TakeHome {
+  /** "Pays $35.00 / Bounty's fee (5%) −$1.75 / You get $33.25". */
+  rows: { label: string; value: string; strong?: boolean }[];
+  /** How the money reaches the helper; null where the release path isn't the wallet. */
+  howPaid: string | null;
+}
+
+/**
+ * "We'll tell you either way, as soon as Lee decides." on the offer screens,
+ * paid or honor. Null until FOCUS_POLICY.othersToldOnHire: the people not
+ * chosen aren't told yet, so the promise would be false (prompt 7).
+ */
+export function offerToldEitherWay(posterName: string | null): string | null {
+  if (!FOCUS_POLICY.othersToldOnHire) return null;
+  return `We'll tell you either way, as soon as ${firstName(posterName) ?? 'the poster'} decides.`;
+}
+
+/**
+ * What a helper takes home, shown before they offer (job detail, offer sheet).
+ * The split is calculateHunterEarnings', which rounds exactly as the server's
+ * release does (supabase/functions/_shared/platform-fee.ts). Null for honor
+ * jobs and jobs with no amount.
+ *
+ * `releasesToWallet` (releasesToBountyWallet in payment-architecture.ts) gates
+ * the wallet sentence: it is only true of the v1 release, which credits the
+ * Bounty wallet. The 1–3 business days is the standard withdrawal's own
+ * estimate (withdraw-with-bank-screen / withdraw-method-select).
+ */
+export function describeTakeHome(args: {
+  amount: number | null | undefined;
+  isForHonor?: boolean | null;
+  posterName: string | null;
+  releasesToWallet: boolean;
+}): TakeHome | null {
+  if (args.isForHonor) return null;
+  const split = calculateHunterEarnings(args.amount);
+  if (split.gross <= 0) return null;
+  const poster = firstName(args.posterName) ?? 'the poster';
+  const net = formatCents(split.net);
+  return {
+    rows: [
+      { label: 'Pays', value: formatCents(split.gross) },
+      { label: `Bounty's fee (${effectiveFeePercent(split.gross, split.fee)}%)`, value: `−${NO_BREAK}${formatCents(split.fee)}` },
+      { label: 'You get', value: net, strong: true },
+    ],
+    // DESIGN-GAP: the brief's "once you've set up payouts" uses a word the
+    // plain-language standard rules out; "added your bank" says the same step.
+    howPaid: args.releasesToWallet
+      ? `When ${poster} says the job is done, ${net} goes to your Bounty wallet. You can move it to your bank (1–3 business days) once you've added your bank.`
+      : null,
+  };
+}
+
+/** The feed card's "You get $28.50", or null for honor and unpriced jobs. */
+export function feedTakeHome(amount: number | null | undefined, isForHonor?: boolean | null): string | null {
+  if (isForHonor) return null;
+  const split = calculateHunterEarnings(amount);
+  return split.gross > 0 ? `You get ${formatCents(split.net)}` : null;
+}
+
 export function describeOfferSheet(args: {
   title: string | null | undefined;
   posterName: string | null;
   amount: number | null | undefined;
   isForHonor?: boolean | null;
+  /** releasesToBountyWallet(job). */
+  releasesToWallet?: boolean;
 }) {
   const Poster = firstName(args.posterName) ?? 'The poster';
   const poster = firstName(args.posterName) ?? 'the poster';
@@ -425,16 +504,19 @@ export function describeOfferSheet(args: {
     // DESIGN-GAP: the handoff's "Offer to mount Jordan's TV" needs a verb phrase
     // the app doesn't have; the job's own title stands in.
     title: title ? `Offer to do “${title}”` : 'Offer to do this job',
+    takeHome: describeTakeHome({
+      amount: args.amount,
+      isForHonor: honor,
+      posterName: args.posterName,
+      releasesToWallet: !!args.releasesToWallet,
+    }),
+    toldEitherWay: offerToldEitherWay(args.posterName),
     label: `IF ${POSTER} CHOOSES YOU`,
+    // The take-home rows above say what they get; the list says what happens.
     items: honor
       ? [{ icon: 'undo', title: 'You can withdraw', detail: `Any time before ${poster} chooses.` }]
       : [
           { icon: 'lock', title: `${PosterS} ${m.gross} is held by Bounty`, detail: 'Before you start, so you know the money is there.' },
-          {
-            icon: 'account-balance-wallet',
-            title: `You get ${m.net} when ${poster} approves`,
-            detail: `${m.gross} minus the ${m.percent} service fee.`,
-          },
           { icon: 'undo', title: 'You can withdraw', detail: `Any time before ${poster} chooses.` },
         ],
     field: 'Why you? (optional)',
@@ -443,7 +525,10 @@ export function describeOfferSheet(args: {
   };
 }
 
-/** H.1's facts rows. Distance only when known; "Online" for online jobs. */
+/**
+ * H.1's facts rows. Distance only when known; "Online" for online jobs. The
+ * money for a paid job is describeTakeHome's, rendered above these rows.
+ */
 export function describeJobFacts(args: {
   posterName: string | null;
   amount: number | null | undefined;
@@ -452,14 +537,9 @@ export function describeJobFacts(args: {
   distanceText?: string | null;
   dueText?: string | null;
 }) {
-  const Poster = firstName(args.posterName) ?? 'The poster';
   const rows: { icon: string; label: string; value: string }[] = [];
   if (args.isForHonor) {
     rows.push({ icon: 'favorite', label: 'Reward', value: 'For honor' });
-  } else {
-    const m = hunterMoney(args.amount);
-    rows.push({ icon: 'payments', label: `${Poster} pays`, value: m.gross });
-    rows.push({ icon: 'account-balance-wallet', label: 'You get', value: `${m.net} after the ${m.percent} fee` });
   }
   if (args.online) rows.push({ icon: 'computer', label: 'Where', value: 'Online' });
   else if (args.distanceText) rows.push({ icon: 'place', label: 'Where', value: args.distanceText });

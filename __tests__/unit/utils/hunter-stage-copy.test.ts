@@ -85,9 +85,10 @@ describe('without the poster’s name', () => {
     expect(sheet.label).toBe('IF THE POSTER CHOOSES YOU');
     expect(sheet.items.map((i) => [i.title, i.detail])).toEqual([
       ["The poster's $80 is held by Bounty", 'Before you start, so you know the money is there.'],
-      [`You get ${NET} when the poster approves`, `$80 minus the ${PLATFORM_FEE_PERCENT}% service fee.`],
       ['You can withdraw', 'Any time before the poster chooses.'],
     ]);
+    // The take-home moved to its own rows (feat/helper-take-home).
+    expect(sheet.takeHome?.rows.map((r) => r.value)).toEqual(['$80.00', '−\u2060$4.00', '$76.00']);
   });
 });
 
@@ -157,7 +158,7 @@ describe('H.10 — approved', () => {
     const split = calculateHunterEarnings(80);
     expect(hunterReceiptRows('Jordan K.', 80)).toEqual([
       { label: 'Jordan paid', value: '$80' },
-      { label: `Service fee (${PLATFORM_FEE_PERCENT}%)`, value: `−$${split.fee}` },
+      { label: `Bounty's fee (${PLATFORM_FEE_PERCENT}%)`, value: `−\u2060$${split.fee}` },
       { label: 'You get', value: `$${split.net}`, strong: true },
     ]);
   });
@@ -215,8 +216,12 @@ describe('H.1 / H.2', () => {
     expect(sheet.label).toBe('IF JORDAN CHOOSES YOU');
     expect(sheet.items.map((i) => [i.title, i.detail])).toEqual([
       ["Jordan's $80 is held by Bounty", 'Before you start, so you know the money is there.'],
-      [`You get ${NET} when Jordan approves`, `$80 minus the ${PLATFORM_FEE_PERCENT}% service fee.`],
       ['You can withdraw', 'Any time before Jordan chooses.'],
+    ]);
+    expect(sheet.takeHome?.rows).toEqual([
+      { label: 'Pays', value: '$80.00' },
+      { label: `Bounty's fee (${PLATFORM_FEE_PERCENT}%)`, value: '−\u2060$4.00' },
+      { label: 'You get', value: `${NET}.00`, strong: true },
     ]);
     expect(sheet.field).toBe('Why you? (optional)');
     expect(sheet.send).toBe('Send offer');
@@ -227,7 +232,8 @@ describe('H.1 / H.2', () => {
     expect(describeJobFacts({ posterName: 'Jordan', amount: 80, online: true }).map((r) => r.value)).toContain('Online');
     const inPerson = describeJobFacts({ posterName: 'Jordan', amount: 80, distanceText: null });
     expect(inPerson.some((r) => r.label === 'Where')).toBe(false);
-    expect(inPerson.find((r) => r.label === 'You get')?.value).toBe(`${NET} after the ${PLATFORM_FEE_PERCENT}% fee`);
+    // Money is describeTakeHome's now, rendered above the facts.
+    expect(inPerson.some((r) => /pays|You get/.test(r.label))).toBe(false);
   });
 
   it('header meta', () => {
