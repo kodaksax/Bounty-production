@@ -14,6 +14,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { completionService } from '../lib/services/completion-service';
+import { disputeService } from '../lib/services/dispute-service';
 import { supabase } from '../lib/supabase';
 import { bountyHoldsUnreleasedEscrow } from '../lib/utils/payment-architecture';
 import type { HeldJobInput, HistoryJob } from '../lib/wallet/helper-wallet';
@@ -67,6 +68,9 @@ export function useHelperWallet(
   const [submissionStatus, setSubmissionStatus] = useState<Map<string, string>>(new Map());
   const [historyBounties, setHistoryBounties] = useState<Map<string, BountyRow>>(new Map());
   const [names, setNames] = useState<Map<string, string>>(new Map());
+  // Held jobs with an open problem report: the money's outcome is Bounty's to
+  // decide, so they are not "on the way" (#1037 review).
+  const [disputedIds, setDisputedIds] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const mounted = useRef(true);
@@ -114,13 +118,18 @@ export function useHelperWallet(
       const historyRows = historyRes.error ? [] : ((historyRes.data ?? []) as BountyRow[]);
 
       const held = doingRows.filter(isHeldForHelper);
-      const [subs, nameMap] = await Promise.all([
+      const [subs, nameMap, disputed] = await Promise.all([
         held.length > 0
           ? completionService.getLatestSubmissionsForBounties(held.map((b) => String(b.id)))
           : Promise.resolve(new Map()),
         loadNames([...held, ...historyRows].map(posterOf).filter((x): x is string => !!x)).catch(() => new Map<string, string>()),
+        // Never throws: a failed read returns an empty set (the jobs stay listed).
+        held.length > 0
+          ? disputeService.getOpenDisputeBountyIds(held.map((b) => String(b.id)))
+          : Promise.resolve(new Set<string>()),
       ]);
       if (!mounted.current) return;
+      setDisputedIds(disputed);
       setDoing(doingRows);
       setHasPosted((postedRes.count ?? 0) > 0);
       setSubmissionStatus(new Map(Array.from(subs.entries()).map(([k, v]: [string, any]) => [k, String(v?.status ?? '')])));
@@ -143,7 +152,7 @@ export function useHelperWallet(
 
   const heldJobs = useMemo<HeldJobInput[]>(
     () =>
-      (doing ?? []).filter(isHeldForHelper).map((b) => {
+      (doing ?? []).filter((b) => isHeldForHelper(b) && !disputedIds.has(String(b.id))).map((b) => {
         const poster = posterOf(b);
         return {
           id: String(b.id),
@@ -153,7 +162,7 @@ export function useHelperWallet(
           submissionStatus: submissionStatus.get(String(b.id)) ?? null,
         };
       }),
-    [doing, names, submissionStatus]
+    [doing, names, submissionStatus, disputedIds]
   );
 
   const historyJobs = useMemo(() => {

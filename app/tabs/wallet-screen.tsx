@@ -66,9 +66,12 @@ export function WalletScreen({ onBack }: WalletScreenProps = {}) {
   // Held jobs, helper/poster activity and the job names behind history rows.
   const helper = useHelperWallet(hasValidSession ? session?.user?.id : null, transactions);
   const onTheWay = useMemo(() => describeOnTheWay(helper.heldJobs), [helper.heldJobs]);
+  // Unknown (still loading, or the read failed) counts as "show it": a poster
+  // must never lose "Add money" and their cards to a slow or failed jobs read
+  // (#1037 review). Once both are known, the sections settle.
   const sections = walletSections({
-    helperActivity: helper.helperActivity === true,
-    hasPosted: helper.hasPosted === true,
+    helperActivity: helper.helperActivity !== false,
+    hasPosted: helper.hasPosted !== false,
   });
   // Whether payouts are on (POST /connect/verify-onboarding); the setup card
   // shows only once that answers "no".
@@ -229,6 +232,37 @@ export function WalletScreen({ onBack }: WalletScreenProps = {}) {
   // Helper side: what's on the way, what's ready to move, and where it goes.
   const helperSection = (
     <View style={[s.sectionPad, s.stack]} key="helper">
+      {helper.error ? (
+        // The jobs read failed: say so, with a way to try again, rather than
+        // leaving "On the way" silently empty (#1037 review).
+        <View
+          style={s.accountCard}
+          accessible={true}
+          accessibilityRole="alert"
+          accessibilityLabel={helper.error}
+          testID="wallet-helper-error"
+        >
+          <View style={[s.accountIcon, { backgroundColor: theme.error }]}>
+            <MaterialIcons name="cloud-off" size={24} color="#ffffff" accessibilityElementsHidden={true} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={s.accountName}>{helper.error}</Text>
+            <Text style={s.accountSub}>Check your connection and try again.</Text>
+          </View>
+          <TouchableOpacity
+            onPress={() => {
+              triggerHaptic('light');
+              void helper.reload();
+            }}
+            style={{ paddingHorizontal: 12, paddingVertical: 6, minHeight: 48, justifyContent: 'center' }}
+            accessibilityRole="button"
+            accessibilityLabel="Try loading your jobs again"
+            testID="wallet-helper-retry"
+          >
+            <MaterialIcons name="refresh" size={20} color={theme.textSecondary} accessibilityElementsHidden={true} />
+          </TouchableOpacity>
+        </View>
+      ) : null}
       {onTheWay ? (
         <OnTheWayCard
           onTheWay={onTheWay}

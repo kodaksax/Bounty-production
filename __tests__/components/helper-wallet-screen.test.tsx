@@ -6,7 +6,7 @@
  * "Add money" first and "Linked accounts · Add payment method"; Withdraw said
  * "Stripe Connect Required · Complete Onboarding".
  */
-import { render } from '@testing-library/react-native';
+import { fireEvent, render } from '@testing-library/react-native';
 import * as React from 'react';
 import { JARGON } from '../helpers/jargon';
 
@@ -205,6 +205,26 @@ describe('Wallet, as a helper', () => {
     expect(posterOnly.queryByTestId('wallet-ready-to-move')).toBeNull();
     expect(posterOnly.queryByTestId('payout-setup-card')).toBeNull();
     expect(posterOnly.getByText('In your wallet')).toBeTruthy();
+  });
+
+  // #1037 review: a slow or failed jobs read must never hide a poster's
+  // "Add money" and cards.
+  it('keeps "Paying for jobs" while the jobs read is still loading', () => {
+    mockHelper = helperState({ heldJobs: [], helperActivity: null, hasPosted: null, loading: true });
+    const ui = render(<WalletScreen />);
+    expect(ui.getByTestId('wallet-add-money')).toBeTruthy();
+    expect(ui.getByTestId('wallet-ready-to-move')).toBeTruthy();
+  });
+
+  it('says the jobs read failed, offers a retry, and keeps "Add money"', () => {
+    const reload = jest.fn(async () => {});
+    mockHelper = helperState({ heldJobs: [], helperActivity: null, hasPosted: null, error: "We couldn't load your jobs.", reload });
+    const ui = render(<WalletScreen />);
+    expect(ui.getByTestId('wallet-helper-error')).toBeTruthy();
+    expect(ui.getAllByText("We couldn't load your jobs.").length).toBeGreaterThan(0);
+    expect(ui.getByTestId('wallet-add-money')).toBeTruthy();
+    fireEvent.press(ui.getByTestId('wallet-helper-retry'));
+    expect(reload).toHaveBeenCalledTimes(1);
   });
 
   it('names the job and who paid in history', () => {

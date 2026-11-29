@@ -792,7 +792,7 @@ export function WithdrawWithBankScreen({
 
             {pendingWithdrawals.length > 0 && (
               <View style={{ marginBottom: 12 }}>
-                <Text style={s.historyGroupLabel}>On the way</Text>
+                <Text style={s.historyGroupLabel}>Sending to your bank</Text>
                 {pendingWithdrawals.map(tx => (
                   <View key={tx.id} style={s.historyRow}>
                     <MaterialIcons name="hourglass-empty" size={18} color={theme.warningText} />
