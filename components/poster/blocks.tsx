@@ -8,7 +8,7 @@
 import { MaterialIcons } from '@expo/vector-icons';
 import * as React from 'react';
 import { useEffect, useMemo } from 'react';
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import type { IconName } from '../../lib/my-jobs/types';
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext';
 import { FOCUS, type PosterPalette } from '../../lib/themes/poster-palette';
@@ -277,9 +277,22 @@ function makeStyles(p: PosterPalette) {
     list3Title: { color: p.ink, fontSize: 17, fontWeight: '700', lineHeight: 23 },
     list3Detail: { color: p.ink2, fontSize: 15, lineHeight: 22 },
     story: { gap: 10 },
-    storyRow: { flexDirection: 'row', gap: 12 },
-    storyWhen: { width: 84, color: p.ink2, fontSize: 15, fontWeight: '700', lineHeight: 23 },
-    storyWhat: { flex: 1, color: p.ink, fontSize: 16, lineHeight: 23 },
+    // Day and sentence side by side; at large text or on a narrow screen the
+    // sentence wraps under its day instead of running off the edge (found at
+    // 200% text on staging, 2026-11-29). Long names break rather than overflow.
+    storyRow: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 12, rowGap: 2 },
+    storyWhen: { minWidth: 84, flexShrink: 0, color: p.ink2, fontSize: 15, fontWeight: '700', lineHeight: 24 },
+    storyWhat: {
+      flexGrow: 1,
+      flexShrink: 1,
+      flexBasis: 180,
+      minWidth: 0,
+      color: p.ink,
+      fontSize: 17,
+      lineHeight: 24,
+      // Native wraps long words itself; the browser needs telling.
+      ...(Platform.OS === 'web' ? ({ overflowWrap: 'anywhere' } as object) : null),
+    },
     facts: { borderRadius: 16, borderWidth: 1, borderColor: p.line, paddingVertical: 2, paddingHorizontal: 16 },
     factRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, minHeight: FOCUS.minTouch },
     factDivider: { borderBottomWidth: 1, borderBottomColor: p.line },
