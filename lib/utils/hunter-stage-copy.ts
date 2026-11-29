@@ -26,7 +26,8 @@ import type { BountyLifecycleState } from './bounty-lifecycle';
 import { sinceDay, type HiredPhase } from './hired-phase';
 import { JOB_STEP, stepDetail, stepLine } from './job-steps';
 import { formatClock } from './poster-stage-copy';
-import type { StageAction, StageMoney, StageViewModel } from './stage-copy-types';
+import type { StageAction, StageMoney, StageViewModel, ThreadCardCopy, ThreadCardInput } from './stage-copy-types';
+import { SHARED_THREAD_CARD } from './shared-job-copy';
 
 export type HunterActionKey =
   | 'back_to_jobs'
@@ -464,4 +465,120 @@ export function describeJobFacts(args: {
   else if (args.distanceText) rows.push({ icon: 'place', label: 'Where', value: args.distanceText });
   if (args.dueText) rows.push({ icon: 'event', label: 'When', value: args.dueText });
   return rows;
+}
+
+// ── The job chat, helper side (/tabs/bounty-thread/[bountyId]?role=hunter) ──
+// The helper's words in the chat with a poster, matching the helper's job
+// pages above and My Jobs. Strings both sides see come from shared-job-copy.ts.
+
+export const HUNTER_THREAD_COPY = {
+  /** The chip and the header button: both open the helper's job page. */
+  seeJob: 'See the job',
+  lockedComposer: (poster: string) => `You can message ${poster} once they message you or choose you.`,
+  messageButton: (poster: string) => `Message ${poster}`,
+  withdrawButton: 'Withdraw my offer',
+  withdrawTitle: 'Withdraw your offer?',
+  withdrawBody: (poster: string) => `${poster} won't see your offer any more.`,
+  withdrawConfirm: 'Withdraw',
+  withdrawFailed: "Couldn't withdraw your offer",
+  removeButton: 'Remove from my list',
+  removeTitle: 'Remove from your list?',
+  removeBody: "This job comes off your list. You can't undo this.",
+  removeConfirm: 'Remove',
+  removeFailed: "Couldn't remove it",
+  tryAgain: 'Please try again.',
+  cancelPending: 'Cancellation pending',
+  requestCancel: 'Request cancellation',
+  waitingOnReply: (poster: string) => `Waiting on ${poster} to respond to your request.`,
+  reportOpenTitle: 'A problem report is open',
+  reportOpenBody: "Bounty is looking into this job, so it's settled there.",
+  cancelNotYetTitle: 'Not available yet',
+  cancelNotYetBody: "You can ask to cancel once you've been chosen and the job has started.",
+  cardEyebrow: (poster: string) => `${poster}'s job`,
+  hiredNote: (poster: string) => `When the job is done, tell ${poster} it's done and send a photo or two.`,
+} as const;
+
+/** The poster as the helper's chat names them: their public name, or "the poster". */
+export function hunterThreadPoster(otherName: string | null): { name: string; Name: string } {
+  const name = otherName?.trim() || null;
+  return { name: name ?? 'the poster', Name: name ?? 'The poster' };
+}
+
+/**
+ * The helper's words for one timeline card. Labels and anything else both
+ * sides see are shared-job-copy.ts's.
+ */
+export function hunterThreadCard(input: ThreadCardInput): ThreadCardCopy {
+  const S = SHARED_THREAD_CARD;
+  const { name, Name } = hunterThreadPoster(input.otherName);
+  switch (input.kind) {
+    case 'posted':
+      return { label: S.postedLabel, title: input.title };
+    case 'applied':
+      return { label: S.offerLabel, title: 'You offered to help', ...(input.live ? { subtitle: `Waiting for ${name} to choose` } : {}) };
+    case 'application_declined':
+      return {
+        label: S.offerLabel,
+        title: input.meta?.hiredSomeoneElse
+          ? `${Name} chose someone else`
+          : input.meta?.systemClosed
+            ? S.offerClosed
+            : `${Name} didn't go ahead with your offer`,
+      };
+    case 'hired':
+      // No money line: the strip above says what Bounty holds, from the job's state.
+      return {
+        label: S.hiredLabel,
+        title: `${Name} chose you`,
+        ...(input.action === 'submit_work' ? { cta: `Tell ${name} it's done` } : {}),
+      };
+    case 'work_submitted':
+      return {
+        label: Number(input.meta?.revisionCount ?? 0) > 0 ? S.resubmittedLabel : '',
+        title: "You said it's done",
+        ...(input.live ? { subtitle: `Waiting for ${name} to check it` } : {}),
+      };
+    case 'revision_requested':
+      return {
+        label: '',
+        title: `${Name} asked for changes`,
+        ...(input.action === 'resubmit_work' ? { cta: 'Send updated work' } : {}),
+      };
+    case 'paid': {
+      if (input.isForHonor) return { label: S.honorLabel, title: S.honorTitle };
+      const released = input.paymentState === 'released';
+      const net = formatJobAmount(calculateHunterEarnings(input.amount).net);
+      return {
+        label: released ? S.releasedLabel : S.payingLabel,
+        title: formatJobAmount(input.amount),
+        // Released only once the server says so, as on the helper's payout page.
+        subtitle: released ? `${net} released to your wallet` : `${Name} approved the work. We're confirming the payment.`,
+        ...(input.action === 'view_payout' ? { cta: 'See the payment' } : {}),
+      };
+    }
+    case 'cancellation_requested':
+      return {
+        label: S.cancelLabel,
+        title: input.mine ? 'You asked to cancel' : `${Name} asked to cancel`,
+        ...(input.live && input.mine ? { subtitle: `Waiting on ${name}` } : {}),
+        ...(input.action === 'respond_cancellation'
+          ? { cta: S.cancelRespond }
+          : input.action === 'view_cancellation'
+            ? { cta: S.cancelViewRequest }
+            : {}),
+      };
+    case 'cancellation_resolved':
+      return input.meta?.outcome === 'accepted'
+        ? { label: S.cancelLabel, title: S.cancelApprovedTitle }
+        : { label: S.cancelLabel, title: S.cancelDeclinedTitle, subtitle: S.cancelDeclinedSubtitle };
+    case 'dispute_opened':
+      return {
+        label: S.disputeLabel,
+        title: input.mine ? S.disputeMine : S.disputeTheirs(Name),
+        subtitle: input.live ? S.disputeLive : S.disputeClosed,
+        cta: S.disputeCta,
+      };
+    default:
+      return { label: S.update, title: S.update };
+  }
 }

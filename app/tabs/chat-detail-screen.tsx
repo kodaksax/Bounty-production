@@ -21,6 +21,7 @@ import { KeyboardAvoidingScreen } from '../../components/ui/keyboard-avoiding'
 import { useAttachmentUpload } from '../../hooks/use-attachment-upload'
 import { useMessages } from "../../hooks/useMessages"
 import { useNormalizedProfile } from "../../hooks/useNormalizedProfile"
+import { isServerMessage } from "../../lib/utils/hired-phase"
 import { useTypingIndicator } from "../../hooks/useSocketStub"
 import { useValidUserId } from '../../hooks/useValidUserId'
 import { blockingService } from "../../lib/services/blocking-service"
@@ -56,7 +57,14 @@ interface ChatDetailScreenProps {
   onNavigate?: (screen?: string) => void
   /** Extra rows merged into the thread in time order. */
   timelineItems?: ChatTimelineItem[]
-  /** Second header line (e.g. the bounty title). */
+  /**
+   * The header name, when the screen around this one already knows it (the
+   * job thread resolves the other person itself). `null` means it is still
+   * being looked up: the header shows a loading bar, never a guess.
+   * Omitted: the name comes from the other participant's profile.
+   */
+  headerTitle?: string | null
+  /** Second header line (e.g. the job's title). */
   headerSubtitle?: string
   /** Rendered at the right edge of the header. */
   headerRight?: ReactNode
@@ -68,6 +76,13 @@ interface ChatDetailScreenProps {
   aboveComposer?: ReactNode
   /** Called after a message from the composer is accepted by sendMessage. */
   onMessageSent?: () => void
+  /**
+   * Don't draw the server's own messages (message_type 'system': "Applied to
+   * this bounty." and the like) as a person's bubble. The job thread sets it:
+   * each of those moments already has its own timeline card. Decided by
+   * type only (isServerMessage), never by matching text.
+   */
+  hideServerMessages?: boolean
 }
 
 export function ChatDetailScreen({
@@ -75,12 +90,14 @@ export function ChatDetailScreen({
   onBack,
   onNavigate,
   timelineItems,
+  headerTitle,
   headerSubtitle,
   headerRight,
   topBanner,
   composerOverride,
   aboveComposer,
   onMessageSent,
+  hideServerMessages = false,
 }: ChatDetailScreenProps) {
   const router = useRouter()
   const { theme } = useAppThemeContext()
@@ -118,7 +135,8 @@ export function ChatDetailScreen({
   // choreography: index 0 is the bottom of the screen. Data is therefore
   // newest-first; `messages` stays oldest-first for everything else.
   const listData = useMemo<ThreadRow[]>(() => {
-    const rows: ThreadRow[] = messages.map(m => ({ kind: 'message', id: m.id, message: m }))
+    const shown = hideServerMessages ? messages.filter(m => !isServerMessage(m)) : messages
+    const rows: ThreadRow[] = shown.map(m => ({ kind: 'message', id: m.id, message: m }))
     if (timelineItems && timelineItems.length > 0) {
       const timeOf = (r: ThreadRow) => {
         const t = new Date(r.kind === 'message' ? r.message.createdAt : r.item.createdAt).getTime()
@@ -129,7 +147,7 @@ export function ChatDetailScreen({
       rows.sort((a, b) => timeOf(a) - timeOf(b))
     }
     return rows.reverse()
-  }, [messages, timelineItems])
+  }, [messages, timelineItems, hideServerMessages])
   const typingUsersRef = useTypingIndicator(conversation.id)
   const insets = useSafeAreaInsets()
   const confirmSend = useChatSendProtection(conversation.id)
@@ -149,22 +167,40 @@ export function ChatDetailScreen({
     ? conversation.participantIds.find(id => id !== currentUserId)
     : null
 
-  // Fetch the other user's profile for 1:1 chats
-  const { profile: otherUserProfile } = useNormalizedProfile(otherUserId || undefined)
+  // Fetch the other user's profile for 1:1 chats.
+  // useNormalizedProfile treats a missing id as "the signed-in user" and
+  // returns their OWN profile, so it is only asked when there is another
+  // person, and its answer is only used when it is that person's profile.
+  // Before this, a thread whose other participant wasn't known yet (auth
+  // still loading, or a job thread before its counterpart loaded) showed the
+  // viewer's own name as the chat title (Whole-Job Test E2E-13).
+  const { profile: otherUserProfile, loading: otherProfileLoading } = useNormalizedProfile(
+    otherUserId || undefined,
+    { enabled: !!otherUserId }
+  )
+  const otherProfile =
+    otherUserId && otherUserProfile && String(otherUserProfile.id) === String(otherUserId) ? otherUserProfile : null
 
-  // Use profile data if available for 1:1 chats
-  const displayName = !conversation.isGroup && otherUserProfile?.username
-    ? otherUserProfile.username
-    : conversation.name
-  const avatarUrl = !conversation.isGroup && otherUserProfile?.avatar
-    ? otherUserProfile.avatar
+  // null while the name is still being looked up: the header shows a loading
+  // bar rather than a placeholder or someone else's name.
+  const displayName: string | null = resolveChatHeaderName({
+    headerTitle,
+    isGroup: !!conversation.isGroup,
+    conversationName: conversation.name,
+    otherUserId: otherUserId ?? null,
+    profileUsername: otherProfile?.username ?? null,
+    profileLoading: otherProfileLoading,
+  })
+  const nameForText = displayName ?? 'them'
+  const avatarUrl = !conversation.isGroup && otherProfile?.avatar
+    ? otherProfile.avatar
     : conversation.avatar
   const validAvatarUrl = getValidAvatarUrl(avatarUrl)
 
   // Generate initials for fallback
   const initials = generateInitials(
-    otherUserProfile?.username,
-    otherUserProfile?.name
+    otherProfile?.username ?? displayName ?? undefined,
+    otherProfile?.name
   )
 
   const handleSendMessage = async (
@@ -287,9 +323,9 @@ export function ChatDetailScreen({
   const senderLabelFor = useCallback(
     (senderId: string) => {
       if (currentUserId !== null && senderId === currentUserId) return 'You'
-      return conversation.isGroup ? 'Group member' : displayName
+      return conversation.isGroup ? 'Group member' : nameForText
     },
-    [currentUserId, conversation.isGroup, displayName]
+    [currentUserId, conversation.isGroup, nameForText]
   )
 
   // Resolve each reply's quoted message from the thread. If the original is no
@@ -357,7 +393,7 @@ export function ChatDetailScreen({
     if (!otherUserId || conversation.isGroup) return
     Alert.alert(
       'Block User',
-      `Block ${displayName}? They won't be able to message you again.`,
+      `Block ${nameForText}? They won't be able to message you again.`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -366,7 +402,7 @@ export function ChatDetailScreen({
           onPress: async () => {
             const result = await blockingService.blockUser(otherUserId)
             if (result.success) {
-              showToast({ message: `${displayName} has been blocked.` })
+              showToast({ message: `${nameForText} has been blocked.` })
               onBack?.()
             } else {
               Alert.alert("Something went wrong", result.error || 'Failed to block user')
@@ -421,7 +457,7 @@ export function ChatDetailScreen({
     const isTyping = typingUsersRef.current && typingUsersRef.current.size > 0
     return (
       <View>
-        {isTyping && <TypingIndicator userName={conversation.name} />}
+        {isTyping && <TypingIndicator userName={nameForText} />}
         {incomingRisk ? (
           <ChatSafetyWarning risk={incomingRisk.risk} onReport={() => {
             setSelectedMessageId(incomingRisk.message.id)
@@ -434,7 +470,7 @@ export function ChatDetailScreen({
         )}
       </View>
     )
-  }, [typingUsersRef, conversation.name, s.disclaimer, incomingRisk])
+  }, [typingUsersRef, nameForText, s.disclaimer, incomingRisk])
 
   const selectedMessage = messages.find(m => m.id === selectedMessageId)
   const canReplyToSelectedMessage =
@@ -466,16 +502,27 @@ export function ChatDetailScreen({
             disabled={!otherUserId || conversation.isGroup}
             style={s.headerProfile}
             accessibilityRole={!otherUserId || conversation.isGroup ? undefined : "button"}
-            accessibilityLabel={!otherUserId || conversation.isGroup ? undefined : `View ${displayName}'s profile`}
+            accessibilityLabel={!otherUserId || conversation.isGroup ? undefined : `View ${nameForText}'s profile`}
           >
             <Avatar style={s.headerAvatar}>
-              <AvatarImage src={validAvatarUrl} alt={displayName} />
+              <AvatarImage src={validAvatarUrl} alt={displayName ?? ''} />
               <AvatarFallback style={s.avatarFallback}>
                 <Text style={s.avatarFallbackText}>{initials}</Text>
               </AvatarFallback>
             </Avatar>
             <View style={{ flex: 1 }}>
-              <Text style={s.headerName} numberOfLines={1}>{displayName}</Text>
+              {displayName === null ? (
+                <View
+                  style={s.headerNameLoading}
+                  accessible
+                  accessibilityRole="progressbar"
+                  accessibilityLabel="Loading name"
+                  testID="chat-header-name-loading"
+                />
+              ) : (
+                // Two lines, so a long name stays readable at large text sizes.
+                <Text style={s.headerName} numberOfLines={2}>{displayName}</Text>
+              )}
               {!!headerSubtitle && (
                 <Text style={s.headerSubtext} numberOfLines={1}>{headerSubtitle}</Text>
               )}
@@ -715,6 +762,36 @@ export function ChatDetailScreen({
 
 export default ChatDetailScreen
 
+/** Names that stand in for a person nobody could look up: never shown as a name. */
+const PLACEHOLDER_NAMES = new Set(['', 'unknown', 'your bounty', 'your job'])
+
+/**
+ * The chat header's name, or null while it is still being looked up.
+ *  - A caller that knows the name (the job thread) passes it, or null while
+ *    it resolves.
+ *  - Otherwise a 1:1 chat names the other participant from their own profile.
+ *    With no other participant known yet (auth still loading) the answer is
+ *    null, never the viewer's own profile.
+ *  - Once the profile read is done without a username, the conversation's
+ *    own name is used unless it is a placeholder.
+ */
+export function resolveChatHeaderName(args: {
+  headerTitle?: string | null
+  isGroup: boolean
+  conversationName?: string | null
+  otherUserId: string | null
+  profileUsername: string | null
+  profileLoading: boolean
+}): string | null {
+  if (args.headerTitle !== undefined) return args.headerTitle?.trim() || null
+  const conversationName = args.conversationName?.trim() ?? ''
+  const usable = PLACEHOLDER_NAMES.has(conversationName.toLowerCase()) ? null : conversationName
+  if (args.isGroup) return usable ?? 'Group chat'
+  if (args.profileUsername?.trim()) return args.profileUsername.trim()
+  if (!args.otherUserId || args.profileLoading) return null
+  return usable ?? 'Unknown person'
+}
+
 /** True when the staged attachment can be shown as a thumbnail in the composer. */
 function isPreviewableImage(attachment: Attachment): boolean {
   const mime = attachment.mimeType || attachment.mime
@@ -768,12 +845,20 @@ function makeStyles(t: AppTheme) {
       fontSize: 14,
     },
     headerName: {
-      fontSize: 16,
+      fontSize: 17,
       fontWeight: '600',
       color: t.text,
     },
+    // Loading bar where the name goes, the height of one line of the name.
+    headerNameLoading: {
+      height: 18,
+      width: 140,
+      marginVertical: 2,
+      borderRadius: 6,
+      backgroundColor: t.surfaceSecondary,
+    },
     headerSubtext: {
-      fontSize: 12,
+      fontSize: 14,
       color: t.textDisabled,
       marginTop: 1,
     },
@@ -788,7 +873,7 @@ function makeStyles(t: AppTheme) {
       borderRadius: 8,
     },
     errorText: {
-      fontSize: 13,
+      fontSize: 15,
       color: t.errorText,
     },
     keyboardAvoidingContainer: {
@@ -806,8 +891,8 @@ function makeStyles(t: AppTheme) {
       paddingBottom: 8,
     },
     disclaimer: {
-      fontSize: 11,
-      lineHeight: 15,
+      fontSize: 14,
+      lineHeight: 19,
       color: t.textSecondary,
       textAlign: 'center',
       paddingHorizontal: 16,
@@ -887,12 +972,12 @@ function makeStyles(t: AppTheme) {
       gap: 2,
     },
     replyLabel: {
-      fontSize: 12,
+      fontSize: 14,
       fontWeight: '700',
       color: t.primaryLight,
     },
     replyPreview: {
-      fontSize: 13,
+      fontSize: 14,
       color: t.textSecondary,
     },
     pendingRow: {
@@ -925,14 +1010,14 @@ function makeStyles(t: AppTheme) {
     },
     pendingName: {
       flex: 1,
-      fontSize: 13,
+      fontSize: 14,
       color: t.text,
     },
     inlineTextInput: {
       flex: 1,
       color: t.text,
-      fontSize: 16,
-      lineHeight: 20,
+      fontSize: 17,
+      lineHeight: 22,
       minHeight: 30,
       maxHeight: 120,
       paddingTop: 5,
