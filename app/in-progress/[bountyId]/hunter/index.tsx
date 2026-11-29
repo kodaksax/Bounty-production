@@ -274,7 +274,7 @@ export default function HunterFlowIndex() {
           return;
       }
     },
-    [routeBountyId, view, goBack, handleWithdraw, handlers, handleDiscardApplication, openThread]
+    [routeBountyId, view, goBack, handleWithdraw, handlers, handleDiscardApplication, openThread, router]
   );
 
   if (isAuthLoading || isLoading || forwardTarget) {
