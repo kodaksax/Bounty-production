@@ -188,7 +188,7 @@ describe('"Job ›" when the chat was opened from the job page', () => {
     const dispatch = jest.fn();
     const rootState = {
       index: 2,
-      routes: [{ name: 'tabs' }, { name: 'postings/[bountyId]/index', params: { bountyId: 'tap' } }, { name: 'tabs' }],
+      routes: [{ name: 'tabs' }, { name: 'postings/[bountyId]', params: { bountyId: 'tap' } }, { name: 'tabs' }],
     };
     const navigation: any = { getParent: () => ({ getState: () => rootState, dispatch }) };
     render(

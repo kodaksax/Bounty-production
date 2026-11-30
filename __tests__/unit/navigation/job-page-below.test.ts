@@ -5,7 +5,7 @@
 import { jobPagePopCount } from '../../../lib/navigation/job-page-below';
 
 const tabs = { name: 'tabs' };
-const posterJob = (id: string) => ({ name: 'postings/[bountyId]/index', params: { bountyId: id } });
+const posterJob = (id: string) => ({ name: 'postings/[bountyId]', params: { bountyId: id } });
 const helperJob = (id: string) => ({ name: 'in-progress/[bountyId]/hunter', params: { bountyId: id, screen: 'work-in-progress' } });
 
 describe('jobPagePopCount', () => {
@@ -29,6 +29,12 @@ describe('jobPagePopCount', () => {
     expect(
       jobPagePopCount({ index: 4, routes: [tabs, posterJob('tap'), tabs, posterJob('other'), tabs] }, { role: 'poster', bountyId: 'tap' })
     ).toBeNull();
+  });
+
+  it('reads the job id from the nested screen params when the layout route lacks it', () => {
+    const nested = { name: 'postings/[bountyId]', params: { screen: 'index', params: { bountyId: 'tap' } } };
+    expect(jobPagePopCount({ index: 2, routes: [tabs, nested, tabs] }, { role: 'poster', bountyId: 'tap' })).toBe(1);
+    expect(jobPagePopCount({ index: 2, routes: [tabs, nested, tabs] }, { role: 'poster', bountyId: 'other' })).toBeNull();
   });
 
   it('pushes when there is no job page below, or no state', () => {

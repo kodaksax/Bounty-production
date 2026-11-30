@@ -7,9 +7,14 @@
  * the job page, so the job page is a root-stack route below the current one.
  * Expo Router's dismissTo can't be used for this: React Navigation's POP_TO
  * matches the route name only, so it would pop to a different job's page.
+ *
+ * The names are the ROOT stack's: a folder with its own _layout is one root
+ * route named after the folder (app/postings/[bountyId]/_layout.tsx makes
+ * "postings/[bountyId]", not ".../index"). job-page-route-names.test.ts reads
+ * them from the real app/ tree, so a moved layout fails the test.
  */
 export const JOB_PAGE_ROUTE = {
-  poster: 'postings/[bountyId]/index',
+  poster: 'postings/[bountyId]',
   hunter: 'in-progress/[bountyId]/hunter',
 } as const;
 
@@ -32,7 +37,10 @@ export function jobPagePopCount(
   const name = JOB_PAGE_ROUTE[target.role];
   for (let i = current - 1; i >= 0; i--) {
     if (routes[i]?.name !== name) continue;
-    const id = (routes[i].params as { bountyId?: unknown } | undefined)?.bountyId;
+    // A layout route carries its dynamic segment itself, and the screen
+    // inside it again under `params`; accept either.
+    const params = routes[i].params as { bountyId?: unknown; params?: { bountyId?: unknown } } | undefined;
+    const id = params?.bountyId ?? params?.params?.bountyId;
     return id != null && String(id) === String(target.bountyId) ? current - i : null;
   }
   return null;
