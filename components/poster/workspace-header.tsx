@@ -12,7 +12,8 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { Image as ExpoImage } from 'expo-image';
 import * as React from 'react';
 import { useMemo } from 'react';
-import { StyleSheet, Text, TouchableOpacity, useWindowDimensions, View } from 'react-native';
+import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { useLargeText } from '../../hooks/useLargeText';
 import type { IconName } from '../../lib/my-jobs/types';
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext';
 import { FOCUS, type PosterPalette } from '../../lib/themes/poster-palette';
@@ -58,7 +59,7 @@ export function WorkspaceHeader({
   const p = theme.poster;
   const s = useMemo(() => makeStyles(p), [p]);
   const current = Math.min(5, Math.max(1, Math.round(step)));
-  const large = useLargeTextHeader();
+  const large = useLargeText();
 
   const segments = (
     <View style={s.segments} accessible={false} importantForAccessibility="no-hide-descendants">
@@ -161,18 +162,6 @@ export function WorkspaceHeader({
   );
 }
 
-/** Font scale from which the header stacks, and the narrowest screen it keeps the side-by-side layout on. */
-export const LARGE_TEXT_FONT_SCALE = 1.3;
-export const LARGE_TEXT_MAX_WIDTH = 330;
-
-/**
- * True at large text: the system font scale is 130% or more, or the screen is
- * narrower than 330pt (a browser zoomed to 200% reports half its width).
- */
-export function useLargeTextHeader(): boolean {
-  const { width, fontScale } = useWindowDimensions();
-  return fontScale >= LARGE_TEXT_FONT_SCALE || (width > 0 && width < LARGE_TEXT_MAX_WIDTH);
-}
 
 function makeStyles(p: PosterPalette) {
   return StyleSheet.create({
