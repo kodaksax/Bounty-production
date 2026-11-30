@@ -72,6 +72,10 @@ describe('Financial route URL resolution', () => {
       api = isolatedRequire({
         EXPO_PUBLIC_SUPABASE_FUNCTIONS_URL: EDGE_FUNCTIONS_URL,
         EXPO_PUBLIC_SUPABASE_URL: undefined,
+        // jest.setup.js sets a bare SUPABASE_URL for every test; clear it so
+        // this block really has no auth URL (the functions URL is then used
+        // as given).
+        SUPABASE_URL: undefined,
         EXPO_PUBLIC_API_BASE_URL: LEGACY_API_URL,
         EXPO_PUBLIC_API_URL: undefined,
         API_BASE_URL: undefined,
@@ -147,6 +151,37 @@ describe('Financial route URL resolution', () => {
     });
   });
 
+  describe('when the functions URL is on a different project than the auth URL', () => {
+    // Regression: sign-in on one project, wallet/payments on another, and
+    // every top-up / release answered 401. Financial calls must follow the
+    // project that issued the access token.
+    const OTHER_FUNCTIONS_URL = 'https://otherproj.supabase.co/functions/v1';
+    let api: ReturnType<typeof isolatedRequire>;
+    let warn: jest.SpyInstance;
+
+    beforeAll(() => {
+      warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      api = isolatedRequire({
+        EXPO_PUBLIC_SUPABASE_FUNCTIONS_URL: OTHER_FUNCTIONS_URL,
+        EXPO_PUBLIC_SUPABASE_URL: SUPABASE_URL,
+        EXPO_PUBLIC_API_BASE_URL: LEGACY_API_URL,
+        EXPO_PUBLIC_API_URL: undefined,
+        API_BASE_URL: undefined,
+      });
+    });
+
+    afterAll(() => warn.mockRestore());
+
+    it('uses the auth project\'s functions, not the mismatched URL', () => {
+      expect(api.FINANCIAL_API_BASE_URL).toBe(EDGE_FUNCTIONS_URL);
+      expect(api.FINANCIAL_API_BASE_URL).not.toContain('otherproj');
+    });
+
+    it('warns in dev that the configured URL was ignored', () => {
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('is not on the auth project'));
+    });
+  });
+
   describe('when no Supabase variable is set (local-dev fallback)', () => {
     let api: ReturnType<typeof isolatedRequire>;
 
@@ -154,6 +189,7 @@ describe('Financial route URL resolution', () => {
       api = isolatedRequire({
         EXPO_PUBLIC_SUPABASE_FUNCTIONS_URL: undefined,
         EXPO_PUBLIC_SUPABASE_URL: undefined,
+        SUPABASE_URL: undefined,
         EXPO_PUBLIC_API_BASE_URL: LEGACY_API_URL,
         EXPO_PUBLIC_API_URL: undefined,
         API_BASE_URL: undefined,
