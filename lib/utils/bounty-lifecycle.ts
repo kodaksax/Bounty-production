@@ -1128,9 +1128,12 @@ export function getOwnerJobSurface(input: {
 }): Exclude<BountyDetailSurface, 'public'> | null {
   const viewer = input.viewerId ? String(input.viewerId) : null;
   if (!viewer) return null;
-  if ((input.posterId && String(input.posterId) === viewer) || (input.userId && String(input.userId) === viewer)) {
-    return 'poster';
-  }
+  // The poster exactly as the job page decides it (useBountyLifecycle:
+  // poster_id, else user_id). Accepting either column here could send a viewer
+  // the job page doesn't count as the poster to /postings, which sends
+  // non-posters back to this page: a redirect loop.
+  const posterId = input.posterId || input.userId || null;
+  if (posterId && String(posterId) === viewer) return 'poster';
   if (input.acceptedBy && String(input.acceptedBy) === viewer) return 'hunter';
   return null;
 }

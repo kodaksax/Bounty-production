@@ -586,6 +586,15 @@ describe('getOwnerJobSurface', () => {
     expect(getOwnerJobSurface({ ...job, viewerId: 'helper-1' })).toBe('hunter');
   });
 
+  it('decides the poster as the job page does: poster_id, else user_id', () => {
+    // A row whose columns disagree: only poster_id counts, as in
+    // useBountyLifecycle. Otherwise /postings would send the user_id viewer
+    // straight back here (a redirect loop).
+    const split = { posterId: 'poster-1', userId: 'someone-else', acceptedBy: 'helper-1' };
+    expect(getOwnerJobSurface({ ...split, viewerId: 'poster-1' })).toBe('poster');
+    expect(getOwnerJobSurface({ ...split, viewerId: 'someone-else' })).toBeNull();
+  });
+
   it('keeps the public page for everyone else, applicants and signed-out visitors included', () => {
     expect(getOwnerJobSurface({ ...job, viewerId: 'someone-else' })).toBeNull();
     expect(getOwnerJobSurface({ ...job, viewerId: null })).toBeNull();

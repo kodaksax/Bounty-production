@@ -56,6 +56,8 @@ jest.mock('lib/services/completion-service', () => ({ completionService: { getSu
 jest.mock('lib/services/analytics-service', () => ({ analyticsService: { trackEvent: jest.fn() } }));
 jest.mock('lib/services/attachment-service', () => ({ attachmentService: {} }));
 jest.mock('expo-document-picker', () => ({}));
+const mockShowToast = jest.fn();
+jest.mock('../../lib/toast', () => ({ showToast: (...a: unknown[]) => mockShowToast(...a) }));
 jest.mock('expo-image-picker', () => ({}));
 jest.mock('lucide-react-native', () => {
   const Icon = () => null;
@@ -67,6 +69,7 @@ import DisputeScreen from '../../app/bounty/[id]/dispute';
 beforeEach(() => {
   calls.length = 0;
   mockRpc.mockClear();
+  mockShowToast.mockClear();
   jest.spyOn(Alert, 'alert').mockImplementation(() => {});
 });
 
@@ -102,6 +105,15 @@ it('opens with the job and "hasn\'t responded" preselected, and files the report
     })
   );
   expect(String(row.reason)).toMatch(/^Your helper hasn't replied: /);
+
+  // The page moves on by itself. Alert.alert is a no-op here, as it is on
+  // react-native-web, where the form used to stay up after "Send report".
+  await waitFor(() => expect(screen.getByText('Your report', ALL)).toBeTruthy());
+  expect(screen.queryByText('Send report', ALL)).toBeNull();
+  expect(Alert.alert).not.toHaveBeenCalledWith('Report sent', expect.anything(), expect.anything());
+  expect(mockShowToast).toHaveBeenCalledWith(
+    expect.objectContaining({ tone: 'success', message: expect.stringMatching(/^Report sent\. We usually reply within /) })
+  );
 
   // The client pages nobody: its only RPC is the helper's in-app notification.
   const rpcNames = mockRpc.mock.calls.map((c: unknown[]) => c[0]);

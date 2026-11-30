@@ -194,19 +194,23 @@ function DisputeScreen() {
         }
       }
 
-      Alert.alert(
-        'Report sent',
+      // Show the sent report straight away. This used to wait for the OK on
+      // an Alert, which react-native-web drops (Alert.alert is an empty
+      // function there): on web the form stayed up after "Send report", and a
+      // second tap failed with "already active". The toast host draws on web
+      // and native.
+      setDispute(result);
+      showToast(
         evidenceFailures > 0
-          ? `We have your report, but ${evidenceFailures} ${evidenceFailures === 1 ? 'file' : 'files'} didn't upload. You can add ${evidenceFailures === 1 ? 'it' : 'them'} again from this page.`
-          : `We have your report and usually reply within ${SUPPORT_RESPONSE_TIMES.dispute}.`,
-        [
-          {
-            text: 'OK',
-            onPress: () => {
-              setDispute(result);
-            },
-          },
-        ]
+          ? {
+              tone: 'error',
+              duration: 8000,
+              message: `Report sent, but ${evidenceFailures} ${evidenceFailures === 1 ? 'file' : 'files'} didn't upload. You can add ${evidenceFailures === 1 ? 'it' : 'them'} again on this page.`,
+            }
+          : {
+              tone: 'success',
+              message: `Report sent. We usually reply within ${SUPPORT_RESPONSE_TIMES.dispute}.`,
+            }
       );
     } finally {
       setSubmitting(false);
