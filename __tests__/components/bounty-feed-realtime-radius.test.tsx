@@ -158,6 +158,7 @@ jest.mock('../../components/ui/empty-state', () => ({
 }));
 
 jest.mock('../../hooks/useValidUserId', () => ({ useValidUserId: () => 'user-123' }));
+jest.mock('../../hooks/useMyJobsData', () => require('../helpers/my-jobs-data-mock').hookModule);
 jest.mock('../../hooks/useActiveHunters', () => ({
   useActiveHunters: () => ({ count: null, radiusMiles: 30, refresh: jest.fn() }),
 }));
