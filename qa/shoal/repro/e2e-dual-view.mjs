@@ -49,6 +49,10 @@ const routes = opt('routes', 'home=/tabs/bounty-app')
   // more, and cutting there opened the job thread without its role (helper view by default).
   .map((r) => {
     const i = r.indexOf('=');
+    if (i <= 0) {
+      console.error(`--routes: "${r}" is not name=/route`);
+      process.exit(2);
+    }
     return { name: r.slice(0, i), p: r.slice(i + 1) };
   });
 

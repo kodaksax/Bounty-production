@@ -69,12 +69,16 @@ const sample = () =>
     const text = (el) => (el ? el.innerText.replace(/\s+/g, ' ').trim() : null);
     return {
       quick: text(q('quick-confirm-yes')),
+      // Whichever confirm is working (quick confirm or the funding gate's):
+      // both set accessibilityState.busy, which react-native-web renders as aria-busy.
+      busy: text(document.querySelector('[role="button"][aria-busy="true"]')),
       header: text(q('workspace-header')),
       now: q('four-questions') ? q('four-questions').innerText.split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 2).join(' | ') : null,
       banner: text(q('hire-banner')),
     };
   });
-const label = (f) => [f.quick && `button "${f.quick}"`, f.banner && `banner "${f.banner.slice(0, 60)}"`, f.now && `stage "${f.now.slice(0, 80)}"`].filter(Boolean).join(' · ') || 'nothing yet';
+const isBusy = (f) => /Choosing/.test(f.quick ?? '') || !!f.busy;
+const label = (f) => [f.quick && `button "${f.quick}"`, f.busy && `busy "${f.busy}"`, f.banner && `banner "${f.banner.slice(0, 60)}"`, f.now && `stage "${f.now.slice(0, 80)}"`].filter(Boolean).join(' · ') || 'nothing yet';
 
 try {
   await page.goto(BASE + '/auth/sign-in-form', { waitUntil: 'networkidle' });
@@ -101,7 +105,21 @@ try {
   const gate = page.getByTestId('hire-confirmation');
   await Promise.race([quickYes.waitFor({ timeout: 20000 }), gate.waitFor({ timeout: 20000 })]);
   const viaGate = !(await quickYes.isVisible().catch(() => false));
-  const yes = viaGate ? page.getByRole('button', { name: /^Choose / }).last() : quickYes;
+  // The gate's confirm reads "Choose <name>", or "Fund and hire" with the
+  // payment promise. Look for it only inside the gate: the person screen
+  // stays mounted underneath with its own "Choose <name>" (person-choose), so
+  // a page-wide match could tap that instead. The gate's container is the
+  // innermost element holding both its heading and a confirm button.
+  const CONFIRM = /^(Choose |Fund and hire)/;
+  let yes = quickYes;
+  if (viaGate) {
+    const gateRoot = page.locator('div').filter({ has: gate }).filter({ has: page.getByRole('button', { name: CONFIRM }) }).last();
+    if ((await gateRoot.getByTestId('person-choose').count()) > 0 || (await gateRoot.getByRole('button', { name: CONFIRM }).count()) !== 1) {
+      console.error("refusing: couldn't find the funding gate's own confirm button (is a card needed?)");
+      process.exit(2);
+    }
+    yes = gateRoot.getByRole('button', { name: CONFIRM });
+  }
   await page.waitForFunction(
     () => !/Checking payment/.test(document.body.innerText),
     null,
@@ -117,7 +135,7 @@ try {
     const at = Date.now() - t0;
     const f = await sample().catch(() => ({}));
     frames.push({ at, ...f });
-    if (!shotBusy && /Choosing/.test(f.quick ?? '')) {
+    if (!shotBusy && isBusy(f)) {
       shotBusy = true;
       await page.screenshot({ path: path.join(out, 'hire-02-busy-390x844.png') });
     }
@@ -158,7 +176,7 @@ try {
   const working = frames.filter((f) => /working on your job|don't need to do anything/.test(f.now ?? ''));
   const summary = {
     frames: frames.length,
-    busyFrames: frames.filter((f) => /Choosing/.test(f.quick ?? '')).length,
+    busyFrames: frames.filter(isBusy).length,
     firstBannerAt: frames.find((f) => f.banner)?.at ?? null,
     workingFrames: working.length,
     bannerAfterReload: !!frames.find((f) => f.at === 'after reload')?.banner,
