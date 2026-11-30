@@ -440,7 +440,11 @@ export function describePosterStage(input: PosterStageInput): PosterStageView {
           money: held,
           after: null,
           primary: action('message', `Message ${helper}`, 'primary', 'chat-bubble-outline'),
-          secondary: [action('report_no_reply', `Tell us ${helper} hasn't replied`, 'text')],
+          secondary: [
+            // A bordered, full-width button tied to the silence, not a text
+            // link: 2 of 2 posters missed the link (Whole-Job Test rerun).
+            action('report_no_reply', `Tell us ${helper} hasn't replied`, 'secondary', 'person-off'),
+          ],
           show: { ...NO_BLOCKS, lastMessage: true },
         };
       }

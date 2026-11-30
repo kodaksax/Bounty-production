@@ -1,4 +1,5 @@
 import { getDisputeReasonOptions } from '../../../lib/utils/dispute-reasons';
+import { JARGON } from '../../helpers/jargon';
 
 // Must stay inside bounty_disputes_reason_code_check
 // (supabase/migrations/20261002120100_review_window_and_recourse_queue.sql).
@@ -8,9 +9,22 @@ const DB_CODES = [
 ];
 
 describe('getDisputeReasonOptions', () => {
-  it('offers the poster "Hunter hasn\'t responded" while no work is submitted (T22)', () => {
+  // Whole-Job Test rerun (2026-11-29): the report page said "Hunter hasn't
+  // responded" and "return your escrow". Every label and line is plain words.
+  it('uses no jargon in any label or help line, either side, either stage', () => {
+    for (const role of ['poster', 'hunter'] as const) {
+      for (const workSubmitted of [false, true]) {
+        for (const o of getDisputeReasonOptions(role, { workSubmitted })) {
+          expect(`${o.label} ${o.help}`).not.toMatch(JARGON);
+          expect(`${o.label} ${o.help}`).not.toMatch(/Support /);
+        }
+      }
+    }
+  });
+
+  it('offers the poster "Your helper hasn\'t replied" while no work is submitted (T22)', () => {
     const options = getDisputeReasonOptions('poster', { workSubmitted: false });
-    expect(options[0]).toMatchObject({ code: 'hunter_unresponsive', label: "Hunter hasn't responded" });
+    expect(options[0]).toMatchObject({ code: 'hunter_unresponsive', label: "Your helper hasn't replied" });
     expect(options.map((o) => o.code)).not.toContain('work_quality');
   });
 

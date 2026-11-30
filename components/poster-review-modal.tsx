@@ -66,7 +66,11 @@ interface PosterReviewModalProps {
    */
   initialRating?: number;
   onClose: () => void;
-  onComplete: () => void;
+  /**
+   * The sheet is done. `ratingOffered`: it showed the rating step (rated or
+   * skipped), so the page behind it shouldn't ask again this visit.
+   */
+  onComplete: (outcome?: { ratingOffered: boolean }) => void;
 }
 
 export function PosterReviewModal({
@@ -96,6 +100,11 @@ export function PosterReviewModal({
   const [isProcessing, setIsProcessing] = useState(false);
   const [showRatingForm, setShowRatingForm] = useState(false);
   const [rating, setRating] = useState(0);
+  // The stars just saved, shown as "Thanks, your rating was saved" in the
+  // sheet. It used to be an Alert, which react-native-web drops (Alert.alert
+  // is an empty function there), so on web "Submit review" looked dead
+  // (Whole-Job Test rerun 2026-11-29).
+  const [savedRating, setSavedRating] = useState<number | null>(null);
   const [ratingComment, setRatingComment] = useState('');
   const [revisionFeedback, setRevisionFeedback] = useState('');
   const [showRevisionForm, setShowRevisionForm] = useState(false);
@@ -129,7 +138,7 @@ export function PosterReviewModal({
     }
   }, [bountyAmount]);
 
-  const displayHunterName = hunterProfile?.username || hunterName || submission?.hunter_id || 'Hunter';
+  const displayHunterName = hunterProfile?.username || hunterName || submission?.hunter_id || 'your helper';
 
   // Approve-and-pay copy (Focus-first I / I.2). A for-honor job moves no
   // money, so it never says "pay". Amounts drop whole cents, as in the design.
@@ -166,6 +175,7 @@ export function PosterReviewModal({
       setShowRatingForm(false);
       setShowRevisionForm(false);
       setRating(0);
+      setSavedRating(null);
       setRatingComment('');
       setRevisionFeedback('');
       setIsProcessing(false);
@@ -320,7 +330,7 @@ export function PosterReviewModal({
   // refresh, whichever way the sheet is closed.
   const closeSheet = () => {
     onClose();
-    if (approvedHere) onComplete();
+    if (approvedHere) onComplete({ ratingOffered: showRatingForm });
   };
 
   const handleHeaderClose = () => {
@@ -368,15 +378,11 @@ export function PosterReviewModal({
           .trackEvent('review_submitted', { bountyId: String(bountyId), role: 'poster' })
           .catch(() => {});
       }
-      // Says only what this step did: it saved a review. It used to add
-      // "Payment has been released." even from a completed job's "Leave a
-      // review", where this sheet releases nothing (and a v3 release is still
-      // settling when the rating step first appears).
-      Alert.alert(
-        'Thanks for your review',
-        `You rated ${displayHunterName} ${rating} ${rating === 1 ? 'star' : 'stars'}.`,
-        [{ text: 'OK', onPress: () => { onClose(); onComplete(); } }]
-      );
+      // Says only what this step did: it saved a review (never "Payment has
+      // been released.": from a completed job's "Leave a review" this sheet
+      // releases nothing). Shown in the sheet, not an Alert, so web sees it.
+      triggerHaptic('success');
+      setSavedRating(rating);
     } catch (err) {
       console.error('Error submitting rating:', err);
       // The stars and comment stay on screen, so "Try again" is one tap. It
@@ -387,7 +393,7 @@ export function PosterReviewModal({
           ? 'Your approval of the work already went through. Only the review was not saved. Check your connection and try again.'
           : 'Your review was not saved. Check your connection and try again.',
         [
-          { text: 'Not now', style: 'cancel', onPress: () => { onClose(); onComplete(); } },
+          { text: 'Not now', style: 'cancel', onPress: () => { onClose(); onComplete({ ratingOffered: true }); } },
           { text: 'Try again', onPress: () => { void handleSubmitRating(); } },
         ]
       );
@@ -407,7 +413,7 @@ export function PosterReviewModal({
       .trackEvent('rating_skipped', { bountyId: String(bountyId), role: 'poster' })
       .catch(() => {});
     onClose();
-    onComplete();
+    onComplete({ ratingOffered: true });
   };
 
   const formatFileSize = (bytes?: number) => {
@@ -488,11 +494,35 @@ export function PosterReviewModal({
 
   // Shared by the normal flow (after approval) and startOnRating (a completed
   // job's "Leave a review", which may have no submission row to show).
+  const ratingSavedView = savedRating != null ? (
+    <View
+      style={s.ratingFormContainer}
+      accessibilityRole="alert"
+      accessibilityLiveRegion="polite"
+      testID="rating-saved"
+    >
+      <MaterialIcons name="check-circle" size={64} color={theme.success} />
+      <Text style={s.ratingTitle}>Thanks, your rating was saved</Text>
+      <Text style={s.ratingSubtitle}>
+        {`You gave ${displayHunterName} ${savedRating} ${savedRating === 1 ? 'star' : 'stars'}.`}
+      </Text>
+      <TouchableOpacity
+        accessibilityRole="button"
+        style={s.primaryButton}
+        onPress={() => { onClose(); onComplete({ ratingOffered: true }); }}
+        testID="rating-saved-done"
+      >
+        <Text style={s.buttonText}>Done</Text>
+      </TouchableOpacity>
+    </View>
+  ) : null;
+
   const ratingForm = (
     <KeyboardAwareScrollView
       style={s.scrollView}
       contentContainerStyle={[s.content, { paddingBottom: insets.bottom + 20 }]}
     >
+      {ratingSavedView ?? (
       <View style={s.ratingFormContainer}>
         {approvedHere && (
           // The release's only confirmation used to be a haptic. Announced
@@ -515,13 +545,13 @@ export function PosterReviewModal({
         )}
         <MaterialIcons name="star" size={64} color={theme.warningText} />
         <Text style={s.ratingTitle}>Rate {hunterName}</Text>
-        <Text style={s.ratingSubtitle}>How would you rate their work on this bounty?</Text>
+        <Text style={s.ratingSubtitle}>How did they do on this job?</Text>
         <View style={s.ratingStarsContainer}>
           <RatingStars rating={rating} onRatingChange={setRating} size="large" />
         </View>
         <TextInput
           style={s.commentInput}
-          placeholder="Add an optional comment (visible to hunter)..."
+          placeholder={`Add a comment if you like (${displayHunterName} can see it)`}
           placeholderTextColor={theme.textDisabled}
           value={ratingComment}
           onChangeText={setRatingComment}
@@ -557,6 +587,7 @@ export function PosterReviewModal({
           <Text style={s.skipRatingText}>Skip for now</Text>
         </TouchableOpacity>
       </View>
+      )}
     </KeyboardAwareScrollView>
   );
 
@@ -980,7 +1011,7 @@ function makeStyles(t: AppTheme) {
     skipRatingButton: {
       paddingVertical: 12,
       paddingHorizontal: 16,
-      minHeight: 44,
+      minHeight: 48,
       justifyContent: 'center',
     },
     skipRatingText: {
