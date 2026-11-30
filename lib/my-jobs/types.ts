@@ -67,6 +67,13 @@ export interface MyJob {
   /** jobStage's answer for this job, the same as its job page and chat. */
   stageKey: StageKey;
   step: JobStep;
+  /**
+   * The job page's step line, word for word ("Step 2 of 5 · Choosing
+   * someone"): jobStage's view.stage. Home's "Your jobs" rows print it.
+   */
+  stageLine: string;
+  /** The job page's next step for the viewer ("Review the completed work"), or null. */
+  nextStepLabel: string | null;
   rank: JobRank;
   /** Shown as "Needs you" in words. */
   needsYou: boolean;

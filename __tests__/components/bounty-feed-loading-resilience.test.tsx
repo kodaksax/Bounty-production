@@ -180,6 +180,7 @@ jest.mock('../../components/ui/empty-state', () => ({
 }));
 
 jest.mock('../../hooks/useValidUserId', () => ({ useValidUserId: () => 'user-123' }));
+jest.mock('../../hooks/useMyJobsData', () => require('../helpers/my-jobs-data-mock').hookModule);
 jest.mock(
   'app/hooks/useLocation',
   () => ({ useLocation: () => ({ location: null, permission: { granted: false } }) }),

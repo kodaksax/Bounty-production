@@ -3,6 +3,8 @@ import { BlurView } from "expo-blur";
 import { useHapticFeedback } from "lib/haptic-feedback";
 import { settleSpring } from "lib/motion";
 import { useAccessibleAnimation } from "../../hooks/use-accessible-animation";
+import { useLargeText } from "../../hooks/useLargeText";
+import { AppModal } from "./app-modal";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Animated, LayoutChangeEvent, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -19,6 +21,11 @@ import { withAlpha } from '../../lib/utils';
  *
  * Its top edge sits below the classic bar's visible height, so screens that
  * clear BottomNav via getBottomNavContentPadding() clear this too.
+ *
+ * Labels are 14px and never cut off. At large text (hooks/useLargeText: 130%+
+ * system text, or a screen under 330pt) five labels can't fit, so the bar
+ * shows four one-word tabs, Jobs · Home · Post · More, and More opens a sheet
+ * with Wallet and Profile (or Admin) as full-width rows.
  */
 
 interface FloatingTabBarProps {
@@ -41,8 +48,13 @@ const BAR_PADDING = 5;
 const MIN_BOTTOM_GAP = 6;
 const ICON_SIZE = 23;
 const CENTER_ICON_SIZE = 25;
-// Caps Dynamic Type so labels can't push the bar taller than BAR_HEIGHT.
+// Caps Dynamic Type so labels can't push the bar taller than BAR_HEIGHT:
+// 14px grows to 16.8px with five tabs, and to 21px with the four large-text tabs.
+const LABEL_FONT_SIZE = 14;
 const LABEL_MAX_FONT_SCALE = 1.2;
+const LARGE_LABEL_MAX_FONT_SCALE = 1.5;
+/** The tabs that move under More at large text. */
+const MORE_KEYS: readonly string[] = ["wallet", "profile", "admin"];
 
 function getBarBottom(bottomInset: number) {
   return bottomInset > 0 ? 0 : MIN_BOTTOM_GAP;
@@ -53,7 +65,7 @@ export function getFloatingTabBarTop(bottomInset = 0) {
   return getBarBottom(bottomInset) + BAR_HEIGHT;
 }
 
-type Tab = { key: ScreenKey; icon: keyof typeof MaterialIcons.glyphMap; title: string; label: string };
+type Tab = { key: ScreenKey | "more"; icon: keyof typeof MaterialIcons.glyphMap; title: string; label: string };
 
 export function FloatingTabBar({
   activeScreen,
@@ -69,7 +81,7 @@ export function FloatingTabBar({
   const insets = useSafeAreaInsets();
   const s = useMemo(() => makeStyles(theme), [theme]);
 
-  const tabs: Tab[] = useMemo(
+  const allTabs: Tab[] = useMemo(
     () => [
       {
         key: "messages",
@@ -95,9 +107,29 @@ export function FloatingTabBar({
     [showAdmin, unreadMessageCount, postDraftPending]
   );
 
+  const large = useLargeText();
+  const [moreOpen, setMoreOpen] = useState(false);
+  const moreItems = useMemo(() => allTabs.filter(t => MORE_KEYS.includes(t.key)), [allTabs]);
+  const tabs: Tab[] = useMemo(() => {
+    if (!large) return allTabs;
+    const byKey = new Map(allTabs.map(t => [t.key, t]));
+    return [
+      { ...byKey.get("messages")!, title: "Jobs" },
+      byKey.get("bounty")!,
+      byKey.get("postings")!,
+      {
+        key: "more",
+        icon: "menu",
+        title: "More",
+        label: `More: ${moreItems.map(t => t.title).join(" and ")}`,
+      },
+    ];
+  }, [large, allTabs, moreItems]);
+
   // Sliding highlight behind the active tab.
   const [tabWidth, setTabWidth] = useState(0);
-  const activeIndex = Math.max(0, tabs.findIndex(t => t.key === activeScreen));
+  const activeKey = large && MORE_KEYS.includes(activeScreen) ? "more" : activeScreen;
+  const activeIndex = Math.max(0, tabs.findIndex(t => t.key === activeKey));
   const highlightX = useRef(new Animated.Value(0)).current;
   const onRowLayout = useCallback(
     (e: LayoutChangeEvent) => setTabWidth(e.nativeEvent.layout.width / tabs.length),
@@ -118,7 +150,12 @@ export function FloatingTabBar({
   }, [activeIndex, tabWidth, highlightX, createSpring]);
 
   const handlePress = useCallback(
-    (screen: ScreenKey) => {
+    (screen: ScreenKey | "more") => {
+      if (screen === "more") {
+        triggerHaptic("selection");
+        setMoreOpen(true);
+        return;
+      }
       if (screen === "bounty" && activeScreen === "bounty") {
         triggerHaptic("light");
         onBountyTabRepress?.();
@@ -131,7 +168,7 @@ export function FloatingTabBar({
     [activeScreen, onNavigate, onBountyTabRepress, triggerHaptic]
   );
 
-  const isKnownTab = tabs.some(t => t.key === activeScreen);
+  const isKnownTab = tabs.some(t => t.key === activeKey);
 
   return (
     <View
@@ -148,7 +185,7 @@ export function FloatingTabBar({
             />
           )}
           {tabs.map(tab => {
-            const active = tab.key === activeScreen;
+            const active = tab.key === activeKey;
             const isCenter = tab.key === "bounty";
             return (
               <TouchableOpacity
@@ -159,6 +196,7 @@ export function FloatingTabBar({
                 accessibilityRole="button"
                 accessibilityLabel={tab.label}
                 accessibilityState={{ selected: active }}
+                testID={`tab-${tab.key}`}
               >
                 <View>
                   <MaterialIcons
@@ -169,7 +207,7 @@ export function FloatingTabBar({
                   />
                   {tab.key === "messages" && unreadMessageCount > 0 && (
                     <View style={s.badge}>
-                      <Text style={s.badgeText} maxFontSizeMultiplier={1.2}>
+                      <Text style={s.badgeText} maxFontSizeMultiplier={1}>
                         {unreadMessageCount > 99 ? "99+" : unreadMessageCount}
                       </Text>
                     </View>
@@ -180,8 +218,8 @@ export function FloatingTabBar({
                 </View>
                 <Text
                   style={[s.label, active && s.labelActive, isCenter && { color: theme.primaryLight }]}
-                  numberOfLines={1}
-                  maxFontSizeMultiplier={LABEL_MAX_FONT_SCALE}
+                  maxFontSizeMultiplier={large ? LARGE_LABEL_MAX_FONT_SCALE : LABEL_MAX_FONT_SCALE}
+                  testID={`tab-label-${tab.key}`}
                 >
                   {tab.title}
                 </Text>
@@ -190,6 +228,29 @@ export function FloatingTabBar({
           })}
         </View>
       </View>
+      {large ? (
+        <AppModal visible={moreOpen} onRequestClose={() => setMoreOpen(false)} variant="sheet">
+          <View style={s.moreSheet} testID="tab-more-sheet">
+            {moreItems.map(item => (
+              <TouchableOpacity
+                key={item.key}
+                style={s.moreRow}
+                onPress={() => {
+                  setMoreOpen(false);
+                  if (item.key !== "more") handlePress(item.key);
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={item.label}
+                testID={`tab-more-${item.key}`}
+              >
+                <MaterialIcons name={item.icon} size={26} color={theme.text} />
+                <Text style={s.moreText}>{item.title}</Text>
+                <MaterialIcons name="chevron-right" size={26} color={theme.textSecondary} />
+              </TouchableOpacity>
+            ))}
+          </View>
+        </AppModal>
+      ) : null}
     </View>
   );
 }
@@ -235,7 +296,8 @@ function makeStyles(t: AppTheme) {
       gap: 2,
     },
     label: {
-      fontSize: 12,
+      fontSize: LABEL_FONT_SIZE,
+      textAlign: "center",
       fontWeight: "600",
       color: t.textSecondary,
     },
@@ -244,12 +306,12 @@ function makeStyles(t: AppTheme) {
     },
     badge: {
       position: "absolute",
-      top: -4,
-      right: -8,
-      minWidth: 16,
-      height: 16,
+      top: -6,
+      right: -10,
+      minWidth: 20,
+      height: 20,
       paddingHorizontal: 4,
-      borderRadius: 8,
+      borderRadius: 10,
       backgroundColor: t.error,
       alignItems: "center",
       justifyContent: "center",
@@ -258,9 +320,18 @@ function makeStyles(t: AppTheme) {
     },
     badgeText: {
       color: "#FFFFFF",
-      fontSize: 12,
+      fontSize: 14,
       fontWeight: "700",
     },
+    moreSheet: { paddingVertical: 8, gap: 4 },
+    moreRow: {
+      minHeight: 56,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 14,
+      paddingHorizontal: 8,
+    },
+    moreText: { flex: 1, color: t.text, fontSize: 19, fontWeight: "700" },
     // Brand green, not the unread badge's red: it marks saved work to come
     // back to, not something that needs attention.
     draftDot: {
