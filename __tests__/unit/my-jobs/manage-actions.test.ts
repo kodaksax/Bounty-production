@@ -4,7 +4,6 @@
  * featured card's "Other options" and the switcher's ⋯ menu.
  */
 import {
-  EDIT_LOCKED_REASON,
   getJobManageActions,
   getOfferAction,
 } from '../../../lib/my-jobs/manage-actions';
@@ -30,11 +29,11 @@ describe('getJobManageActions — jobs you posted', () => {
     expect(actions[1].tone).toBe('danger');
   });
 
-  it('offers already in: edit is listed but locked, with the reason', () => {
-    const [edit] = getJobManageActions(job({ bounty: {}, pendingOfferCount: 2 }));
-    expect(edit.key).toBe('edit');
-    expect(edit.disabledReason).toBe(EDIT_LOCKED_REASON);
-    expect(edit.icon).toBe('lock-outline');
+  it('offers already in: "Add details" instead of edit (#1049), still take down', () => {
+    const actions = getJobManageActions(job({ bounty: {}, pendingOfferCount: 2 }));
+    expect(actions.map((a) => a.key)).toEqual(['add_details', 'take_down']);
+    expect(actions[0]).toMatchObject({ label: 'Add details', icon: 'post-add' });
+    expect(actions[0].disabledReason).toBeUndefined();
   });
 
   it('deadline passed: no edit, still take down', () => {

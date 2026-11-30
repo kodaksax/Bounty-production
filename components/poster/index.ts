@@ -41,5 +41,6 @@ export {
   type ApplicantFact,
 } from './media';
 export { PosterSheet, PosterDialog, HelpSheet, type HelpOption } from './overlays';
+export { AddDetailsSheet } from './add-details-sheet';
 export { IdCheckLine, WhatBountyChecksLink, WhatBountyChecksSheet, useWhatBountyChecks } from './id-check';
 export { WorkspaceLayout, PinnedFooter, StageFooter, StageInlineActions } from './layout';

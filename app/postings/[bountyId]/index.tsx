@@ -30,7 +30,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { AcceptFundingGate } from '../../../components/accept-funding-gate';
 import { EditPostingModal } from '../../../components/edit-posting-modal';
 import { NotFoundScreen } from '../../../components/not-found-screen';
+import { addBountyDetails, canAddBountyDetails } from '../../../lib/services/bounty-add-details';
 import {
+  AddDetailsSheet,
   ApplicantProfile,
   FourQuestions,
   HelpSheet,
@@ -167,6 +169,7 @@ export default function BountyDashboard() {
 
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
+  const [showAddDetails, setShowAddDetails] = useState(false);
   const [busyAction, setBusyAction] = useState<PosterActionKey | 'delete' | 'choose' | 'pass' | null>(null);
   const [toast, setToast] = useState<string | null>(posted === '1' || posted === 'true' ? 'Your job is posted.' : null);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -337,6 +340,9 @@ export default function BountyDashboard() {
   // Editing is only honest while the terms can still legally change: open,
   // nobody hired, and nobody has applied on the current terms yet.
   const canEditTerms = !!bounty && bounty.status === 'open' && !bounty.accepted_by && applicationCount === 0;
+  // Once the terms are locked the poster can still add to the description
+  // (#1049): dated, under what was there, nothing rewritten.
+  const canAddDetails = !canEditTerms && canAddBountyDetails(bounty);
 
   const explainEditLocked = useCallback(() => {
     if (!bounty) return;
@@ -344,15 +350,22 @@ export default function BountyDashboard() {
     Alert.alert(title, message);
   }, [bounty, applicationCount]);
 
+  // "Edit" or "Add details": the full editor while the terms can change,
+  // the add-only sheet once they can't, and an explanation when neither.
+  const openDetailsEditor = useCallback(() => {
+    if (canEditTerms) setShowEditModal(true);
+    else if (canAddDetails) setShowAddDetails(true);
+    else explainEditLocked();
+  }, [canEditTerms, canAddDetails, explainEditLocked]);
+
   // Waits for the bounty so a notification for a bounty that has since been
   // applied to or hired can't open the editor over agreed terms.
   React.useEffect(() => {
     if (openEdit !== 'true' || autoOpenEditHandledRef.current) return;
     if (isLoading || !bounty || role !== 'poster') return;
     autoOpenEditHandledRef.current = true;
-    if (canEditTerms) setShowEditModal(true);
-    else explainEditLocked();
-  }, [openEdit, isLoading, bounty, role, canEditTerms, explainEditLocked]);
+    openDetailsEditor();
+  }, [openEdit, isLoading, bounty, role, openDetailsEditor]);
 
   const reloadAll = useCallback(async () => {
     await refresh();
@@ -576,6 +589,19 @@ export default function BountyDashboard() {
     [bounty, refresh]
   );
 
+  // A refusal throws; the sheet shows its message and stays open.
+  const handleAddDetails = useCallback(
+    async (text: string) => {
+      if (!bounty) return;
+      await addBountyDetails(bounty.id, text);
+      setShowAddDetails(false);
+      setDetailsOpen(true);
+      setToast('Added to your job details.');
+      await refresh();
+    },
+    [bounty, refresh]
+  );
+
   // ── J.4: take this job down (nobody chosen) ──────────────────────────────
   // The same refund-then-delete path as My Jobs (lib/services/bounty-cancel-refund.ts).
   const runCancel = useCallback(
@@ -764,8 +790,7 @@ export default function BountyDashboard() {
           goBack();
           return;
         case 'add_details':
-          if (canEditTerms) setShowEditModal(true);
-          else explainEditLocked();
+          openDetailsEditor();
           return;
         case 'see_people':
           setPersonIndex(0);
@@ -800,8 +825,7 @@ export default function BountyDashboard() {
       view,
       posted,
       goBack,
-      canEditTerms,
-      explainEditLocked,
+      openDetailsEditor,
       openThread,
       helperId,
       currentUserId,
@@ -903,15 +927,23 @@ export default function BountyDashboard() {
   });
   const heldAmount = bounty.is_for_honor ? null : formatJobAmount(bounty.amount);
   const cancelLabel = openJobCharge === 'held' ? 'Cancel and refund' : 'Take this job down';
+  const addDetailsItem: OtherOption = {
+    key: 'add_details',
+    label: 'Add details',
+    icon: 'post-add',
+    onPress: () => setShowAddDetails(true),
+  };
   const moreItems: OtherOption[] = canPosterCancelBounty(bounty)
     ? [
-        {
-          key: 'edit',
-          label: 'Edit job details',
-          icon: canEditTerms ? 'edit' : 'lock-outline',
-          onPress: canEditTerms ? () => setShowEditModal(true) : explainEditLocked,
-          disabledReason: canEditTerms ? undefined : 'Explains why the details are locked',
-        },
+        canAddDetails
+          ? addDetailsItem
+          : {
+              key: 'edit',
+              label: 'Edit job details',
+              icon: canEditTerms ? 'edit' : 'lock-outline',
+              onPress: canEditTerms ? () => setShowEditModal(true) : explainEditLocked,
+              disabledReason: canEditTerms ? undefined : 'Explains why the details are locked',
+            },
         {
           key: 'take_down',
           label: cancelLabel,
@@ -921,7 +953,9 @@ export default function BountyDashboard() {
           onPress: () => void handleCancelAndRefund(),
         },
       ]
-    : [];
+    : canAddDetails
+      ? [addDetailsItem]
+      : [];
 
   // ── D: one person at a time ──────────────────────────────────────────────
   const person = shownPerson;
@@ -1168,13 +1202,16 @@ export default function BountyDashboard() {
         </>
       ) : null}
 
-      {moreItems.length > 0 ? (
-        <OtherOptions items={moreItems} initiallyOpen={view.moreOpen} testID="bounty-manage-actions" />
-      ) : working && helperId ? (
+      {working && helperId ? (
         <Text style={s.smallMuted} testID="bounty-manage-locked">
           {/* True in every hired stage (hired, working, silent): never "working on this" before they are. */}
-          {`${HelperFirst} is your helper on this job, so it can't be edited or taken down. If something's wrong, tap Help.`}
+          {canAddDetails
+            ? `${HelperFirst} is your helper on this job, so its price, place and time can't change, and it can't be taken down. You can still add details. If something's wrong, tap Help.`
+            : `${HelperFirst} is your helper on this job, so it can't be edited or taken down. If something's wrong, tap Help.`}
         </Text>
+      ) : null}
+      {moreItems.length > 0 ? (
+        <OtherOptions items={moreItems} initiallyOpen={view.moreOpen} testID="bounty-manage-actions" />
       ) : null}
 
       <JobDetails
@@ -1205,6 +1242,15 @@ export default function BountyDashboard() {
       {showEditModal && (
         <EditPostingModal visible={showEditModal} bounty={bounty} onClose={() => setShowEditModal(false)} onSave={handleSaveEdit} />
       )}
+      {canAddDetails ? (
+        <AddDetailsSheet
+          visible={showAddDetails}
+          currentDescription={bounty.description}
+          hired={!!helperId}
+          onClose={() => setShowAddDetails(false)}
+          onSave={handleAddDetails}
+        />
+      ) : null}
 
       {!!bounty.accepted_by && (
         <PosterReviewModal

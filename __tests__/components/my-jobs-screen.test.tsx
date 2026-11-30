@@ -280,9 +280,13 @@ describe('My Jobs — the card itself opens the job (E2E-15)', () => {
     await renderMyJobs();
     fireEvent.press(await screen.findByTestId('featured-job-options'));
     expect(screen.getByTestId('featured-job-options').props.accessibilityState).toMatchObject({ expanded: true });
-    fireEvent.press(screen.getByTestId('manage-action-edit'));
-    expect(alertSpy.mock.calls.at(-1)![0]).toBe('Details are locked');
-    expect(mockPush).not.toHaveBeenCalled();
+    // Offers are in, so the job page's add-only sheet (#1049), not the editor.
+    fireEvent.press(screen.getByTestId('manage-action-add_details'));
+    expect(mockPush).toHaveBeenCalledTimes(1);
+    expect(mockPush.mock.calls[0][0]).toMatchObject({
+      pathname: '/postings/[bountyId]',
+      params: { bountyId: 'b-garage', openEdit: 'true' },
+    });
   });
 
   it('a screen reader hears the card as one button with the whole story', async () => {
@@ -351,11 +355,15 @@ describe('My Jobs — managing a job', () => {
     expect(await screen.findByText('Editing Rake leaves')).toBeTruthy();
   });
 
-  it('edit on a job with offers explains the lock instead', async () => {
+  it('a job with offers offers "Add details" on its page instead of the editor (#1049)', async () => {
     await renderMyJobs();
     fireEvent.press(await screen.findByTestId('featured-job-options'));
-    fireEvent.press(screen.getByTestId('manage-action-edit'));
-    expect(alertSpy.mock.calls.at(-1)![0]).toBe('Details are locked');
+    expect(screen.queryByTestId('manage-action-edit')).toBeNull();
+    fireEvent.press(screen.getByTestId('manage-action-add_details'));
+    expect(mockPush.mock.calls.at(-1)![0]).toMatchObject({
+      pathname: '/postings/[bountyId]',
+      params: { bountyId: 'b-garage', openEdit: 'true' },
+    });
     expect(screen.queryByText('Editing Clear the garage')).toBeNull();
   });
 
