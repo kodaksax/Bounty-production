@@ -24,6 +24,7 @@ import {
   StorySoFar,
   StageToast,
   WorkspaceHeader,
+  WorkspaceTopBar,
   WorkspaceLayout,
   type HelpOption,
   type OtherOption,
@@ -95,6 +96,7 @@ export function HunterStageScreen(props: HunterStageViewProps) {
       refreshing={props.refreshing}
       onRefresh={props.onRefresh}
       testID="hunter-workspace"
+      topBar={<WorkspaceTopBar onBack={props.onBack} onHelp={props.help.open} />}
       footer={
         <StageFooter
           primary={view.primary}
@@ -105,6 +107,7 @@ export function HunterStageScreen(props: HunterStageViewProps) {
       }
     >
       <WorkspaceHeader
+        hideTopBar
         onBack={props.onBack}
         onHelp={props.help.open}
         icon={getBountyCategoryIcon(bounty.category ?? undefined) as IconName}

@@ -87,8 +87,8 @@ describe('without the poster’s name', () => {
     expect(sheet.title).toBe('Offer to do this job');
     expect(sheet.label).toBe('IF THE POSTER CHOOSES YOU');
     expect(sheet.items.map((i) => [i.title, i.detail])).toEqual([
-      ["The poster's $80 is held by Bounty", 'Before you start, so you know the money is there.'],
-      ['You can withdraw', 'Any time before the poster chooses.'],
+      ["The poster's $80 is held by Bounty", 'Before you start.'],
+      ['You can withdraw', 'Until the poster chooses.'],
     ]);
     // The take-home moved to its own rows (feat/helper-take-home).
     expect(sheet.takeHome?.rows.map((r) => r.value)).toEqual(['$80.00', '−\u2060$6.40', '$73.60']);
@@ -319,8 +319,8 @@ describe('H.1 / H.2', () => {
     const sheet = describeOfferSheet({ title: 'Mount a TV', posterName: 'Jordan K.', amount: 80 });
     expect(sheet.label).toBe('IF JORDAN CHOOSES YOU');
     expect(sheet.items.map((i) => [i.title, i.detail])).toEqual([
-      ["Jordan's $80 is held by Bounty", 'Before you start, so you know the money is there.'],
-      ['You can withdraw', 'Any time before Jordan chooses.'],
+      ["Jordan's $80 is held by Bounty", 'Before you start.'],
+      ['You can withdraw', 'Until Jordan chooses.'],
     ]);
     expect(sheet.takeHome?.rows).toEqual([
       { label: 'Pays', value: '$80.00' },

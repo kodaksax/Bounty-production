@@ -73,9 +73,15 @@ export function WorkspaceLayout({
   onRefresh,
   background = 'page',
   testID,
+  topBar,
 }: {
   children: React.ReactNode;
   footer?: React.ReactNode;
+  /**
+   * Pinned above the scroll view, so it never scrolls away: the job screens'
+   * back + Help row (WorkspaceTopBar).
+   */
+  topBar?: React.ReactNode;
   refreshing?: boolean;
   onRefresh?: () => void;
   /** 'card' for full-screen steps drawn on a card (E, H.8). */
@@ -89,6 +95,11 @@ export function WorkspaceLayout({
   return (
     <KeyboardAvoidingScreen style={s.root}>
       <SafeAreaView style={[s.root, { backgroundColor: bg }]} edges={['top']} testID={testID}>
+        {topBar ? (
+          <View style={[s.topBar, { backgroundColor: bg }]} testID="workspace-pinned-top">
+            {topBar}
+          </View>
+        ) : null}
         <KeyboardAwareScrollView
           style={s.scroll}
           contentContainerStyle={s.content}
@@ -113,6 +124,7 @@ function makeStyles(p: PosterPalette) {
     root: { flex: 1 },
     scroll: { flex: 1 },
     content: { paddingTop: 4, paddingHorizontal: 20, paddingBottom: 24, gap: 16 },
+    topBar: { paddingHorizontal: 20, paddingBottom: 4, zIndex: 1 },
     footer: {
       backgroundColor: p.bg,
       borderTopWidth: 1,

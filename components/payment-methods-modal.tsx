@@ -540,11 +540,11 @@ function PaymentMethodRow({
 const segmentStyles = StyleSheet.create({
   tab: {
     flex: 1,
-    paddingVertical: 10,
-    borderRadius: 8,
+    paddingVertical: 13,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
-    minHeight: 40,
+    minHeight: 50,
   },
   tabText: {
     textAlign: 'center',

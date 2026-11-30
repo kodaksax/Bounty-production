@@ -13,7 +13,7 @@
  * components/my-jobs/* (PR #1012) and are restyled there, not duplicated here.
  */
 export { PosterButton, getPosterButtonLook, type PosterButtonKind, type PosterButtonProps } from './poster-button';
-export { WorkspaceHeader, SidePill, SIDE_LABELS, sideColors, describeStep, type WorkspaceSide } from './workspace-header';
+export { WorkspaceHeader, WorkspaceTopBar, SidePill, SIDE_LABELS, sideColors, describeStep, type WorkspaceSide } from './workspace-header';
 export { FourQuestions, MoneyLine, getMoneyLook } from './four-questions';
 export {
   NoteBox,
