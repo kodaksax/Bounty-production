@@ -54,13 +54,13 @@ describe('WorkspaceTopBar', () => {
 describe('WorkspaceHeader top row', () => {
   it('draws back + Help by default', () => {
     render(<WorkspaceHeader {...header} onBack={jest.fn()} onHelp={jest.fn()} />);
-    expect(screen.getByTestId('workspace-top-bar')).toBeTruthy();
+    expect(screen.getByTestId('workspace-top-row')).toBeTruthy();
     expect(screen.getByLabelText('Back to My Jobs')).toBeTruthy();
   });
 
   it('draws no back row when the screen pins it (hideTopBar)', () => {
     render(<WorkspaceHeader {...header} hideTopBar onBack={jest.fn()} onHelp={jest.fn()} />);
-    expect(screen.queryByTestId('workspace-top-bar')).toBeNull();
+    expect(screen.queryByTestId('workspace-top-row')).toBeNull();
     expect(screen.queryByLabelText('Back to My Jobs')).toBeNull();
     // The rest of the header is unchanged.
     expect(screen.getByText('Mount a TV')).toBeTruthy();

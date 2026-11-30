@@ -123,6 +123,13 @@ describe('QuickConfirm countdown fill', () => {
     expect(screen.getByText('Looks good')).toBeTruthy();
   });
 
+  it.each([null, 0, -3, NaN])('runs no fill animation when there is no countdown (seconds=%p, the app default)', async (seconds) => {
+    const { onConfirm } = await renderQuick({ seconds: seconds as any });
+    await tick(10);
+    expect(started).toHaveLength(0);
+    expect(onConfirm).not.toHaveBeenCalled();
+  });
+
   it('tapping confirms now', async () => {
     const { onConfirm } = await renderQuick();
     fireEvent.press(screen.getByTestId('quick-confirm-yes'));

@@ -135,7 +135,7 @@ export function PosterButton({
       ]}
     >
       {isLoading ? <ActivityIndicator size="small" color={look.color} testID={testID ? `${testID}-spinner` : undefined} /> : null}
-      {!isLoading && icon ? <MaterialIcons name={icon} size={22} color={look.color} /> : null}
+      {!isLoading && icon ? <MaterialIcons name={icon} size={22} color={look.color} style={styles.icon} /> : null}
       <Text
         style={[
           styles.label,
@@ -146,7 +146,7 @@ export function PosterButton({
         {label}
       </Text>
       {trailingIcon ? (
-        <View>
+        <View style={styles.icon}>
           <MaterialIcons name={trailingIcon} size={22} color={look.color} />
         </View>
       ) : null}
@@ -164,6 +164,11 @@ const styles = StyleSheet.create({
     borderRadius: FOCUS.buttonRadius,
     paddingHorizontal: 14,
   },
-  label: { fontWeight: '700', textAlign: 'center', flexShrink: 1 },
+  // minWidth 0: a long single word (a username) wraps inside the button
+  // rather than pushing the label and its icon out of it (web flex items
+  // otherwise never shrink below their longest word).
+  label: { fontWeight: '700', textAlign: 'center', flexShrink: 1, minWidth: 0 },
+  // Never squeezed by a long label at large text: the label wraps instead.
+  icon: { flexShrink: 0 },
   underline: { textDecorationLine: 'underline' },
 });
