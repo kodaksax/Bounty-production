@@ -379,8 +379,9 @@ export default function HunterReviewAndVerifyScreen() {
       : `Send to ${poster} for approval`;
 
   return (
+    // Darker page, lighter note box, in both modes.
     <WorkspaceLayout
-      background="card"
+      background="page"
       testID="hunter-send-work"
       footer={
         <PinnedFooter>
@@ -617,7 +618,9 @@ function makeStyles(theme: AppTheme) {
     fontSize: 13,
   },
   messageTextArea: {
-    backgroundColor: theme.surfaceSecondary,
+    // The lighter of the two: white on the cream page in light mode, the
+    // raised navy on the darkest navy in dark mode.
+    backgroundColor: theme.isDark ? theme.surfaceSecondary : theme.surface,
     borderRadius: 12,
     padding: 12,
     color: theme.text,

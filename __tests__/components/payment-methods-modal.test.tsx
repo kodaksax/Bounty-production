@@ -45,3 +45,26 @@ describe('PaymentMethodsModal', () => {
     ).toBe(true);
   });
 });
+
+describe('PaymentMethodsModal tabs', () => {
+  /** Flatten a style prop (functions, arrays, falsy entries) into one object. */
+  const flat = (style: any): Record<string, any> => {
+    if (!style) return {};
+    if (typeof style === 'function') return flat(style({ pressed: false }));
+    if (Array.isArray(style)) return Object.assign({}, ...style.map(flat));
+    return style;
+  };
+
+  it('the Cards and Bank Accounts tabs are the taller, equal size (50pt)', () => {
+    const { UNSAFE_getAllByProps } = render(<PaymentMethodsModal isOpen onClose={jest.fn()} />);
+    const tabs = UNSAFE_getAllByProps({ accessibilityRole: 'tab' });
+    const byLabel = (label: string) => tabs.find((t) => t.props.accessibilityLabel === label)!;
+    expect(byLabel('Bank Accounts')).toBeTruthy();
+    expect(byLabel('Cards')).toBeTruthy();
+    const bank = flat(byLabel('Bank Accounts').props.style);
+    const cards = flat(byLabel('Cards').props.style);
+    expect(bank.minHeight).toBe(50);
+    expect(bank.paddingVertical).toBe(13);
+    expect(cards.minHeight).toBe(bank.minHeight);
+  });
+});

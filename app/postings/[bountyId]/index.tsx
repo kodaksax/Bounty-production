@@ -46,6 +46,7 @@ import {
   StarRating,
   StorySoFar,
   WorkspaceHeader,
+  WorkspaceTopBar,
   WorkspaceLayout,
   type OtherOption,
 } from '../../../components/poster';
@@ -930,8 +931,32 @@ export default function BountyDashboard() {
     personScreen = (
       <WorkspaceLayout
         testID="poster-person-view"
+        topBar={<WorkspaceTopBar onBack={() => setPersonIndex(null)} backLabel="Your job" onHelp={() => setHelpOpen(true)} />}
         footer={
           <PinnedFooter>
+            {/* Buttons, never a swipe: ask and next stay pinned with choose so
+                the poster never scrolls to find them; previous sits in the body. */}
+            <View style={s.personNav}>
+              <PosterButton
+                kind="secondary"
+                label={`Ask ${personView.first} a question`}
+                onPress={() => {
+                  markEngaged('message');
+                  openThread(String((person as any).hunter_id ?? ''));
+                }}
+                style={s.flex}
+                testID="person-ask"
+              />
+              <PosterButton
+                kind="neutral"
+                label="Next person"
+                trailingIcon="chevron-right"
+                disabled={personIndex >= applicants.length - 1}
+                onPress={() => setPersonIndex(Math.min(applicants.length - 1, personIndex + 1))}
+                style={s.flex}
+                testID="person-next"
+              />
+            </View>
             <PosterButton
               label={`Choose ${personView.first}`}
               loading={busyAction === 'choose'}
@@ -948,6 +973,7 @@ export default function BountyDashboard() {
         }
       >
         <WorkspaceHeader
+          hideTopBar
           onBack={() => setPersonIndex(null)}
           backLabel="Your job"
           onHelp={() => setHelpOpen(true)}
@@ -973,28 +999,6 @@ export default function BountyDashboard() {
           note={personView.note}
           facts={personView.facts.map((f) => ({ icon: f.icon as IconName, text: f.text, muted: f.muted, kind: f.kind }))}
         />
-        {/* Buttons, never a swipe: previous, ask, next. */}
-        <View style={s.personNav}>
-          <PosterButton
-            kind="secondary"
-            label={`Ask ${personView.first} a question`}
-            onPress={() => {
-              markEngaged('message');
-              openThread(String((person as any).hunter_id ?? ''));
-            }}
-            style={s.flex}
-            testID="person-ask"
-          />
-          <PosterButton
-            kind="neutral"
-            label="Next person"
-            trailingIcon="chevron-right"
-            disabled={personIndex >= applicants.length - 1}
-            onPress={() => setPersonIndex(Math.min(applicants.length - 1, personIndex + 1))}
-            style={s.flex}
-            testID="person-next"
-          />
-        </View>
         {personIndex > 0 ? (
           <PosterButton
             kind="text"
@@ -1045,6 +1049,7 @@ export default function BountyDashboard() {
       refreshing={isRefreshing}
       onRefresh={onRefresh}
       testID="poster-workspace"
+      topBar={<WorkspaceTopBar onBack={goBack} onHelp={() => setHelpOpen(true)} />}
       footer={
         <StageFooter
           primary={view.primary}
@@ -1055,6 +1060,7 @@ export default function BountyDashboard() {
       }
     >
       <WorkspaceHeader
+        hideTopBar
         onBack={goBack}
         onHelp={() => setHelpOpen(true)}
         icon={icon}
@@ -1338,8 +1344,7 @@ function makeStyles(p: PosterPalette) {
     hireBanner: { gap: 4 },
     centered: { flex: 1, backgroundColor: p.bg, justifyContent: 'center', gap: 12, padding: 24 },
     flex: { flex: 1 },
-    personNav: { flexDirection: 'row', gap: 10 },
-    smallMuted: { color: p.ink2, fontSize: 15, lineHeight: 22 },
+    personNav: { flexDirection: 'row', gap: 10 },    smallMuted: { color: p.ink2, fontSize: 15, lineHeight: 22 },
     h2: { color: p.ink, fontSize: 20, fontWeight: '800', paddingTop: 4 },
     details: { borderTopWidth: 1, borderBottomWidth: 1, borderColor: p.line },
     detailsToggle: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 56 },

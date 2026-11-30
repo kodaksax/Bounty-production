@@ -23,7 +23,7 @@ function renderApplication() {
 describe('application safety notices', () => {
   it('shows acceptance guidance without a contextual warning for normal experience', () => {
     const { getByText, getByLabelText, queryByText } = renderApplication();
-    expect(getByText(trustSafetyStrings.beforeAcceptance)).toBeTruthy();
+    expect(getByText("Don't start until you're chosen.")).toBeTruthy();
     fireEvent.changeText(getByLabelText('Your note to the poster'), 'I have experience cleaning gardens.');
     expect(queryByText(trustSafetyStrings.profile)).toBeNull();
   });
@@ -34,7 +34,7 @@ describe('application safety notices', () => {
       const { getByLabelText, getByText, queryByText } = renderApplication();
       fireEvent.changeText(getByLabelText('Your note to the poster'), pitch);
       expect(getByText(trustSafetyStrings.profile)).toBeTruthy();
-      expect(getByText(trustSafetyStrings.beforeAcceptance)).toBeTruthy();
+      expect(getByText("Don't start until you're chosen.")).toBeTruthy();
       fireEvent.changeText(getByLabelText('Your note to the poster'), 'I can complete the garden cleanup.');
       expect(queryByText(trustSafetyStrings.profile)).toBeNull();
     }

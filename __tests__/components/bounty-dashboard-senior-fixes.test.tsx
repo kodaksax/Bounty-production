@@ -37,6 +37,8 @@ let mockParams: Record<string, string> = { bountyId: 'b1' };
 let mockApplicationCount = 0;
 // E2E-01: the reads the stage waits for, beyond the lifecycle.
 let mockApplicantsReady = true;
+// The offers themselves, for the one-person-at-a-time view (step 2).
+let mockApplicants: any[] = [];
 let mockDepositChecked = true;
 // E2E-04/05: the hire banner and the reads the hired stage waits for.
 let mockHireBannerName: string | null = null;
@@ -170,7 +172,7 @@ jest.mock('../../hooks/useJobWorkspaceData', () => ({
     loaded: mockConversationLoaded,
     reload: jest.fn(),
   }),
-  usePendingApplicants: () => ({ applicants: [], loaded: true, ready: mockApplicantsReady, reload: jest.fn() }),
+  usePendingApplicants: () => ({ applicants: mockApplicants, loaded: true, ready: mockApplicantsReady, reload: jest.fn() }),
   useHireTime: () => ({ at: mockHireAt, loaded: mockHireLoaded }),
   useClosedOffers: () => ({ names: [], ready: true }),
   useJobProblemRecords: () => ({ cancellation: null, dispute: null }),
@@ -240,6 +242,7 @@ beforeEach(() => {
   mockOtherParty = { id: null, name: null, avatar: null };
   mockApplicationCount = 0;
   mockApplicantsReady = true;
+  mockApplicants = [];
   mockDepositChecked = true;
   mockHireBannerName = null;
   mockHireLoaded = true;
@@ -927,5 +930,64 @@ describe('The story so far, from the event log', () => {
     mockStoryRows = [row('posted', 3, { actor: 'you' }), row('offer', 2, { actor: 'helper' })];
     view.rerender(<BountyDashboard />);
     expect(storyText()).toContain('ana_hunts made an offer');
+  });
+});
+
+/** True when `node` sits inside the page's ScrollView (it scrolls away). */
+function insideScroll(node: any): boolean {
+  const { ScrollView } = require('react-native');
+  const scrolls = screen.UNSAFE_queryAllByType(ScrollView);
+  for (let n = node.parent; n; n = n.parent) if (scrolls.includes(n)) return true;
+  return false;
+}
+
+describe('Pinned controls: back + Help, and the step 2 person view', () => {
+  const offer = (id: string, username: string) => ({
+    id,
+    hunter_id: `hunter-${id}`,
+    status: 'pending',
+    created_at: '2026-11-20T10:00:00.000Z',
+    profile: { username, avatar: null },
+  });
+
+  it('the job page keeps "My Jobs" and Help pinned above the scroll', () => {
+    render(<BountyDashboard />);
+    const back = screen.getByLabelText('Back to My Jobs');
+    const help = screen.getByLabelText('Help with this job');
+    expect(insideScroll(back)).toBe(false);
+    expect(insideScroll(help)).toBe(false);
+    // Only one back row: the header doesn't draw a second one.
+    expect(screen.getAllByLabelText('Back to My Jobs')).toHaveLength(1);
+  });
+
+  it('step 2: "Your job" + Help are pinned, and Ask / Next / Choose sit in the pinned footer', () => {
+    mockApplicationCount = 2;
+    mockApplicants = [offer('r1', 'ana_hunts'), offer('r2', 'ben_builds')];
+    render(<BountyDashboard />);
+    fireEvent.press(screen.getByLabelText('See each person'));
+
+    expect(screen.getByTestId('poster-person-view')).toBeTruthy();
+    for (const id of ['person-ask', 'person-next', 'person-choose', 'person-pass']) {
+      expect(insideScroll(screen.getByTestId(id))).toBe(false);
+    }
+    expect(insideScroll(screen.getByLabelText('Back to Your job'))).toBe(false);
+    expect(screen.getAllByLabelText('Back to Your job')).toHaveLength(1);
+
+    // Next moves to the next person; Back returns to the job page.
+    expect(screen.getByText(/^Choose ana/)).toBeTruthy();
+    fireEvent.press(screen.getByTestId('person-next'));
+    expect(screen.getByText(/^Choose ben/)).toBeTruthy();
+    expect(screen.queryByText(/^Choose ana/)).toBeNull();
+    fireEvent.press(screen.getByLabelText('Back to Your job'));
+    expect(screen.queryByTestId('poster-person-view')).toBeNull();
+  });
+
+  it('step 2: "Next person" is disabled on the last person', () => {
+    mockApplicationCount = 1;
+    mockApplicants = [offer('r1', 'ana_hunts')];
+    render(<BountyDashboard />);
+    fireEvent.press(screen.getByLabelText(/See (each|this) person/));
+    const next = screen.getByTestId('person-next');
+    expect(next.props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
   });
 });

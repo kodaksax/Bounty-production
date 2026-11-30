@@ -41,6 +41,11 @@ export interface WorkspaceHeaderProps {
   step: number;
   /** "Step 2 of 5 · Choosing someone to help", "Paused · Bounty is reviewing". */
   stage: string;
+  /**
+   * True when the screen pins WorkspaceTopBar above its scroll view
+   * (WorkspaceLayout's `topBar`), so the header doesn't draw a second one.
+   */
+  hideTopBar?: boolean;
 }
 
 export function WorkspaceHeader({
@@ -54,6 +59,7 @@ export function WorkspaceHeader({
   side,
   step,
   stage,
+  hideTopBar = false,
 }: WorkspaceHeaderProps) {
   const { theme } = useAppThemeContext();
   const p = theme.poster;
@@ -100,32 +106,7 @@ export function WorkspaceHeader({
 
   return (
     <View style={s.wrap} testID="workspace-header">
-      {/* Wraps: at large text Help moves under the back link rather than
-          off the right edge. */}
-      <View style={s.topRow} testID="workspace-top-row">
-        <TouchableOpacity
-          onPress={onBack}
-          style={s.back}
-          accessibilityRole="button"
-          accessibilityLabel={`Back to ${backLabel}`}
-          testID="workspace-back"
-        >
-          <MaterialIcons name="chevron-left" size={30} color={p.gt} style={s.noShrink} />
-          <Text style={s.backText}>{backLabel}</Text>
-        </TouchableOpacity>
-        {onHelp ? (
-          <TouchableOpacity
-            onPress={onHelp}
-            style={s.help}
-            accessibilityRole="button"
-            accessibilityLabel="Help with this job"
-            testID="workspace-help"
-          >
-            <MaterialIcons name="support-agent" size={20} color={p.gt} style={s.noShrink} />
-            <Text style={s.helpText}>Help</Text>
-          </TouchableOpacity>
-        ) : null}
-      </View>
+      {hideTopBar ? null : <WorkspaceTopBar onBack={onBack} backLabel={backLabel} onHelp={onHelp} />}
 
       {large ? (
         // Large text: the title gets the whole width (the photo tile would
@@ -162,6 +143,53 @@ export function WorkspaceHeader({
   );
 }
 
+
+/**
+ * Back ("‹ My Jobs") and Help: the row a job screen keeps on screen while the
+ * rest scrolls. Pass it as WorkspaceLayout's `topBar` and set the header's
+ * `hideTopBar`. WorkspaceHeader draws the same row when it is not pinned.
+ * Wraps: at large text Help moves under the back link rather than off the
+ * right edge.
+ */
+export function WorkspaceTopBar({
+  onBack,
+  backLabel = 'My Jobs',
+  onHelp,
+}: {
+  onBack: () => void;
+  backLabel?: string;
+  onHelp?: () => void;
+}) {
+  const { theme } = useAppThemeContext();
+  const p = theme.poster;
+  const s = useMemo(() => makeStyles(p), [p]);
+  return (
+    <View style={s.topRow} testID="workspace-top-row">
+      <TouchableOpacity
+        onPress={onBack}
+        style={s.back}
+        accessibilityRole="button"
+        accessibilityLabel={`Back to ${backLabel}`}
+        testID="workspace-back"
+      >
+        <MaterialIcons name="chevron-left" size={30} color={p.gt} style={s.noShrink} />
+        <Text style={s.backText}>{backLabel}</Text>
+      </TouchableOpacity>
+      {onHelp ? (
+        <TouchableOpacity
+          onPress={onHelp}
+          style={s.help}
+          accessibilityRole="button"
+          accessibilityLabel="Help with this job"
+          testID="workspace-help"
+        >
+          <MaterialIcons name="support-agent" size={20} color={p.gt} style={s.noShrink} />
+          <Text style={s.helpText}>Help</Text>
+        </TouchableOpacity>
+      ) : null}
+    </View>
+  );
+}
 
 function makeStyles(p: PosterPalette) {
   return StyleSheet.create({

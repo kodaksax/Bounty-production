@@ -645,11 +645,13 @@ export function describeOfferSheet(args: {
     label: `IF ${POSTER} CHOOSES YOU`,
     // The take-home rows above say what they get; the list says what happens.
     items: honor
-      ? [{ icon: 'undo', title: 'You can withdraw', detail: `Any time before ${poster} chooses.` }]
+      ? [{ icon: 'undo', title: 'You can withdraw', detail: `Until ${poster} chooses.` }]
       : [
-          { icon: 'lock', title: `${PosterS} ${m.gross} is held by Bounty`, detail: 'Before you start, so you know the money is there.' },
-          { icon: 'undo', title: 'You can withdraw', detail: `Any time before ${poster} chooses.` },
+          { icon: 'lock', title: `${PosterS} ${m.gross} is held by Bounty`, detail: 'Before you start.' },
+          { icon: 'undo', title: 'You can withdraw', detail: `Until ${poster} chooses.` },
         ],
+    /** The offer sheet's own shorter "don't start yet" notice. */
+    notice: "Don't start until you're chosen.",
     field: 'Why you? (optional)',
     send: 'Send offer',
     cancel: 'Cancel',

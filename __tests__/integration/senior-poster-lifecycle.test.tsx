@@ -352,22 +352,15 @@ describe('Unfunded job (pay when you choose): open → hired → submitted → r
     expect(screen.getAllByText(/All cleared out\./).length).toBeGreaterThanOrEqual(2);
     expect(mockApproveAndRelease).not.toHaveBeenCalled();
 
-    // ── 7. The irreversible step, then backing out of it ──────────────────
+    // ── 7. The irreversible step is spelled out before the button ─────────
     expect(screen.getByText('Your $60 is released to ana_hunts')).toBeTruthy();
     expect(screen.getByText("This can't be undone")).toBeTruthy();
-    fireEvent.press(screen.getByLabelText('Approve and pay ana_hunts $60'));
-    fireEvent.press(screen.getByLabelText('Back to previous step'));
-    expect(screen.queryByLabelText('Yes, pay ana_hunts $60')).toBeNull();
-    expect(screen.getByText('Is the job finished?')).toBeTruthy();
     expect(mockApproveAndRelease).not.toHaveBeenCalled();
 
-    // ── 8. Explicit confirmation releases, exactly once ───────────────────
+    // ── 8. "Approve and pay" releases, exactly once ───────────────────────
     mockApproveAndRelease.mockResolvedValue(true);
-    fireEvent.press(screen.getByLabelText('Approve and pay ana_hunts $60'));
-    expect(screen.getByText('Pay ana_hunts $60?')).toBeTruthy();
-    expect(mockApproveAndRelease).not.toHaveBeenCalled();
     await act(async () => {
-      fireEvent.press(screen.getByLabelText('Yes, pay ana_hunts $60'));
+      fireEvent.press(screen.getByLabelText('Approve and pay ana_hunts $60'));
     });
     await waitFor(() => expect(mockApproveAndRelease).toHaveBeenCalledTimes(1));
     expect(mockApproveAndRelease.mock.calls[0][0]).toEqual(
@@ -430,9 +423,8 @@ describe('Unfunded job (pay when you choose): open → hired → submitted → r
     openOtherOptions();
     fireEvent.press(await screen.findByLabelText('Review the completed work'));
     await screen.findByText('Is the job finished?');
-    fireEvent.press(screen.getByLabelText('Approve and pay ana_hunts $60'));
     await act(async () => {
-      fireEvent.press(screen.getByLabelText('Yes, pay ana_hunts $60'));
+      fireEvent.press(screen.getByLabelText('Approve and pay ana_hunts $60'));
     });
     await waitFor(() => expect(lastAlert().title).toBe('Payment not confirmed'));
     expect(screen.queryByText(/has been released/)).toBeNull();
