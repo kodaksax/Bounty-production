@@ -48,9 +48,15 @@ export const FOCUS_POLICY = {
    * 4b: seconds before the quick confirm hires, and charges the balance or
    * saved card, by itself. Built at the product owner's direction (2026-11-23);
    * the handoff marks auto-confirming a payment as needing policy sign-off.
-   * null turns 4b off and every hire uses screen E.
+   *
+   * null (decided 2026-11-29, fix/no-auto-hire, E2E audit "7s auto-hire"):
+   * money moves only when the poster taps. 4b is off and every hire, from
+   * every entry point, uses screen E ("Choose Ana" / "Not yet"). With null,
+   * QuickConfirm never counts down and the gate drops any 'timeout' confirm,
+   * so nothing can hire or charge on a timer (accept-funding-gate.test.tsx,
+   * "no auto-hire").
    */
-  quickConfirmSeconds: 7 as number | null,
+  quickConfirmSeconds: null as number | null,
   /**
    * E2E-17 / trust-spine T6: hours the poster has to check work the helper
    * sent before a person at Bounty takes it over. When set, both job pages

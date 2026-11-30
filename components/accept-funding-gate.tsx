@@ -87,9 +87,10 @@ interface AcceptFundingGateProps {
   onLeavePending?: () => void;
   /**
    * Opens on 4b, the quick confirm that confirms itself after
-   * FOCUS_POLICY.quickConfirmSeconds. Only when the Bounty balance or a saved
-   * card can pay; anything else (no card, a failed or partial payment, "Change")
-   * is screen E, which never confirms on its own.
+   * FOCUS_POLICY.quickConfirmSeconds. Only when that is set and the Bounty
+   * balance or a saved card can pay; anything else (the policy null, as it is
+   * now; no card, a failed or partial payment, "Change") is screen E, which
+   * never confirms on its own.
    */
   quickConfirm?: { jobTitle: string; jobIcon: string; sub?: string | null };
 }
@@ -385,6 +386,9 @@ function AcceptFundingGateContent({ gate, otherApplicantNames, quickConfirm, onL
         paddingTop={metrics.topPadding}
         paddingBottom={footerClearance}
         onConfirm={(how) => {
+          // Money moves only when the poster taps: a timeout counts only while
+          // the policy (read now, not at render) still asks for a countdown.
+          if (how === 'timeout' && !FOCUS_POLICY.quickConfirmSeconds) return;
           trackWorkspacePrimaryTapped({
             bountyId,
             side: 'posted',
