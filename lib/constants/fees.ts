@@ -1,11 +1,13 @@
+import { PLATFORM_FEE_PERCENT } from '../../supabase/functions/_shared/platform-fee';
+
 /**
  * Platform fee — the single client-side source of truth.
  *
- * This MUST equal the rate the server deducts: the `PLATFORM_FEE_PERCENT`
- * function secret (8 in production, confirmed by the owner 2026-11-29), whose default is
- * DEFAULT_PLATFORM_FEE_PERCENT in supabase/functions/_shared/platform-fee.ts,
- * read by wallet (v1 release), bounty-payments (v2/v3 release) and
- * web-account (receipts). platform-fee-parity.test.ts asserts the defaults match.
+ * This MUST equal the rate the server deducts. Since 2026-11-30 it is the
+ * same constant: PLATFORM_FEE_PERCENT in supabase/functions/_shared/platform-fee.ts.
+ * wallet (v1 release), bounty-payments (v2/v3 release) and web-account
+ * (receipts) require the `PLATFORM_FEE_PERCENT` secret to equal it and refuse
+ * otherwise; there is no default.
  *
  * 2026-11-04: production deducted 8% from 2026-07-12 while this file said 5%
  * (it was "aligned to the server default" on 09-05 without checking the live
@@ -31,8 +33,13 @@
  * env can be tuned without a client release.
  */
 
-/** Platform service fee, as a percent (8 = 8%). Mirrors the PLATFORM_FEE_PERCENT secret. */
-export const PLATFORM_FEE_PERCENT = 8;
+/**
+ * Platform service fee, as a percent (8 = 8%). The same constant the release
+ * functions check the PLATFORM_FEE_PERCENT secret against: one value, read
+ * from supabase/functions/_shared/platform-fee.ts. A release refuses to run
+ * when the secret is missing or differs (2026-11-30).
+ */
+export { PLATFORM_FEE_PERCENT };
 
 /** Same fee expressed as a rate (0.08). */
 export const PLATFORM_FEE_RATE = PLATFORM_FEE_PERCENT / 100;

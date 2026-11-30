@@ -25,6 +25,7 @@ import {
   offerToldEitherWay,
 } from '../../../lib/utils/hunter-stage-copy';
 import { splitPlatformFeeDollars, platformFeePercentFromEnv } from '../../../supabase/functions/_shared/platform-fee';
+import { PLATFORM_FEE_PERCENT } from '../../../lib/constants/fees';
 import { JARGON } from '../../helpers/jargon';
 
 import { releasesToBountyWallet } from '../../../lib/utils/payment-architecture';
@@ -32,8 +33,8 @@ import { releasesToBountyWallet } from '../../../lib/utils/payment-architecture'
 jest.mock('../../../lib/config', () => ({ config: { features: { paymentArchitectureVersion: '1' } } }));
 const mockConfig: { features: { paymentArchitectureVersion: string } } = jest.requireMock('../../../lib/config').config;
 
-/** The fee percent the v1/v2/v3 releases read when the secret is unset (8, production's rate). */
-const SERVER_PCT = platformFeePercentFromEnv(undefined);
+/** The fee percent the v1/v2/v3 releases deduct: the secret, which must equal the app's 8. */
+const SERVER_PCT = platformFeePercentFromEnv(String(PLATFORM_FEE_PERCENT));
 
 describe('client take-home rounds like the server release', () => {
   it.each([

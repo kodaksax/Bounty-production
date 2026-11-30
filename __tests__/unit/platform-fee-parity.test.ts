@@ -16,37 +16,87 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { calculateHunterEarnings, PLATFORM_FEE_PERCENT } from '../../lib/constants/fees';
 import {
-  DEFAULT_PLATFORM_FEE_PERCENT,
+  PLATFORM_FEE_PERCENT as SERVER_FEE_PERCENT,
   platformFeePercentFromEnv,
+  readPlatformFeeSetting,
   splitPlatformFeeCents,
   splitPlatformFeeDollars,
 } from '../../supabase/functions/_shared/platform-fee';
 import { hunterNetCents, platformFeePercent } from '../../supabase/functions/web-account/logic';
 
-describe('one fee rate everywhere (owner decision 2026-11-04: 8%)', () => {
-  // Production deducted 8% (PLATFORM_FEE_PERCENT secret) from 2026-07-12 while
-  // the app quoted 5%. The rate users are shown must be the rate deducted.
-  it('client constant, server default and web receipt default are all 8', () => {
+describe('one fee value for the app and the functions (8%, owner 2026-11-29)', () => {
+  it('the app reads the same constant the functions check the secret against', () => {
     expect(PLATFORM_FEE_PERCENT).toBe(8);
-    expect(DEFAULT_PLATFORM_FEE_PERCENT).toBe(PLATFORM_FEE_PERCENT);
-    expect(platformFeePercentFromEnv(undefined)).toBe(PLATFORM_FEE_PERCENT);
-    expect(platformFeePercent(undefined)).toBe(PLATFORM_FEE_PERCENT);
+    expect(SERVER_FEE_PERCENT).toBe(PLATFORM_FEE_PERCENT);
   });
 
-  it('an explicit secret still wins', () => {
-    expect(platformFeePercentFromEnv('10')).toBe(10);
-    expect(platformFeePercent('10')).toBe(10);
+  it('the secret equal to the app fee is accepted', () => {
+    expect(readPlatformFeeSetting('8')).toEqual({ ok: true, percent: 8 });
+    expect(readPlatformFeeSetting(' 8 ')).toEqual({ ok: true, percent: 8 });
+    expect(platformFeePercentFromEnv('8')).toBe(8);
+    expect(platformFeePercent('8')).toBe(8);
   });
 
-  it('no release endpoint keeps a hardcoded 5% fallback', () => {
+  // REGRESSION (Whole-Job Test rerun 2026-11-29): staging had no secret and
+  // its 2026-10-09 deploy defaulted to 5%, so helpers were told 8% and paid
+  // at 5%. There is no default any more.
+  it.each([undefined, null, '', '   '])('a missing secret (%p) fails loudly', (raw) => {
+    expect(readPlatformFeeSetting(raw)).toMatchObject({ ok: false, code: 'platform_fee_not_configured' });
+    expect(() => platformFeePercentFromEnv(raw)).toThrow(/PLATFORM_FEE_PERCENT is not set/);
+    expect(() => platformFeePercent(raw)).toThrow(/PLATFORM_FEE_PERCENT is not set/);
+  });
+
+  it.each(['abc', '-1', '100', 'NaN'])('a secret that is not a percent (%p) fails loudly', (raw) => {
+    expect(readPlatformFeeSetting(raw)).toMatchObject({ ok: false, code: 'platform_fee_not_configured' });
+  });
+
+  it.each(['5', '10', '8.5'])('a secret different from the app fee (%p) fails loudly', (raw) => {
+    expect(readPlatformFeeSetting(raw)).toMatchObject({ ok: false, code: 'platform_fee_mismatch' });
+    expect(() => platformFeePercentFromEnv(raw)).toThrow(/but the app shows 8%/);
+  });
+
+  it('release endpoints check the setting before moving money, with no 5% fallback', () => {
     for (const f of [
       'supabase/functions/wallet/index.ts',
       'supabase/functions/bounty-payments/index.ts',
+      'supabase/functions/web-account/index.ts',
     ]) {
       const src = fs.readFileSync(path.join(__dirname, '../..', f), 'utf8');
-      expect(src).not.toMatch(/PLATFORM_FEE_PERCENT'\) \?\? '5'/);
-      expect(src).toContain('platformFeePercentFromEnv(');
+      expect(src).not.toMatch(/PLATFORM_FEE_PERCENT'\) \?\? '\d+'/);
+      expect(src).toContain("readPlatformFeeSetting(Deno.env.get('PLATFORM_FEE_PERCENT'))");
     }
+    // The check comes before the first ledger write / Stripe call in each release.
+    const wallet = fs.readFileSync(path.join(__dirname, '../..', 'supabase/functions/wallet/index.ts'), 'utf8');
+    const wRelease = wallet.indexOf("subPath === '/release'");
+    expect(wallet.indexOf('readPlatformFeeSetting(', wRelease)).toBeLessThan(wallet.indexOf(".from('wallet_transactions')", wRelease));
+    const bp = fs.readFileSync(path.join(__dirname, '../..', 'supabase/functions/bounty-payments/index.ts'), 'utf8');
+    const bpRelease = bp.indexOf("subPath === '/release'");
+    expect(bp.indexOf('readPlatformFeeSetting(', bpRelease)).toBeLessThan(bp.indexOf('stripe.', bpRelease));
+  });
+
+  it('web-account refuses only the routes that show a take-home, not every route', () => {
+    const src = fs.readFileSync(path.join(__dirname, '../..', 'supabase/functions/web-account/index.ts'), 'utf8');
+    // The refusal is the catch's, reached when a take-home is computed...
+    expect(src).toMatch(/err instanceof PlatformFeeSettingError[\s\S]{0,200}code: err\.code \}, 500\)/);
+    // ...not a return before routing, which took /message and the rest down with it.
+    const firstRoute = src.indexOf("subPath === '/overview'");
+    expect(src.slice(0, firstRoute)).not.toMatch(/if \(!feeSetting\.ok\)[\s\S]{0,200}return reply/);
+    // The routes that show no money never read the fee.
+    const routeBody = (route: string) => {
+      const start = src.indexOf(`subPath === '${route}'`);
+      const next = src.indexOf('subPath === ', start + 1);
+      return src.slice(start, next === -1 ? undefined : next);
+    };
+    for (const route of ['/message', '/accept', '/payout-link']) {
+      expect(routeBody(route)).not.toMatch(/feePercent\(|payments\(|bountyState\(/);
+    }
+  });
+
+  it('services/api keeps no 5% fee fallback', () => {
+    const cfg = fs.readFileSync(path.join(__dirname, '../..', 'services/api/src/config/index.ts'), 'utf8');
+    const wallet = fs.readFileSync(path.join(__dirname, '../..', 'services/api/src/services/consolidated-wallet-service.ts'), 'utf8');
+    expect(cfg).not.toMatch(/STRIPE_PLATFORM_FEE_PERCENT', 5\)/);
+    expect(wallet).not.toMatch(/platformFeePercent \|\| 5/);
   });
 });
 

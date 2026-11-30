@@ -2,7 +2,6 @@
 
 
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { format } from 'date-fns';
 import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { FlatList, RefreshControl, StyleSheet, Text, TouchableOpacity, View } from "react-native";
@@ -17,8 +16,12 @@ import { EmptyState } from "../../components/ui/empty-state";
 import { PayoutFailedBanner } from "../../components/ui/PayoutFailedBanner";
 import { PaymentMethodSkeleton } from "../../components/ui/skeleton-loaders";
 import { TrustSafetyNotice } from "../../components/ui/trust-safety-notice";
+import { OnTheWayCard, OnTheWayEmptyCard, ReadyToMoveCard, ToYourBankCard, WalletSectionTitle } from "../../components/wallet/helper-wallet-sections";
+import { PayoutSetupCard, payoutOnboardingHref } from "../../components/wallet/payout-setup-card";
 import { WithdrawWithBankScreen } from "../../components/withdraw-with-bank-screen";
 import { useAuthContext } from '../../hooks/use-auth-context';
+import { useConnectEligibility } from '../../hooks/use-connect-eligibility';
+import { useHelperWallet } from '../../hooks/use-helper-wallet';
 import { useWalletBalanceDisplay } from '../../hooks/use-wallet-balance-display';
 import { useForegroundRefresh } from '../../hooks/useForegroundRefresh';
 import { useRefreshOnReturn } from '../../hooks/useRouteFocus';
@@ -29,7 +32,8 @@ import { useStripe } from '../../lib/stripe-context';
 import { trustSafetyStrings } from '../../lib/strings/trust-safety';
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext';
 import type { AppTheme } from '../../lib/themes/types';
-import { formatCurrency, formatCurrencyCents } from '../../lib/utils';
+import { formatCents } from '../../lib/utils/hunter-stage-copy';
+import { describeHistoryRow, describeOnTheWay, payoutSetupAmount, shouldShowPayoutSetup, walletSections } from '../../lib/wallet/helper-wallet';
 import { useWallet, type WalletTransactionRecord } from '../../lib/wallet-context';
 
 
@@ -37,63 +41,12 @@ interface WalletScreenProps {
   onBack?: () => void
 }
 
-// Pure function of its argument — hoisted out of the component so the
-// transaction FlatList's renderItem (below) doesn't need to recreate it (and
-// isn't forced to list it as a render-time dependency) on every render.
-function getTransactionLabel(tx: WalletTransactionRecord): string {
-  switch (tx.type) {
-    case 'deposit':
-      return `Deposit${tx.details.method ? ` via ${tx.details.method}` : ''}`;
-    case 'withdrawal':
-      return `Withdrawal${tx.details.method ? ` to ${tx.details.method}` : ''}`;
-    case 'bounty_posted':
-      return `Posted${tx.details.title ? ` · ${tx.details.title}` : ''}`;
-    case 'bounty_completed':
-      return `Completed${tx.details.title ? ` · ${tx.details.title}` : ''}`;
-    case 'bounty_received':
-      return `Received${tx.details.title ? ` · ${tx.details.title}` : ''}`;
-    case 'escrow':
-      return `Escrow${tx.details.title ? ` · ${tx.details.title}` : ''}`;
-    case 'release':
-      return `Released${tx.details.title ? ` · ${tx.details.title}` : ''}`;
-    case 'refund':
-      return `Refund${tx.details.title ? ` · ${tx.details.title}` : ''}`;
-    default:
-      return 'Transaction';
-  }
-}
-
-// Direction icon glyph per transaction type — hoisted for the same reason as
-// getTransactionLabel above.
-function getTransactionIconName(tx: WalletTransactionRecord): keyof typeof MaterialIcons.glyphMap {
-  switch (tx.type) {
-    case 'deposit':
-      return 'arrow-downward';
-    case 'withdrawal':
-      return 'arrow-upward';
-    case 'bounty_posted':
-      return 'gps-fixed';
-    case 'bounty_completed':
-      return 'check-circle';
-    case 'bounty_received':
-      return 'arrow-downward';
-    case 'escrow':
-      return 'lock';
-    case 'release':
-      return 'lock-open';
-    case 'refund':
-      return 'refresh';
-    default:
-      return 'receipt-long';
-  }
-}
-
 export function WalletScreen({ onBack }: WalletScreenProps = {}) {
   const [showWithdraw, setShowWithdraw] = useState(false)
   const [showAddMoney, setShowAddMoney] = useState(false)
   const [showPaymentMethods, setShowPaymentMethods] = useState(false)
   const [showTransactionHistory, setShowTransactionHistory] = useState(false)
-  const { balance, transactions, refreshFromApi, secureStoreAvailable } = useWallet();
+  const { balance, transactions, refreshFromApi } = useWallet();
   // The one authoritative balance path — see hooks/use-wallet-balance-display.
   // Never read useWallet().balance for display; it is the legacy ledger figure
   // and does not reflect Phase 2 earnings held in the Connect account.
@@ -109,6 +62,23 @@ export function WalletScreen({ onBack }: WalletScreenProps = {}) {
   const hasValidSession = !!(session?.access_token && session?.user?.id &&
     session.user.id !== '00000000-0000-0000-0000-000000000001');
   const accessToken = session?.access_token;
+
+  // Held jobs, helper/poster activity and the job names behind history rows.
+  const helper = useHelperWallet(hasValidSession ? session?.user?.id : null, transactions);
+  const onTheWay = useMemo(() => describeOnTheWay(helper.heldJobs), [helper.heldJobs]);
+  // Unknown (still loading, or the read failed) counts as "show it": a poster
+  // must never lose "Add money" and their cards to a slow or failed jobs read
+  // (#1037 review). Once both are known, the sections settle.
+  const sections = walletSections({
+    helperActivity: helper.helperActivity !== false,
+    hasPosted: helper.hasPosted !== false,
+  });
+  // Whether payouts are on (POST /connect/verify-onboarding); the setup card
+  // shows only once that answers "no".
+  const eligibility = useConnectEligibility();
+  const showSetup = shouldShowPayoutSetup(eligibility);
+  const reloadHelper = helper.reload;
+  const refreshEligibility = eligibility.refresh;
 
   const refreshBalance = balanceDisplay.refresh;
 
@@ -140,6 +110,8 @@ export function WalletScreen({ onBack }: WalletScreenProps = {}) {
       if (balanceDisplay.source === 'connect') {
         refreshBalance({ force: true });
       }
+      void helper.reload();
+      void eligibility.refresh();
     }
   };
   useForegroundRefresh(resync);
@@ -160,11 +132,13 @@ export function WalletScreen({ onBack }: WalletScreenProps = {}) {
         balanceDisplay.source === 'connect'
           ? refreshBalance({ force: true })
           : Promise.resolve(),
+        reloadHelper(),
+        refreshEligibility(),
       ]);
     } finally {
       setRefreshing(false);
     }
-  }, [accessToken, balanceDisplay.source, hasValidSession, refreshFromApi, refreshBalance]);
+  }, [accessToken, balanceDisplay.source, hasValidSession, refreshFromApi, refreshBalance, reloadHelper, refreshEligibility]);
 
   const handleAddMoney = async (amount: number) => {
     // AddMoneyScreen now handles Stripe integration internally
@@ -185,9 +159,9 @@ export function WalletScreen({ onBack }: WalletScreenProps = {}) {
         <View style={{ minHeight: 200 }}>
           <EmptyState
             icon="receipt-long"
-            title="No Transactions Yet"
-            description="Your transaction history will appear here. Start by posting a bounty or completing work to see your activity."
-            actionLabel="Browse Bounties"
+            title="Nothing here yet"
+            description="Money you're paid, add or move to your bank will show up here."
+            actionLabel="Find a job"
             onAction={() => router.push('/tabs/bounty-app')}
             style={{ paddingVertical: 40 }}
           />
@@ -199,33 +173,34 @@ export function WalletScreen({ onBack }: WalletScreenProps = {}) {
 
   const renderTransactionItem = useCallback(
     ({ item: tx }: { item: WalletTransactionRecord }) => {
-      const isPositive = tx.amount > 0;
-      const amountColor = isPositive ? theme.success : theme.text;
+      const row = describeHistoryRow(tx, helper.historyJobs);
+      const amountColor = row.positive ? theme.success : theme.text;
       const status = tx.details.status?.toLowerCase();
-      const statusColor = status === 'failed' ? theme.error : status === 'pending' ? theme.warning : theme.success;
+      // Only say something when it isn't simply done.
+      const statusWord = status === 'failed' ? 'Failed' : status === 'pending' ? 'Pending' : null;
+      const statusColor = status === 'failed' ? theme.error : theme.warning;
 
       return (
-        <View style={[s.sectionPad, { marginTop: 8 }]}>
-          <View style={s.bountyCard}>
+        <View style={[s.sectionPad, { marginTop: 8, marginBottom: 0 }]}>
+          <View style={s.bountyCard} accessible accessibilityLabel={[row.title, row.detail, row.amount, statusWord].filter(Boolean).join(', ')}>
             <View style={s.bountyIcon}>
-              <MaterialIcons name={getTransactionIconName(tx)} size={20} color={theme.text} />
+              <MaterialIcons name={historyIcon(tx)} size={20} color={theme.text} />
             </View>
             <View style={s.bountyBody}>
               <View style={s.bountyTopRow}>
-                <Text style={s.bountyName} numberOfLines={1} ellipsizeMode="tail">
-                  {getTransactionLabel(tx)}
+                <Text style={s.bountyName} testID={`wallet-history-title-${tx.id}`}>
+                  {row.title}
                 </Text>
                 <Text style={[s.bountyAmount, { color: amountColor }]} numberOfLines={1}>
-                  {isPositive ? '+' : '-'}
-                  {formatCurrency(Math.abs(tx.amount))}
+                  {row.amount}
                 </Text>
               </View>
               <View style={s.bountyBottomRow}>
-                <Text style={s.bountyDate}>{format(tx.date, 'MMM d · h:mm a')}</Text>
-                {status && (
+                <Text style={s.bountyDate}>{row.detail}</Text>
+                {statusWord && (
                   <View style={s.bountyStatusRow}>
                     <View style={[s.bountyStatusDot, { backgroundColor: statusColor }]} />
-                    <Text style={[s.bountyStatusText, { color: statusColor }]}>{tx.details.status}</Text>
+                    <Text style={[s.bountyStatusText, { color: statusColor }]}>{statusWord}</Text>
                   </View>
                 )}
               </View>
@@ -234,11 +209,17 @@ export function WalletScreen({ onBack }: WalletScreenProps = {}) {
         </View>
       );
     },
-    [s, theme]
+    [s, theme, helper.historyJobs]
   );
 
   if (showWithdraw) {
-    return <WithdrawWithBankScreen onBack={() => setShowWithdraw(false)} balance={balance} />;
+    return (
+      <WithdrawWithBankScreen
+        onBack={() => setShowWithdraw(false)}
+        balance={balance}
+        onTheWayCents={onTheWay?.netCents ?? 0}
+      />
+    );
   }
   if (showAddMoney) {
     return <AddMoneyScreen onBack={() => setShowAddMoney(false)} onAddMoney={handleAddMoney} />;
@@ -247,8 +228,189 @@ export function WalletScreen({ onBack }: WalletScreenProps = {}) {
     return <TransactionHistoryScreen onBack={() => setShowTransactionHistory(false)} />;
   }
 
+  const balanceText = formatCents(balanceDisplay.amountCents / 100);
+  const balanceErrorText = balanceDisplay.error
+    ? balanceDisplay.isStale
+      ? 'This may be out of date.'
+      : "We couldn't load this."
+    : null;
 
+  // "Add your bank so we can send your $X": what's coming plus what's ready.
+  const setupAmount = balanceDisplay.isLoading
+    ? null
+    : payoutSetupAmount(balanceDisplay.amountCents + (onTheWay?.netCents ?? 0));
 
+  // Helper side, three lines: what's on the way, what's ready to take out, and
+  // how it reaches the bank (Whole-Job Test rerun: 2 of 2 first-time helpers
+  // couldn't say any of the three).
+  const helperSection = (
+    <View style={[s.sectionPad, s.stack]} key="helper">
+      {helper.error ? (
+        // The jobs read failed: say so, with a way to try again, rather than
+        // leaving "On the way" silently empty (#1037 review).
+        <View
+          style={s.accountCard}
+          accessible={true}
+          accessibilityRole="alert"
+          accessibilityLabel={helper.error}
+          testID="wallet-helper-error"
+        >
+          <View style={[s.accountIcon, { backgroundColor: theme.error }]}>
+            <MaterialIcons name="cloud-off" size={24} color="#ffffff" accessibilityElementsHidden={true} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={s.accountName}>{helper.error}</Text>
+            <Text style={s.accountSub}>Check your connection and try again.</Text>
+          </View>
+          <TouchableOpacity
+            onPress={() => {
+              triggerHaptic('light');
+              void helper.reload();
+            }}
+            style={{ paddingHorizontal: 12, paddingVertical: 6, minHeight: 48, justifyContent: 'center' }}
+            accessibilityRole="button"
+            accessibilityLabel="Try loading your jobs again"
+            testID="wallet-helper-retry"
+          >
+            <MaterialIcons name="refresh" size={20} color={theme.textSecondary} accessibilityElementsHidden={true} />
+          </TouchableOpacity>
+        </View>
+      ) : null}
+      {onTheWay ? (
+        <OnTheWayCard
+          onTheWay={onTheWay}
+          onOpenJob={(id) => router.push({ pathname: '/in-progress/[bountyId]/hunter', params: { bountyId: id } } as never)}
+        />
+      ) : !helper.loading && !helper.error ? (
+        <OnTheWayEmptyCard />
+      ) : null}
+      <ReadyToMoveCard
+        amount={balanceText}
+        loading={balanceDisplay.isLoading}
+        stale={balanceDisplay.isStale}
+        errorText={balanceErrorText}
+        retrying={balanceDisplay.isRefreshing}
+        onRetry={() => {
+          triggerHaptic('light');
+          balanceDisplay.refresh({ force: true });
+        }}
+        canMove={!showSetup}
+        onMove={() => {
+          triggerHaptic('medium');
+          setShowWithdraw(true);
+        }}
+      />
+      {showSetup ? (
+        <PayoutSetupCard
+          hasStartedAccount={eligibility.connectedAccountExists === true}
+          amount={setupAmount}
+          onPress={() => router.push(payoutOnboardingHref(eligibility.connectedAccountExists))}
+        />
+      ) : !eligibility.loading ? (
+        <ToYourBankCard />
+      ) : null}
+    </View>
+  );
+
+  // "Paying for jobs": adding money and the cards used to pay, for posters.
+  const payingSection = (
+    <View style={[s.sectionPad, s.stack]} key="paying" testID="wallet-paying-section">
+      <WalletSectionTitle>Paying for jobs</WalletSectionTitle>
+      {!sections.includes('helper') ? (
+        <View style={s.payingBalanceRow}>
+          <Text style={s.accountSub}>In your wallet</Text>
+          <Text style={s.accountName}>{balanceDisplay.isLoading ? '…' : balanceText}</Text>
+        </View>
+      ) : null}
+      <TouchableOpacity
+        style={s.actionButton}
+        onPress={() => {
+          triggerHaptic('medium');
+          setShowAddMoney(true);
+        }}
+        accessibilityRole="button"
+        accessibilityLabel="Add money"
+        accessibilityHint="Add money to your wallet to pay for jobs"
+        testID="wallet-add-money"
+      >
+        <MaterialIcons name="add" size={20} color="#ffffff" accessibilityElementsHidden={true} />
+        <Text style={s.actionButtonText}>Add money</Text>
+      </TouchableOpacity>
+
+      <View style={s.sectionHeaderRow}>
+        <Text style={s.sectionTitle}>Cards you pay with</Text>
+        <TouchableOpacity
+          onPress={() => setShowPaymentMethods(true)}
+          accessibilityRole="button"
+          accessibilityLabel="Manage the cards you pay with"
+        >
+          <Text style={s.sectionManage}>Manage</Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* Render payment methods without a nested VirtualizedList to avoid scrolling conflicts */}
+      {stripeLoading ? (
+        <View style={{ paddingVertical: SPACING.COMPACT_GAP }}>
+          <PaymentMethodSkeleton />
+          <PaymentMethodSkeleton />
+        </View>
+      ) : stripeError ? (
+        <View
+          style={s.accountCard}
+          accessible={true}
+          accessibilityRole="alert"
+          accessibilityLabel="We couldn't load your cards."
+        >
+          <View style={[s.accountIcon, { backgroundColor: theme.error }]}>
+            <MaterialIcons name="cloud-off" size={24} color="#ffffff" accessibilityElementsHidden={true} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={s.accountName}>{"We couldn't load your cards"}</Text>
+            <Text style={s.accountSub}>Check your connection and try again.</Text>
+          </View>
+          <TouchableOpacity
+            onPress={loadPaymentMethods}
+            style={{ paddingHorizontal: 12, paddingVertical: 6 }}
+            accessibilityRole="button"
+            accessibilityLabel="Try loading your cards again"
+          >
+            <MaterialIcons name="refresh" size={20} color={theme.textSecondary} accessibilityElementsHidden={true} />
+          </TouchableOpacity>
+        </View>
+      ) : paymentMethods.length === 0 ? (
+        <TouchableOpacity accessibilityRole="button"
+          style={s.accountCard}
+          onPress={() => setShowPaymentMethods(true)}
+        >
+          <View style={s.accountIcon}>
+            <MaterialIcons name="add" size={24} color={theme.text} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={s.accountName}>Add a card to pay with</Text>
+            <Text style={s.accountSub}>{"For paying the people you hire. This isn't where you get paid."}</Text>
+          </View>
+        </TouchableOpacity>
+      ) : (
+        <View style={{ paddingBottom: SPACING.COMPACT_GAP }}>
+          {paymentMethods.map((method: StripePaymentMethod, index: number) => (
+            <View key={method.id} style={s.accountCard}>
+              <View style={s.accountIcon}>
+                <MaterialIcons name="credit-card" size={24} color={theme.text} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={s.accountName}>
+                  {stripeService.formatCardDisplay(method)}
+                </Text>
+                <Text style={s.accountSub}>
+                  {index === 0 ? 'Used first' : `Added ${new Date(method.created * 1000).toLocaleDateString()}`}
+                </Text>
+              </View>
+            </View>
+          ))}
+        </View>
+      )}
+    </View>
+  );
 
   return (
     <>
@@ -278,201 +440,32 @@ export function WalletScreen({ onBack }: WalletScreenProps = {}) {
               </View>
             </View>
 
-            {/* Balance Card */}
+            {/* No "Security Notice" (E2E-21). secureStoreAvailable is false
+                when SecureStore can't write the wallet cache: always on web
+                (expo-secure-store has no web store), rarely on a phone whose
+                keychain/keystore errors. Wallet keys never fall back to plain
+                storage (lib/utils/secure-storage SENSITIVE_KEYS), so nothing is
+                stored unencrypted: the balance and history just load from the
+                server each time. Nothing for the person to do, so nothing to
+                show; wallet-context logs it. */}
+
+            {sections.map((section) => (section === 'helper' ? helperSection : payingSection))}
+
             <View style={s.sectionPad}>
-              {/* Warning if secure storage for sensitive keys is unavailable */}
-              {!secureStoreAvailable && (
-                <View style={{ backgroundColor: theme.warningTint, padding: 10, borderRadius: 8, marginBottom: 10 }}>
-                  <Text style={{ color: theme.warningText, fontWeight: '600' }}>Security Notice</Text>
-                  <Text style={{ color: theme.warningText }}>
-                    Your device does not support secure storage. Sensitive wallet data is not being stored encrypted. Please use a managed build or sign out and back in on a supported device.
-                  </Text>
-                </View>
-              )}
-              <View style={s.balanceCard}>
-                <View style={s.balanceCardHeader}>
-                  <Text style={s.balanceLabel}>
-                    {balanceDisplay.source === 'connect' ? 'AVAILABLE BALANCE' : 'BALANCE'}
-                  </Text>
-                  {balanceDisplay.isLoading ? (
-                    <View style={s.balanceSkeleton} />
-                  ) : (
-                    <Text
-                      style={[s.balanceAmount, balanceDisplay.isStale && s.balanceAmountStale]}
-                      numberOfLines={1}
-                      adjustsFontSizeToFit
-                      minimumFontScale={0.7}
-                    >
-                      {formatCurrencyCents(balanceDisplay.amountCents, balanceDisplay.currency)}
-                    </Text>
-                  )}
-
-                  {/* Funds Stripe is still clearing. Shown so a hunter who was
-                      just paid understands why the number is lower than the
-                      bounty they completed, rather than assuming money is missing. */}
-                  {!balanceDisplay.isLoading &&
-                    !balanceDisplay.error &&
-                    balanceDisplay.pendingCents > 0 && (
-                      <Text style={s.balancePending}>
-                        {formatCurrencyCents(balanceDisplay.pendingCents, balanceDisplay.currency)} clearing
-                      </Text>
-                    )}
-
-                  {/* Stripe read failed. Never silently substitute a locally
-                      derived figure — say the number may be out of date and
-                      offer a retry. */}
-                  {!!balanceDisplay.error && (
-                    <View style={s.balanceErrorRow}>
-                      <Text style={s.balanceErrorText} numberOfLines={2}>
-                        {balanceDisplay.isStale
-                          ? 'Balance may be out of date.'
-                          : balanceDisplay.error}
-                      </Text>
-                      <TouchableOpacity
-                        onPress={() => {
-                          triggerHaptic('light');
-                          balanceDisplay.refresh({ force: true });
-                        }}
-                        disabled={balanceDisplay.isRefreshing}
-                        accessibilityRole="button"
-                        accessibilityLabel="Retry loading balance"
-                      >
-                        <Text style={s.balanceRetryText}>
-                          {balanceDisplay.isRefreshing ? 'Retrying…' : 'Retry'}
-                        </Text>
-                      </TouchableOpacity>
-                    </View>
-                  )}
-
-                  {/* Connect onboarding not finished: an honest CTA beats a
-                      $0 that reads like the money vanished. */}
-                  {!balanceDisplay.isLoading &&
-                    !balanceDisplay.error &&
-                    !balanceDisplay.hasConnectAccount && (
-                      <Text style={s.balanceErrorText}>
-                        Finish setting up payouts to receive and withdraw earnings.
-                      </Text>
-                    )}
-                </View>
-                <TrustSafetyNotice message={trustSafetyStrings.paymentProtection} />
-                <View style={s.balanceActionsRow}>
-                  <TouchableOpacity
-                    style={s.actionButton}
-                    onPress={() => {
-                      triggerHaptic('medium');
-                      setShowAddMoney(true);
-                    }}
-                    accessibilityRole="button"
-                    accessibilityLabel="Add money to wallet"
-                    accessibilityHint="Add funds to your wallet using a payment method"
-                  >
-                    <MaterialIcons name="add" size={20} color="#ffffff" accessibilityElementsHidden={true} />
-                    <Text style={s.actionButtonText}>Add money</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={s.actionButton}
-                    onPress={() => {
-                      triggerHaptic('medium');
-                      setShowWithdraw(true);
-                    }}
-                    accessibilityRole="button"
-                    accessibilityLabel="Withdraw money from wallet"
-                    accessibilityHint="Transfer funds from your wallet to your bank account"
-                  >
-                    <MaterialIcons name="keyboard-arrow-down" size={20} color="#ffffff" accessibilityElementsHidden={true} />
-                    <Text style={s.actionButtonText}>Withdraw</Text>
-                  </TouchableOpacity>
-                </View>
-              </View>
+              <TrustSafetyNotice message={trustSafetyStrings.paymentProtection} />
             </View>
 
-
-            {/* Linked Accounts Section */}
-            <View style={s.sectionPad}>
-              <View style={s.sectionHeaderRow}>
-                <Text style={s.sectionTitle}>Linked accounts</Text>
-                <TouchableOpacity
-                  onPress={() => setShowPaymentMethods(true)}
-                  accessibilityRole="button"
-                  accessibilityLabel="Manage payment methods"
-                  accessibilityHint="Add, remove, or update payment methods"
-                >
-                  <Text style={s.sectionManage}>Manage</Text>
-                </TouchableOpacity>
-              </View>
-
-              {/* Render payment methods without a nested VirtualizedList to avoid scrolling conflicts */}
-              {stripeLoading ? (
-                <View style={{ paddingVertical: SPACING.COMPACT_GAP }}>
-                  <PaymentMethodSkeleton />
-                  <PaymentMethodSkeleton />
-                </View>
-              ) : stripeError ? (
-                <View
-                  style={s.accountCard}
-                  accessible={true}
-                  accessibilityRole="alert"
-                  accessibilityLabel="Unable to load payment methods. Service may be temporarily unavailable."
-                >
-                  <View style={[s.accountIcon, { backgroundColor: theme.error }]}>
-                    <MaterialIcons name="cloud-off" size={24} color="#ffffff" accessibilityElementsHidden={true} />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={s.accountName}>Unable to Load Payment Methods</Text>
-                    <Text style={s.accountSub}>Service temporarily unavailable</Text>
-                  </View>
-                  <TouchableOpacity
-                    onPress={loadPaymentMethods}
-                    style={{ paddingHorizontal: 12, paddingVertical: 6 }}
-                    accessibilityRole="button"
-                    accessibilityLabel="Retry loading payment methods"
-                    accessibilityHint="Double tap to reload payment methods"
-                  >
-                    <MaterialIcons name="refresh" size={20} color={theme.textSecondary} accessibilityElementsHidden={true} />
+            {/* History header (in the list header so it renders once) */}
+            <View style={[s.sectionPad, { marginTop: 8, marginBottom: 0 }]}>
+              <WalletSectionTitle
+                action={
+                  <TouchableOpacity accessibilityRole="button" onPress={() => setShowTransactionHistory(true)}>
+                    <Text style={s.sectionManage}>View all</Text>
                   </TouchableOpacity>
-                </View>
-              ) : paymentMethods.length === 0 ? (
-                <TouchableOpacity accessibilityRole="button"
-                  style={s.accountCard}
-                  onPress={() => setShowPaymentMethods(true)}
-                >
-                  <View style={s.accountIcon}>
-                    <MaterialIcons name="add" size={24} color={theme.text} />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={s.accountName}>Add payment method</Text>
-                    <Text style={s.accountSub}>No payment methods added yet</Text>
-                  </View>
-                </TouchableOpacity>
-              ) : (
-                <View style={{ paddingBottom: SPACING.COMPACT_GAP }}>
-                  {paymentMethods.map((method: StripePaymentMethod, index: number) => (
-                    <View key={method.id} style={s.accountCard}>
-                      <View style={s.accountIcon}>
-                        <MaterialIcons name="credit-card" size={24} color={theme.text} />
-                      </View>
-                      <View style={{ flex: 1 }}>
-                        <Text style={s.accountName}>
-                          {stripeService.formatCardDisplay(method)}
-                        </Text>
-                        <Text style={s.accountSub}>
-                          {index === 0 ? 'Default Payment Method' : `Added ${new Date(method.created * 1000).toLocaleDateString()}`}
-                        </Text>
-                      </View>
-                    </View>
-                  ))}
-                </View>
-              )}
-            </View>
-
-            {/* Transaction History header (moved into header so it renders once) */}
-            <View style={[s.sectionPad, { marginTop: 8 }]}>
-              <View style={s.sectionHeaderRow}>
-                <Text style={s.sectionTitle}>Transaction history</Text>
-                <TouchableOpacity accessibilityRole="button" onPress={() => setShowTransactionHistory(true)}>
-                  <Text style={s.sectionManage}>View all</Text>
-                </TouchableOpacity>
-              </View>
+                }
+              >
+                History
+              </WalletSectionTitle>
             </View>
           </>
         )}
@@ -485,6 +478,27 @@ export function WalletScreen({ onBack }: WalletScreenProps = {}) {
     </>
   );
 
+}
+
+/** Direction glyph per row. */
+function historyIcon(tx: WalletTransactionRecord): keyof typeof MaterialIcons.glyphMap {
+  switch (tx.type) {
+    case 'deposit':
+    case 'bounty_received':
+    case 'release':
+      return 'arrow-downward';
+    case 'withdrawal':
+      return 'account-balance';
+    case 'escrow':
+    case 'bounty_posted':
+      return 'lock';
+    case 'refund':
+      return 'refresh';
+    case 'bounty_completed':
+      return 'check-circle';
+    default:
+      return 'receipt-long';
+  }
 }
 
 export default withReplayMask(WalletScreen);
@@ -528,6 +542,14 @@ function makeStyles(t: AppTheme) { return StyleSheet.create({
   sectionPad: {
     paddingHorizontal: SPACING.SCREEN_HORIZONTAL,
     marginBottom: SPACING.SECTION_GAP,
+  },
+  stack: {
+    gap: SPACING.ELEMENT_GAP,
+  },
+  payingBalanceRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
   },
   balanceCard: {
     backgroundColor: t.surface,

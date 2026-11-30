@@ -49,6 +49,9 @@ import { bountyAppTabPath } from '../../../../lib/navigation/bounty-app-tab';
 import { trackWorkspacePrimaryTapped } from '../../../../lib/services/focus-analytics';
 import { type HunterActionKey } from '../../../../lib/utils/hunter-stage-copy';
 import { jobStage } from '../../../../lib/utils/job-stage';
+import { HelperPayoutSetup } from '../../../../components/wallet/payout-setup-card';
+import { calculateHunterEarnings } from '../../../../lib/constants/fees';
+import { payoutSetupAmount } from '../../../../lib/wallet/helper-wallet';
 
 export default function HunterWorkInProgressScreen() {
   const { theme } = useAppThemeContext();
@@ -443,6 +446,9 @@ export default function HunterWorkInProgressScreen() {
       help={help}
       moreExtra={[disputeOption]}
     >
+      {/* Chosen for a paid job with nowhere to send the money yet. */}
+      {!bounty.is_for_honor ? <HelperPayoutSetup testID="job-payout-setup" amount={payoutSetupAmount(Math.round(calculateHunterEarnings(bounty.amount).net * 100))} /> : null}
+
       <TrustSafetyNotice message={getApplicationSafetyMessage({
         bounty, viewerId: currentUserId, requestStatus: request.status,
       })} />
