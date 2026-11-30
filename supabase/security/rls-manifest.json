@@ -77,6 +77,16 @@
       ],
       "grants": { "anon": [], "authenticated": ["SELECT"] }
     },
+    "app_version_policy": {
+      "policies": [
+        {
+          "policyname": "app_version_policy_read", "cmd": "SELECT",
+          "permissive": "PERMISSIVE", "roles": ["anon", "authenticated"],
+          "qual": "true", "with_check": null
+        }
+      ],
+      "grants": { "anon": ["SELECT"], "authenticated": ["SELECT"] }
+    },
     "capability_terms": {
       "policies": [
         {

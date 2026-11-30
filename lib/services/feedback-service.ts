@@ -8,6 +8,10 @@
  */
 
 import { Platform } from 'react-native';
+import {
+  APP_STORE_URL as STORE_APP_STORE_URL,
+  PLAY_STORE_URL as STORE_PLAY_STORE_URL,
+} from '../app-version/store-links';
 import { supabase } from '../supabase';
 import { storageService } from './storage-service';
 import { authProfileService } from './auth-profile-service';
@@ -33,9 +37,10 @@ export const SUPPORT_MESSAGE_MAX_LENGTH = 5000;
  * Public store listings used by the "Rate Bounty" action. The App Store ID is
  * the `ascAppId` in eas.json; `action=write-review` opens the review sheet.
  */
-export const APP_STORE_URL = 'https://apps.apple.com/app/id6756679797?action=write-review';
-export const PLAY_STORE_URL =
-  'https://play.google.com/store/apps/details?id=com.bountyapp.app';
+export const APP_STORE_URL = `${STORE_APP_STORE_URL}?action=write-review`;
+// Was `id=com.bountyapp.app`, which is not Bounty's package (app.json:
+// app.bountyfinder.BOUNTYExpo), so "Rate Bounty" on Android opened a wrong listing.
+export const PLAY_STORE_URL = STORE_PLAY_STORE_URL;
 
 /** Private storage bucket for optional bug-report screenshots. */
 const SCREENSHOT_BUCKET = 'feedback-screenshots';
