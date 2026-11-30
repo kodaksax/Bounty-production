@@ -9,8 +9,11 @@ import {
   describeOnTheWay,
   describePayoutSetup,
   heldJobStage,
+  ON_THE_WAY_EMPTY,
   PAYOUT_SETUP_NEEDS,
+  payoutSetupAmount,
   READY_TO_MOVE,
+  TO_YOUR_BANK,
   shouldShowPayoutSetup,
   titleFromDescription,
   walletSections,
@@ -26,20 +29,20 @@ const dryCleaning = { id: 'b1', title: 'Pick up my dry cleaning', amount: 25, po
 const tap = { id: 'b2', title: 'Fix a dripping kitchen tap', amount: 45, posterName: 'Lee Wright' };
 
 describe('On the way to you', () => {
-  it('is $66.50 for $25 + $45 held, after the 5% fee, with each job named', () => {
+  it('is $64.40 for $25 + $45 held, after the 8% fee, with each job named', () => {
     const w = describeOnTheWay([
       { ...dryCleaning, submissionStatus: 'pending' },
       { ...tap, submissionStatus: 'pending' },
     ])!;
     expect(w.label).toBe('On the way to you');
-    expect(w.amount).toBe('$66.50');
+    expect(w.amount).toBe('$64.40');
     expect(w.countLine).toBe('2 jobs waiting for approval');
     expect(w.jobs.map((j) => [j.title, j.net, j.detail])).toEqual([
-      ['Pick up my dry cleaning', '$23.75', 'Waiting for Lee to approve'],
-      ['Fix a dripping kitchen tap', '$42.75', 'Waiting for Lee to approve'],
+      ['Pick up my dry cleaning', '$23.00', 'Waiting for Lee to approve'],
+      ['Fix a dripping kitchen tap', '$41.40', 'Waiting for Lee to approve'],
     ]);
     expect(w.explainer).toBe(
-      "Bounty is holding $70.00 for these jobs. You get it, less Bounty's 5% fee, when each is approved."
+      "Bounty is holding $70.00 for these jobs. You get it, less Bounty's 8% fee, when each is approved."
     );
   });
 
@@ -67,9 +70,29 @@ describe('On the way to you', () => {
     expect(mixed.jobs[1].detail).toBe('Lee asked for a change');
 
     const one = describeOnTheWay([{ ...dryCleaning, submissionStatus: 'pending' }])!;
-    expect(one.amount).toBe('$23.75');
+    expect(one.amount).toBe('$23.00');
     expect(one.countLine).toBe('1 job waiting for approval');
-    expect(one.explainer).toBe("Bounty is holding $25.00 for this job. You get it, less Bounty's 5% fee, when it is approved.");
+    expect(one.explainer).toBe("Bounty is holding $25.00 for this job. You get it, less Bounty's 8% fee, when it is approved.");
+  });
+
+  // REGRESSION (Whole-Job Test rerun 2026-11-29): an approved v2 job whose
+  // transfer hasn't landed is still on its way, not gone.
+  it('keeps an approved job whose money is still being sent', () => {
+    const w = describeOnTheWay([{ ...tap, releasing: true }])!;
+    expect(w.amount).toBe('$41.40');
+    expect(w.countLine).toBe('1 job approved · on the way to your wallet');
+    expect(w.jobs[0].detail).toBe('Lee approved. Bounty is sending it to your wallet');
+    const mixed = describeOnTheWay([{ ...tap, releasing: true }, { ...dryCleaning, submissionStatus: 'pending' }])!;
+    expect(mixed.amount).toBe('$64.40');
+    expect(mixed.countLine).toBe('2 jobs · 1 waiting for approval');
+  });
+
+  it('has a $0.00 line that says where a first job will show', () => {
+    expect(ON_THE_WAY_EMPTY).toEqual({
+      label: 'On the way to you',
+      amount: '$0.00',
+      countLine: "Nothing yet. When someone hires you, what you'll get shows here.",
+    });
   });
 
   it('is absent when nothing is held, and skips unpriced jobs', () => {
@@ -79,13 +102,17 @@ describe('On the way to you', () => {
   });
 });
 
-describe('Ready to move', () => {
+describe('Ready to take out, and how it reaches your bank', () => {
   it('moves with the existing withdrawal and says the standard one is free', () => {
     expect(READY_TO_MOVE).toEqual({
-      label: 'Ready to move',
+      label: 'Ready to take out',
       button: 'Move to my bank',
       arrival: 'Arrives in 1–3 business days. No fee.',
-      afterSetup: 'You can move it to your bank once you set up where your money goes.',
+      afterSetup: 'You can move it to your bank once you add your bank below.',
+    });
+    expect(TO_YOUR_BANK).toEqual({
+      label: 'How it reaches your bank',
+      text: 'Tap Move to my bank. It arrives in 1–3 business days. No fee.',
     });
   });
 });
@@ -99,15 +126,31 @@ describe('payout setup card', () => {
     expect(shouldShowPayoutSetup({ ...base, error: 'Could not reach the server.' })).toBe(false);
   });
 
-  it("names what Stripe asks for, and who Stripe is", () => {
-    const fresh = describePayoutSetup(false);
-    expect(fresh.title).toBe('Set up where your money goes');
-    expect(fresh.time).toBe('About 5 minutes.');
-    expect(fresh.who).toBe('Bounty uses Stripe, a payments company, to send it.');
+  // REGRESSION (Whole-Job Test rerun 2026-11-29): "Stripe Connect Required ·
+  // Complete Onboarding" stopped 2 of 2 first-time helpers.
+  it('says "Add your bank so we can send your $X", what the step is and how long it takes', () => {
+    const fresh = describePayoutSetup(false, '$64.40');
+    expect(fresh.label).toBe('How it reaches your bank');
+    expect(fresh.title).toBe('Add your bank so we can send your $64.40');
+    expect(fresh.time).toBe('Takes about 5 minutes, once. After that, money you move arrives in 1–3 business days.');
+    expect(fresh.who).toBe('Stripe, the payments company Bounty uses, asks for these to check it’s you and to send money to your bank.');
+    expect(fresh.button).toBe('Add my bank');
     for (const need of ['date of birth', 'home address', 'last 4 digits of your Social Security number', 'routing and account numbers', 'phone']) {
       expect(PAYOUT_SETUP_NEEDS).toContain(need);
     }
-    expect(describePayoutSetup(true).title).toBe('Finish setting up where your money goes');
+    expect(describePayoutSetup(false).title).toBe('Add your bank so we can pay you');
+    expect(describePayoutSetup(true, '$23.00').title).toBe('Finish adding your bank so we can send your $23.00');
+    expect(describePayoutSetup(true).button).toBe('Finish adding my bank');
+    for (const c of [describePayoutSetup(false, '$1.00'), describePayoutSetup(true)]) {
+      expect(Object.values(c).join(' ')).not.toMatch(/Stripe Connect|onboarding|escrow|hunter/i);
+    }
+  });
+
+  it('names an amount only when there is one', () => {
+    expect(payoutSetupAmount(6440)).toBe('$64.40');
+    expect(payoutSetupAmount(0)).toBeNull();
+    expect(payoutSetupAmount(null)).toBeNull();
+    expect(payoutSetupAmount(Number.NaN)).toBeNull();
   });
 });
 

@@ -1,6 +1,6 @@
 /**
- * "Set up where your money goes (about 5 minutes)": the one place a helper
- * learns how they get paid. Shown on the Wallet and on the helper's job page
+ * "Add your bank so we can send your $X (about 5 minutes)": the one place a
+ * helper learns how they get paid. Shown on the Wallet and on the helper's job page
  * once they're chosen, only while they have no working payout account.
  *
  * The words are describePayoutSetup's (lib/wallet/helper-wallet.ts), taken
@@ -32,19 +32,23 @@ export function payoutOnboardingHref(connectedAccountExists: boolean | null): Hr
 
 export function PayoutSetupCard({
   hasStartedAccount,
+  amount,
   onPress,
   testID = 'payout-setup-card',
 }: {
   hasStartedAccount: boolean;
+  /** What the helper has coming and ready ("$65.15"), for the title. */
+  amount?: string | null;
   onPress: () => void;
   testID?: string;
 }) {
   const { theme } = useAppThemeContext();
   const p = theme.poster;
   const s = useMemo(() => makeStyles(p), [p]);
-  const copy = describePayoutSetup(hasStartedAccount);
+  const copy = describePayoutSetup(hasStartedAccount, amount);
   return (
     <View style={s.card} testID={testID}>
+      <Text style={s.label}>{copy.label}</Text>
       <View style={s.head}>
         <View style={s.icon}>
           <MaterialIcons name="account-balance" size={22} color={p.gt} />
@@ -68,7 +72,7 @@ export function PayoutSetupCard({
  * onboarding. Renders nothing while it checks, if the check fails, or once
  * payouts are on.
  */
-export function HelperPayoutSetup({ testID }: { testID?: string }) {
+export function HelperPayoutSetup({ testID, amount }: { testID?: string; amount?: string | null }) {
   const router = useRouter();
   const eligibility = useConnectEligibility();
   useRefreshOnReturn(() => {
@@ -79,6 +83,7 @@ export function HelperPayoutSetup({ testID }: { testID?: string }) {
     <PayoutSetupCard
       testID={testID}
       hasStartedAccount={eligibility.connectedAccountExists === true}
+      amount={amount}
       onPress={() => router.push(payoutOnboardingHref(eligibility.connectedAccountExists))}
     />
   );
@@ -93,6 +98,13 @@ function makeStyles(p: PosterPalette) {
       borderRadius: 18,
       padding: 16,
       gap: 10,
+    },
+    label: {
+      color: p.ink2,
+      fontSize: FOCUS.label,
+      fontWeight: '800',
+      letterSpacing: FOCUS.labelTracking,
+      textTransform: 'uppercase',
     },
     head: { flexDirection: 'row', alignItems: 'center', gap: 12 },
     icon: {

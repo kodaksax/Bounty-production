@@ -38,6 +38,8 @@ import { trackWorkspacePrimaryTapped } from '../../../../lib/services/focus-anal
 import { hunterReceiptRows, type HunterActionKey } from '../../../../lib/utils/hunter-stage-copy';
 import { jobStage } from '../../../../lib/utils/job-stage';
 import { HelperPayoutSetup } from '../../../../components/wallet/payout-setup-card';
+import { calculateHunterEarnings } from '../../../../lib/constants/fees';
+import { payoutSetupAmount } from '../../../../lib/wallet/helper-wallet';
 
 export default function HunterPayoutScreen() {
   const { theme } = useAppThemeContext();
@@ -379,7 +381,7 @@ export default function HunterPayoutScreen() {
       }
     >
       {/* Waiting for approval, or paid, with nowhere to send the money yet. */}
-      {!bounty.is_for_honor ? <HelperPayoutSetup testID="job-payout-setup" /> : null}
+      {!bounty.is_for_honor ? <HelperPayoutSetup testID="job-payout-setup" amount={payoutSetupAmount(Math.round(calculateHunterEarnings(bounty.amount).net * 100))} /> : null}
 
       {/* Payout Status */}
       {!bounty.is_for_honor && (

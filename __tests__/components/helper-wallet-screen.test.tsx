@@ -165,7 +165,7 @@ beforeEach(() => {
 describe('Wallet, as a helper', () => {
   it('leads with what is on the way and ready to move; no "Add money"', () => {
     const screen = render(<WalletScreen />);
-    expect(screen.getByTestId('wallet-on-the-way-amount').props.children).toBe('$66.50');
+    expect(screen.getByTestId('wallet-on-the-way-amount').props.children).toBe('$64.40');
     expect(screen.getByText('2 jobs waiting for approval')).toBeTruthy();
     expect(screen.getByText('Pick up my dry cleaning')).toBeTruthy();
     expect(screen.getByText('Fix a dripping kitchen tap')).toBeTruthy();
@@ -175,17 +175,42 @@ describe('Wallet, as a helper', () => {
     expect(screen.queryByText('Security Notice')).toBeNull();
   });
 
+  // REGRESSION (Whole-Job Test rerun 2026-11-29): 2 of 2 first-time helpers
+  // couldn't say what was on the way, what was ready, or how it reaches their bank.
+  it('always shows the three lines, in order: on the way, ready to take out, how it reaches your bank', () => {
+    const words = allWords(render(<WalletScreen />));
+    const order = ['On the way to you', 'Ready to take out', 'How it reaches your bank'].map((w) => words.indexOf(w));
+    expect(order.every((i) => i >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(words).toContain('Add your bank so we can send your $88.15');
+    expect(words).not.toMatch(/Stripe Connect|Complete Onboarding|onboarding|Pending/);
+    expect(words).not.toMatch(JARGON);
+
+    // A helper with nothing held yet still sees the line, at $0.00.
+    mockHelper = helperState({ heldJobs: [] });
+    const fresh = render(<WalletScreen />);
+    expect(fresh.getByTestId('wallet-on-the-way-empty')).toBeTruthy();
+    expect(fresh.getByTestId('wallet-on-the-way-amount').props.children).toBe('$0.00');
+    expect(fresh.getByText("Nothing yet. When someone hires you, what you'll get shows here.")).toBeTruthy();
+    expect(fresh.getByText('Add your bank so we can send your $23.75')).toBeTruthy();
+
+    // While the jobs load, no $0.00 that might be wrong.
+    mockHelper = helperState({ heldJobs: [], loading: true });
+    expect(render(<WalletScreen />).queryByTestId('wallet-on-the-way-empty')).toBeNull();
+  });
+
   it('shows the setup card, and not "Move to my bank", only without a payout account', () => {
     const without = render(<WalletScreen />);
     expect(without.getByTestId('payout-setup-card')).toBeTruthy();
-    expect(without.getByText('Set up where your money goes')).toBeTruthy();
+    expect(without.getByText('Add your bank so we can send your $88.15')).toBeTruthy();
+    expect(without.getByText('Add my bank')).toBeTruthy();
     expect(without.queryByText('Move to my bank')).toBeNull();
 
     mockEligibility = { loading: false, error: null, isFullyOnboarded: true, connectedAccountExists: true };
     const withAccount = render(<WalletScreen />);
     expect(withAccount.queryByTestId('payout-setup-card')).toBeNull();
     expect(withAccount.getByText('Move to my bank')).toBeTruthy();
-    expect(withAccount.getByText('Arrives in 1–3 business days. No fee.')).toBeTruthy();
+    expect(withAccount.getByText('Tap Move to my bank. It arrives in 1–3 business days. No fee.')).toBeTruthy();
 
     mockEligibility = { loading: true, error: null, isFullyOnboarded: false, connectedAccountExists: null };
     expect(render(<WalletScreen />).queryByTestId('payout-setup-card')).toBeNull();
@@ -277,10 +302,20 @@ describe('Withdraw', () => {
     const words = allWords(screen);
     // The title, and the button while no amount is typed.
     expect(screen.getAllByText('Move to my bank')).toHaveLength(2);
-    expect(screen.getByText('Set up where your money goes')).toBeTruthy();
-    expect(screen.getByText('Set it up')).toBeTruthy();
+    expect(screen.getByText('Add your bank so we can send your $23.75')).toBeTruthy();
+    expect(screen.getByText('Add my bank')).toBeTruthy();
     expect(words).not.toMatch(/Stripe Connect|Complete Onboarding|\bACH\b/);
     expect(words).not.toMatch(JARGON);
+  });
+
+  // REGRESSION: "Pending $0.00" here while $45 was held for the helper.
+  it('counts money held for hired jobs as on the way', () => {
+    const screen = render(<WithdrawWithBankScreen onBack={jest.fn()} balance={23.75} onTheWayCents={4140} />);
+    const words = allWords(screen);
+    expect(words).toContain('On the way to you');
+    expect(screen.getByText('$41.40')).toBeTruthy();
+    expect(screen.getByText('Add your bank so we can send your $65.15')).toBeTruthy();
+    expect(words).not.toMatch(/Not ready yet|Pending/);
   });
 
   it('uses no jargon once payouts are on', () => {
@@ -298,8 +333,8 @@ describe("the helper's job page", () => {
   const { fireEvent } = require('@testing-library/react-native');
 
   it('shows the same setup card when there is no payout account, and opens setup', () => {
-    const screen = render(<HelperPayoutSetup testID="job-payout-setup" />);
-    expect(screen.getByText('Set up where your money goes')).toBeTruthy();
+    const screen = render(<HelperPayoutSetup testID="job-payout-setup" amount="$41.40" />);
+    expect(screen.getByText('Add your bank so we can send your $41.40')).toBeTruthy();
     fireEvent.press(screen.getByTestId('job-payout-setup-button'));
     expect(mockPush).toHaveBeenCalledWith({
       pathname: '/wallet/connect/embedded-onboarding',

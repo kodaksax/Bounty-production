@@ -1,7 +1,8 @@
 /**
- * The helper side of the Wallet: "On the way to you" (money Bounty holds for
- * jobs they were chosen for, after Bounty's fee) and "Ready to move" (the
- * balance they can send to their bank). Words come from
+ * The helper side of the Wallet, three lines: "On the way to you" (money
+ * Bounty holds for jobs they were hired for, after Bounty's fee), "Ready to
+ * take out" (the balance they can send to their bank) and "How it reaches
+ * your bank". Words come from
  * lib/wallet/helper-wallet.ts; this file only lays them out.
  */
 import { MaterialIcons } from '@expo/vector-icons';
@@ -10,7 +11,7 @@ import { useMemo } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext';
 import { FOCUS, type PosterPalette } from '../../lib/themes/poster-palette';
-import { READY_TO_MOVE, type OnTheWay } from '../../lib/wallet/helper-wallet';
+import { ON_THE_WAY_EMPTY, READY_TO_MOVE, TO_YOUR_BANK, type OnTheWay } from '../../lib/wallet/helper-wallet';
 import { PosterButton } from '../poster/poster-button';
 
 function useStyles() {
@@ -18,6 +19,35 @@ function useStyles() {
   const p = theme.poster;
   const s = useMemo(() => makeStyles(p), [p]);
   return { p, s };
+}
+
+/** "On the way to you $0.00 · Nothing yet…": the line stays, so it's learnt before it's needed. */
+export function OnTheWayEmptyCard() {
+  const { s } = useStyles();
+  return (
+    <View style={s.card} testID="wallet-on-the-way-empty">
+      <Text style={s.label} accessibilityRole="header">
+        {ON_THE_WAY_EMPTY.label}
+      </Text>
+      <Text style={s.amount} testID="wallet-on-the-way-amount">
+        {ON_THE_WAY_EMPTY.amount}
+      </Text>
+      <Text style={s.sub}>{ON_THE_WAY_EMPTY.countLine}</Text>
+    </View>
+  );
+}
+
+/** The third line once a bank is added: how money gets there. */
+export function ToYourBankCard() {
+  const { s } = useStyles();
+  return (
+    <View style={s.card} testID="wallet-to-your-bank">
+      <Text style={s.label} accessibilityRole="header">
+        {TO_YOUR_BANK.label}
+      </Text>
+      <Text style={s.note}>{TO_YOUR_BANK.text}</Text>
+    </View>
+  );
 }
 
 export function OnTheWayCard({ onTheWay, onOpenJob }: { onTheWay: OnTheWay; onOpenJob: (id: string) => void }) {
@@ -93,16 +123,20 @@ export function ReadyToMoveCard({
       {errorText ? (
         <View style={s.errorRow}>
           <Text style={s.sub}>{errorText}</Text>
-          <TouchableOpacity onPress={onRetry} disabled={retrying} accessibilityRole="button" accessibilityLabel="Try loading your balance again">
+          <TouchableOpacity
+            onPress={onRetry}
+            disabled={retrying}
+            style={s.retryHit}
+            accessibilityRole="button"
+            accessibilityLabel="Try loading your balance again"
+          >
             <Text style={s.retry}>{retrying ? 'Trying…' : 'Try again'}</Text>
           </TouchableOpacity>
         </View>
       ) : null}
       {canMove ? (
-        <>
-          <PosterButton label={READY_TO_MOVE.button} icon="account-balance" onPress={onMove} testID="wallet-move-to-bank" />
-          <Text style={s.note}>{READY_TO_MOVE.arrival}</Text>
-        </>
+        // How long it takes is on the "How it reaches your bank" line below.
+        <PosterButton label={READY_TO_MOVE.button} icon="account-balance" onPress={onMove} testID="wallet-move-to-bank" />
       ) : (
         <Text style={s.note}>{READY_TO_MOVE.afterSetup}</Text>
       )}
@@ -145,7 +179,8 @@ function makeStyles(p: PosterPalette) {
     sub: { color: p.ink2, fontSize: FOCUS.bodySmall, flexShrink: 1 },
     note: { color: p.ink2, fontSize: FOCUS.bodySmall, lineHeight: FOCUS.bodySmall * 1.4 },
     errorRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 10 },
-    retry: { color: p.gt, fontSize: FOCUS.bodySmall, fontWeight: '800', paddingVertical: 8 },
+    retry: { color: p.gt, fontSize: FOCUS.bodySmall, fontWeight: '800' },
+    retryHit: { minHeight: 48, minWidth: 48, justifyContent: 'center', paddingHorizontal: 8 },
     jobs: { marginTop: 4 },
     jobRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12, minHeight: FOCUS.minTouch },
     divider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: p.line },

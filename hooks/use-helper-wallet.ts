@@ -8,12 +8,17 @@
  *    money is held while the job is in progress (v1 escrows at hire, from the
  *    poster's ledger, so the helper's own row is the place to look). The same
  *    rule as bountyHoldsUnreleasedEscrow.
+ *  - bounty_payments for the helper's completed v2 jobs
+ *    (bounty_payments_select_participant): approved, but the transfer has not
+ *    landed yet (release_pending). Still on the way, not yet ready: without
+ *    this the money vanished from the Wallet between approval and arrival.
  *  - completion_submissions for those jobs (completion_submissions_select_hunter)
  *    for "waiting for approval".
  *  - public_profiles for the posters' names, as the job page does.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { completionService } from '../lib/services/completion-service';
+import { getBountyPaymentSettlementStates } from '../lib/services/bounty-payments-service';
 import { disputeService } from '../lib/services/dispute-service';
 import { supabase } from '../lib/supabase';
 import { bountyHoldsUnreleasedEscrow } from '../lib/utils/payment-architecture';
@@ -44,6 +49,20 @@ export function isHeldForHelper(row: Pick<BountyRow, 'status' | 'amount' | 'is_f
   });
 }
 
+/**
+ * A completed v2 job whose release may not have landed: bounty_payments says.
+ * (v1 releases in the same request that completes the job, and v3 settles in
+ * the poster's approve call, so only v2 has this window.)
+ */
+export function mayBeReleasing(row: Pick<BountyRow, 'status' | 'amount' | 'is_for_honor' | 'payment_architecture_version'>): boolean {
+  return (
+    (row.status ?? '').toLowerCase() === 'completed' &&
+    Number(row.payment_architecture_version) === 2 &&
+    !row.is_for_honor &&
+    Number(row.amount ?? 0) > 0
+  );
+}
+
 const posterOf = (row: Pick<BountyRow, 'poster_id' | 'user_id'>) => row.poster_id ?? row.user_id ?? null;
 
 export interface HelperWallet {
@@ -71,6 +90,8 @@ export function useHelperWallet(
   // Held jobs with an open problem report: the money's outcome is Bounty's to
   // decide, so they are not "on the way" (#1037 review).
   const [disputedIds, setDisputedIds] = useState<Set<string>>(new Set());
+  // Approved v2 jobs whose transfer hasn't landed (bounty_payments release_pending).
+  const [releasingIds, setReleasingIds] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const mounted = useRef(true);
@@ -117,7 +138,16 @@ export function useHelperWallet(
       // History names are a nicety: a failed read falls back to the row's own text.
       const historyRows = historyRes.error ? [] : ((historyRes.data ?? []) as BountyRow[]);
 
-      const held = doingRows.filter(isHeldForHelper);
+      const releasingCandidates = doingRows.filter(mayBeReleasing);
+      const releasing = new Set<string>();
+      if (releasingCandidates.length > 0) {
+        // A failed read leaves them out (as before) rather than failing the Wallet.
+        const states = await getBountyPaymentSettlementStates(releasingCandidates.map((b) => String(b.id))).catch(
+          () => new Map<string, string>()
+        );
+        for (const [id, state] of states) if (state === 'pending') releasing.add(id);
+      }
+      const held = doingRows.filter((b) => isHeldForHelper(b) || releasing.has(String(b.id)));
       const [subs, nameMap, disputed] = await Promise.all([
         held.length > 0
           ? completionService.getLatestSubmissionsForBounties(held.map((b) => String(b.id)))
@@ -130,6 +160,7 @@ export function useHelperWallet(
       ]);
       if (!mounted.current) return;
       setDisputedIds(disputed);
+      setReleasingIds(releasing);
       setDoing(doingRows);
       setHasPosted((postedRes.count ?? 0) > 0);
       setSubmissionStatus(new Map(Array.from(subs.entries()).map(([k, v]: [string, any]) => [k, String(v?.status ?? '')])));
@@ -152,17 +183,20 @@ export function useHelperWallet(
 
   const heldJobs = useMemo<HeldJobInput[]>(
     () =>
-      (doing ?? []).filter((b) => isHeldForHelper(b) && !disputedIds.has(String(b.id))).map((b) => {
-        const poster = posterOf(b);
-        return {
-          id: String(b.id),
-          title: b.title,
-          amount: b.amount == null ? null : Number(b.amount),
-          posterName: poster ? names.get(poster) ?? null : null,
-          submissionStatus: submissionStatus.get(String(b.id)) ?? null,
-        };
-      }),
-    [doing, names, submissionStatus, disputedIds]
+      (doing ?? [])
+        .filter((b) => (isHeldForHelper(b) || releasingIds.has(String(b.id))) && !disputedIds.has(String(b.id)))
+        .map((b) => {
+          const poster = posterOf(b);
+          return {
+            id: String(b.id),
+            title: b.title,
+            amount: b.amount == null ? null : Number(b.amount),
+            posterName: poster ? names.get(poster) ?? null : null,
+            submissionStatus: submissionStatus.get(String(b.id)) ?? null,
+            releasing: releasingIds.has(String(b.id)),
+          };
+        }),
+    [doing, names, submissionStatus, disputedIds, releasingIds]
   );
 
   const historyJobs = useMemo(() => {

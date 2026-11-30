@@ -18,7 +18,7 @@ import type { WalletTransactionRecord } from '../wallet-context';
 // ── Held jobs ("On the way to you") ─────────────────────────────────────
 
 /** The helper's part in a held job, from their latest completion submission. */
-export type HeldJobStage = 'working' | 'submitted' | 'changes_requested';
+export type HeldJobStage = 'working' | 'submitted' | 'changes_requested' | 'releasing';
 
 export interface HeldJobInput {
   id: string;
@@ -27,6 +27,8 @@ export interface HeldJobInput {
   posterName: string | null | undefined;
   /** completion_submissions.status of the latest submission, if any. */
   submissionStatus?: string | null;
+  /** Approved, and Bounty's transfer to the helper hasn't landed yet (v2 release_pending). */
+  releasing?: boolean;
 }
 
 export interface HeldJobLine {
@@ -45,7 +47,7 @@ export interface OnTheWay {
   amount: string;
   /** "2 jobs waiting for approval". */
   countLine: string;
-  /** "Bounty is holding $70.00 for these jobs. You get it, less Bounty's 5% fee, when each is approved." */
+  /** "Bounty is holding $70.00 for these jobs. You get it, less Bounty's 8% fee, when each is approved." */
   explainer: string;
   jobs: HeldJobLine[];
   netCents: number;
@@ -62,6 +64,8 @@ function heldJobDetail(stage: HeldJobStage, posterName: string | null | undefine
   const poster = firstName(posterName) ?? 'the poster';
   const Poster = firstName(posterName) ?? 'The poster';
   switch (stage) {
+    case 'releasing':
+      return `${Poster} approved. Bounty is sending it to your wallet`;
     case 'submitted':
       return `Waiting for ${poster} to approve`;
     case 'changes_requested':
@@ -89,7 +93,7 @@ export function describeOnTheWay(jobs: HeldJobInput[]): OnTheWay | null {
     if (split.gross <= 0) continue;
     netCents += Math.round(split.net * 100);
     grossCents += Math.round(split.gross * 100);
-    const stage = heldJobStage(job.submissionStatus);
+    const stage: HeldJobStage = job.releasing ? 'releasing' : heldJobStage(job.submissionStatus);
     lines.push({
       id: job.id,
       title: job.title?.trim() || 'A job',
@@ -101,13 +105,16 @@ export function describeOnTheWay(jobs: HeldJobInput[]): OnTheWay | null {
   if (lines.length === 0) return null;
 
   const waiting = lines.filter((l) => l.stage === 'submitted').length;
+  const releasing = lines.filter((l) => l.stage === 'releasing').length;
   const n = lines.length;
   const countLine =
-    waiting === n
-      ? `${plural(n, 'job', 'jobs')} waiting for approval`
-      : waiting > 0
-        ? `${plural(n, 'job', 'jobs')} · ${waiting} waiting for approval`
-        : `${plural(n, 'job', 'jobs')} · paid when approved`;
+    releasing === n
+      ? `${plural(n, 'job', 'jobs')} approved · on the way to your wallet`
+      : waiting === n
+        ? `${plural(n, 'job', 'jobs')} waiting for approval`
+        : waiting > 0
+          ? `${plural(n, 'job', 'jobs')} · ${waiting} waiting for approval`
+          : `${plural(n, 'job', 'jobs')} · paid when approved`;
 
   const these = n === 1 ? 'this job' : 'these jobs';
   const each = n === 1 ? 'it is' : 'each is';
@@ -121,7 +128,19 @@ export function describeOnTheWay(jobs: HeldJobInput[]): OnTheWay | null {
   };
 }
 
-// ── "Ready to move" ─────────────────────────────────────────────────────
+/**
+ * "On the way to you $0.00" for a helper with nothing held yet: the line is
+ * always there, so a first-time helper learns where a job's money will show
+ * before they have any (Whole-Job Test rerun: "Pending $0.00" while $45 was
+ * held read as "nothing coming").
+ */
+export const ON_THE_WAY_EMPTY = {
+  label: 'On the way to you',
+  amount: '$0.00',
+  countLine: "Nothing yet. When someone hires you, what you'll get shows here.",
+} as const;
+
+// ── "Ready to take out" ─────────────────────────────────────────────────
 
 /**
  * The standard withdrawal: POST /connect/transfer moves the full amount
@@ -133,11 +152,20 @@ export function describeOnTheWay(jobs: HeldJobInput[]): OnTheWay | null {
 export const STANDARD_WITHDRAWAL_ARRIVAL = '1–3 business days';
 
 export const READY_TO_MOVE = {
-  label: 'Ready to move',
+  label: 'Ready to take out',
   button: 'Move to my bank',
   arrival: `Arrives in ${STANDARD_WITHDRAWAL_ARRIVAL}. No fee.`,
-  /** Instead of the button while there's no payout account (the setup card follows). */
-  afterSetup: 'You can move it to your bank once you set up where your money goes.',
+  /** Instead of the button while there's no bank added (the bank card follows). */
+  afterSetup: 'You can move it to your bank once you add your bank below.',
+} as const;
+
+/**
+ * The third line: how money reaches the bank, for a helper whose bank is
+ * already added. (Without one, the bank card says it instead.)
+ */
+export const TO_YOUR_BANK = {
+  label: 'How it reaches your bank',
+  text: `Tap Move to my bank. It arrives in ${STANDARD_WITHDRAWAL_ARRIVAL}. No fee.`,
 } as const;
 
 // ── Payout setup card ───────────────────────────────────────────────────
@@ -164,6 +192,8 @@ export const PAYOUT_SETUP_NEEDS =
   "You'll need your phone, date of birth, home address (not a PO box), the last 4 digits of your Social Security number, and your bank's routing and account numbers. Stripe also asks what kind of work you do.";
 
 export interface PayoutSetupCopy {
+  /** Section label shared with the set-up state: the third Wallet line. */
+  label: string;
   title: string;
   time: string;
   needs: string;
@@ -171,14 +201,27 @@ export interface PayoutSetupCopy {
   button: string;
 }
 
-export function describePayoutSetup(hasStartedAccount: boolean): PayoutSetupCopy {
+/**
+ * "Add your bank so we can send your $65.15" (Whole-Job Test rerun: "Stripe
+ * Connect Required · Complete Onboarding" stopped 2 of 2 first-time helpers).
+ * `amount` is what the helper has coming and ready ("$65.15"); without one
+ * (nothing yet, or still loading) the title says "pay you".
+ */
+export function describePayoutSetup(hasStartedAccount: boolean, amount?: string | null): PayoutSetupCopy {
+  const what = amount ? `send your ${amount}` : 'pay you';
   return {
-    title: hasStartedAccount ? 'Finish setting up where your money goes' : 'Set up where your money goes',
-    time: 'About 5 minutes.',
+    label: TO_YOUR_BANK.label,
+    title: hasStartedAccount ? `Finish adding your bank so we can ${what}` : `Add your bank so we can ${what}`,
+    time: 'Takes about 5 minutes, once. After that, money you move arrives in 1–3 business days.',
     needs: PAYOUT_SETUP_NEEDS,
-    who: 'Bounty uses Stripe, a payments company, to send it.',
-    button: hasStartedAccount ? 'Finish setting up' : 'Set it up',
+    who: 'Stripe, the payments company Bounty uses, asks for these to check it’s you and to send money to your bank.',
+    button: hasStartedAccount ? 'Finish adding my bank' : 'Add my bank',
   };
+}
+
+/** "$65.15" from cents, or null for nothing. */
+export function payoutSetupAmount(cents: number | null | undefined): string | null {
+  return cents != null && Number.isFinite(cents) && cents > 0 ? formatCents(cents / 100) : null;
 }
 
 /**

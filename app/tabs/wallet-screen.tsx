@@ -16,7 +16,7 @@ import { EmptyState } from "../../components/ui/empty-state";
 import { PayoutFailedBanner } from "../../components/ui/PayoutFailedBanner";
 import { PaymentMethodSkeleton } from "../../components/ui/skeleton-loaders";
 import { TrustSafetyNotice } from "../../components/ui/trust-safety-notice";
-import { OnTheWayCard, ReadyToMoveCard, WalletSectionTitle } from "../../components/wallet/helper-wallet-sections";
+import { OnTheWayCard, OnTheWayEmptyCard, ReadyToMoveCard, ToYourBankCard, WalletSectionTitle } from "../../components/wallet/helper-wallet-sections";
 import { PayoutSetupCard, payoutOnboardingHref } from "../../components/wallet/payout-setup-card";
 import { WithdrawWithBankScreen } from "../../components/withdraw-with-bank-screen";
 import { useAuthContext } from '../../hooks/use-auth-context';
@@ -33,7 +33,7 @@ import { trustSafetyStrings } from '../../lib/strings/trust-safety';
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext';
 import type { AppTheme } from '../../lib/themes/types';
 import { formatCents } from '../../lib/utils/hunter-stage-copy';
-import { describeHistoryRow, describeOnTheWay, shouldShowPayoutSetup, walletSections } from '../../lib/wallet/helper-wallet';
+import { describeHistoryRow, describeOnTheWay, payoutSetupAmount, shouldShowPayoutSetup, walletSections } from '../../lib/wallet/helper-wallet';
 import { useWallet, type WalletTransactionRecord } from '../../lib/wallet-context';
 
 
@@ -213,7 +213,13 @@ export function WalletScreen({ onBack }: WalletScreenProps = {}) {
   );
 
   if (showWithdraw) {
-    return <WithdrawWithBankScreen onBack={() => setShowWithdraw(false)} balance={balance} />;
+    return (
+      <WithdrawWithBankScreen
+        onBack={() => setShowWithdraw(false)}
+        balance={balance}
+        onTheWayCents={onTheWay?.netCents ?? 0}
+      />
+    );
   }
   if (showAddMoney) {
     return <AddMoneyScreen onBack={() => setShowAddMoney(false)} onAddMoney={handleAddMoney} />;
@@ -229,7 +235,14 @@ export function WalletScreen({ onBack }: WalletScreenProps = {}) {
       : "We couldn't load this."
     : null;
 
-  // Helper side: what's on the way, what's ready to move, and where it goes.
+  // "Add your bank so we can send your $X": what's coming plus what's ready.
+  const setupAmount = balanceDisplay.isLoading
+    ? null
+    : payoutSetupAmount(balanceDisplay.amountCents + (onTheWay?.netCents ?? 0));
+
+  // Helper side, three lines: what's on the way, what's ready to take out, and
+  // how it reaches the bank (Whole-Job Test rerun: 2 of 2 first-time helpers
+  // couldn't say any of the three).
   const helperSection = (
     <View style={[s.sectionPad, s.stack]} key="helper">
       {helper.error ? (
@@ -268,6 +281,8 @@ export function WalletScreen({ onBack }: WalletScreenProps = {}) {
           onTheWay={onTheWay}
           onOpenJob={(id) => router.push({ pathname: '/in-progress/[bountyId]/hunter', params: { bountyId: id } } as never)}
         />
+      ) : !helper.loading && !helper.error ? (
+        <OnTheWayEmptyCard />
       ) : null}
       <ReadyToMoveCard
         amount={balanceText}
@@ -288,8 +303,11 @@ export function WalletScreen({ onBack }: WalletScreenProps = {}) {
       {showSetup ? (
         <PayoutSetupCard
           hasStartedAccount={eligibility.connectedAccountExists === true}
+          amount={setupAmount}
           onPress={() => router.push(payoutOnboardingHref(eligibility.connectedAccountExists))}
         />
+      ) : !eligibility.loading ? (
+        <ToYourBankCard />
       ) : null}
     </View>
   );

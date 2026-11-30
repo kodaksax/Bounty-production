@@ -31,13 +31,19 @@ import { WithdrawalConfirmSheet } from './ui/withdrawal-confirm-sheet';
 import { WithdrawalResultScreen, type WithdrawalResultStatus } from './ui/withdrawal-result-screen';
 import { WithdrawMethodSelect } from './withdraw-method-select';
 import { WithdrawNowCard } from './withdraw-now-card';
-import { describePayoutSetup, READY_TO_MOVE } from '../lib/wallet/helper-wallet';
+import { describePayoutSetup, payoutSetupAmount, READY_TO_MOVE } from '../lib/wallet/helper-wallet';
 import { KeyboardAwareScrollView, KeyboardAvoidingScreen } from './ui/keyboard-avoiding';
 import { withAlpha } from '../lib/utils';
 
 interface WithdrawWithBankScreenProps {
   onBack?: () => void;
   balance?: number;
+  /**
+   * What the Wallet shows as "On the way to you", in cents: money Bounty holds
+   * for jobs the helper was hired for. Counted here too, so this screen never
+   * says $0.00 on the way while a job's money is held.
+   */
+  onTheWayCents?: number;
 }
 
 interface WithdrawalResultData {
@@ -56,6 +62,7 @@ const FAILED_WITHDRAWAL_STATUSES = new Set(['failed', 'canceled', 'cancelled']);
 export function WithdrawWithBankScreen({
   onBack,
   balance: propBalance,
+  onTheWayCents = 0,
 }: WithdrawWithBankScreenProps) {
   const [withdrawalAmount, setWithdrawalAmount] = useState<string>('');
   const [isOnboarding, setIsOnboarding] = useState(false);
@@ -98,7 +105,10 @@ export function WithdrawWithBankScreen({
   const hasConnectedAccount = eligibility.isFullyOnboarded;
   // Plain words for the payout account step (no "Stripe Connect", no
   // "onboarding"): the same card the Wallet shows.
-  const setupCopy = describePayoutSetup(eligibility.connectedAccountExists === true);
+  const setupCopy = describePayoutSetup(
+    eligibility.connectedAccountExists === true,
+    payoutSetupAmount(Math.round(balance * 100) + onTheWayCents)
+  );
   const stripeNeedsMore =
     eligibility.connectedAccountExists === true &&
     (!!eligibility.disabledReason || eligibility.requirementsCurrentlyDue.length > 0);
@@ -260,7 +270,7 @@ export function WithdrawWithBankScreen({
     if (!hasConnectedAccount) {
       Alert.alert(
         setupCopy.title,
-        `Before you can move money to your bank, tell Stripe where to send it. ${setupCopy.time}`,
+        `${setupCopy.time} ${setupCopy.who}`,
         [
           { text: setupCopy.button, onPress: handleConnectOnboarding },
           { text: 'Not now', style: 'cancel' },
@@ -569,10 +579,11 @@ export function WithdrawWithBankScreen({
             </View>
             <View style={s.breakdownDivider} />
             <View style={s.breakdownItem}>
-              <Text style={s.breakdownLabel}>Not ready yet</Text>
+              <Text style={s.breakdownLabel}>On the way to you</Text>
               <Text style={s.breakdownValue}>
                 {formatCurrency(
-                  serverAvailableBalance != null ? Math.max(balance - serverAvailableBalance, 0) : 0
+                  onTheWayCents / 100 +
+                    (serverAvailableBalance != null ? Math.max(balance - serverAvailableBalance, 0) : 0)
                 )}
               </Text>
             </View>
@@ -1138,6 +1149,8 @@ function makeStyles(t: AppTheme) { return StyleSheet.create({
     backgroundColor: t.warning,
     paddingHorizontal: 14,
     paddingVertical: 6,
+    minHeight: 48,
+    justifyContent: 'center',
     borderRadius: 8,
     alignSelf: 'flex-start',
   },
