@@ -25,7 +25,8 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 // @ts-ignore: Allow runtime npm import for Deno/edge function.
 import Stripe from 'npm:stripe@14';
 import {
-  platformFeePercentFromEnv,
+  PLATFORM_FEE_REFUSAL_MESSAGE,
+  readPlatformFeeSetting,
   splitPlatformFeeCents,
   splitPlatformFeeDollars,
 } from '../_shared/platform-fee.ts';
@@ -292,8 +293,6 @@ Deno.serve(async (req: Request) => {
   }
   const userId = user.id;
   const userEmail = sanitizeText(user.email ?? '');
-
-  const PLATFORM_FEE_PERCENT = platformFeePercentFromEnv(Deno.env.get('PLATFORM_FEE_PERCENT'));
 
   try {
     // ───────────────────────────────────────────────────────────────────────
@@ -792,6 +791,15 @@ Deno.serve(async (req: Request) => {
       if (!bountyId) {
         return reply({ error: 'bountyId is required.', code: 'bounty_id_required' }, 400);
       }
+
+      // The fee must be set, and equal the fee the app shows, before any money
+      // moves (no default: staging deducted an old 5% while the app said 8%).
+      const feeSetting = readPlatformFeeSetting(Deno.env.get('PLATFORM_FEE_PERCENT'));
+      if (!feeSetting.ok) {
+        console.error('[bounty-payments] release refused:', feeSetting.message);
+        return reply({ error: PLATFORM_FEE_REFUSAL_MESSAGE, code: feeSetting.code }, 500);
+      }
+      const PLATFORM_FEE_PERCENT = feeSetting.percent;
 
       // ───────────────────────────────────────────────────────────────────
       // v3 release — capture the authorization, then Transfer to the hunter.

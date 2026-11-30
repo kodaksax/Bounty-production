@@ -57,7 +57,6 @@ import {
   payoutStageV1,
   payoutStageV2,
   payoutStageV3,
-  platformFeePercent,
   releaseMayStart,
   releaseRoute,
   type Role,
@@ -65,6 +64,7 @@ import {
   validateMessageText,
   acceptFailure,
 } from './logic.ts'
+import { readPlatformFeeSetting } from '../_shared/platform-fee.ts'
 
 const DEFAULT_ALLOWED_ORIGINS = ['https://www.bountyfinder.net', 'https://bountyfinder.net']
 const ACTIVE_DISPUTE_STATUSES = ['open', 'under_review', 'stripe_dispute']
@@ -159,8 +159,14 @@ Deno.serve(async (req: Request) => {
     global: { headers: { Authorization: authHeader } },
   })
 
-  // Same variable, same default as the release endpoints.
-  const feePercent = platformFeePercent(Deno.env.get('PLATFORM_FEE_PERCENT'))
+  // Same variable and rule as the release endpoints: no default. A missing or
+  // different fee would show a take-home the release won't pay.
+  const feeSetting = readPlatformFeeSetting(Deno.env.get('PLATFORM_FEE_PERCENT'))
+  if (!feeSetting.ok) {
+    console.error('[web-account] refused:', feeSetting.message)
+    return reply({ error: "We can't show this job right now. Please try again later.", code: feeSetting.code }, 500)
+  }
+  const feePercent = feeSetting.percent
 
   // ── loaders ──────────────────────────────────────────────────────────────
 

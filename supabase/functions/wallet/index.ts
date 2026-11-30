@@ -30,7 +30,7 @@ import {
     type SettlementState,
 } from '../_shared/settlement-state.ts';
 import type { ApplyDepositResult, Profile, WalletTransaction } from '../_shared/types.ts';
-import { platformFeePercentFromEnv, splitPlatformFeeDollars } from '../_shared/platform-fee.ts';
+import { PLATFORM_FEE_REFUSAL_MESSAGE, readPlatformFeeSetting, splitPlatformFeeDollars } from '../_shared/platform-fee.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -1060,6 +1060,16 @@ Deno.serve(async (req: Request) => {
         const idempotencyKey =
           typeof body.idempotencyKey === 'string' ? body.idempotencyKey.trim() : undefined;
 
+        // The fee must be set, and equal the fee the app shows, before any
+        // ledger write (no default: staging deducted an old 5% while the app
+        // said 8%).
+        const feeSetting = readPlatformFeeSetting(Deno.env.get('PLATFORM_FEE_PERCENT'));
+        if (!feeSetting.ok) {
+          console.error('[wallet] release refused:', feeSetting.message);
+          return jsonResponse(errorPayload(PLATFORM_FEE_REFUSAL_MESSAGE, feeSetting.code), 500);
+        }
+        const PLATFORM_FEE_PERCENT = feeSetting.percent;
+
         if (!bountyId)
           return jsonResponse(errorPayload('bountyId is required', 'bounty_id_required'), 400);
 
@@ -1340,7 +1350,6 @@ Deno.serve(async (req: Request) => {
           }
         }
 
-        const PLATFORM_FEE_PERCENT = platformFeePercentFromEnv(Deno.env.get('PLATFORM_FEE_PERCENT'));
         // Integer-cents split shared with v2/v3 and the web receipt — the old
         // dollar-float form rounded half-cents down (e.g. $11.50 → $0.57 fee).
         const { platformFee, hunterAmount } = splitPlatformFeeDollars(
