@@ -42,6 +42,7 @@ import {
   PosterButton,
   ProofPhotos,
   StageFooter,
+  StageInlineActions,
   StageToast,
   StarRating,
   StorySoFar,
@@ -1051,6 +1052,7 @@ export default function BountyDashboard() {
           secondary={view.secondary}
           onAction={(key) => void handleAction(key)}
           busyKey={busyAction && busyAction !== 'delete' && busyAction !== 'choose' && busyAction !== 'pass' ? busyAction : null}
+          inlineSecondaryAtLargeText
         />
       }
     >
@@ -1086,6 +1088,11 @@ export default function BountyDashboard() {
       {toast ? <StageToast text={toast} onHide={() => setToast(null)} /> : null}
 
       <FourQuestions now={view.now} means={view.means} money={view.money} after={view.after} moneyTestID="bounty-payment-state" />
+      <StageInlineActions
+        secondary={view.secondary}
+        onAction={(key) => void handleAction(key)}
+        busyKey={busyAction && busyAction !== 'delete' && busyAction !== 'choose' && busyAction !== 'pass' ? busyAction : null}
+      />
 
       {/* E2E-17: the same deadline the helper sees, only while FOCUS_POLICY.reviewWindow is set. */}
       {view.show.deadline ? <NoteBox tone="i" icon="schedule" text={view.show.deadline} testID="review-deadline" /> : null}

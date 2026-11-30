@@ -25,6 +25,7 @@ import { ApplicantsSheet } from '../../components/my-jobs/applicants-sheet'
 import { FeaturedJobCard, minHeroHeight } from '../../components/my-jobs/featured-job-card'
 import { JobSwitcherSheet } from '../../components/my-jobs/job-switcher-sheet'
 import { MyJobsEmptyState, MyJobsErrorState, NothingNeedsYou } from '../../components/my-jobs/my-jobs-states'
+import { describeNothingNeedsYou } from '../../lib/my-jobs/nothing-needs-you'
 import { OtherJobsBar } from '../../components/my-jobs/other-jobs-bar'
 import { YourOffersSheet } from '../../components/my-jobs/your-offers-sheet'
 import { OfflineStatusBadge } from '../../components/offline-status-badge'
@@ -314,13 +315,7 @@ export function MyJobsScreen({ initialTab, linkBountyId, setActiveScreen, isActi
             }
           />
         ) : (
-          <NothingNeedsYou
-            message={
-              offerGroups.waiting.length > 0
-                ? "Your offers are waiting for an answer. We'll tell you as soon as someone chooses you."
-                : 'Your finished jobs are under Switch.'
-            }
-          />
+          <NothingNeedsYou {...describeNothingNeedsYou(offerGroups.waiting)} />
         )}
         <View style={s.footer} onLayout={(e) => setFooterHeight(e.nativeEvent.layout.height)}>
           {others.length > 0 || offers.length > 0 ? (

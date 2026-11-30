@@ -15,8 +15,9 @@
  * cancellation screens — so this screen changes presentation, not behaviour.
  */
 import { MaterialIcons } from '@expo/vector-icons';
+import { NavigationContext } from '@react-navigation/native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -70,12 +71,94 @@ import { ChatDetailScreen, type ChatTimelineItem } from '../chat-detail-screen';
 import { withAlpha } from '../../../lib/utils';
 import { JOB_CHAT_COPY } from '../../../lib/utils/job-chat-copy';
 import { showToast } from '../../../lib/toast';
+import { bountyService } from '../../../lib/services/bounty-service';
+import { inferThreadRole, parseThreadRole } from '../../../lib/utils/bounty-thread-role';
+import { jobPagePopCount, popAction } from '../../../lib/navigation/job-page-below';
+import { PosterButton } from '../../../components/poster/poster-button';
 
 export default function BountyThreadRoute() {
   return (
     <ErrorBoundary boundaryName="bounty_thread">
-      <BountyThreadScreen />
+      <ThreadRoleGate />
     </ErrorBoundary>
+  );
+}
+
+/**
+ * A link without ?role (pasted, or an old notification) used to open the
+ * helper's side for everyone (Whole-Job Test rerun 2026-11-29). The role now
+ * comes from the job and the signed-in user; if the job can't be read, the
+ * viewer picks. Links that pass a role go straight through.
+ */
+function ThreadRoleGate() {
+  const params = useLocalSearchParams<{ bountyId: string; role?: string; with?: string }>();
+  const role = parseThreadRole(params.role);
+  const bountyId = String(params.bountyId ?? '');
+  const router = useRouter();
+  const { isLoading: authLoading } = useAuthContext();
+  const viewerId = useValidUserId();
+  const { theme } = useAppThemeContext();
+  const s = useMemo(() => makeStyles(theme), [theme]);
+  const [failed, setFailed] = useState(false);
+
+  const open = useCallback(
+    (next: 'poster' | 'hunter', withId?: string | null) => {
+      const nextParams: Record<string, string> = { bountyId, role: next };
+      if (next === 'poster' && withId) nextParams.with = withId;
+      router.replace({ pathname: '/tabs/bounty-thread/[bountyId]', params: nextParams } as never);
+    },
+    [bountyId, router]
+  );
+
+  useEffect(() => {
+    if (role || authLoading || !bountyId) return;
+    let active = true;
+    (async () => {
+      try {
+        const bounty = await bountyService.getById(bountyId);
+        if (!active) return;
+        if (!bounty) throw new Error('not found');
+        const posterId = (bounty as any).poster_id ?? null;
+        const acceptedBy = bounty.accepted_by ? String(bounty.accepted_by) : null;
+        const isParty =
+          !!viewerId &&
+          [posterId, bounty.user_id, acceptedBy].some((id) => id != null && String(id) === String(viewerId));
+        const requests =
+          viewerId && !isParty ? await bountyRequestService.getAll({ bountyId, userId: viewerId }) : [];
+        if (!active) return;
+        const inferred = inferThreadRole({
+          viewerId,
+          posterId,
+          userId: bounty.user_id,
+          acceptedBy,
+          hasApplication: requests.length > 0,
+        });
+        if (inferred === 'none') {
+          // Not a party to this job: the job router decides what they see.
+          router.replace({ pathname: '/bounty/[id]', params: { id: bountyId } } as never);
+        } else {
+          open(inferred, inferred === 'poster' ? acceptedBy : null);
+        }
+      } catch {
+        if (active) setFailed(true);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [role, authLoading, bountyId, viewerId, router, open]);
+
+  if (role) return <BountyThreadScreen />;
+  if (!failed) return <ScreenLoader label="Opening the chat…" />;
+  return (
+    <View style={s.rolePicker} testID="thread-role-picker">
+      <Text style={s.rolePickerTitle} accessibilityRole="header">
+        Which side of this job are you on?
+      </Text>
+      <Text style={s.rolePickerText}>{"We couldn't tell from the link."}</Text>
+      <PosterButton label="I posted this job" kind="secondary" onPress={() => open('poster')} testID="thread-role-poster" />
+      <PosterButton label="I'm helping with this job" kind="secondary" onPress={() => open('hunter')} testID="thread-role-hunter" />
+    </View>
   );
 }
 
@@ -84,8 +167,14 @@ const noop = () => {};
 function BountyThreadScreen() {
   const params = useLocalSearchParams<{ bountyId: string; role?: string; with?: string }>();
   const bountyId = String(params.bountyId ?? '');
+  // ThreadRoleGate only renders this with a role in the link.
   const role: BountyThreadRole = params.role === 'poster' ? 'poster' : 'hunter';
   const router = useRouter();
+  // The tabs stack's navigation; its parent is the root stack, where the job
+  // page sits below this chat when the chat was opened from it.
+  const navigation = useContext(NavigationContext) as
+    | { getParent?: () => { getState?: () => unknown; dispatch: (a: unknown) => void } | undefined }
+    | undefined;
   const viewerId = useValidUserId();
   const { theme } = useAppThemeContext();
   const s = useMemo(() => makeStyles(theme), [theme]);
@@ -522,12 +611,21 @@ function BountyThreadScreen() {
   const cancelPending = bounty.status === 'cancellation_requested' || cancellation?.status === 'pending';
   const seeJob = role === 'poster' ? POSTER_THREAD_COPY.seeJob : HUNTER_THREAD_COPY.seeJob;
 
-  const openWorkspace = () =>
+  const openWorkspace = () => {
+    // Back to this job's page if the chat was opened from it, rather than a
+    // second copy on top (Whole-Job Test rerun 2026-11-29).
+    const root = navigation?.getParent?.();
+    const pops = jobPagePopCount(root?.getState?.() as never, { role, bountyId: String(bounty.id) });
+    if (root && pops) {
+      root.dispatch(popAction(pops));
+      return;
+    }
     router.push(
       (role === 'poster'
         ? { pathname: '/postings/[bountyId]', params: { bountyId: String(bounty.id) } }
         : { pathname: '/in-progress/[bountyId]/hunter', params: { bountyId: String(bounty.id) } }) as never
     );
+  };
 
   const otherFirst = firstName(otherName) ?? other.name;
   const describedPin = pinned
@@ -775,6 +873,9 @@ function ToolChip({
 
 function makeStyles(t: AppTheme) {
   return StyleSheet.create({
+    rolePicker: { flex: 1, justifyContent: 'center', padding: 24, gap: 12, backgroundColor: t.background },
+    rolePickerTitle: { color: t.text, fontSize: 22, fontWeight: '800' },
+    rolePickerText: { color: t.textSecondary, fontSize: 16 },
     center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 12 },
     centerText: { color: t.textSecondary, fontSize: 15, textAlign: 'center' },
     centerBtn: { paddingHorizontal: 18, paddingVertical: 10, borderRadius: 999, backgroundColor: t.primary },

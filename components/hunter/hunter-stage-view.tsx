@@ -21,6 +21,7 @@ import {
   OtherOptions,
   ReceiptRows,
   StageFooter,
+  StageInlineActions,
   StorySoFar,
   StageToast,
   WorkspaceHeader,
@@ -101,6 +102,7 @@ export function HunterStageScreen(props: HunterStageViewProps) {
           secondary={view.secondary}
           onAction={props.onAction}
           busyKey={props.busyKey ?? null}
+          inlineSecondaryAtLargeText
         />
       }
     >
@@ -118,6 +120,7 @@ export function HunterStageScreen(props: HunterStageViewProps) {
       {props.toast ? <StageToast text={props.toast} onHide={props.onToastHide} /> : null}
 
       <FourQuestions now={view.now} means={view.means} money={view.money} after={view.after} />
+      <StageInlineActions secondary={view.secondary} onAction={props.onAction} busyKey={props.busyKey ?? null} />
 
       {view.show.deadline ? <NoteBox tone="i" icon="schedule" text={view.show.deadline} testID="review-deadline" /> : null}
 
