@@ -45,8 +45,12 @@ mkdirSync(out, { recursive: true });
 const VIEWPORT = { width: Number(opt('width', '390')), height: Number(opt('height', '844')) };
 const routes = opt('routes', 'home=/tabs/bounty-app')
   .split(',')
-  .map((r) => r.split('='))
-  .map(([name, p]) => ({ name, p }));
+  // Split at the FIRST "=" only: a route's own query string ("?role=poster&with=...") has
+  // more, and cutting there opened the job thread without its role (helper view by default).
+  .map((r) => {
+    const i = r.indexOf('=');
+    return { name: r.slice(0, i), p: r.slice(i + 1) };
+  });
 
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: VIEWPORT, deviceScaleFactor: 2 });

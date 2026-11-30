@@ -83,19 +83,31 @@ try {
   await page.getByRole('button', { name: /^sign in$/i }).first().click();
   await page.waitForURL(/\/tabs\//, { timeout: 45000 });
   await page.goto(BASE + '/postings/' + jobId, { waitUntil: 'networkidle' });
-  await page.getByText(/wants to help/).first().waitFor({ timeout: 30000 });
+  // "1 person wants to help" or "4 people want to help".
+  await page.getByText(/wants? to help/).first().waitFor({ timeout: 30000 });
   const title = await page.locator('[data-testid="workspace-header"]').innerText();
   if (!/\[shoal\] hire-replay /.test(title)) {
     console.error('refusing: the job on screen is not a "[shoal] hire-replay" job: ' + title.slice(0, 120));
     process.exit(2);
   }
-  await page.getByRole('button', { name: /^See this person$/ }).first().click();
+  // One offer: "See this person". Several: "See each person" (opens on the first listed).
+  await page.getByRole('button', { name: /^(See this person|See each person)$/ }).first().click();
   const choose = page.getByTestId('person-choose');
   await choose.waitFor({ timeout: 15000 });
   await choose.click();
-  const yes = page.getByTestId('quick-confirm-yes');
-  await yes.waitFor({ timeout: 20000 });
-  await page.waitForFunction(() => !/Checking payment/.test(document.querySelector('[data-testid="quick-confirm-yes"]')?.textContent ?? ''), null, { timeout: 20000 });
+  // quickConfirmSeconds: null (PR #1042) means every hire goes through the funding gate's
+  // confirmation ("Choose X" / "Not yet") instead of the quick-confirm sheet.
+  const quickYes = page.getByTestId('quick-confirm-yes');
+  const gate = page.getByTestId('hire-confirmation');
+  await Promise.race([quickYes.waitFor({ timeout: 20000 }), gate.waitFor({ timeout: 20000 })]);
+  const viaGate = !(await quickYes.isVisible().catch(() => false));
+  const yes = viaGate ? page.getByRole('button', { name: /^Choose / }).last() : quickYes;
+  await page.waitForFunction(
+    () => !/Checking payment/.test(document.body.innerText),
+    null,
+    { timeout: 20000 }
+  );
+  console.log('  confirm via ' + (viaGate ? 'funding gate' : 'quick confirm') + ': "' + (await yes.innerText()).trim() + '"');
   await page.screenshot({ path: path.join(out, 'hire-01-quick-confirm-390x844.png') });
   const t0 = Date.now();
   await yes.click(); // the one hire (test-mode balance)
