@@ -74,6 +74,13 @@ import { useWallet } from '../../lib/wallet-context'
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext'
 import type { AppTheme } from '../../lib/themes/types'
 import { withAlpha } from '../../lib/utils';
+import {
+  changesLockedTerms,
+  onlyDetails,
+  TERMS_LOCKED_MID_EDIT,
+  trackJobDetailsEdited,
+  trackJobEditBlocked,
+} from '../../lib/my-jobs/edit-lock';
 import { showToast } from '../../lib/toast';
 
 
@@ -565,7 +572,7 @@ export function PostingsScreen({ onBack, initialTab, activeScreen, setActiveScre
   })
 
   // Set of bounty IDs that have at least one pending hunter application.
-  // Used to prevent the poster from editing bounty terms after a hunter has applied.
+  // The editor keeps the pay and requirements of these bounties as they are.
   const bountiesWithPendingRequestsSet = React.useMemo(() => {
     const pendingBountyIds = new Set<string>()
     bountyRequests.forEach((r) => {
@@ -575,22 +582,15 @@ export function PostingsScreen({ onBack, initialTab, activeScreen, setActiveScre
   }, [bountyRequests])
 
   const handleEditBounty = React.useCallback((bounty: Bounty) => {
-    if (bountiesWithPendingRequestsSet.has(String(bounty.id))) {
-      Alert.alert(
-        "Cannot Edit Posting",
-        "This bounty already has hunters who have applied. You cannot change the terms after someone has applied.",
-        [{ text: "OK" }]
-      )
-      return
-    }
     setEditingBounty(bounty)
     setShowEditModal(true)
-  }, [bountiesWithPendingRequestsSet])
+  }, [])
 
   const handleSaveEdit = async (updates: Partial<Bounty>) => {
     if (updates.requirements_payload !== undefined) {
       if (!editingBounty) throw new Error('No posting selected')
       const updated = await saveStructuredBountyEdit(editingBounty.id, updates)
+      trackJobDetailsEdited(editingBounty, updates, 'postings_list', false)
       setMyBounties((prev) => prev.map((b) => (b.id === editingBounty.id ? updated : b)))
       setShowEditModal(false)
       setEditingBounty(null)
@@ -598,18 +598,19 @@ export function PostingsScreen({ onBack, initialTab, activeScreen, setActiveScre
     }
     if (!editingBounty) return
 
+    let saved = updates
     try {
       // Re-validate pending applications to avoid a race where someone
       // applied while the poster was editing the bounty.
       try {
         const pending = await bountyRequestService.getAll({ bountyId: editingBounty.id, status: 'pending' })
         if (pending && pending.length > 0) {
-          Alert.alert(
-            "Cannot Edit Posting",
-            "A hunter applied while you were editing. You cannot change the terms after someone has applied.",
-            [{ text: "OK" }]
-          )
-          return
+          if (changesLockedTerms(editingBounty, updates)) {
+            trackJobEditBlocked(editingBounty.id, 'postings_list', 'offer_arrived_mid_edit')
+            Alert.alert(TERMS_LOCKED_MID_EDIT.title, TERMS_LOCKED_MID_EDIT.message, [{ text: "OK" }])
+            return
+          }
+          saved = onlyDetails(updates)
         }
       } catch (checkErr) {
         // If we cannot verify (likely network or service error), block the update to be safe.
@@ -622,17 +623,18 @@ export function PostingsScreen({ onBack, initialTab, activeScreen, setActiveScre
       }
 
       // Optimistic update after revalidation
-      const optimisticBounty = { ...editingBounty, ...updates }
+      const optimisticBounty = { ...editingBounty, ...saved }
       setMyBounties((prev) =>
         prev.map((b) => (b.id === editingBounty.id ? optimisticBounty : b))
       )
 
       // API call
-      const updated = await bountyService.update(editingBounty.id, updates)
+      const updated = await bountyService.update(editingBounty.id, saved)
 
       if (!updated) {
         throw new Error("Failed to update bounty")
       }
+      trackJobDetailsEdited(editingBounty, saved, 'postings_list', saved !== updates)
 
       // Update with actual response
       setMyBounties((prev) =>
@@ -651,10 +653,11 @@ export function PostingsScreen({ onBack, initialTab, activeScreen, setActiveScre
       // (server-side 409). If so, surface a clear message to the poster.
       try {
         const pendingAfter = await bountyRequestService.getAll({ bountyId: editingBounty.id, status: 'pending' })
-        if (pendingAfter && pendingAfter.length > 0) {
+        if (pendingAfter && pendingAfter.length > 0 && changesLockedTerms(editingBounty, saved)) {
+          trackJobEditBlocked(editingBounty.id, 'postings_list', 'offer_arrived_mid_edit')
           Alert.alert(
-            'Cannot Edit Posting',
-            'A hunter applied while you were saving. Your changes were not saved. You cannot change terms after an application has been submitted.',
+            TERMS_LOCKED_MID_EDIT.title,
+            'A hunter applied while you were saving, so your changes were not saved. You can still change the title, description, and location.',
             [{ text: 'OK' }]
           )
           return
@@ -926,7 +929,7 @@ export function PostingsScreen({ onBack, initialTab, activeScreen, setActiveScre
         expanded={!!expandedMap[String(bounty.id)]}
         onToggle={() => handleToggleAndScroll('myPostings', bounty.id)}
         onExpandedLayout={() => scrollExpandedIntoView('myPostings', String(bounty.id))}
-        onEdit={bounty.status === 'open' && !bounty.accepted_by && !isBountyDeadlinePassed(bounty) && !bountiesWithPendingRequestsSet.has(String(bounty.id)) ? () => handleEditBounty(bounty) : undefined}
+        onEdit={bounty.status === 'open' && !bounty.accepted_by && !isBountyDeadlinePassed(bounty) ? () => handleEditBounty(bounty) : undefined}
         onDelete={bounty.status === 'open' && !bounty.accepted_by ? () => handleDeleteBounty(bounty) : undefined}
         onDiscard={bounty.status === 'cancelled' ? () => handleDiscardCancelledBounty(bounty) : undefined}
         onGoToReview={(id: string) => { /* legacy route removed - modal only */ }}
@@ -938,7 +941,7 @@ export function PostingsScreen({ onBack, initialTab, activeScreen, setActiveScre
       />
     </View>
     )
-  }, [currentUserId, expandedMap, isListScrolling, router, handleEditBounty, handleDeleteBounty, handleDiscardCancelledBounty, refreshAll, bountiesWithPendingRequestsSet, applicationCounts]);
+  }, [currentUserId, expandedMap, isListScrolling, router, handleEditBounty, handleDeleteBounty, handleDiscardCancelledBounty, refreshAll, applicationCounts]);
 
   const renderInProgressItem = React.useCallback(({ item: row }: { item: BountyListRow; index: number }) => {
     if (row.kind === 'section') {
@@ -1681,6 +1684,7 @@ export function PostingsScreen({ onBack, initialTab, activeScreen, setActiveScre
             key={editingBounty.id}
             visible={showEditModal}
             bounty={editingBounty}
+            termsLocked={bountiesWithPendingRequestsSet.has(String(editingBounty.id))}
             onClose={() => {
               setShowEditModal(false)
               setEditingBounty(null)

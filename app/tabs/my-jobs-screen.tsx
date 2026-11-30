@@ -444,6 +444,7 @@ export function MyJobsScreen({ initialTab, linkBountyId, setActiveScreen, isActi
           key={manage.edit.bounty.id}
           visible
           bounty={manage.edit.bounty}
+          termsLocked={manage.edit.termsLocked}
           onClose={manage.edit.close}
           onSave={manage.edit.save}
         />

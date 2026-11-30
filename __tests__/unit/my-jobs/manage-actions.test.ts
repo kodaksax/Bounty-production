@@ -3,11 +3,7 @@
  * rules (edit, take down, discard cancelled, archive, hide), now shared by the
  * featured card's "Other options" and the switcher's ⋯ menu.
  */
-import {
-  EDIT_LOCKED_REASON,
-  getJobManageActions,
-  getOfferAction,
-} from '../../../lib/my-jobs/manage-actions';
+import { getJobManageActions, getOfferAction } from '../../../lib/my-jobs/manage-actions';
 import type { MyJob, MyOffer } from '../../../lib/my-jobs/types';
 
 function job(over: Partial<MyJob> & { bounty: Partial<MyJob['bounty']> }): MyJob {
@@ -30,11 +26,11 @@ describe('getJobManageActions — jobs you posted', () => {
     expect(actions[1].tone).toBe('danger');
   });
 
-  it('offers already in: edit is listed but locked, with the reason', () => {
+  it('offers already in: edit stays available (the editor keeps the pay as it is)', () => {
     const [edit] = getJobManageActions(job({ bounty: {}, pendingOfferCount: 2 }));
     expect(edit.key).toBe('edit');
-    expect(edit.disabledReason).toBe(EDIT_LOCKED_REASON);
-    expect(edit.icon).toBe('lock-outline');
+    expect(edit.disabledReason).toBeUndefined();
+    expect(edit.icon).toBe('edit');
   });
 
   it('deadline passed: no edit, still take down', () => {

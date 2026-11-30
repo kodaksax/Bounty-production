@@ -487,6 +487,14 @@ export type AnalyticsEvent =
   // bounty from the two-step flow's confirmation screen. Measures how many
   // posters enrich a bounty after publishing versus leaving it bare.
   | 'bounty_details_added'
+  // A poster saved an edit to a live bounty (lib/my-jobs/edit-lock.ts).
+  // `terms_locked` is true when offers were in, so only the title, description
+  // and location could change. `fields_changed` lists field names, never text.
+  | 'bounty_details_edited'
+  // A poster tapped Edit and was told why they can't: `reason` is 'hired',
+  // 'ended' or 'offer_arrived_mid_edit'. New concept: no event recorded edit
+  // attempts or lock messages before 2026-11-30.
+  | 'bounty_edit_blocked'
   | 'bounty_viewed'
   // Canonical: the POSTER accepted a hunter's application (open -> in_progress),
   // fired from hooks/useAcceptRequest.ts. Was `bounty_claimed` + `bounty_accepted`

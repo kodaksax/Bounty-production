@@ -16,6 +16,8 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import React from 'react';
 import { Alert } from 'react-native';
+import { bountyRequestService } from '../../lib/services/bounty-request-service';
+import { bountyService } from '../../lib/services/bounty-service';
 import { resolveBountyLifecycle } from '../../lib/utils/bounty-lifecycle';
 import { darkTheme } from '../../lib/themes/darkTheme';
 import { lightTheme } from '../../lib/themes/lightTheme';
@@ -25,6 +27,7 @@ let mockBounty: any;
 let mockApplicationCount = 0;
 let mockRole: 'poster' | 'hunter' = 'poster';
 let mockParams: Record<string, string> = { bountyId: 'b1' };
+let mockEditSave: ((updates: object) => Promise<void>) | null = null;
 const mockRefresh = jest.fn();
 const mockPlan = jest.fn();
 const mockCancel = jest.fn();
@@ -102,11 +105,21 @@ jest.mock('../../lib/services/bounty-request-service', () => ({
 }));
 // Mounted for completion review / rating; covered in its own suites.
 jest.mock('../../components/poster-review-modal', () => ({ PosterReviewModal: () => null }));
-// The editor itself is covered elsewhere; here only whether it opens matters.
+// The editor itself is covered elsewhere; here only whether it opens, whether
+// it keeps the pay locked, and what the screen saves.
 jest.mock('../../components/edit-posting-modal', () => {
-  const { Text } = require('react-native');
+  const { Text, View } = require('react-native');
   return {
-    EditPostingModal: ({ visible }: { visible: boolean }) => (visible ? <Text>edit-modal-open</Text> : null),
+    EditPostingModal: ({ visible, termsLocked, onSave }: { visible: boolean; termsLocked?: boolean; onSave: (u: object) => Promise<void> }) => {
+      mockEditSave = onSave;
+      if (!visible) return null;
+      return (
+        <View>
+          <Text>edit-modal-open</Text>
+          {termsLocked ? <Text>terms-locked</Text> : null}
+        </View>
+      );
+    },
   };
 });
 
@@ -239,15 +252,46 @@ describe('BountyDashboard — Cancel and refund', () => {
     expect(screen.getByText('edit-modal-open')).toBeTruthy();
   });
 
-  it('is still offered once hunters have applied; Edit explains why the terms are locked', async () => {
+  it('once hunters have applied, Edit opens the editor with the pay and requirements locked', async () => {
     mockApplicationCount = 2;
     render(<BountyDashboard />);
     openOtherOptions();
     expect(await screen.findByLabelText('Cancel and refund')).toBeTruthy();
     fireEvent.press(screen.getByLabelText('Edit job details'));
-    expect(screen.queryByText('edit-modal-open')).toBeNull();
-    expect(lastAlert().title).toBe('Details are locked');
-    expect(lastAlert().message).toContain('2 hunters have applied on these terms');
+    expect(screen.getByText('edit-modal-open')).toBeTruthy();
+    expect(screen.getByText('terms-locked')).toBeTruthy();
+    expect(Alert.alert).not.toHaveBeenCalled();
+  });
+
+  it('with applicants, a saved edit sends only the title, description and location', async () => {
+    mockApplicationCount = 1;
+    (bountyRequestService.getAll as jest.Mock).mockResolvedValueOnce([{ id: 'r1', status: 'pending' }]);
+    const update = jest.spyOn(bountyService, 'update').mockResolvedValue(mockBounty);
+    render(<BountyDashboard />);
+    openOtherOptions();
+    fireEvent.press(screen.getByLabelText('Edit job details'));
+    await act(async () => {
+      await mockEditSave!({ title: 'Fix a fence', description: 'Two broken panels, 6 ft tall.', amount: 40, is_for_honor: false });
+    });
+    expect(update).toHaveBeenCalledWith('b1', { title: 'Fix a fence', description: 'Two broken panels, 6 ft tall.', location: undefined });
+    expect(Alert.alert).not.toHaveBeenCalled();
+    update.mockRestore();
+  });
+
+  it('a hunter applying mid-edit blocks a pay change and names what stays locked', async () => {
+    (bountyRequestService.getAll as jest.Mock).mockResolvedValueOnce([{ id: 'r1', status: 'pending' }]);
+    const update = jest.spyOn(bountyService, 'update').mockResolvedValue(mockBounty);
+    render(<BountyDashboard />);
+    openOtherOptions();
+    fireEvent.press(screen.getByLabelText('Edit job details'));
+    expect(screen.queryByText('terms-locked')).toBeNull();
+    await act(async () => {
+      await mockEditSave!({ title: 'Fix a fence', description: 'Two broken panels.', amount: 60, is_for_honor: false });
+    });
+    expect(update).not.toHaveBeenCalled();
+    expect(lastAlert().title).toBe("The pay can't change now");
+    expect(lastAlert().message).toContain('You can still change the title, description, and location.');
+    update.mockRestore();
   });
 
   it('?openEdit=true opens the editor on an editable bounty', () => {

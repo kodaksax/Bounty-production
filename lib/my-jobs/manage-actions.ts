@@ -28,9 +28,6 @@ export interface ManageAction {
   disabledReason?: string;
 }
 
-export const EDIT_LOCKED_REASON =
-  'Someone has already offered to do this job, so its details are locked. You can still take it down.';
-
 /** Ordered: neutral actions first, destructive ones last. */
 export function getJobManageActions(job: MyJob): ManageAction[] {
   const b = job.bounty;
@@ -38,14 +35,10 @@ export function getJobManageActions(job: MyJob): ManageAction[] {
 
   if (job.side === 'posted') {
     const openUnclaimed = b.status === 'open' && !b.accepted_by;
+    // With offers in, the editor keeps the pay and requirements as they are
+    // (lib/my-jobs/edit-lock.ts); the title, description and location can change.
     if (openUnclaimed && !isBountyDeadlinePassed(b)) {
-      actions.push({
-        key: 'edit',
-        label: 'Edit job details',
-        icon: job.pendingOfferCount > 0 ? 'lock-outline' : 'edit',
-        tone: 'neutral',
-        disabledReason: job.pendingOfferCount > 0 ? EDIT_LOCKED_REASON : undefined,
-      });
+      actions.push({ key: 'edit', label: 'Edit job details', icon: 'edit', tone: 'neutral' });
     }
     if (b.status === 'completed') {
       actions.push({ key: 'archive', label: 'Archive this job', icon: 'archive', tone: 'neutral' });

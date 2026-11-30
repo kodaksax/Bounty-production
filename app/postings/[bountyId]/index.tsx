@@ -74,6 +74,14 @@ import { useBackgroundColor } from '../../../lib/context/BackgroundColorContext'
 import { firstName, formatJobAmount, formatJobDay, getBountyCategoryIcon, getBountyCoverUri } from '../../../lib/my-jobs/format';
 import { describeTakeDown, readOpenJobMoney } from '../../../lib/my-jobs/take-down';
 import { useWorksBothSides } from '../../../lib/my-jobs/side-labels-store';
+import {
+  canEditJobDetails,
+  changesLockedTerms,
+  onlyDetails,
+  TERMS_LOCKED_MID_EDIT,
+  trackJobDetailsEdited,
+  trackJobEditBlocked,
+} from '../../../lib/my-jobs/edit-lock';
 import type { IconName } from '../../../lib/my-jobs/types';
 import { bountyAppTabPath } from '../../../lib/navigation/bounty-app-tab';
 import type { BountyRequestWithDetails } from '../../../lib/services/bounty-request-service';
@@ -334,15 +342,17 @@ export default function BountyDashboard() {
   }, [bounty, needsRatedCheck, helperId, currentUserId]);
   const ratedReady = !needsRatedCheck || ratedCheckedFor === String(bounty?.id);
 
-  // Editing is only honest while the terms can still legally change: open,
-  // nobody hired, and nobody has applied on the current terms yet.
-  const canEditTerms = !!bounty && bounty.status === 'open' && !bounty.accepted_by && applicationCount === 0;
+  // Open and nobody hired: the job can be edited. Once hunters have applied,
+  // the editor keeps the pay and requirements as they are (termsLocked).
+  const canEditDetails = !!bounty && canEditJobDetails(bounty);
+  const termsLocked = applicationCount > 0;
 
   const explainEditLocked = useCallback(() => {
     if (!bounty) return;
-    const { title, message } = describeEditLocked(bounty, applicationCount);
+    const { title, message, reason } = describeEditLocked(bounty);
+    trackJobEditBlocked(bounty.id, 'job_screen', reason);
     Alert.alert(title, message);
-  }, [bounty, applicationCount]);
+  }, [bounty]);
 
   // Waits for the bounty so a notification for a bounty that has since been
   // applied to or hired can't open the editor over agreed terms.
@@ -350,9 +360,9 @@ export default function BountyDashboard() {
     if (openEdit !== 'true' || autoOpenEditHandledRef.current) return;
     if (isLoading || !bounty || role !== 'poster') return;
     autoOpenEditHandledRef.current = true;
-    if (canEditTerms) setShowEditModal(true);
+    if (canEditDetails) setShowEditModal(true);
     else explainEditLocked();
-  }, [openEdit, isLoading, bounty, role, canEditTerms, explainEditLocked]);
+  }, [openEdit, isLoading, bounty, role, canEditDetails, explainEditLocked]);
 
   const reloadAll = useCallback(async () => {
     await refresh();
@@ -550,26 +560,32 @@ export default function BountyDashboard() {
       if (updates.requirements_payload !== undefined) {
         if (!bounty) throw new Error('No posting selected');
         await saveStructuredBountyEdit(bounty.id, updates);
+        trackJobDetailsEdited(bounty, updates, 'job_screen', false);
         setShowEditModal(false);
         await refresh();
         return;
       }
       if (!bounty) return;
-      // A hunter applying mid-edit must not have the terms changed underneath
+      // A hunter applying mid-edit must not have the pay changed underneath
       // them — re-checked against the live request rows, not a stale count.
+      let hasApplicants: boolean;
       try {
         const pending = await bountyRequestService.getAll({ bountyId: String(bounty.id), status: 'pending' });
-        if (pending && pending.length > 0) {
-          Alert.alert("Can't edit now", 'A hunter applied while you were editing, so the terms are locked. Review the applications instead.');
-          return;
-        }
+        hasApplicants = !!pending && pending.length > 0;
       } catch {
         Alert.alert("Can't edit right now", "We couldn't check for new applications. Check your connection and try again.");
         return;
       }
+      if (hasApplicants && changesLockedTerms(bounty, updates)) {
+        trackJobEditBlocked(bounty.id, 'job_screen', 'offer_arrived_mid_edit');
+        Alert.alert(TERMS_LOCKED_MID_EDIT.title, TERMS_LOCKED_MID_EDIT.message);
+        return;
+      }
+      const saved = hasApplicants ? onlyDetails(updates) : updates;
       // A refusal throws a BountyUpdateError whose message says why in plain
       // words; letting it reach the edit modal shows it inline (SBA-10).
-      await bountyService.update(bounty.id, updates);
+      await bountyService.update(bounty.id, saved);
+      trackJobDetailsEdited(bounty, saved, 'job_screen', hasApplicants);
       setShowEditModal(false);
       await refresh();
     },
@@ -764,7 +780,7 @@ export default function BountyDashboard() {
           goBack();
           return;
         case 'add_details':
-          if (canEditTerms) setShowEditModal(true);
+          if (canEditDetails) setShowEditModal(true);
           else explainEditLocked();
           return;
         case 'see_people':
@@ -800,7 +816,7 @@ export default function BountyDashboard() {
       view,
       posted,
       goBack,
-      canEditTerms,
+      canEditDetails,
       explainEditLocked,
       openThread,
       helperId,
@@ -908,9 +924,9 @@ export default function BountyDashboard() {
         {
           key: 'edit',
           label: 'Edit job details',
-          icon: canEditTerms ? 'edit' : 'lock-outline',
-          onPress: canEditTerms ? () => setShowEditModal(true) : explainEditLocked,
-          disabledReason: canEditTerms ? undefined : 'Explains why the details are locked',
+          icon: canEditDetails ? 'edit' : 'lock-outline',
+          onPress: canEditDetails ? () => setShowEditModal(true) : explainEditLocked,
+          disabledReason: canEditDetails ? undefined : 'Explains why the details are locked',
         },
         {
           key: 'take_down',
@@ -1203,7 +1219,13 @@ export default function BountyDashboard() {
       />
 
       {showEditModal && (
-        <EditPostingModal visible={showEditModal} bounty={bounty} onClose={() => setShowEditModal(false)} onSave={handleSaveEdit} />
+        <EditPostingModal
+          visible={showEditModal}
+          bounty={bounty}
+          termsLocked={termsLocked}
+          onClose={() => setShowEditModal(false)}
+          onSave={handleSaveEdit}
+        />
       )}
 
       {!!bounty.accepted_by && (
@@ -1327,28 +1349,20 @@ function JobDetails({
 }
 
 /**
- * Why "Edit job details" won't open, and what to do instead. Applicants judged
- * the job on its current terms, and a hired helper agreed to them, so neither
- * is changed underneath them.
+ * Why "Edit job details" won't open, and what to do instead. A hired helper
+ * agreed to the job as it is, so it isn't changed underneath them.
  */
 function describeEditLocked(
-  bounty: Pick<Bounty, 'status'> & { accepted_by?: unknown },
-  applicationCount: number
-): { title: string; message: string } {
-  if (bounty.status === 'open' && !bounty.accepted_by && applicationCount > 0) {
-    const who = applicationCount === 1 ? 'A hunter has' : `${applicationCount} hunters have`;
-    return {
-      title: 'Details are locked',
-      message: `${who} applied on these terms, so they can't change now. Review the applications, or cancel the bounty if you no longer need it.`,
-    };
-  }
+  bounty: Pick<Bounty, 'status'> & { accepted_by?: unknown }
+): { title: string; message: string; reason: 'hired' | 'ended' } {
   if (bounty.accepted_by || bounty.status === 'in_progress' || bounty.status === 'cancellation_requested') {
     return {
       title: "Can't edit this bounty",
       message: "A hunter has been hired, so the agreed details can't change. Message them, or use Report a problem if something's wrong.",
+      reason: 'hired',
     };
   }
-  return { title: "Can't edit this bounty", message: 'This bounty has ended, so its details are kept as they were.' };
+  return { title: "Can't edit this bounty", message: 'This bounty has ended, so its details are kept as they were.', reason: 'ended' };
 }
 
 function makeStyles(p: PosterPalette) {

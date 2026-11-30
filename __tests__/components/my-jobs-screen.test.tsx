@@ -16,6 +16,7 @@ const mockUpdate = jest.fn();
 const mockHunterRequests = jest.fn();
 const mockBatch = jest.fn();
 const mockGetAll = jest.fn();
+let mockEditSave: ((updates: object) => Promise<void>) | null = null;
 const mockPlan = jest.fn();
 const mockCancel = jest.fn();
 const mockWithdraw = jest.fn();
@@ -99,7 +100,12 @@ jest.mock('../../components/ui/branding-logo', () => ({ BrandingLogo: () => null
 jest.mock('../../components/offline-status-badge', () => ({ OfflineStatusBadge: () => null }));
 jest.mock('../../components/edit-posting-modal', () => {
   const { Text } = require('react-native');
-  return { EditPostingModal: ({ bounty }: { bounty: { title: string } }) => <Text>{`Editing ${bounty.title}`}</Text> };
+  return {
+    EditPostingModal: ({ bounty, termsLocked, onSave }: { bounty: { title: string }; termsLocked?: boolean; onSave: (u: object) => Promise<void> }) => {
+      mockEditSave = onSave;
+      return <Text>{`Editing ${bounty.title}${termsLocked ? ' (pay locked)' : ''}`}</Text>;
+    },
+  };
 });
 
 // The global react-native mock renders Modal children whether or not it is
@@ -281,7 +287,7 @@ describe('My Jobs — the card itself opens the job (E2E-15)', () => {
     fireEvent.press(await screen.findByTestId('featured-job-options'));
     expect(screen.getByTestId('featured-job-options').props.accessibilityState).toMatchObject({ expanded: true });
     fireEvent.press(screen.getByTestId('manage-action-edit'));
-    expect(alertSpy.mock.calls.at(-1)![0]).toBe('Details are locked');
+    expect(await screen.findByText('Editing Clear the garage (pay locked)')).toBeTruthy();
     expect(mockPush).not.toHaveBeenCalled();
   });
 
@@ -351,12 +357,28 @@ describe('My Jobs — managing a job', () => {
     expect(await screen.findByText('Editing Rake leaves')).toBeTruthy();
   });
 
-  it('edit on a job with offers explains the lock instead', async () => {
+  it('edit on a job with offers opens the form with the pay locked, and saves only the details', async () => {
     await renderMyJobs();
     fireEvent.press(await screen.findByTestId('featured-job-options'));
     fireEvent.press(screen.getByTestId('manage-action-edit'));
-    expect(alertSpy.mock.calls.at(-1)![0]).toBe('Details are locked');
-    expect(screen.queryByText('Editing Clear the garage')).toBeNull();
+    expect(await screen.findByText('Editing Clear the garage (pay locked)')).toBeTruthy();
+    mockGetAll.mockResolvedValueOnce([{ id: 'r-h1', status: 'pending' }]);
+    await act(async () => {
+      await mockEditSave!({ title: 'Clear the garage', description: 'Two bikes and a sofa.', amount: 60, is_for_honor: false });
+    });
+    expect(mockUpdate).toHaveBeenCalledWith('b-garage', { title: 'Clear the garage', description: 'Two bikes and a sofa.', location: undefined });
+  });
+
+  it('a pay change after someone offered mid-edit is not saved, and says what can still change', async () => {
+    await openLeavesMenu();
+    fireEvent.press(screen.getByTestId('manage-action-edit'));
+    expect(await screen.findByText('Editing Rake leaves')).toBeTruthy();
+    mockGetAll.mockResolvedValueOnce([{ id: 'r-x', status: 'pending' }]);
+    await act(async () => {
+      await mockEditSave!({ title: 'Rake leaves', description: 'Front yard.', amount: 30, is_for_honor: false });
+    });
+    expect(mockUpdate).not.toHaveBeenCalledWith('b-leaves', expect.anything());
+    expect(alertSpy.mock.calls.at(-1)![0]).toBe("The pay can't change now");
   });
 
   it('a cancelled job can be removed, a finished one archived', async () => {

@@ -142,4 +142,39 @@ describe('EditPostingModal', () => {
         const amountInput = getByPlaceholderText('0');
         expect(amountInput.props.value).toBe('');
     });
+
+    describe('after someone has offered (termsLocked)', () => {
+        it('names the fields that stay locked and keeps the amount read-only', () => {
+            const { getByTestId, getByText, getByPlaceholderText } = render(
+                <EditPostingModal visible bounty={mockBounty} termsLocked onSave={onSave} onClose={onClose} />
+            );
+            expect(getByTestId('edit-terms-locked-note')).toBeTruthy();
+            expect(getByText(/the pay and requirements stay as they are/)).toBeTruthy();
+            expect(getByPlaceholderText('0').props.editable).toBe(false);
+            expect(getByPlaceholderText('Enter title').props.editable).toBe(true);
+            expect(getByPlaceholderText('Describe what you need').props.editable).toBe(true);
+            expect(getByPlaceholderText('Enter location').props.editable).toBe(true);
+        });
+
+        it('saves only the title, description and location', async () => {
+            const { getByDisplayValue, getByText } = render(
+                <EditPostingModal visible bounty={mockBounty} termsLocked onSave={onSave} onClose={onClose} />
+            );
+            fireEvent.changeText(getByDisplayValue('Original Description'), 'Trailer is 12 ft long.');
+            fireEvent.press(getByText('Save Changes'));
+            await waitFor(() => expect(onSave).toHaveBeenCalled());
+            expect(onSave.mock.calls[0][0]).toEqual({
+                title: 'Original Title',
+                description: 'Trailer is 12 ft long.',
+                location: undefined,
+            });
+        });
+
+        it('shows no lock note while nobody has offered', () => {
+            const { queryByTestId } = render(
+                <EditPostingModal visible bounty={mockBounty} onSave={onSave} onClose={onClose} />
+            );
+            expect(queryByTestId('edit-terms-locked-note')).toBeNull();
+        });
+    });
 });

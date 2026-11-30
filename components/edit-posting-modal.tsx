@@ -23,10 +23,13 @@ import { detectOffPlatformRisk } from "../lib/utils/off-platform-risk";
 import { TrustSafetyNotice } from "./ui/trust-safety-notice";
 import { BountyRequirementsEditor } from './bounty-requirements-editor';
 import type { BountyRequirementsInput } from '../lib/capabilities';
+import { LOCKED_TERMS_NOTE } from '../lib/my-jobs/edit-lock';
 
 interface EditPostingModalProps {
   visible: boolean;
   bounty: Bounty;
+  /** Someone has offered: the pay and requirements show but can't change. */
+  termsLocked?: boolean;
   onClose: () => void;
   onSave: (updates: Partial<Bounty>) => Promise<void>;
 }
@@ -34,6 +37,7 @@ interface EditPostingModalProps {
 export function EditPostingModal({
   visible,
   bounty,
+  termsLocked = false,
   onClose,
   onSave,
 }: EditPostingModalProps) {
@@ -108,14 +112,14 @@ export function EditPostingModal({
       setError(contactError);
       return;
     }
-    if (formData.amount <= 0 && !formData.isForHonor) {
+    if (!termsLocked && formData.amount <= 0 && !formData.isForHonor) {
       setError("Amount must be greater than 0");
       return;
     }
     // Only a changed amount must meet today's minimum: a listing posted before
     // the minimum existed can still have its title or description edited.
     const amountChanged = formData.amount !== (bounty.amount || 0) || formData.isForHonor !== !!bounty.is_for_honor;
-    if (!formData.isForHonor && amountChanged && formData.amount < minimumAmount) {
+    if (!termsLocked && !formData.isForHonor && amountChanged && formData.amount < minimumAmount) {
       setError(`Amount must be at least $${minimumAmount}`);
       return;
     }
@@ -125,11 +129,15 @@ export function EditPostingModal({
       setError(null);
 
       await onSave({
-        ...(requirementsChanged ? { category, requirements_payload: requirements } : {}),
+        ...(termsLocked
+          ? {}
+          : {
+              ...(requirementsChanged ? { category, requirements_payload: requirements } : {}),
+              amount: formData.isForHonor ? 0 : formData.amount,
+              is_for_honor: formData.isForHonor,
+            }),
         title: formData.title.trim(),
         description: formData.description.trim(),
-        amount: formData.isForHonor ? 0 : formData.amount,
-        is_for_honor: formData.isForHonor,
         // Only send a location the poster actually changed: re-sending the
         // public label would replace the stored private address with it.
         location:
@@ -197,6 +205,12 @@ export function EditPostingModal({
                 { paddingBottom: Math.max(insets.bottom, 16) + 60 },
               ]}
             >
+              {termsLocked && (
+                <View style={styles.lockNote} testID="edit-terms-locked-note">
+                  <MaterialIcons name="lock-outline" size={18} color={theme.textSecondary} />
+                  <Text style={styles.lockNoteText}>{LOCKED_TERMS_NOTE}</Text>
+                </View>
+              )}
               {detectOffPlatformRisk(`${formData.title} ${formData.description}`) && (
                 <TrustSafetyNotice message={trustSafetyStrings.posting} urgent />
               )}
@@ -217,7 +231,7 @@ export function EditPostingModal({
               </View>
 
               {/* Description */}
-              <BountyRequirementsEditor category={category} value={requirements} disabled={isSubmitting}
+              <BountyRequirementsEditor category={category} value={requirements} disabled={isSubmitting || termsLocked}
                 onChange={(nextCategory, nextRequirements) => {
                   setCategory(nextCategory); setRequirements(nextRequirements); setRequirementsChanged(true);
                 }} />
@@ -245,7 +259,8 @@ export function EditPostingModal({
                   onPress={() =>
                     setFormData({ ...formData, isForHonor: !formData.isForHonor })
                   }
-                  disabled={isSubmitting}
+                  disabled={isSubmitting || termsLocked}
+                  accessibilityState={{ disabled: isSubmitting || termsLocked }}
                 >
                   <View style={styles.toggleLeft}>
                     <MaterialIcons name="favorite" size={20} color={theme.primaryLight} />
@@ -281,7 +296,7 @@ export function EditPostingModal({
                       setFormData({ ...formData, amount: num });
                     }}
                     keyboardType="numeric"
-                    editable={!isSubmitting}
+                    editable={!isSubmitting && !termsLocked}
                   />
                 </View>
               )}
@@ -438,6 +453,21 @@ function makeStyles(theme: AppTheme) {
     },
     toggleThumbActive: {
       alignSelf: "flex-end",
+    },
+    lockNote: {
+      flexDirection: "row",
+      alignItems: "flex-start",
+      gap: 8,
+      backgroundColor: theme.surfaceSecondary,
+      borderRadius: 12,
+      padding: 12,
+      marginBottom: 20,
+    },
+    lockNoteText: {
+      flex: 1,
+      color: theme.text,
+      fontSize: 14,
+      lineHeight: 20,
     },
     errorBanner: {
       flexDirection: "row",

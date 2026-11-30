@@ -21,6 +21,13 @@ import { bountyService } from 'lib/services/bounty-service'
 import type { Bounty } from 'lib/services/database.types'
 import { markBountyRemovedLocally } from 'lib/utils/bounty-visibility'
 import { useConfirmDialog, withdrawOfferCopy } from '../components/poster/confirm-dialog'
+import {
+  changesLockedTerms,
+  onlyDetails,
+  TERMS_LOCKED_MID_EDIT,
+  trackJobDetailsEdited,
+  trackJobEditBlocked,
+} from '../lib/my-jobs/edit-lock'
 import type { ManageAction } from '../lib/my-jobs/manage-actions'
 import { describeTakeDown, readOpenJobMoney } from '../lib/my-jobs/take-down'
 import type { MyJob, MyOffer } from '../lib/my-jobs/types'
@@ -45,6 +52,8 @@ export function useJobManagement(deps: Deps) {
   const { refundEscrow } = useWallet()
   const { ask, dialog: confirmDialog } = useConfirmDialog()
   const [editingBounty, setEditingBounty] = useState<Bounty | null>(null)
+  // Offers were in when the editor opened: it keeps the pay and requirements.
+  const [editTermsLocked, setEditTermsLocked] = useState(false)
   // Bounty ids with a take-down (refund + delete) in flight.
   const takingDownRef = useRef<Set<string>>(new Set())
 
@@ -58,21 +67,18 @@ export function useJobManagement(deps: Deps) {
 
       if (updates.requirements_payload !== undefined) {
         const updated = await saveStructuredBountyEdit(editing.id, updates)
+        trackJobDetailsEdited(editing, updates, 'my_jobs', false)
         setMyBounties((prev) => prev.map((b) => (b.id === editing.id ? updated : b)))
         setEditingBounty(null)
         return
       }
 
-      // Someone may have offered while the poster was editing: terms lock then.
+      // Someone may have offered while the poster was editing: the pay and
+      // requirements lock then, the words of the job don't.
+      let hasOffers: boolean
       try {
         const pending = await bountyRequestService.getAll({ bountyId: editing.id, status: 'pending' })
-        if (pending && pending.length > 0) {
-          Alert.alert(
-            'Details are locked',
-            'Someone offered to do this job while you were editing, so its details can no longer change.'
-          )
-          return
-        }
+        hasOffers = !!pending && pending.length > 0
       } catch (checkErr) {
         // Can't verify: block the update to be safe.
         console.error('Failed to re-check offers before saving an edit:', checkErr)
@@ -82,21 +88,29 @@ export function useJobManagement(deps: Deps) {
         )
         return
       }
+      if (hasOffers && changesLockedTerms(editing, updates)) {
+        trackJobEditBlocked(editing.id, 'my_jobs', 'offer_arrived_mid_edit')
+        Alert.alert(TERMS_LOCKED_MID_EDIT.title, TERMS_LOCKED_MID_EDIT.message)
+        return
+      }
+      const saved = hasOffers ? onlyDetails(updates) : updates
 
-      setMyBounties((prev) => prev.map((b) => (b.id === editing.id ? { ...editing, ...updates } : b)))
+      setMyBounties((prev) => prev.map((b) => (b.id === editing.id ? { ...editing, ...saved } : b)))
       try {
-        const updated = await bountyService.update(editing.id, updates)
+        const updated = await bountyService.update(editing.id, saved)
         if (!updated) throw new Error('Failed to update bounty')
+        trackJobDetailsEdited(editing, saved, 'my_jobs', hasOffers)
         setMyBounties((prev) => prev.map((b) => (b.id === editing.id ? updated : b)))
         setEditingBounty(null)
       } catch (err) {
         setMyBounties((prev) => prev.map((b) => (b.id === editing.id ? editing : b)))
         try {
           const pendingAfter = await bountyRequestService.getAll({ bountyId: editing.id, status: 'pending' })
-          if (pendingAfter && pendingAfter.length > 0) {
+          if (pendingAfter && pendingAfter.length > 0 && changesLockedTerms(editing, updates)) {
+            trackJobEditBlocked(editing.id, 'my_jobs', 'offer_arrived_mid_edit')
             Alert.alert(
-              'Details are locked',
-              'Someone offered to do this job while you were saving. Your changes were not saved.'
+              TERMS_LOCKED_MID_EDIT.title,
+              'Someone offered to do this job while you were saving, so your changes were not saved. You can still change the title, description, and location.'
             )
             return
           }
@@ -238,6 +252,7 @@ export function useJobManagement(deps: Deps) {
       }
       switch (action.key) {
         case 'edit':
+          setEditTermsLocked(job.pendingOfferCount > 0)
           setEditingBounty(job.bounty)
           return
         case 'take_down':
@@ -323,6 +338,6 @@ export function useJobManagement(deps: Deps) {
     withdrawOffer,
     removeOffer,
     confirmDialog,
-    edit: { bounty: editingBounty, close: closeEdit, save: handleSaveEdit },
+    edit: { bounty: editingBounty, termsLocked: editTermsLocked, close: closeEdit, save: handleSaveEdit },
   }
 }
