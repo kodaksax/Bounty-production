@@ -35,7 +35,7 @@ import {
   formatBountyStatusLabel,
 } from '../../../lib/utils/bounty-display-status';
 import { StatusPill } from '../../../components/ui/status-pill';
-import { getApplicationSafetyMessage, resolveBountyLifecycle } from '../../../lib/utils/bounty-lifecycle';
+import { getApplicationSafetyMessage, getOwnerJobSurface, resolveBountyLifecycle } from '../../../lib/utils/bounty-lifecycle';
 import { trustSafetyStrings } from '../../../lib/strings/trust-safety';
 import { TrustSafetyNotice } from '../../../components/ui/trust-safety-notice';
 import { calculateHunterEarnings } from '../../../lib/constants/fees';
@@ -67,7 +67,7 @@ export default function PublicBountyDetail() {
   const { theme } = useAppThemeContext();
   const s = useMemo(() => makeStyles(theme), [theme]);
   const { pushColor, popColor } = useBackgroundColor();
-  const { session, isEmailVerified } = useAuthContext();
+  const { session, isEmailVerified, isLoading: isAuthLoading } = useAuthContext();
   const currentUserId = session?.user?.id ?? null;
   const { profile: authProfile } = useAuthProfile();
 
@@ -204,6 +204,30 @@ export default function PublicBountyDetail() {
       String(bounty.poster_id) === String(currentUserId)
     );
   }, [bounty, currentUserId]);
+
+  // The poster and the hired helper belong on their own job page, not this
+  // public one; a direct link must not leave them here (Whole-Job Test rerun).
+  const ownerSurface = useMemo(
+    () =>
+      bounty
+        ? getOwnerJobSurface({
+            viewerId: currentUserId,
+            posterId: bounty.poster_id,
+            userId: bounty.user_id,
+            acceptedBy: bounty.accepted_by,
+          })
+        : null,
+    [bounty, currentUserId]
+  );
+  useEffect(() => {
+    if (!ownerSurface || !bounty) return;
+    const bountyId = String(bounty.id);
+    if (ownerSurface === 'poster') {
+      router.replace({ pathname: '/postings/[bountyId]', params: { bountyId } } as never);
+    } else {
+      router.replace({ pathname: '/in-progress/[bountyId]/hunter', params: { bountyId } } as never);
+    }
+  }, [ownerSurface, bounty, router]);
 
   const viewerRole = useMemo(() => {
     if (!bounty) return 'visitor' as const;
@@ -413,8 +437,10 @@ export default function PublicBountyDetail() {
     }
   };
 
-  if (isLoading) {
-    return <ScreenLoader label="Loading bounty..." />;
+  // Wait for the session too: on a cold open it restores after the job loads,
+  // and deciding before it would show a party the public page.
+  if (isLoading || (isAuthLoading && !currentUserId) || ownerSurface) {
+    return <ScreenLoader label="Loading the job…" />;
   }
 
   if (error || !bounty) {

@@ -77,12 +77,17 @@ const ALL = { includeHiddenElements: true } as const;
 it('opens with the job and "hasn\'t responded" preselected, and files the report row', async () => {
   render(<DisputeScreen />);
   // The job is attached and the reason preselected (its chip selected, its text prefilled).
-  const chip = await screen.findByText("Hunter hasn't responded", ALL);
-  await waitFor(() => expect(screen.getByDisplayValue(/^Hunter hasn't responded:/, ALL)).toBeTruthy());
+  const chip = await screen.findByText("Your helper hasn't replied", ALL);
+  await waitFor(() => expect(screen.getByDisplayValue(/^Your helper hasn't replied:/, ALL)).toBeTruthy());
   expect(chip).toBeTruthy();
+  // Whole-Job Test rerun (2026-11-29): the page's words are the app's plain ones.
+  for (const old of [/Reason for dispute/, /Hunter hasn't responded/, /return your escrow/, /Submit Dispute/, /Dispute (Process|Mediation|Details)/]) {
+    expect(screen.queryByText(old, ALL)).toBeNull();
+  }
+  expect(screen.getByText('What happened? *', ALL)).toBeTruthy();
 
-  fireEvent.changeText(screen.getByDisplayValue(/^Hunter hasn't responded:/, ALL), "Hunter hasn't responded: no word since Saturday.");
-  fireEvent.press(screen.getByText('Submit Dispute', ALL));
+  fireEvent.changeText(screen.getByDisplayValue(/^Your helper hasn't replied:/, ALL), "Your helper hasn't replied: no word since Saturday.");
+  fireEvent.press(screen.getByText('Send report', ALL));
 
   await waitFor(() => expect(calls.some((c) => c.table === 'bounty_disputes' && c.op === 'insert')).toBe(true));
   const row = calls.find((c) => c.table === 'bounty_disputes' && c.op === 'insert')!.args[0] as Record<string, unknown>;
@@ -96,7 +101,7 @@ it('opens with the job and "hasn\'t responded" preselected, and files the report
       status: 'open',
     })
   );
-  expect(String(row.reason)).toMatch(/^Hunter hasn't responded: /);
+  expect(String(row.reason)).toMatch(/^Your helper hasn't replied: /);
 
   // The client pages nobody: its only RPC is the helper's in-app notification.
   const rpcNames = mockRpc.mock.calls.map((c: unknown[]) => c[0]);

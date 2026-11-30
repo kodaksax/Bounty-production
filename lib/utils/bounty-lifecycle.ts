@@ -1110,6 +1110,31 @@ export function getBountyDetailSurface(input: {
   return 'public';
 }
 
+/**
+ * Where a party to the job belongs when they open the public page directly
+ * (a shared or pasted /bounty/<id>/public link): the poster to their job
+ * page, the hired helper to theirs. Null for everyone else, who keeps the
+ * public page (Whole-Job Test rerun 2026-11-29: owners saw "Bounty Details",
+ * "choose a hunter" and no take-home there).
+ *
+ * Applicants stay: the public page is where they read the job, and the
+ * helper hub links back to it.
+ */
+export function getOwnerJobSurface(input: {
+  viewerId: string | null | undefined;
+  posterId: string | null | undefined;
+  userId?: string | null | undefined;
+  acceptedBy: string | null | undefined;
+}): Exclude<BountyDetailSurface, 'public'> | null {
+  const viewer = input.viewerId ? String(input.viewerId) : null;
+  if (!viewer) return null;
+  if ((input.posterId && String(input.posterId) === viewer) || (input.userId && String(input.userId) === viewer)) {
+    return 'poster';
+  }
+  if (input.acceptedBy && String(input.acceptedBy) === viewer) return 'hunter';
+  return null;
+}
+
 /** Derives the list grouping from the resolved state so the two can't drift. */
 export function getBountyAttentionGroup(
   state: Pick<BountyLifecycleState, 'needsAttention' | 'waitingOn' | 'status'>

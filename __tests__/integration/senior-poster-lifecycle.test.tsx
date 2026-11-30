@@ -385,7 +385,10 @@ describe('Unfunded job (pay when you choose): open → hired → submitted → r
     expect(mockSubmitRating.mock.calls[0][0]).toEqual(
       expect.objectContaining({ bounty_id: 'b1', to_user_id: 'hunter-1', rating: 5 })
     );
-    expect(lastAlert().title).toBe('Thanks for your review');
+    // In the sheet, not an Alert (react-native-web drops Alerts: "Submit
+    // review does nothing", Whole-Job Test rerun 2026-11-29).
+    expect(await screen.findByText('Thanks, your rating was saved')).toBeTruthy();
+    expect(screen.getByText('You gave ana_hunts 5 stars.')).toBeTruthy();
 
     // ── 10. Back on the job: its final state ──────────────────────────────
     mockServer = {
@@ -396,7 +399,7 @@ describe('Unfunded job (pay when you choose): open → hired → submitted → r
     };
     const refreshesBefore = mockRefreshCount;
     await act(async () => {
-      lastAlert().buttons.find((b: any) => b.text === 'OK').onPress();
+      fireEvent.press(screen.getByTestId('rating-saved-done'));
     });
     expect(mockRefreshCount).toBeGreaterThan(refreshesBefore);
     expect(screen.queryByText('Rate ana_hunts')).toBeNull();
@@ -404,12 +407,12 @@ describe('Unfunded job (pay when you choose): open → hired → submitted → r
     expect(within(screen.getByTestId('bounty-payment-state')).getByText(/Released to ana_hunts/)).toBeTruthy();
     expect(within(screen.getByTestId('bounty-payment-state')).queryByText(/escrow/i)).toBeNull();
 
-    // ── 11. Leave a review again: already done, nothing reopens ───────────
-    mockHasRated.mockResolvedValue(true);
-    await act(async () => {
-      fireEvent.press(screen.getByLabelText('Send rating'));
-    });
-    expect(lastAlert().title).toBe('Already reviewed');
+    // ── 11. One rating prompt, not two: the finished page doesn't ask again ─
+    // (Whole-Job Test rerun 2026-11-29: Olive and Hal got the sheet, then
+    // stars and "Send rating" again on the finished page.)
+    expect(screen.queryByLabelText('Send rating')).toBeNull();
+    expect(screen.queryByText(/How did ana_hunts do\?/)).toBeNull();
+    expect(screen.getByTestId('stage-action-back_to_jobs')).toBeTruthy();
     expect(screen.queryByText('Rate ana_hunts')).toBeNull();
     // Only the one release, ever.
     expect(mockApproveAndRelease).toHaveBeenCalledTimes(1);

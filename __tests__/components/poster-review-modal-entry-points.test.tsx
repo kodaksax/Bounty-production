@@ -389,21 +389,29 @@ describe('QA pass 2: accessibility and failure states (2026-11-15)', () => {
       buttons.find((b: any) => b.text === 'Try again').onPress();
     });
     await waitFor(() => expect(mockSubmitRating).toHaveBeenCalledTimes(2));
-    expect(lastAlertCall()[0]).toBe('Thanks for your review');
+    expect(await screen.findByText('Thanks, your rating was saved')).toBeTruthy();
   });
 
-  it('a saved review claims nothing about payment', async () => {
+  // Whole-Job Test rerun (2026-11-29): "Submit review does nothing" on web.
+  // The thanks was an Alert, which react-native-web drops; it is in the sheet now.
+  it('a saved review says so in the sheet, claims nothing about payment, and Done closes it', async () => {
     mockGetSubmissionForReview.mockResolvedValue(null);
-    renderModal({ startOnRating: true });
+    const onClose = jest.fn();
+    const onComplete = jest.fn();
+    renderModal({ startOnRating: true, onClose, onComplete });
     fireEvent.press(await screen.findByLabelText('Give 5 stars'));
     await act(async () => {
       fireEvent.press(screen.getByText('Submit review'));
     });
-    await waitFor(() => expect(Alert.alert).toHaveBeenCalled());
-    const [title, message] = lastAlertCall();
-    expect(title).toBe('Thanks for your review');
-    expect(message).toBe('You rated ana_hunts 5 stars.');
-    expect(message).not.toMatch(/payment|released/i);
+    expect(await screen.findByText('Thanks, your rating was saved')).toBeTruthy();
+    const message = screen.getByText('You gave ana_hunts 5 stars.');
+    expect(String(message.props.children)).not.toMatch(/payment|released/i);
+    expect(Alert.alert).not.toHaveBeenCalled();
+    expect(screen.queryByText('Submit review')).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.press(screen.getByTestId('rating-saved-done'));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onComplete).toHaveBeenCalledWith({ ratingOffered: true });
   });
 
   it('a double tap on "Submit review" sends one review', async () => {

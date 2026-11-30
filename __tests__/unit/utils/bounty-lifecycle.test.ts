@@ -11,6 +11,7 @@ import {
   BOUNTY_ATTENTION_GROUP_LABELS,
   getBountyAttentionGroup,
   getBountyDetailSurface,
+  getOwnerJobSurface,
   getBountyStages,
   getWaitingOnLabel,
   resolveBountyLifecycle,
@@ -572,5 +573,22 @@ describe('money and party name formatting', () => {
       otherPartyName: '   ',
     });
     expect(s.explanation).toContain('the hunter');
+  });
+});
+
+// Whole-Job Test rerun (2026-11-29): a direct /bounty/<id>/public link showed
+// the poster and the hired helper the old public page.
+describe('getOwnerJobSurface', () => {
+  const job = { posterId: 'poster-1', userId: 'poster-1', acceptedBy: 'helper-1' };
+  it('sends the poster and the hired helper to their own job page', () => {
+    expect(getOwnerJobSurface({ ...job, viewerId: 'poster-1' })).toBe('poster');
+    expect(getOwnerJobSurface({ ...job, posterId: null, viewerId: 'poster-1' })).toBe('poster');
+    expect(getOwnerJobSurface({ ...job, viewerId: 'helper-1' })).toBe('hunter');
+  });
+
+  it('keeps the public page for everyone else, applicants and signed-out visitors included', () => {
+    expect(getOwnerJobSurface({ ...job, viewerId: 'someone-else' })).toBeNull();
+    expect(getOwnerJobSurface({ ...job, viewerId: null })).toBeNull();
+    expect(getOwnerJobSurface({ ...job, acceptedBy: null, viewerId: 'applicant-1' })).toBeNull();
   });
 });

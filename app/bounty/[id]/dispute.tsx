@@ -87,7 +87,7 @@ function DisputeScreen() {
       setDispute(existingDispute);
     } catch (error) {
       console.error('Error loading data:', error);
-      Alert.alert("Couldn't load dispute information", "Please try again.");
+      Alert.alert("Couldn't load this job", "Please try again.");
     } finally {
       setLoading(false);
     }
@@ -127,7 +127,7 @@ function DisputeScreen() {
         result = await disputeService.createDispute(cancellation.id, userId, reason, evidence);
       } else {
         if (!canOpenWorkflowDispute) {
-          throw new Error('You can report a problem only on a bounty you are working on or posted.');
+          throw new Error("You can report a problem only on a job you're doing or posted.");
         }
         const respondentId = isPoster
           ? String(bounty.accepted_by)
@@ -195,10 +195,10 @@ function DisputeScreen() {
       }
 
       Alert.alert(
-        'Success',
+        'Report sent',
         evidenceFailures > 0
-          ? `Dispute created successfully, but ${evidenceFailures} piece${evidenceFailures === 1 ? '' : 's'} of evidence failed to upload. You can add it again from the dispute details screen.`
-          : `Bounty support has your report and usually responds within ${SUPPORT_RESPONSE_TIMES.dispute}.`,
+          ? `We have your report, but ${evidenceFailures} ${evidenceFailures === 1 ? 'file' : 'files'} didn't upload. You can add ${evidenceFailures === 1 ? 'it' : 'them'} again from this page.`
+          : `We have your report and usually reply within ${SUPPORT_RESPONSE_TIMES.dispute}.`,
         [
           {
             text: 'OK',
@@ -304,12 +304,12 @@ function DisputeScreen() {
       <View className="flex-1 items-center justify-center p-6" style={{ backgroundColor: theme.background }}>
         <AlertCircle size={48} color={theme.errorText} />
         <Text className="text-lg font-semibold mt-4" style={{ color: theme.text }}>
-          {bounty ? 'Nothing to report here' : 'Bounty not found'}
+          {bounty ? 'Nothing to report here' : 'Job not found'}
         </Text>
         <Text className="text-center mt-2" style={{ color: theme.textSecondary }}>
           {bounty
-            ? 'You can report a problem once a hunter is working on this bounty. For anything else, contact support.'
-            : 'We could not load this bounty. Contact support and we will look into it.'}
+            ? 'You can report a problem once someone is hired for this job. For anything else, contact support.'
+            : "We couldn't load this job. Contact support and we'll look into it."}
         </Text>
         <View className="mt-6 space-y-3 w-full max-w-xs">
           <TouchableOpacity accessibilityRole="button"
@@ -342,7 +342,7 @@ function DisputeScreen() {
             <ArrowLeft size={24} color={theme.text} />
           </TouchableOpacity>
           <Text className="text-2xl font-bold" style={{ color: theme.text }}>
-            {dispute ? 'Dispute Details' : 'Report a problem'}
+            {dispute ? 'Your report' : 'Report a problem'}
           </Text>
           <Text className="mt-1" style={{ color: theme.textSecondary }}>
             {bounty.title}
@@ -484,7 +484,7 @@ function DisputeScreen() {
               <HelpCircle size={20} color={theme.primaryLight} />
               <View className="flex-1 ml-3">
                 <Text className="font-semibold mb-1" style={{ color: theme.text }}>
-                  Dispute Mediation Support
+                  Talk to us
                 </Text>
                 <Text className="text-sm mb-2" style={{ color: theme.textSecondary }}>
                   Our support team typically responds within {SUPPORT_RESPONSE_TIMES.dispute}. For urgent matters, please call us directly.

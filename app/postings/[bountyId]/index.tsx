@@ -172,6 +172,10 @@ export default function BountyDashboard() {
   const [personIndex, setPersonIndex] = useState<number | null>(null);
   const [stars, setStars] = useState(0);
   const [alreadyRated, setAlreadyRated] = useState(false);
+  // The review sheet already asked for a rating this visit (after paying, or
+  // from "Send rating"): the finished page doesn't ask a second time
+  // (Whole-Job Test rerun: a sheet, then stars again on the finished page).
+  const [ratingOfferedHere, setRatingOfferedHere] = useState(false);
   const { ask: askConfirm, dialog: confirmDialog } = useConfirmDialog();
   const { refundEscrow, refreshFromApi } = useWallet();
   // Blocks a second tap from re-entering the refund while one is in flight.
@@ -716,7 +720,7 @@ export default function BountyDashboard() {
       paymentConfirmingFor: unresolvedDeposit?.hunterName ?? null,
       justPosted: posted === '1' || posted === 'true',
       expiryHours: expiryPolicy.expiryHours,
-      canRate: !alreadyRated,
+      canRate: !alreadyRated && !ratingOfferedHere,
       payingSlow,
     }).view;
   }, [
@@ -736,6 +740,7 @@ export default function BountyDashboard() {
     posted,
     expiryPolicy.expiryHours,
     alreadyRated,
+    ratingOfferedHere,
     payingSlow,
   ]);
 
@@ -1205,7 +1210,8 @@ export default function BountyDashboard() {
             closeReview();
             void reloadAll();
           }}
-          onComplete={() => {
+          onComplete={(outcome) => {
+            if (outcome?.ratingOffered) setRatingOfferedHere(true);
             closeReview();
             void reloadAll();
           }}

@@ -445,6 +445,8 @@ describe('hired, working, silent (E2E-04, E2E-05)', () => {
     expect(v.money).toEqual({ kind: 'held', text: 'Your $60 is with Bounty. Nobody is paid until you approve.' });
     expect(v.primary).toEqual(expect.objectContaining({ key: 'message', label: 'Message Ana', kind: 'primary' }));
     expect(v.secondary[0]).toEqual(expect.objectContaining({ key: 'report_no_reply', label: "Tell us Ana hasn't replied" }));
+    // A bordered button (52px), not a text link: 2 of 2 posters missed the link (rerun 2026-11-29).
+    expect(v.secondary[0]).toEqual(expect.objectContaining({ kind: 'secondary', icon: 'person-off' }));
   });
 
   it('SILENT: the reply-time and refund sentences appear only when their policy values are set', () => {
