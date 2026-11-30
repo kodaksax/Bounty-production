@@ -38,16 +38,27 @@ export function MyJobsEmptyState({ onPostJob, onFindWork }: { onPostJob: () => v
   )
 }
 
-/** Nothing needs you — e.g. only offers waiting, or only older finished jobs. */
-export function NothingNeedsYou({ message }: { message: string }) {
+/**
+ * Nothing needs you — e.g. only offers waiting, or only older finished jobs.
+ * Words from describeNothingNeedsYou (lib/my-jobs/nothing-needs-you.ts).
+ */
+export function NothingNeedsYou({
+  message,
+  title = "You're all caught up",
+  icon = 'check-circle',
+}: {
+  message: string
+  title?: string
+  icon?: React.ComponentProps<typeof MaterialIcons>['name']
+}) {
   const { theme } = useAppThemeContext()
   const p = theme.poster
   const s = useMemo(() => makeStyles(p), [p])
   return (
     <View style={s.calm} testID="my-jobs-nothing">
-      <MaterialIcons name="check-circle" size={32} color={p.gt} />
+      <MaterialIcons name={icon} size={32} color={p.gt} />
       <Text style={s.calmTitle} accessibilityRole="header">
-        {"You're all caught up"}
+        {title}
       </Text>
       <Text style={s.body}>{message}</Text>
     </View>
