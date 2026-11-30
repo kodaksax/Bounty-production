@@ -8,17 +8,19 @@
  *    money is held while the job is in progress (v1 escrows at hire, from the
  *    poster's ledger, so the helper's own row is the place to look). The same
  *    rule as bountyHoldsUnreleasedEscrow.
- *  - bounty_payments for the helper's completed v2 jobs
+ *  - bounty_payments for the helper's v2 jobs
  *    (bounty_payments_select_participant): approved, but the transfer has not
- *    landed yet (release_pending). Still on the way, not yet ready: without
- *    this the money vanished from the Wallet between approval and arrival.
+ *    landed yet (release_pending). Still on the way, not yet ready. The job
+ *    is normally still in_progress then: a paid bounty can't be completed
+ *    until bounty_payments is 'released' (trg_bounties_a_paid_completion_guard).
+ *    'captured' is a funded job nobody has released, not one being sent.
  *  - completion_submissions for those jobs (completion_submissions_select_hunter)
  *    for "waiting for approval".
  *  - public_profiles for the posters' names, as the job page does.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { completionService } from '../lib/services/completion-service';
-import { getBountyPaymentSettlementStates } from '../lib/services/bounty-payments-service';
+import { getBountyPaymentStatuses } from '../lib/services/bounty-payments-service';
 import { disputeService } from '../lib/services/dispute-service';
 import { supabase } from '../lib/supabase';
 import { bountyHoldsUnreleasedEscrow } from '../lib/utils/payment-architecture';
@@ -50,13 +52,15 @@ export function isHeldForHelper(row: Pick<BountyRow, 'status' | 'amount' | 'is_f
 }
 
 /**
- * A completed v2 job whose release may not have landed: bounty_payments says.
- * (v1 releases in the same request that completes the job, and v3 settles in
- * the poster's approve call, so only v2 has this window.)
+ * A v2 job whose release may have been sent but not landed: bounty_payments
+ * says. In progress is the usual case (the completion guard waits for
+ * 'released'); completed is kept for rows completed another way. (v1
+ * releases in the same request that completes the job, and v3 settles in the
+ * poster's approve call, so only v2 has this window.)
  */
 export function mayBeReleasing(row: Pick<BountyRow, 'status' | 'amount' | 'is_for_honor' | 'payment_architecture_version'>): boolean {
   return (
-    (row.status ?? '').toLowerCase() === 'completed' &&
+    ['in_progress', 'completed'].includes((row.status ?? '').toLowerCase()) &&
     Number(row.payment_architecture_version) === 2 &&
     !row.is_for_honor &&
     Number(row.amount ?? 0) > 0
@@ -126,7 +130,8 @@ export function useHelperWallet(
     }
     try {
       const [doingRes, postedRes, historyRes] = await Promise.all([
-        supabase.from('bounties').select(BOUNTY_COLUMNS).eq('accepted_by', userId).limit(200),
+        // Newest first, so the cap drops old finished jobs, never a current one.
+        supabase.from('bounties').select(BOUNTY_COLUMNS).eq('accepted_by', userId).order('created_at', { ascending: false }).limit(200),
         supabase.from('bounties').select('id', { count: 'exact', head: true }).or(`poster_id.eq.${userId},user_id.eq.${userId}`),
         historyIds.length > 0
           ? supabase.from('bounties').select(BOUNTY_COLUMNS).in('id', historyIds)
@@ -141,11 +146,12 @@ export function useHelperWallet(
       const releasingCandidates = doingRows.filter(mayBeReleasing);
       const releasing = new Set<string>();
       if (releasingCandidates.length > 0) {
-        // A failed read leaves them out (as before) rather than failing the Wallet.
-        const states = await getBountyPaymentSettlementStates(releasingCandidates.map((b) => String(b.id))).catch(
+        // A failed read leaves them as they were (in progress stays held, by
+        // its submission) rather than failing the Wallet.
+        const statuses = await getBountyPaymentStatuses(releasingCandidates.map((b) => String(b.id))).catch(
           () => new Map<string, string>()
         );
-        for (const [id, state] of states) if (state === 'pending') releasing.add(id);
+        for (const [id, status] of statuses) if (status === 'release_pending') releasing.add(id);
       }
       const held = doingRows.filter((b) => isHeldForHelper(b) || releasing.has(String(b.id)));
       const [subs, nameMap, disputed] = await Promise.all([

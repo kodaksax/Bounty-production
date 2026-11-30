@@ -59,7 +59,8 @@ describe('On the way to you', () => {
     expect(heldJobStage(null)).toBe('working');
     expect(heldJobStage('pending')).toBe('submitted');
     expect(heldJobStage('revision_requested')).toBe('changes_requested');
-    expect(heldJobStage('approved')).toBe('working');
+    // Approved but still held: the money is being sent, not waiting on approval.
+    expect(heldJobStage('approved')).toBe('releasing');
 
     const working = describeOnTheWay([dryCleaning, tap])!;
     expect(working.countLine).toBe('2 jobs · paid when approved');
@@ -85,6 +86,10 @@ describe('On the way to you', () => {
     const mixed = describeOnTheWay([{ ...tap, releasing: true }, { ...dryCleaning, submissionStatus: 'pending' }])!;
     expect(mixed.amount).toBe('$64.40');
     expect(mixed.countLine).toBe('2 jobs · 1 waiting for approval');
+    // An approved submission on a held job never reads "Paid when Lee approves".
+    const approved = describeOnTheWay([{ ...tap, submissionStatus: 'approved' }])!;
+    expect(approved.jobs[0].detail).toBe('Lee approved. Bounty is sending it to your wallet');
+    expect(approved.jobs[0].detail).not.toMatch(/when Lee approves/);
   });
 
   it('has a $0.00 line that says where a first job will show', () => {

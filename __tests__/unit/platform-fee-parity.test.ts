@@ -74,6 +74,24 @@ describe('one fee value for the app and the functions (8%, owner 2026-11-29)', (
     expect(bp.indexOf('readPlatformFeeSetting(', bpRelease)).toBeLessThan(bp.indexOf('stripe.', bpRelease));
   });
 
+  it('web-account refuses only the routes that show a take-home, not every route', () => {
+    const src = fs.readFileSync(path.join(__dirname, '../..', 'supabase/functions/web-account/index.ts'), 'utf8');
+    // The refusal is the catch's, reached when a take-home is computed...
+    expect(src).toMatch(/err instanceof PlatformFeeSettingError[\s\S]{0,200}code: err\.code \}, 500\)/);
+    // ...not a return before routing, which took /message and the rest down with it.
+    const firstRoute = src.indexOf("subPath === '/overview'");
+    expect(src.slice(0, firstRoute)).not.toMatch(/if \(!feeSetting\.ok\)[\s\S]{0,200}return reply/);
+    // The routes that show no money never read the fee.
+    const routeBody = (route: string) => {
+      const start = src.indexOf(`subPath === '${route}'`);
+      const next = src.indexOf('subPath === ', start + 1);
+      return src.slice(start, next === -1 ? undefined : next);
+    };
+    for (const route of ['/message', '/accept', '/payout-link']) {
+      expect(routeBody(route)).not.toMatch(/feePercent\(|payments\(|bountyState\(/);
+    }
+  });
+
   it('services/api keeps no 5% fee fallback', () => {
     const cfg = fs.readFileSync(path.join(__dirname, '../..', 'services/api/src/config/index.ts'), 'utf8');
     const wallet = fs.readFileSync(path.join(__dirname, '../..', 'services/api/src/services/consolidated-wallet-service.ts'), 'utf8');

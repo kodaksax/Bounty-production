@@ -55,6 +55,10 @@ export interface OnTheWay {
 
 export function heldJobStage(submissionStatus: string | null | undefined): HeldJobStage {
   const s = (submissionStatus ?? '').toLowerCase();
+  // Approved while the money is still held: the release is under way (or
+  // being retried). It used to fall through to "Paid when Lee approves your
+  // work", after Lee had approved.
+  if (s === 'approved') return 'releasing';
   if (s === 'revision_requested') return 'changes_requested';
   if (s === 'pending') return 'submitted';
   return 'working';
