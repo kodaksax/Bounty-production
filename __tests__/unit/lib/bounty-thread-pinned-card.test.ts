@@ -127,10 +127,10 @@ describe('selectPinnedThreadCard', () => {
 
 describe('describeJobStrip', () => {
   it('says "held" only once someone is chosen', () => {
-    expect(describeJobStrip({ role: 'hunter', viewerId: HUNTER, bounty: hired, counterpartName: 'Jordan' }).text).toBe(
+    expect(describeJobStrip({ role: 'hunter', viewerId: HUNTER, bounty: hired, counterpartName: 'Jordan', moneyKind: 'held' }).text).toBe(
       "You're doing this · $80 held by Bounty"
     );
-    expect(describeJobStrip({ role: 'poster', viewerId: 'poster-1', bounty: hired, counterpartName: 'Maya' }).text).toBe(
+    expect(describeJobStrip({ role: 'poster', viewerId: 'poster-1', bounty: hired, counterpartName: 'Maya', moneyKind: 'held' }).text).toBe(
       'You posted this · $80 held by Bounty'
     );
     expect(
@@ -177,6 +177,14 @@ describe('describeJobStrip', () => {
     });
     expect(strip.text).toMatch(/^You did this · \$\d+(\.\d\d)? released to your wallet$/);
     expect(strip.text).not.toMatch(/paid/i);
+  });
+
+  it('says "held" only when the stage does: never while the stage is loading (single-job-stage)', () => {
+    // Before: the strip said "held" from the job row alone, ahead of the status row.
+    for (const moneyKind of [null, undefined, 'none', 'ph', 'warn'] as const) {
+      expect(describeJobStrip({ role: 'poster', viewerId: 'poster-1', bounty: hired, counterpartName: 'Maya', moneyKind }).text).toBe('You posted this');
+      expect(describeJobStrip({ role: 'hunter', viewerId: HUNTER, bounty: hired, counterpartName: 'Jordan', moneyKind }).text).toBe("You're doing this");
+    }
   });
 
   it('someone else chosen: still "You offered", no money claimed', () => {

@@ -45,7 +45,8 @@ import { firstName, formatJobAmount } from '../../../../lib/my-jobs/format';
 import { useWorksBothSides } from '../../../../lib/my-jobs/side-labels-store';
 import { bountyAppTabPath } from '../../../../lib/navigation/bounty-app-tab';
 import { trackWorkspacePrimaryTapped } from '../../../../lib/services/focus-analytics';
-import { describeHunterStage, type HunterActionKey } from '../../../../lib/utils/hunter-stage-copy';
+import { type HunterActionKey } from '../../../../lib/utils/hunter-stage-copy';
+import { jobStage } from '../../../../lib/utils/job-stage';
 
 export default function HunterWorkInProgressScreen() {
   const { theme } = useAppThemeContext();
@@ -280,9 +281,10 @@ export default function HunterWorkInProgressScreen() {
   }, [jobConversation.loaded, jobConversation.messagesKnown, jobConversation.messages, lifecycle.bounty?.status, hiredAt, currentUserId]);
   const view = React.useMemo(() => {
     if (!bounty || !lifecycle.state) return null;
-    return describeHunterStage({
+    return jobStage('hunter', {
       payingSlow,
       hired: hiredPhase,
+      cancellation: lifecycle.cancellation ? { requesterType: lifecycle.cancellation.requesterType } : null,
       bounty: bounty as any,
       lifecycle: lifecycle.state,
       posterName: lifecycle.otherParty.name,
@@ -290,8 +292,8 @@ export default function HunterWorkInProgressScreen() {
       submission: lifecycle.submission,
       hasDispute: lifecycle.hasDispute || hasActiveDispute,
       disputeOpenedByViewer: problems.dispute?.initiatorId ? String(problems.dispute.initiatorId) === String(currentUserId) : null,
-    });
-  }, [bounty, lifecycle.state, lifecycle.otherParty.name, lifecycle.submission, lifecycle.hasDispute, hasActiveDispute, request?.status, problems.dispute, currentUserId, payingSlow, hiredPhase]);
+    }).view;
+  }, [bounty, lifecycle.state, lifecycle.otherParty.name, lifecycle.submission, lifecycle.hasDispute, lifecycle.cancellation, hasActiveDispute, request?.status, problems.dispute, currentUserId, payingSlow, hiredPhase]);
 
   // Work already sent and waiting: that step has its own screen (H.9).
   React.useEffect(() => {
@@ -357,6 +359,9 @@ export default function HunterWorkInProgressScreen() {
           return;
         case 'cant_do':
           requestCancellation();
+          return;
+        case 'respond_cancellation':
+          router.push(`/bounty/${routeBountyId}/cancellation-response` as never);
           return;
         case 'see_report':
         case 'add_info':

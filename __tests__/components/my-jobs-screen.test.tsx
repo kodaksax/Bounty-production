@@ -189,7 +189,7 @@ describe('My Jobs — the featured job', () => {
     // The applicants sheet is closed, so nothing counts as viewed yet.
     expect(mockListViews.mock.calls.every(([args]) => args.enabled === false)).toBe(true);
 
-    fireEvent.press(within(card).getByText('Review the 2 people'));
+    fireEvent.press(within(card).getByText('See each person'));
     expect(mockPush).toHaveBeenCalledWith({ pathname: '/postings/[bountyId]', params: { bountyId: 'b-garage' } });
   });
 

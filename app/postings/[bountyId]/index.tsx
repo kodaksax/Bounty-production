@@ -96,12 +96,12 @@ import { isPhase2Bounty, isV3Bounty } from '../../../lib/utils/payment-architect
 import {
   describeApplicant,
   describeApplicantBrief,
-  describePosterStage,
   formatClock,
   posterHeaderMeta,
   type OpenJobCharge,
   type PosterActionKey,
 } from '../../../lib/utils/poster-stage-copy';
+import { jobStage } from '../../../lib/utils/job-stage';
 import { formatPublicLocation } from '../../../lib/utils/public-location';
 import { markBountyRemovedLocally } from '../../../lib/utils/bounty-visibility';
 import { shareBounty } from '../../../lib/utils/share-utils';
@@ -676,7 +676,7 @@ export default function BountyDashboard() {
 
   const view = useMemo(() => {
     if (!bounty || !state) return null;
-    return describePosterStage({
+    return jobStage('poster', {
       bounty: bounty as any,
       lifecycle: state,
       helperName,
@@ -693,17 +693,16 @@ export default function BountyDashboard() {
           }
         : null,
       openJobCharge,
-      // Hired but the phase's reads aren't in yet (the moment right after
-      // choosing someone, when the page is already showing): "Ana is your
-      // helper" is true whatever the phase turns out to be; "working" isn't
-      // (found on the staging hire replay, E2E-05).
-      hired: hiredPhase ?? (hiredWorking ? { phase: 'hired', hiredAt: hireAt, silentSince: null, othersClosed: [] } : null),
+      // Null until the phase's reads are in: jobStage then says "hired",
+      // never "working" (E2E-05).
+      hired: hiredPhase,
+      hiredAt: hireAt,
       paymentConfirmingFor: unresolvedDeposit?.hunterName ?? null,
       justPosted: posted === '1' || posted === 'true',
       expiryHours: expiryPolicy.expiryHours,
       canRate: !alreadyRated,
       payingSlow,
-    });
+    }).view;
   }, [
     bounty,
     state,
@@ -716,7 +715,6 @@ export default function BountyDashboard() {
     currentUserId,
     openJobCharge,
     hiredPhase,
-    hiredWorking,
     hireAt,
     unresolvedDeposit,
     posted,

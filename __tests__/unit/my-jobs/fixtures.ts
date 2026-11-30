@@ -67,6 +67,7 @@ export function makeInput(
     conversations: [],
     now: NOW,
     getSubmission: (id) => submissions.get(id),
+    getOverlay: () => lifecycleExtras,
     getLifecycle: (b, variant) => {
       const submission = input.getSubmission(String(b.id));
       return resolveBountyLifecycle({

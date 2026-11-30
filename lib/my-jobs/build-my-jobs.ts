@@ -5,32 +5,27 @@
  * lookups, so every state the tab can show is covered by
  * __tests__/unit/my-jobs/build-my-jobs.test.ts without React or a network.
  *
- * Copy follows the design's four questions — what's happening, what it means,
- * what's next, and the money truth — and never says "paid" before the poster
- * approves. Where a state has no hand-written copy, the shared lifecycle
- * resolver's headline and explanation are used, so the tab never disagrees
- * with the job's own screen.
+ * Where a job is comes from jobStage (lib/utils/job-stage.ts), the same call
+ * the job page and the job chat make, so a card can't say something the job
+ * page doesn't (refactor/single-job-stage). This file only gathers the
+ * inputs from the list's records and draws the answer as a card: the status
+ * line is the stage's headline, the detail its meaning and money line, the
+ * button its next step, and the rank comes from the stage key.
  */
 import { calculateHunterEarnings } from '../constants/fees';
 import type { BountyRequestWithDetails } from '../services/bounty-request-service';
 import type { CompletionSubmission } from '../services/completion-service';
 import type { Bounty } from '../services/database.types';
 import type { Conversation } from '../types';
-import type { BountyLifecycleState } from '../utils/bounty-lifecycle';
+import type { BountyLifecycleInput, BountyLifecycleState, BountyLifecycleTone } from '../utils/bounty-lifecycle';
+import { jobStage, type HunterJobStage, type PosterJobStage } from '../utils/job-stage';
+import type { StageKey } from '../utils/stage-copy-types';
 import { sortJobs } from './featured-job';
-import {
-  firstName,
-  formatJobAmount,
-  formatJobDay,
-  getBountyCategoryIcon,
-  getBountyCoverUri,
-  peopleWant,
-} from './format';
-import { isHireWelcomeMessage } from '../messaging/hire-welcome';
+import { firstName, formatJobAmount, formatJobDay, getBountyCategoryIcon, getBountyCoverUri } from './format';
 import { usableName } from '../services/public-names';
 import { FOCUS_POLICY } from '../constants/focus-policy';
-import { resolveHiredPhase, sinceDay, type HiredPhaseResult } from '../utils/hired-phase';
-import type { JobRank, JobSide, JobStatusLine, JobTarget, MyJob, MyJobsModel, MyOffer } from './types';
+import { resolveHiredPhase, type HiredPhaseResult } from '../utils/hired-phase';
+import type { IconName, JobRank, JobSide, JobStatusLine, JobTarget, MyJob, MyJobsModel, MyOffer } from './types';
 import { JOB_RANK } from './types';
 import { isLiveJob, threadsThatCountForJob } from '../messaging/pair-job-threads';
 
@@ -47,6 +42,11 @@ export interface BuildMyJobsInput {
   hiddenBountyIds?: ReadonlySet<string>;
   getLifecycle: (bounty: Bounty, variant: 'owner' | 'hunter') => BountyLifecycleState;
   getSubmission: (bountyId: string) => CompletionSubmission | null | undefined;
+  /**
+   * The per-job overlays the list reads (an open problem report, a pending
+   * request to cancel and who asked): the same ones getLifecycle resolves with.
+   */
+  getOverlay?: (bounty: Bounty) => Partial<BountyLifecycleInput>;
   /** When the helper was chosen on a job the viewer posted (the accepted offer's accepted_at). */
   getHireTime?: (bountyId: string) => string | null | undefined;
   /**
@@ -100,8 +100,6 @@ export function hiredPhaseFromThread(
     now,
   });
 }
-
-const PAST_STATUSES = new Set(['completed', 'cancelled', 'archived', 'deleted']);
 
 /**
  * How many jobs the viewer and `personId` have going together (hired, not
@@ -178,30 +176,6 @@ function findCounterpart(
 }
 
 /**
- * True once the two people have actually written to each other on this job.
- * The automatic "You've been selected" message and the server's event cards
- * ("Applied to this bounty.") open the thread but aren't coordination.
- */
-function hasCoordinated(thread: Conversation | null, lastPersonMessages?: ReadonlyMap<string, string | null>): boolean {
-  if (!thread) return false;
-  if (thread.myLastMessageAt !== undefined || thread.otherLastMessageAt !== undefined) {
-    return !!(thread.myLastMessageAt || thread.otherLastMessageAt);
-  }
-  if (lastPersonMessages?.has(thread.id)) return !!lastPersonMessages.get(thread.id);
-  return !!thread.lastMessage && !isHireWelcomeMessage(thread.lastMessage);
-}
-
-/**
- * Where a lifecycle action goes. "Send a message" must open the conversation
- * it names; everything else is handled on the job's own screen.
- */
-function lifecycleCta(lifecycle: BountyLifecycleState, workspace: JobTarget, thread: JobTarget) {
-  const action = lifecycle.primaryAction;
-  if (!action) return { label: 'Open the job', target: workspace };
-  return { label: action.label, target: action.key === 'message' ? thread : workspace };
-}
-
-/**
  * When a missed deadline became a problem. `end_date` is the job's deadline;
  * `deadline` is the time-sensitive variant.
  */
@@ -226,16 +200,6 @@ function earliest(...isos: (string | null | undefined)[]): string | null {
   return isos.filter((v): v is string => !!v).sort()[0] ?? null;
 }
 
-function imageCount(submission: CompletionSubmission | null | undefined): number {
-  return (submission?.proof_items ?? []).filter((p) => p?.type === 'image').length;
-}
-
-function sentAPhrase(submission: CompletionSubmission | null | undefined): string {
-  const photos = imageCount(submission);
-  if (photos === 0) return 'sent a note';
-  return `sent a note and ${photos === 1 ? '1 photo' : `${photos} photos`}`;
-}
-
 function quote(text: string | null | undefined): string | null {
   const t = text?.trim();
   return t ? `“${t}”` : null;
@@ -249,15 +213,99 @@ function sentence(...parts: (string | null | undefined | false)[]): string {
   return parts.filter(Boolean).join(' ');
 }
 
-/** The problem overlay — a dispute (support is on it) or a cancellation request. */
-function problemStatus(lifecycle: BountyLifecycleState): JobStatusLine | null {
-  if (lifecycle.status === 'cancellation_requested') {
-    return { icon: 'gavel', text: lifecycle.headline, tone: 'warning' };
-  }
-  if (lifecycle.waitingOn === 'support') {
-    return { icon: 'support-agent', text: 'Bounty is looking into it', tone: 'warning' };
-  }
-  return null;
+/** "3 people want to help." → "3 people want to help": a card's status is a line, not a sentence. */
+function statusText(headline: string): string {
+  return headline.replace(/\.$/, '');
+}
+
+// ── How a card draws a stage ─────────────────────────────────────────────
+// The stage itself is jobStage's (lib/utils/job-stage.ts), the same answer
+// the job page and the chat give. These tables only say how My Jobs draws
+// it: the icon and tone beside the status line, and where the job sorts
+// (JOB_RANK, the design's "Which job is featured").
+
+interface CardLook {
+  icon: IconName;
+  tone: BountyLifecycleTone;
+  rank: JobRank;
+}
+
+const POSTED_LOOK: Record<StageKey, CardLook> = {
+  posted: { icon: 'hourglass-empty', tone: 'progress', rank: JOB_RANK.waiting },
+  choosing: { icon: 'groups', tone: 'action', rank: JOB_RANK.newOffers },
+  payment_confirming: { icon: 'payments', tone: 'warning', rank: JOB_RANK.waiting },
+  not_chosen: { icon: 'block', tone: 'neutral', rank: JOB_RANK.finished },
+  hired: { icon: 'handshake', tone: 'progress', rank: JOB_RANK.waiting },
+  working: { icon: 'construction', tone: 'progress', rank: JOB_RANK.waiting },
+  silent: { icon: 'hourglass-empty', tone: 'warning', rank: JOB_RANK.waitingOnYou },
+  change_requested: { icon: 'edit-note', tone: 'progress', rank: JOB_RANK.waiting },
+  reviewing: { icon: 'task-alt', tone: 'action', rank: JOB_RANK.waitingOnYou },
+  paying: { icon: 'payments', tone: 'progress', rank: JOB_RANK.waiting },
+  releasing: { icon: 'check-circle', tone: 'positive', rank: JOB_RANK.finished },
+  finished: { icon: 'check-circle', tone: 'positive', rank: JOB_RANK.finished },
+  paused: { icon: 'support-agent', tone: 'warning', rank: JOB_RANK.problem },
+  cancel_requested: { icon: 'gavel', tone: 'warning', rank: JOB_RANK.problem },
+  deadline_passed: { icon: 'schedule', tone: 'warning', rank: JOB_RANK.waitingOnYou },
+  closed: { icon: 'cancel', tone: 'neutral', rank: JOB_RANK.finished },
+};
+
+const DOING_LOOK: Record<StageKey, CardLook> = {
+  ...POSTED_LOOK,
+  choosing: { icon: 'hourglass-empty', tone: 'progress', rank: JOB_RANK.waiting },
+  hired: { icon: 'handshake', tone: 'action', rank: JOB_RANK.waitingOnYou },
+  working: { icon: 'construction', tone: 'progress', rank: JOB_RANK.working },
+  change_requested: { icon: 'edit-note', tone: 'action', rank: JOB_RANK.waitingOnYou },
+  reviewing: { icon: 'hourglass-empty', tone: 'progress', rank: JOB_RANK.waiting },
+  releasing: { icon: 'task-alt', tone: 'positive', rank: JOB_RANK.finished },
+  finished: { icon: 'task-alt', tone: 'positive', rank: JOB_RANK.finished },
+};
+
+/** Over: the card lists under past jobs and never needs the viewer. */
+const OVER: ReadonlySet<StageKey> = new Set<StageKey>(['releasing', 'finished', 'closed', 'not_chosen']);
+
+/** The stage's next step a card can take the viewer to. Anything else opens the job. */
+const CARD_ACTIONS: ReadonlySet<string> = new Set([
+  'message',
+  'see_people',
+  'review_work',
+  'respond_cancellation',
+  'see_report',
+  'add_details',
+  'tell_done',
+]);
+
+/** The card's button, from the stage's next step: "Message Ana" opens the chat, the rest the job. */
+function cardCta(
+  stage: { stageKey: StageKey; nextAction: { key: string; label: string } | null },
+  workspace: JobTarget,
+  thread: JobTarget,
+  over: { label: string }
+): { label: string; target: JobTarget } {
+  if (OVER.has(stage.stageKey)) return { label: over.label, target: workspace };
+  const next = stage.nextAction;
+  if (!next || !CARD_ACTIONS.has(next.key)) return { label: 'Open the job', target: workspace };
+  return { label: next.label, target: next.key === 'message' ? thread : workspace };
+}
+
+/**
+ * What it means, then the money line when the sentence doesn't already say
+ * it. A change the poster asked for is quoted in its place: it is what the
+ * helper needs to read (the job page shows it in its own box).
+ */
+function cardDetail(stage: {
+  stageKey: StageKey;
+  view: { means: string; show?: object };
+  moneyLine: { text: string } | null;
+}): string {
+  const money = stage.stageKey === 'paying' || stage.stageKey === 'releasing' ? null : stage.moneyLine?.text;
+  const asked = (stage.view.show as { changeRequested?: string | null } | undefined)?.changeRequested;
+  return sentence(quote(asked) ?? stage.view.means, money);
+}
+
+/** The pending request to cancel, as jobStage takes it, from the list's overlay. */
+function cancellationFrom(overlay: Partial<BountyLifecycleInput>) {
+  const by = overlay.cancellationRequestedByRole ?? null;
+  return by ? { requesterType: by } : null;
 }
 
 interface JobDraft {
@@ -293,174 +341,81 @@ function withUnread(
 
 // ── Jobs the viewer posted ────────────────────────────────────────────────
 
+/**
+ * The poster's stage for one posted job, from the records My Jobs loaded:
+ * the same jobStage call the job page makes. My Jobs doesn't read the open
+ * job's charge, the offer-expiry window or whether the poster already rated,
+ * so those lines are left out rather than guessed.
+ */
+export function postedJobStage(bounty: Bounty, input: BuildMyJobsInput): PosterJobStage {
+  return postedStageAndPhase(bounty, input).stage;
+}
+
+function postedStageAndPhase(bounty: Bounty, input: BuildMyJobsInput): { stage: PosterJobStage; phase: HiredPhaseResult | null } {
+  const now = input.now ?? new Date();
+  const bountyId = String(bounty.id);
+  const lifecycle = input.getLifecycle(bounty, 'owner');
+  const overlay = input.getOverlay?.(bounty) ?? {};
+  const offers = bounty.status === 'open' ? input.pendingApplicationsByBounty.get(bountyId) ?? [] : [];
+  const helperId = bounty.accepted_by ? String(bounty.accepted_by) : null;
+  const { pair, name: helperFull } = findCounterpart(input.conversations, input.viewerId, helperId, bountyId, input.publicNames);
+  const submission = input.getSubmission(bountyId);
+  const hiredAt = input.getHireTime?.(bountyId) ?? null;
+  const phase =
+    bounty.status === 'in_progress' && submission?.status !== 'revision_requested'
+      ? hiredPhaseFromThread(threadsForStage(pair, bountyId, input, helperId), 'other', hiredAt, now)
+      : null;
+  const stage = jobStage('poster', {
+    bounty,
+    lifecycle,
+    helperName: helperFull,
+    applicantCount: offers.length,
+    submission,
+    hasDispute: !!overlay.hasDispute,
+    cancellation: cancellationFrom(overlay),
+    openJobCharge: null,
+    hired: phase ? { ...phase, hiredAt, othersClosed: [] } : null,
+    hiredAt,
+    now,
+  });
+  return { stage, phase };
+}
+
 function buildPostedJob(bounty: Bounty, input: BuildMyJobsInput): MyJob {
   const now = input.now ?? new Date();
   const bountyId = String(bounty.id);
   const lifecycle = input.getLifecycle(bounty, 'owner');
   const offers = bounty.status === 'open' ? input.pendingApplicationsByBounty.get(bountyId) ?? [] : [];
   const helperId = bounty.accepted_by ? String(bounty.accepted_by) : null;
-  const { thread: conv, pair, name: helperFull } = findCounterpart(input.conversations, input.viewerId, helperId, bountyId, input.publicNames);
+  const { thread: conv, name: helperFull } = findCounterpart(input.conversations, input.viewerId, helperId, bountyId, input.publicNames);
   const helper = firstName(helperFull);
-  const helperLabel = helper ?? 'Your helper';
   const amount = formatJobAmount(bounty.amount, bounty.is_for_honor);
-  const honor = !!bounty.is_for_honor;
   const submission = input.getSubmission(bountyId);
-  // Hired, working toward a submission: hired / working / silent (null when unknown).
-  const helperPhase =
-    bounty.status === 'in_progress' && submission?.status !== 'revision_requested'
-      ? hiredPhaseFromThread(threadsForStage(pair, bountyId, input, helperId), 'other', input.getHireTime?.(bountyId), now)
-      : null;
   const workspace: JobTarget = { kind: 'workspace', side: 'posted', bountyId };
   const thread: JobTarget = { kind: 'thread', side: 'posted', bountyId, withId: helperId };
-  const finished = PAST_STATUSES.has(String(bounty.status)) || lifecycle.group === 'past';
-  const heldLine = honor ? null : `Your ${amount} is with Bounty. Nobody is paid until you approve.`;
-  // The money truth depends on when this job is funded: at_accept jobs are
-  // paid when the poster chooses someone, at_post jobs when they were posted.
-  // An unknown mode claims neither, so it can never deny a real payment.
-  const fundedAtAccept = !honor && bounty.funding_mode === 'at_accept';
-  const fundedAtPost = !honor && bounty.funding_mode === 'at_post';
-  const payWhenChoosing = fundedAtAccept
-    ? 'You only pay when you choose.'
-    : fundedAtPost
-      ? `Your ${amount} is already held by Bounty.`
-      : null;
 
-  let draft: JobDraft;
-  const problem = problemStatus(lifecycle);
-  if (problem) {
-    draft = {
-      rank: JOB_RANK.problem,
-      status: problem,
-      detail: sentence(lifecycle.explanation, lifecycle.nextStep),
-      cta: lifecycleCta(lifecycle, workspace, thread),
-      attentionSince: updatedAt(bounty),
-    };
-  } else if (lifecycle.paying) {
-    // Approved; the job row hasn't read back finished yet. Never "working".
-    draft = {
-      rank: JOB_RANK.waiting,
-      status: {
-        icon: 'payments',
-        text: honor ? `You approved ${helper ? `${helper}'s` : 'the'} work` : `Paying ${helper ?? 'your helper'}`,
-        tone: 'progress',
-      },
-      detail: honor
-        ? 'It was for honor, so no money moves.'
-        : `You approved the work. Bounty is sending your ${amount} to ${helper ?? 'your helper'}.`,
-      cta: { label: 'See the job', target: workspace },
-      attentionSince: updatedAt(bounty),
-    };
-  } else if (lifecycle.status === 'deadline_passed') {
-    // Before offers and hired work: a missed deadline changes what to do
-    // (extend, repost or report), so the ordinary copy would mislead.
-    draft = {
-      rank: JOB_RANK.waitingOnYou,
-      status: { icon: 'schedule', text: lifecycle.headline, tone: 'warning' },
-      detail: sentence(lifecycle.explanation, lifecycle.nextStep),
-      cta: lifecycleCta(lifecycle, workspace, thread),
-      attentionSince: deadlineAt(bounty),
-    };
-  } else if (lifecycle.status === 'review_needed') {
-    draft = {
-      rank: JOB_RANK.waitingOnYou,
-      status: { icon: 'task-alt', text: `${helperLabel} says the job is done`, tone: 'action' },
-      detail: sentence(
-        `${helper ?? 'They'} ${sentAPhrase(submission)}.`,
-        'Check the work, then decide about payment.'
-      ),
-      cta: { label: 'Review the completed work', target: workspace },
-      attentionSince: submission?.submitted_at ?? updatedAt(bounty),
-    };
-  } else if (offers.length > 0) {
-    const count = offers.length;
-    draft = {
-      rank: JOB_RANK.newOffers,
-      status: { icon: 'groups', text: `${peopleWant(count)} to help`, tone: 'action' },
-      detail: sentence('See who they are, then choose one person.', payWhenChoosing),
-      cta: {
-        label: count === 1 ? 'Review the offer' : `Review the ${count} people`,
-        // F.1 → C: the workspace, then one person at a time (D).
-        target: workspace,
-      },
-      attentionSince: earliest(...offers.map((o) => o.created_at)),
-    };
-  } else if (finished) {
-    // `positive` = released; `progress` = approved, release still settling.
-    const released = lifecycle.status === 'completed' && lifecycle.tone === 'positive';
-    draft = {
-      rank: JOB_RANK.finished,
-      status:
-        lifecycle.status === 'completed'
-          ? {
-              icon: 'check-circle',
-              text: released && !honor ? `Released to ${helper ?? 'your helper'}` : lifecycle.headline,
-              tone: 'positive',
-            }
-          : { icon: 'cancel', text: lifecycle.headline, tone: 'neutral' },
-      detail: lifecycle.explanation,
-      cta: { label: 'See the summary', target: workspace },
-      attentionSince: updatedAt(bounty),
-    };
-  } else if (helperPhase?.phase === 'silent') {
-    // E2E-04: quiet past the threshold. Featured: it needs the poster.
-    const silent = helperPhase;
-    const day = sinceDay(silent.silentSince, now);
-    draft = {
-      rank: JOB_RANK.waitingOnYou,
-      status: {
-        icon: 'hourglass-empty',
-        text: day ? `You haven't heard from ${helper ?? 'your helper'} since ${day}` : `You haven't heard from ${helper ?? 'your helper'}`,
-        tone: 'warning',
-      },
-      detail: sentence(`People are sometimes just busy. Message ${helper ?? 'them'}, or tell us and we'll help.`, heldLine),
-      cta: { label: helper ? `Message ${helper}` : 'Message your helper', target: thread },
-      attentionSince: silent.silentSince ?? updatedAt(bounty),
-    };
-  } else if (helperPhase?.phase === 'hired') {
-    // E2E-05: just chosen, not a word yet: agree a day and time.
-    draft = {
-      rank: JOB_RANK.waiting,
-      status: { icon: 'handshake', text: `${helperLabel} is your helper`, tone: 'progress' },
-      detail: sentence(`Agree a day and time with ${helper ?? 'them'}.`, heldLine),
-      cta: { label: helper ? `Message ${helper}` : 'Message your helper', target: thread },
-      attentionSince: updatedAt(bounty),
-    };
-  } else if (bounty.status === 'in_progress') {
-    const changeAsked = submission?.status === 'revision_requested';
-    draft = {
-      rank: JOB_RANK.waiting,
-      status: changeAsked
-        ? { icon: 'edit-note', text: `You asked ${helper ?? 'your helper'} for a change`, tone: 'progress' }
-        : { icon: 'construction', text: `${helperLabel} is working on it`, tone: 'progress' },
-      detail: sentence(
-        changeAsked
-          ? `${helper ?? 'They'} will send the work again when it's done.`
-          : `${helper ?? 'They'}'ll let you know when it's done. You don't need to do anything until then.`,
-        heldLine
-      ),
-      cta: { label: helper ? `Message ${helper}` : 'Message your helper', target: thread },
-      attentionSince: updatedAt(bounty),
-    };
-  } else if (lifecycle.needsAttention) {
-    draft = {
-      rank: JOB_RANK.waitingOnYou,
-      status: { icon: 'schedule', text: lifecycle.headline, tone: 'warning' },
-      detail: sentence(lifecycle.explanation, lifecycle.nextStep),
-      cta: lifecycleCta(lifecycle, workspace, thread),
-      attentionSince: updatedAt(bounty),
-    };
-  } else {
-    draft = {
-      rank: JOB_RANK.waiting,
-      status: { icon: 'hourglass-empty', text: 'Waiting for offers', tone: 'progress' },
-      detail: sentence(
-        "People nearby can see it now. We'll tell you as soon as someone offers.",
-        fundedAtAccept ? "You haven't paid anything yet." : null
-      ),
-      cta: { label: 'Open the job', target: workspace },
-      attentionSince: bounty.created_at,
-    };
-  }
+  const { stage, phase } = postedStageAndPhase(bounty, input);
+  const look = POSTED_LOOK[stage.stageKey];
+  const finished = OVER.has(stage.stageKey);
+  const attentionSince =
+    stage.stageKey === 'reviewing'
+      ? submission?.submitted_at ?? updatedAt(bounty)
+      : stage.stageKey === 'choosing'
+        ? earliest(...offers.map((o) => o.created_at))
+        : stage.stageKey === 'silent'
+          ? phase?.silentSince ?? updatedAt(bounty)
+          : stage.stageKey === 'deadline_passed'
+            ? deadlineAt(bounty)
+            : stage.stageKey === 'posted'
+              ? bounty.created_at
+              : updatedAt(bounty);
+  let draft: JobDraft = {
+    rank: look.rank,
+    status: { icon: look.icon, text: statusText(stage.headline), tone: look.tone },
+    detail: cardDetail(stage),
+    cta: cardCta(stage, workspace, thread, { label: 'See the summary' }),
+    attentionSince,
+  };
 
   if (!finished) draft = withUnread(draft, conv, helper, 'posted', bountyId, helperId, input.lastPersonMessages);
 
@@ -472,6 +427,8 @@ function buildPostedJob(bounty: Bounty, input: BuildMyJobsInput): MyJob {
     side: 'posted',
     bounty,
     lifecycle,
+    stageKey: stage.stageKey,
+    step: stage.step,
     rank: draft.rank,
     needsYou: draft.rank <= JOB_RANK.newMessage && !finished,
     finished,
@@ -494,6 +451,38 @@ function buildPostedJob(bounty: Bounty, input: BuildMyJobsInput): MyJob {
 
 // ── Work the viewer is doing ─────────────────────────────────────────────
 
+/** The helper's stage for work they were chosen for: the job page's jobStage call. */
+export function doingJobStage(request: BountyRequestWithDetails, input: BuildMyJobsInput): HunterJobStage {
+  return doingStageAndPhase(request, input).stage;
+}
+
+function doingStageAndPhase(request: BountyRequestWithDetails, input: BuildMyJobsInput): { stage: HunterJobStage; phase: HiredPhaseResult | null } {
+  const now = input.now ?? new Date();
+  const bounty = request.bounty;
+  const bountyId = String(bounty.id);
+  const lifecycle = input.getLifecycle(bounty, 'hunter');
+  const overlay = input.getOverlay?.(bounty) ?? {};
+  const posterId = String(bounty.poster_id || bounty.user_id || '') || null;
+  const { pair, name: posterFull } = findCounterpart(input.conversations, input.viewerId, posterId, bountyId, input.publicNames);
+  const phase =
+    bounty.status === 'in_progress'
+      ? hiredPhaseFromThread(threadsForStage(pair, bountyId, input, posterId), 'me', acceptedAtOf(request), now)
+      : null;
+  const stage = jobStage('hunter', {
+    bounty,
+    lifecycle,
+    posterName: posterFull,
+    requestStatus: request.status,
+    requestRejectionSource: request.rejection_source ?? null,
+    submission: input.getSubmission(bountyId),
+    hasDispute: !!overlay.hasDispute,
+    cancellation: cancellationFrom(overlay),
+    hired: phase ? { phase: phase.phase, silentSince: phase.silentSince } : null,
+    now,
+  });
+  return { stage, phase };
+}
+
 function buildDoingJob(request: BountyRequestWithDetails, input: BuildMyJobsInput): MyJob {
   const now = input.now ?? new Date();
   const bounty = request.bounty;
@@ -501,127 +490,36 @@ function buildDoingJob(request: BountyRequestWithDetails, input: BuildMyJobsInpu
   const lifecycle = input.getLifecycle(bounty, 'hunter');
   const posterId = String(bounty.poster_id || bounty.user_id || '') || null;
   // Never bounties.username: a stored copy that defaults to '@user_unknown'.
-  const { thread: conv, pair, name: posterFull } = findCounterpart(input.conversations, input.viewerId, posterId, bountyId, input.publicNames);
+  const { thread: conv, name: posterFull } = findCounterpart(input.conversations, input.viewerId, posterId, bountyId, input.publicNames);
   const poster = firstName(posterFull);
-  const posterLabel = poster ?? 'The poster';
   const honor = !!bounty.is_for_honor;
-  const amount = formatJobAmount(bounty.amount, honor);
   const takeHome = formatJobAmount(calculateHunterEarnings(bounty.amount).net);
   const submission = input.getSubmission(bountyId);
-  // Chosen, nothing sent yet: hired / working / silent from this helper's own messages.
-  const myPhase = hiredPhaseFromThread(threadsForStage(pair, bountyId, input, posterId), 'me', acceptedAtOf(request), now);
   const workspace: JobTarget = { kind: 'workspace', side: 'doing', bountyId };
   const thread: JobTarget = { kind: 'thread', side: 'doing', bountyId };
-  const finished = PAST_STATUSES.has(String(bounty.status)) || lifecycle.group === 'past';
-  const possessive = poster ? `${poster}'s` : 'The';
-  const approves = poster ? `${poster} approves` : 'they approve';
-  const heldLine = honor
-    ? null
-    : `${possessive} ${amount} is held by Bounty. You get ${takeHome} after ${approves} your work.`;
 
-  let draft: JobDraft;
-  const problem = problemStatus(lifecycle);
-  if (problem) {
-    draft = {
-      rank: JOB_RANK.problem,
-      status: problem,
-      detail: sentence(lifecycle.explanation, lifecycle.nextStep),
-      cta: lifecycleCta(lifecycle, workspace, thread),
-      attentionSince: updatedAt(bounty),
-    };
-  } else if (finished) {
-    // `positive` = paid to the balance; `progress` = approved, still settling.
-    const paid = lifecycle.status === 'completed' && lifecycle.tone === 'positive';
-    draft = {
-      rank: JOB_RANK.finished,
-      status:
-        lifecycle.status === 'completed'
-          ? { icon: 'task-alt', text: paid && !honor ? `You earned ${takeHome}` : lifecycle.headline, tone: 'positive' }
-          : { icon: 'cancel', text: lifecycle.headline, tone: 'neutral' },
-      // The resolver describes the gross reward; a paid hunter's balance got
-      // the take-home, which is what the status line says too.
-      detail: paid && !honor ? `Your work was approved and ${takeHome} was added to your balance.` : lifecycle.explanation,
-      cta: { label: lifecycle.status === 'completed' && !honor ? 'See the payment' : 'See the summary', target: workspace },
-      attentionSince: updatedAt(bounty),
-    };
-  } else if (lifecycle.paying) {
-    // The poster approved; the job row hasn't read back finished yet.
-    draft = {
-      rank: JOB_RANK.waiting,
-      status: { icon: 'payments', text: `${posterLabel} approved your work`, tone: 'progress' },
-      detail: honor ? 'It was for honor, so no money moves.' : `Your ${takeHome} is on its way.`,
-      cta: { label: 'See the job', target: workspace },
-      attentionSince: updatedAt(bounty),
-    };
-  } else if (submission?.status === 'revision_requested') {
-    draft = {
-      rank: JOB_RANK.waitingOnYou,
-      status: { icon: 'edit-note', text: `${posterLabel} asked for a change`, tone: 'action' },
-      detail: sentence(
-        quote(submission.poster_feedback) ?? 'Make the change, then send the work again.',
-        honor ? null : `${amount} is still held. Nothing is paid until ${approves}.`
-      ),
-      cta: { label: 'Send updated work', target: workspace },
-      attentionSince: updatedAt(bounty),
-    };
-  } else if (lifecycle.status === 'deadline_passed') {
-    draft = {
-      rank: JOB_RANK.waitingOnYou,
-      status: { icon: 'schedule', text: lifecycle.headline, tone: 'warning' },
-      detail: sentence(lifecycle.explanation, lifecycle.nextStep),
-      cta: lifecycleCta(lifecycle, workspace, thread),
-      attentionSince: deadlineAt(bounty),
-    };
-  } else if (lifecycle.status === 'submitted_for_review') {
-    draft = {
-      rank: JOB_RANK.waiting,
-      status: { icon: 'hourglass-empty', text: `${posterLabel} is checking your work`, tone: 'progress' },
-      detail: honor
-        ? `${poster ?? 'They'} will approve it or ask for a change.`
-        : `Not paid yet. ${possessive} ${amount} is still held by Bounty. You get ${takeHome} when ${approves}.`,
-      cta: { label: poster ? `Message ${poster}` : 'Message the poster', target: thread },
-      attentionSince: submission?.submitted_at ?? updatedAt(bounty),
-    };
-  } else if (myPhase?.phase === 'silent') {
-    // E2E-04: the poster hasn't heard from this helper past the threshold.
-    const silent = myPhase;
-    const day = sinceDay(silent.silentSince, now);
-    draft = {
-      rank: JOB_RANK.waitingOnYou,
-      status: {
-        icon: 'hourglass-empty',
-        text: day ? `${posterLabel} hasn't heard from you since ${day}` : `${posterLabel} hasn't heard from you`,
-        tone: 'warning',
-      },
-      detail: sentence(`Send ${poster ?? 'them'} a message to say how the job is going.`, heldLine),
-      cta: { label: poster ? `Message ${poster}` : 'Message the poster', target: thread },
-      attentionSince: silent.silentSince ?? request.updated_at ?? updatedAt(bounty),
-    };
-  } else if (myPhase ? myPhase.phase === 'hired' : !hasCoordinated(conv, input.lastPersonMessages)) {
-    // Chosen, and nothing said yet: agreeing a time comes first. (On the
-    // fallback conversation list, "nothing said" is the older last-message test.)
-    draft = {
-      rank: JOB_RANK.waitingOnYou,
-      status: { icon: 'handshake', text: `${posterLabel} chose you`, tone: 'action' },
-      detail: sentence(
-        `Agree a time with ${poster ?? 'them'}.`,
-        honor ? null : `${possessive} ${amount} is already held by Bounty.`
-      ),
-      cta: { label: 'Agree a time', target: thread },
-      attentionSince: request.updated_at ?? updatedAt(bounty),
-    };
-  } else {
-    draft = {
-      rank: JOB_RANK.working,
-      status: { icon: 'construction', text: "You're doing this job", tone: 'progress' },
-      detail: sentence(
-        `When it's done, tell ${poster ?? 'them'} and send a photo or two.`,
-        heldLine
-      ),
-      cta: { label: poster ? `Tell ${poster} it's done` : "Tell them it's done", target: workspace },
-      attentionSince: request.updated_at ?? updatedAt(bounty),
-    };
-  }
+  const { stage, phase } = doingStageAndPhase(request, input);
+  const look = DOING_LOOK[stage.stageKey];
+  const finished = OVER.has(stage.stageKey);
+  const attentionSince =
+    stage.stageKey === 'reviewing'
+      ? submission?.submitted_at ?? updatedAt(bounty)
+      : stage.stageKey === 'deadline_passed'
+        ? deadlineAt(bounty)
+        : stage.stageKey === 'silent'
+          ? phase?.silentSince ?? request.updated_at ?? updatedAt(bounty)
+          : stage.stageKey === 'paused' || stage.stageKey === 'cancel_requested' || stage.stageKey === 'change_requested' || stage.stageKey === 'paying' || finished
+          ? updatedAt(bounty)
+          : request.updated_at ?? updatedAt(bounty);
+  let draft: JobDraft = {
+    rank: look.rank,
+    status: { icon: look.icon, text: statusText(stage.headline), tone: look.tone },
+    detail: cardDetail(stage),
+    cta: cardCta(stage, workspace, thread, {
+      label: stage.stageKey !== 'closed' && !honor ? 'See the payment' : 'See the summary',
+    }),
+    attentionSince,
+  };
 
   if (!finished) draft = withUnread(draft, conv, poster, 'doing', bountyId, null, input.lastPersonMessages);
 
@@ -633,6 +531,8 @@ function buildDoingJob(request: BountyRequestWithDetails, input: BuildMyJobsInpu
     side: 'doing',
     bounty,
     lifecycle,
+    stageKey: stage.stageKey,
+    step: stage.step,
     rank: draft.rank,
     needsYou: draft.rank <= JOB_RANK.newMessage && !finished,
     finished,
@@ -653,14 +553,31 @@ function buildDoingJob(request: BountyRequestWithDetails, input: BuildMyJobsInpu
 
 // ── Offers the viewer sent ────────────────────────────────────────────────
 
-function buildOffer(request: BountyRequestWithDetails, lifecycle: BountyLifecycleState, input: BuildMyJobsInput): MyOffer {
-  const now = input.now ?? new Date();
+/** An offer's stage: the same jobStage call the helper's job page makes for it. */
+export function offerStage(request: BountyRequestWithDetails, lifecycle: BountyLifecycleState, input: BuildMyJobsInput): HunterJobStage {
   const bounty = request.bounty;
   const posterId = String(bounty.poster_id || bounty.user_id || '');
   // Never bounties.username: a stored copy that defaults to '@user_unknown'.
   const posterFull = (posterId ? usableName(input.publicNames?.get(posterId)) : null) ?? null;
-  const poster = firstName(posterFull);
+  return jobStage('hunter', {
+    bounty,
+    lifecycle,
+    posterName: posterFull,
+    requestStatus: request.status,
+    requestRejectionSource: request.rejection_source ?? null,
+    submission: null,
+    hasDispute: false,
+    now: input.now,
+  });
+}
+
+function buildOffer(request: BountyRequestWithDetails, lifecycle: BountyLifecycleState, input: BuildMyJobsInput): MyOffer {
+  const now = input.now ?? new Date();
+  const bounty = request.bounty;
+  const posterId = String(bounty.poster_id || bounty.user_id || '');
+  const posterFull = (posterId ? usableName(input.publicNames?.get(posterId)) : null) ?? null;
   const sent = formatJobDay(request.created_at, now);
+  const stage = offerStage(request, lifecycle, input);
   const base = {
     key: `offer:${request.id ?? bounty.id}`,
     bountyId: String(bounty.id),
@@ -671,34 +588,25 @@ function buildOffer(request: BountyRequestWithDetails, lifecycle: BountyLifecycl
     amountLabel: formatJobAmount(bounty.amount, bounty.is_for_honor),
     icon: getBountyCategoryIcon(bounty.category),
     coverUri: getBountyCoverUri(bounty.attachments_json),
+    stageKey: stage.stageKey,
+    step: stage.step,
+    statusText: statusText(stage.headline),
   };
 
-  if (lifecycle.status === 'applied') {
+  if (stage.stageKey === 'choosing') {
     return {
       ...base,
       status: 'waiting',
-      statusText: `${poster ?? 'The poster'} hasn't chosen yet`,
       statusIcon: 'hourglass-empty',
-      detail: sentence('Nothing is held.', lifecycle.timingNote ?? null),
+      detail: sentence(stage.moneyLine?.text, lifecycle.timingNote ?? null),
       subtitle: join(posterFull, sent && `sent ${sent}`),
     };
   }
   const expired =
     request.rejection_source === 'system_expiry' || request.rejection_source === 'system_poster_absent';
-  const someoneElseChosen =
-    !!bounty.accepted_by && String(bounty.accepted_by) !== String(input.viewerId);
   return {
     ...base,
     status: 'not_going_ahead',
-    statusText: expired
-      ? 'Closed: no answer in time'
-      : someoneElseChosen
-        ? `${poster ?? 'The poster'} chose someone else`
-        : request.status === 'rejected' && request.rejection_source === 'poster'
-          ? `${poster ?? 'The poster'} didn't go ahead with your offer`
-          : bounty.status === 'cancelled'
-          ? 'This job was cancelled'
-          : 'This job closed',
     statusIcon: expired ? 'schedule' : 'block',
     detail: null,
     subtitle: posterFull ?? '',
@@ -714,6 +622,9 @@ function chosenOffer(job: MyJob): MyOffer {
     bounty: job.bounty,
     request,
     status: 'chosen',
+    // The live job's own stage: "chose you" is the group, the stage is the job's.
+    stageKey: job.stageKey,
+    step: job.step,
     title: job.title,
     posterName: job.counterpartName,
     amountLabel: formatJobAmount(job.bounty.amount, job.bounty.is_for_honor),

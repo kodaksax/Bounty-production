@@ -27,7 +27,7 @@ describe('names on My Jobs', () => {
   it("never shows the stored '@user_unknown' as the poster's name", () => {
     const model = buildMyJobs(makeInput({ hunterRequests: [request({ bounty: stored, status: 'accepted' })] }));
     expect(allText(model)).not.toMatch(UNRESOLVED);
-    expect(model.jobs[0].status.text).toBe('The poster chose you');
+    expect(model.jobs[0].status.text).toBe('You were chosen for this job');
   });
 
   it("uses the poster's public name, whatever the job row stored", () => {
@@ -37,7 +37,7 @@ describe('names on My Jobs', () => {
         publicNames: new Map([[POSTER, 'shoal_poster_08']]),
       })
     );
-    expect(model.jobs[0].status.text).toBe('shoal_poster_08 chose you');
+    expect(model.jobs[0].status.text).toBe('shoal_poster_08 chose you for this job');
     expect(allText(model)).not.toMatch(UNRESOLVED);
   });
 

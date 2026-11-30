@@ -12,6 +12,8 @@ import type { MaterialIcons } from '@expo/vector-icons';
 import type { BountyRequestWithDetails } from '../services/bounty-request-service';
 import type { Bounty } from '../services/database.types';
 import type { BountyLifecycleState, BountyLifecycleTone } from '../utils/bounty-lifecycle';
+import type { JobStep } from '../utils/job-steps';
+import type { StageKey } from '../utils/stage-copy-types';
 
 export type IconName = keyof typeof MaterialIcons.glyphMap;
 
@@ -62,6 +64,9 @@ export interface MyJob {
   side: JobSide;
   bounty: Bounty;
   lifecycle: BountyLifecycleState;
+  /** jobStage's answer for this job, the same as its job page and chat. */
+  stageKey: StageKey;
+  step: JobStep;
   rank: JobRank;
   /** Shown as "Needs you" in words. */
   needsYou: boolean;
@@ -100,6 +105,9 @@ export interface MyOffer {
   bounty: Bounty;
   request: BountyRequestWithDetails;
   status: OfferStatus;
+  /** jobStage's answer for this offer, the same as the helper's job page. */
+  stageKey: StageKey;
+  step: JobStep;
   title: string;
   posterName: string | null;
   amountLabel: string;

@@ -40,8 +40,9 @@ import { useBountyThread } from '../../../hooks/useBountyThread';
 import { useClosedOffers, useHireTime, useJobConversation } from '../../../hooks/useJobWorkspaceData';
 import { FOCUS_POLICY } from '../../../lib/constants/focus-policy';
 import { lastPersonMessageAt, resolveHiredPhase } from '../../../lib/utils/hired-phase';
-import { describeHunterStage, HUNTER_THREAD_COPY, hunterThreadPoster } from '../../../lib/utils/hunter-stage-copy';
-import { describePosterStage, POSTER_THREAD_COPY, posterThreadHelper } from '../../../lib/utils/poster-stage-copy';
+import { HUNTER_THREAD_COPY, hunterThreadPoster } from '../../../lib/utils/hunter-stage-copy';
+import { jobStage } from '../../../lib/utils/job-stage';
+import { POSTER_THREAD_COPY, posterThreadHelper } from '../../../lib/utils/poster-stage-copy';
 import { SHARED_THREAD_SCREEN } from '../../../lib/utils/shared-job-copy';
 import { useRejectRequest } from '../../../hooks/useRejectRequest';
 import { useValidUserId } from '../../../hooks/useValidUserId';
@@ -63,7 +64,7 @@ import type {
   BountyThreadRole,
 } from '../../../lib/utils/bounty-thread-events';
 import { hideBountyForHunter } from '../../../lib/utils/hunter-hidden-bounties';
-import { isPhase2Bounty, isV3Bounty } from '../../../lib/utils/payment-architecture';
+import { bountyHoldsUnreleasedEscrow, isPhase2Bounty, isV3Bounty } from '../../../lib/utils/payment-architecture';
 import { useWallet } from '../../../lib/wallet-context';
 import { ChatDetailScreen, type ChatTimelineItem } from '../chat-detail-screen';
 import { withAlpha } from '../../../lib/utils';
@@ -407,6 +408,10 @@ function BountyThreadScreen() {
       otherPartyName: otherName,
       submittedAt: submission?.submitted_at ?? null,
       reviewEscalatedAt: submission?.review_escalated_at ?? null,
+      // The same money rule as the job page and My Jobs (useBountyLifecycle,
+      // useMyJobsData): without it the chat said "Released" for a release
+      // the page still showed as settling.
+      paymentState: bountyHoldsUnreleasedEscrow(bounty as any) ? 'held' : 'released',
     });
   }, [bounty, role, viewerId, request, submission, hasActiveDispute, cancellation, otherName, posterOfferCount]);
 
@@ -446,10 +451,11 @@ function BountyThreadScreen() {
   const hiredHelperName =
     role === 'poster' && counterpart?.id && helperId && String(counterpart.id) === helperId ? otherName : null;
   const disputeOpenedByViewer = dispute?.initiatorId ? String(dispute.initiatorId) === String(viewerId) : null;
+  const openCancellation = cancellation?.status === 'pending' ? cancellation : null;
   const stageView = useMemo(() => {
     if (!bounty || !lifecycle || thread.loading || !hiredReady) return null;
     if (role === 'poster') {
-      return describePosterStage({
+      return jobStage('poster', {
         bounty: bounty as any,
         lifecycle,
         helperName: hiredHelperName,
@@ -457,25 +463,25 @@ function BountyThreadScreen() {
         submission,
         hasDispute: hasActiveDispute,
         disputeOpenedByViewer,
-        cancellation: cancellation
+        // Only an open request: the thread also loads a declined or accepted
+        // one for its timeline cards.
+        cancellation: openCancellation
           ? {
-              requesterType: cancellation.requesterType,
-              reason: cancellation.reason,
-              refundAmount: cancellation.refundAmount ?? null,
-              refundPercentage: cancellation.refundPercentage ?? null,
+              requesterType: openCancellation.requesterType,
+              reason: openCancellation.reason,
+              refundAmount: openCancellation.refundAmount ?? null,
+              refundPercentage: openCancellation.refundPercentage ?? null,
             }
           : null,
         // The chat shows the stage line, not the money line, so it never asks
         // the server whether an open job was charged.
         openJobCharge: null,
-        hired: hiredPhase
-          ? { ...hiredPhase, hiredAt, othersClosed: closedOffers.names }
-          : hiredWorking
-            ? { phase: 'hired', hiredAt, silentSince: null, othersClosed: [] }
-            : null,
-      });
+        // Null until the phase's reads are in: jobStage then says "hired".
+        hired: hiredPhase ? { ...hiredPhase, hiredAt, othersClosed: closedOffers.names } : null,
+        hiredAt,
+      }).view;
     }
-    return describeHunterStage({
+    return jobStage('hunter', {
       bounty: bounty as any,
       lifecycle,
       posterName: otherName,
@@ -484,9 +490,10 @@ function BountyThreadScreen() {
       submission,
       hasDispute: hasActiveDispute,
       disputeOpenedByViewer,
+      cancellation: openCancellation ? { requesterType: openCancellation.requesterType } : null,
       hired: hiredPhase ? { phase: hiredPhase.phase, silentSince: hiredPhase.silentSince } : null,
-    });
-  }, [bounty, lifecycle, thread.loading, hiredReady, role, hiredHelperName, posterOfferCount, submission, hasActiveDispute, disputeOpenedByViewer, cancellation, hiredPhase, hiredAt, closedOffers.names, hiredWorking, otherName, request]);
+    }).view;
+  }, [bounty, lifecycle, thread.loading, hiredReady, role, hiredHelperName, posterOfferCount, submission, hasActiveDispute, disputeOpenedByViewer, openCancellation, hiredPhase, hiredAt, closedOffers.names, otherName, request]);
 
   // The pay-at-accept gate takes over the screen while open, exactly as on
   // the old Requests list.
@@ -555,6 +562,7 @@ function BountyThreadScreen() {
           bounty,
           counterpartName: otherFirst,
           paymentState,
+          moneyKind: stageView?.money?.kind ?? null,
         }}
         onOpenJob={openWorkspace}
       />
