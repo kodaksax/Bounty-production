@@ -61,6 +61,7 @@ import { formatExactAddress, useBountyExactLocation } from '../../../hooks/useBo
 import { useBountyLifecycle } from '../../../hooks/useBountyLifecycle';
 import { useClosedOffers, useHireTime, useJobConversation, usePendingApplicants } from '../../../hooks/useJobWorkspaceData';
 import { useHireBanner } from '../../../hooks/useHireBanner';
+import { useJobStory } from '../../../hooks/useJobStory';
 import { usePayingSlow } from '../../../hooks/usePayingSlow';
 import { FOCUS_POLICY } from '../../../lib/constants/focus-policy';
 import { lastPersonMessageAt, resolveHiredPhase } from '../../../lib/utils/hired-phase';
@@ -103,6 +104,7 @@ import {
 } from '../../../lib/utils/poster-stage-copy';
 import { jobStage } from '../../../lib/utils/job-stage';
 import { formatPublicLocation } from '../../../lib/utils/public-location';
+import { jobStory } from '../../../lib/utils/job-story-copy';
 import { markBountyRemovedLocally } from '../../../lib/utils/bounty-visibility';
 import { shareBounty } from '../../../lib/utils/share-utils';
 import { useWallet } from '../../../lib/wallet-context';
@@ -214,6 +216,15 @@ export default function BountyDashboard() {
   // the pair's messages and who else's offers closed (E2E-04/05).
   const hiredWorking = isPoster && !!helperId && bounty?.status === 'in_progress';
   const closedOffers = useClosedOffers(bounty?.id != null ? String(bounty.id) : null, hiredWorking);
+  // "The story so far" from the server's event log, on the stages that show
+  // it (hired, working, a change asked for, cancelling: describePosterStage).
+  const storyShown =
+    isPoster && !!helperId && (bounty?.status === 'in_progress' || String(bounty?.status) === 'cancellation_requested');
+  const jobStoryRead = useJobStory(
+    bounty?.id != null ? String(bounty.id) : null,
+    storyShown,
+    `${bounty?.status ?? ''}:${submission?.status ?? ''}:${(submission as any)?.revision_count ?? ''}`
+  );
   // "You chose Ana. Ana is your helper now." until the poster dismisses it.
   const hireBanner = useHireBanner(routeBountyId);
   const refreshWallet = useCallback(async () => {
@@ -341,7 +352,8 @@ export default function BountyDashboard() {
     await refresh();
     reloadApplicants();
     conversation.reload();
-  }, [refresh, reloadApplicants, conversation]);
+    jobStoryRead.reload();
+  }, [refresh, reloadApplicants, conversation, jobStoryRead]);
 
   const onRefresh = useCallback(async () => {
     setIsRefreshing(true);
@@ -645,6 +657,9 @@ export default function BountyDashboard() {
   // A hired job also waits for the hire time, the pair's messages and the
   // closed offers, so "hired", "working" and "silent" are never guessed.
   const hiredReady = !hiredWorking || (hire.loaded && conversation.loaded && closedOffers.ready);
+  // And for the story's read, so it never paints one version and changes
+  // under the reader.
+  const storyReady = jobStoryRead.status !== 'loading';
   const stageReady =
     !isAuthLoading &&
     !isLoading &&
@@ -654,6 +669,7 @@ export default function BountyDashboard() {
     (!isPoster || depositChecked) &&
     ratedReady &&
     hiredReady &&
+    storyReady &&
     hireBanner.ready;
 
   // Hired, nothing sent yet: hired / working / silent, from the helper's own
@@ -1008,30 +1024,20 @@ export default function BountyDashboard() {
       label: item.name || `Photo ${i + 1}`,
       onPress: handleReviewSubmission,
     }));
-  // DESIGN-GAP: bounty_events is admin-only (RLS), so "the story so far" is
-  // rebuilt from this job's own timestamps (posted, chosen), not an event log.
-  // TODO(E): a participant-readable event log for the full story.
-  const story: { when: string; what: string }[] = [];
-  const postedDay = formatJobDay(bounty.created_at);
-  if (postedDay) story.push({ when: capitalizeDay(postedDay), what: 'You posted the job' });
-  const hiredDay = formatJobDay(hireAt);
-  if (hiredDay && helperName) {
-    story.push({
-      when: capitalizeDay(hiredDay),
-      what:
-        bounty.is_for_honor || bounty.funding_mode === 'at_post'
-          ? `You chose ${helperFirst}`
-          : `You chose ${helperFirst} and paid ${formatJobAmount(bounty.amount)} into Bounty`,
-    });
-  }
-  const talkDay = formatJobDay(conversation.firstTalk?.at);
-  if (talkDay && conversation.firstTalk && helperName) {
-    // Not "agreed Saturday": an agreed time isn't stored, only that they wrote.
-    story.push({
-      when: capitalizeDay(talkDay),
-      what: conversation.firstTalk.mine ? `You messaged ${helperFirst}` : `${HelperFirst} messaged you`,
-    });
-  }
+  // From the server's event log (get_job_story); the job's own timestamps
+  // only if that read failed.
+  const story = jobStory({
+    status: jobStoryRead.status,
+    side: 'poster',
+    rows: jobStoryRead.rows,
+    otherName: helperName,
+    firstTalk: conversation.firstTalk,
+    fallback: {
+      postedAt: bounty.created_at,
+      hiredAt: hireAt,
+      paidOnHire: bounty.is_for_honor || bounty.funding_mode === 'at_post' ? null : bounty.amount,
+    },
+  });
   const lastMessage = conversation.lastFromOther;
 
   const workspace = (
@@ -1253,11 +1259,6 @@ export default function BountyDashboard() {
       }
     />
   );
-}
-
-/** "today" → "Today", "Monday" stays; for the start of a line. */
-function capitalizeDay(day: string): string {
-  return day ? day.charAt(0).toUpperCase() + day.slice(1) : day;
 }
 
 /** The job's own details, collapsed: description, place, timing, skills, and Share. */

@@ -131,6 +131,8 @@ jest.mock('../../hooks/useUnresolvedDeposit', () => ({
 jest.mock('../../hooks/useHireBanner', () => ({
   useHireBanner: () => ({ name: null, ready: true, show: jest.fn(), dismiss: jest.fn() }),
 }));
+// The event-log story read failed: the page tells the story from timestamps, as before.
+jest.mock('../../hooks/useJobStory', () => ({ useJobStory: () => ({ rows: [], status: 'failed', reload: jest.fn() }) }));
 jest.mock('../../hooks/useJobWorkspaceData', () => ({
   useJobConversation: () => ({ conversationId: null, lastFromOther: null, awaitingReplySince: null, messages: [], messagesKnown: true, loaded: true, reload: jest.fn() }),
   usePendingApplicants: () => ({ applicants: [], loaded: true, ready: true, reload: jest.fn() }),

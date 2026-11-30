@@ -41,6 +41,8 @@ import { usePayingSlow } from '../../../../hooks/usePayingSlow';
 import { FOCUS_POLICY } from '../../../../lib/constants/focus-policy';
 import { lastPersonMessageAt, resolveHiredPhase } from '../../../../lib/utils/hired-phase';
 import { useJobConversation, useJobProblemRecords } from '../../../../hooks/useJobWorkspaceData';
+import { useJobStory } from '../../../../hooks/useJobStory';
+import { jobStory } from '../../../../lib/utils/job-story-copy';
 import { firstName, formatJobAmount } from '../../../../lib/my-jobs/format';
 import { useWorksBothSides } from '../../../../lib/my-jobs/side-labels-store';
 import { bountyAppTabPath } from '../../../../lib/navigation/bounty-app-tab';
@@ -103,6 +105,12 @@ export default function HunterWorkInProgressScreen() {
     since: (request as { accepted_at?: string | null } | null)?.accepted_at ?? null,
   });
   const problems = useJobProblemRecords(routeBountyId, { cancellation: false, dispute: lifecycle.hasDispute });
+  // "The story so far" from the server's event log (H.7 / M.3).
+  const jobStoryRead = useJobStory(
+    routeBountyId,
+    true,
+    `${lifecycle.bounty?.status ?? ''}:${lifecycle.submission?.status ?? ''}:${(lifecycle.submission as any)?.revision_count ?? ''}`
+  );
 
   useEffect(() => {
     if (!routeBountyId) {
@@ -376,8 +384,9 @@ export default function HunterWorkInProgressScreen() {
     [routeBountyId, view, openThread, requestCancellation, activeDisputeId, problems.dispute, router]
   );
 
-  // The stage also waits for the pair's messages (hired / working / silent).
-  if (isLoading || lifecycle.isLoading || !jobConversation.loaded) {
+  // The stage also waits for the pair's messages (hired / working / silent)
+  // and the story's read, so neither paints one version and then changes.
+  if (isLoading || lifecycle.isLoading || !jobConversation.loaded || jobStoryRead.status === 'loading') {
     return (
       <View style={[styles.loadingContainer, { paddingTop: insets.top }]}>
         <HunterDashboardSkeleton />
@@ -422,6 +431,15 @@ export default function HunterWorkInProgressScreen() {
       onBack={goBack}
       onAction={(key) => void onAction(key)}
       lastMessage={jobConversation.lastFromOther}
+      story={jobStory({
+        status: jobStoryRead.status,
+        side: 'helper',
+        rows: jobStoryRead.rows,
+        otherName: lifecycle.otherParty.name,
+        firstTalk: jobConversation.firstTalk,
+        // Only if the read failed: the job's own records.
+        fallback: { postedAt: bounty.created_at, hiredAt },
+      })}
       help={help}
       moreExtra={[disputeOption]}
     >
