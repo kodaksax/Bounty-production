@@ -75,9 +75,10 @@ import { useAppThemeContext } from '../../lib/themes/AppThemeContext'
 import type { AppTheme } from '../../lib/themes/types'
 import { withAlpha } from '../../lib/utils';
 import {
+  applyOfferLock,
   changesLockedTerms,
-  onlyDetails,
-  TERMS_LOCKED_MID_EDIT,
+  TERMS_LOCKED_MID_SAVE,
+  TERMS_LOCKED_TITLE,
   trackJobDetailsEdited,
   trackJobEditBlocked,
 } from '../../lib/my-jobs/edit-lock';
@@ -571,16 +572,6 @@ export function PostingsScreen({ onBack, initialTab, activeScreen, setActiveScre
     getApplication: (row) => (row.kind === 'notNearby' ? null : row.item),
   })
 
-  // Set of bounty IDs that have at least one pending hunter application.
-  // The editor keeps the pay and requirements of these bounties as they are.
-  const bountiesWithPendingRequestsSet = React.useMemo(() => {
-    const pendingBountyIds = new Set<string>()
-    bountyRequests.forEach((r) => {
-      if (r.status === 'pending') pendingBountyIds.add(String(r.bounty_id))
-    })
-    return pendingBountyIds
-  }, [bountyRequests])
-
   const handleEditBounty = React.useCallback((bounty: Bounty) => {
     setEditingBounty(bounty)
     setShowEditModal(true)
@@ -598,20 +589,16 @@ export function PostingsScreen({ onBack, initialTab, activeScreen, setActiveScre
     }
     if (!editingBounty) return
 
-    let saved = updates
+    let saved: Partial<Bounty> | null = updates
+    let hasApplicants = false
     try {
       // Re-validate pending applications to avoid a race where someone
       // applied while the poster was editing the bounty.
       try {
         const pending = await bountyRequestService.getAll({ bountyId: editingBounty.id, status: 'pending' })
-        if (pending && pending.length > 0) {
-          if (changesLockedTerms(editingBounty, updates)) {
-            trackJobEditBlocked(editingBounty.id, 'postings_list', 'offer_arrived_mid_edit')
-            Alert.alert(TERMS_LOCKED_MID_EDIT.title, TERMS_LOCKED_MID_EDIT.message, [{ text: "OK" }])
-            return
-          }
-          saved = onlyDetails(updates)
-        }
+        hasApplicants = !!pending && pending.length > 0
+        saved = applyOfferLock(editingBounty, updates, hasApplicants, 'postings_list')
+        if (!saved) return
       } catch (checkErr) {
         // If we cannot verify (likely network or service error), block the update to be safe.
         console.error('Failed to re-check pending requests before save:', checkErr)
@@ -634,7 +621,7 @@ export function PostingsScreen({ onBack, initialTab, activeScreen, setActiveScre
       if (!updated) {
         throw new Error("Failed to update bounty")
       }
-      trackJobDetailsEdited(editingBounty, saved, 'postings_list', saved !== updates)
+      trackJobDetailsEdited(editingBounty, saved, 'postings_list', hasApplicants)
 
       // Update with actual response
       setMyBounties((prev) =>
@@ -652,14 +639,12 @@ export function PostingsScreen({ onBack, initialTab, activeScreen, setActiveScre
       // Attempt to detect whether the failure was due to a pending application
       // (server-side 409). If so, surface a clear message to the poster.
       try {
-        const pendingAfter = await bountyRequestService.getAll({ bountyId: editingBounty.id, status: 'pending' })
-        if (pendingAfter && pendingAfter.length > 0 && changesLockedTerms(editingBounty, saved)) {
+        const pendingAfter = saved && changesLockedTerms(editingBounty, saved)
+          ? await bountyRequestService.getAll({ bountyId: editingBounty.id, status: 'pending' })
+          : null
+        if (pendingAfter && pendingAfter.length > 0) {
           trackJobEditBlocked(editingBounty.id, 'postings_list', 'offer_arrived_mid_edit')
-          Alert.alert(
-            TERMS_LOCKED_MID_EDIT.title,
-            'A hunter applied while you were saving, so your changes were not saved. You can still change the title, description, and location.',
-            [{ text: 'OK' }]
-          )
+          Alert.alert(TERMS_LOCKED_TITLE, TERMS_LOCKED_MID_SAVE, [{ text: 'OK' }])
           return
         }
       } catch (checkErr) {
@@ -1684,7 +1669,7 @@ export function PostingsScreen({ onBack, initialTab, activeScreen, setActiveScre
             key={editingBounty.id}
             visible={showEditModal}
             bounty={editingBounty}
-            termsLocked={bountiesWithPendingRequestsSet.has(String(editingBounty.id))}
+            termsLocked={(applicationCounts.get(String(editingBounty.id)) ?? 0) > 0}
             onClose={() => {
               setShowEditModal(false)
               setEditingBounty(null)

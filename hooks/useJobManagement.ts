@@ -22,9 +22,10 @@ import type { Bounty } from 'lib/services/database.types'
 import { markBountyRemovedLocally } from 'lib/utils/bounty-visibility'
 import { useConfirmDialog, withdrawOfferCopy } from '../components/poster/confirm-dialog'
 import {
+  applyOfferLock,
   changesLockedTerms,
-  onlyDetails,
-  TERMS_LOCKED_MID_EDIT,
+  TERMS_LOCKED_MID_SAVE,
+  TERMS_LOCKED_TITLE,
   trackJobDetailsEdited,
   trackJobEditBlocked,
 } from '../lib/my-jobs/edit-lock'
@@ -51,14 +52,15 @@ export function useJobManagement(deps: Deps) {
   const { userId, setMyBounties, reloadPosted, reloadOffers, hideForHunter, markHiddenLocally, setError } = deps
   const { refundEscrow } = useWallet()
   const { ask, dialog: confirmDialog } = useConfirmDialog()
-  const [editingBounty, setEditingBounty] = useState<Bounty | null>(null)
-  // Offers were in when the editor opened: it keeps the pay and requirements.
-  const [editTermsLocked, setEditTermsLocked] = useState(false)
+  // termsLocked: offers were in when the editor opened, so it keeps the pay
+  // and requirements.
+  const [editing, setEditing] = useState<{ bounty: Bounty; termsLocked: boolean } | null>(null)
+  const editingBounty = editing?.bounty ?? null
   // Bounty ids with a take-down (refund + delete) in flight.
   const takingDownRef = useRef<Set<string>>(new Set())
 
   // ── Edit ────────────────────────────────────────────────────────────────
-  const closeEdit = React.useCallback(() => setEditingBounty(null), [])
+  const closeEdit = React.useCallback(() => setEditing(null), [])
 
   const handleSaveEdit = React.useCallback(
     async (updates: Partial<Bounty>) => {
@@ -69,7 +71,7 @@ export function useJobManagement(deps: Deps) {
         const updated = await saveStructuredBountyEdit(editing.id, updates)
         trackJobDetailsEdited(editing, updates, 'my_jobs', false)
         setMyBounties((prev) => prev.map((b) => (b.id === editing.id ? updated : b)))
-        setEditingBounty(null)
+        setEditing(null)
         return
       }
 
@@ -88,12 +90,8 @@ export function useJobManagement(deps: Deps) {
         )
         return
       }
-      if (hasOffers && changesLockedTerms(editing, updates)) {
-        trackJobEditBlocked(editing.id, 'my_jobs', 'offer_arrived_mid_edit')
-        Alert.alert(TERMS_LOCKED_MID_EDIT.title, TERMS_LOCKED_MID_EDIT.message)
-        return
-      }
-      const saved = hasOffers ? onlyDetails(updates) : updates
+      const saved = applyOfferLock(editing, updates, hasOffers, 'my_jobs')
+      if (!saved) return
 
       setMyBounties((prev) => prev.map((b) => (b.id === editing.id ? { ...editing, ...saved } : b)))
       try {
@@ -101,17 +99,16 @@ export function useJobManagement(deps: Deps) {
         if (!updated) throw new Error('Failed to update bounty')
         trackJobDetailsEdited(editing, saved, 'my_jobs', hasOffers)
         setMyBounties((prev) => prev.map((b) => (b.id === editing.id ? updated : b)))
-        setEditingBounty(null)
+        setEditing(null)
       } catch (err) {
         setMyBounties((prev) => prev.map((b) => (b.id === editing.id ? editing : b)))
         try {
-          const pendingAfter = await bountyRequestService.getAll({ bountyId: editing.id, status: 'pending' })
-          if (pendingAfter && pendingAfter.length > 0 && changesLockedTerms(editing, updates)) {
+          const pendingAfter = changesLockedTerms(editing, saved)
+            ? await bountyRequestService.getAll({ bountyId: editing.id, status: 'pending' })
+            : null
+          if (pendingAfter && pendingAfter.length > 0) {
             trackJobEditBlocked(editing.id, 'my_jobs', 'offer_arrived_mid_edit')
-            Alert.alert(
-              TERMS_LOCKED_MID_EDIT.title,
-              'Someone offered to do this job while you were saving, so your changes were not saved. You can still change the title, description, and location.'
-            )
+            Alert.alert(TERMS_LOCKED_TITLE, TERMS_LOCKED_MID_SAVE)
             return
           }
         } catch (checkErr) {
@@ -246,14 +243,9 @@ export function useJobManagement(deps: Deps) {
   /** Runs a manage action chosen from "Other options" or the switcher's ⋯ menu. */
   const runJobAction = React.useCallback(
     (action: ManageAction, job: MyJob) => {
-      if (action.disabledReason) {
-        Alert.alert('Details are locked', action.disabledReason)
-        return
-      }
       switch (action.key) {
         case 'edit':
-          setEditTermsLocked(job.pendingOfferCount > 0)
-          setEditingBounty(job.bounty)
+          setEditing({ bounty: job.bounty, termsLocked: job.pendingOfferCount > 0 })
           return
         case 'take_down':
           void takeDown(job.bounty)
@@ -338,6 +330,6 @@ export function useJobManagement(deps: Deps) {
     withdrawOffer,
     removeOffer,
     confirmDialog,
-    edit: { bounty: editingBounty, termsLocked: editTermsLocked, close: closeEdit, save: handleSaveEdit },
+    edit: { bounty: editingBounty, termsLocked: !!editing?.termsLocked, close: closeEdit, save: handleSaveEdit },
   }
 }

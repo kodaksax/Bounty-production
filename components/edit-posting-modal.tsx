@@ -128,14 +128,14 @@ export function EditPostingModal({
       setIsSubmitting(true);
       setError(null);
 
+      const terms: Partial<Bounty> = termsLocked ? {} : {
+        ...(requirementsChanged ? { category, requirements_payload: requirements } : {}),
+        amount: formData.isForHonor ? 0 : formData.amount,
+        is_for_honor: formData.isForHonor,
+      };
+
       await onSave({
-        ...(termsLocked
-          ? {}
-          : {
-              ...(requirementsChanged ? { category, requirements_payload: requirements } : {}),
-              amount: formData.isForHonor ? 0 : formData.amount,
-              is_for_honor: formData.isForHonor,
-            }),
+        ...terms,
         title: formData.title.trim(),
         description: formData.description.trim(),
         // Only send a location the poster actually changed: re-sending the

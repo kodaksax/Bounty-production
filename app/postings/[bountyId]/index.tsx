@@ -74,14 +74,7 @@ import { useBackgroundColor } from '../../../lib/context/BackgroundColorContext'
 import { firstName, formatJobAmount, formatJobDay, getBountyCategoryIcon, getBountyCoverUri } from '../../../lib/my-jobs/format';
 import { describeTakeDown, readOpenJobMoney } from '../../../lib/my-jobs/take-down';
 import { useWorksBothSides } from '../../../lib/my-jobs/side-labels-store';
-import {
-  canEditJobDetails,
-  changesLockedTerms,
-  onlyDetails,
-  TERMS_LOCKED_MID_EDIT,
-  trackJobDetailsEdited,
-  trackJobEditBlocked,
-} from '../../../lib/my-jobs/edit-lock';
+import { applyOfferLock, trackJobDetailsEdited, trackJobEditBlocked } from '../../../lib/my-jobs/edit-lock';
 import type { IconName } from '../../../lib/my-jobs/types';
 import { bountyAppTabPath } from '../../../lib/navigation/bounty-app-tab';
 import type { BountyRequestWithDetails } from '../../../lib/services/bounty-request-service';
@@ -344,7 +337,7 @@ export default function BountyDashboard() {
 
   // Open and nobody hired: the job can be edited. Once hunters have applied,
   // the editor keeps the pay and requirements as they are (termsLocked).
-  const canEditDetails = !!bounty && canEditJobDetails(bounty);
+  const canEditDetails = !!bounty && canPosterCancelBounty(bounty);
   const termsLocked = applicationCount > 0;
 
   const explainEditLocked = useCallback(() => {
@@ -576,12 +569,8 @@ export default function BountyDashboard() {
         Alert.alert("Can't edit right now", "We couldn't check for new applications. Check your connection and try again.");
         return;
       }
-      if (hasApplicants && changesLockedTerms(bounty, updates)) {
-        trackJobEditBlocked(bounty.id, 'job_screen', 'offer_arrived_mid_edit');
-        Alert.alert(TERMS_LOCKED_MID_EDIT.title, TERMS_LOCKED_MID_EDIT.message);
-        return;
-      }
-      const saved = hasApplicants ? onlyDetails(updates) : updates;
+      const saved = applyOfferLock(bounty, updates, hasApplicants, 'job_screen');
+      if (!saved) return;
       // A refusal throws a BountyUpdateError whose message says why in plain
       // words; letting it reach the edit modal shows it inline (SBA-10).
       await bountyService.update(bounty.id, saved);

@@ -4,18 +4,20 @@
  * and location; the pay and requirements stay as they are. Hired or ended:
  * nothing.
  */
+import { Alert } from 'react-native';
 import {
-  canEditJobDetails,
+  applyOfferLock,
   changesLockedTerms,
   onlyDetails,
   trackJobDetailsEdited,
   trackJobEditBlocked,
 } from '../../../lib/my-jobs/edit-lock';
 import { analyticsService } from '../../../lib/services/analytics-service';
+import { canPosterCancelBounty } from '../../../lib/services/bounty-cancel-refund';
 
 const paid = { id: 'b1', title: 'Haul a trailer', description: 'Old trailer.', amount: 40, is_for_honor: false };
 
-describe('canEditJobDetails — each bounty state', () => {
+describe('which bounty states can be edited (canPosterCancelBounty) — each state', () => {
   it.each([
     ['open, nobody hired', { status: 'open' }, true],
     ['open, someone hired', { status: 'open', accepted_by: 'h1' }, false],
@@ -24,7 +26,7 @@ describe('canEditJobDetails — each bounty state', () => {
     ['completed', { status: 'completed', accepted_by: 'h1' }, false],
     ['cancelled', { status: 'cancelled' }, false],
   ])('%s', (_name, bounty, expected) => {
-    expect(canEditJobDetails(bounty as never)).toBe(expected);
+    expect(canPosterCancelBounty(bounty as never)).toBe(expected);
   });
 });
 
@@ -50,6 +52,36 @@ it('onlyDetails keeps the title, description and location and drops the rest', (
   expect(
     onlyDetails({ title: 'T', description: 'D', location: 'L', amount: 99, is_for_honor: true, category: 'x' } as never)
   ).toEqual({ title: 'T', description: 'D', location: 'L' });
+});
+
+describe('applyOfferLock', () => {
+  let alert: jest.SpyInstance;
+  let track: jest.SpyInstance;
+  beforeEach(() => {
+    alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    track = jest.spyOn(analyticsService, 'trackEvent').mockResolvedValue(undefined);
+  });
+  afterEach(() => {
+    alert.mockRestore();
+    track.mockRestore();
+  });
+
+  const edit = { title: 'T', description: 'D', location: undefined, amount: 40, is_for_honor: false };
+
+  it('no offers: the whole edit is saved', () => {
+    expect(applyOfferLock(paid, { ...edit, amount: 60 }, false, 'job_screen')).toEqual({ ...edit, amount: 60 });
+  });
+
+  it('offers in, words only: only the details are saved', () => {
+    expect(applyOfferLock(paid, edit, true, 'job_screen')).toEqual({ title: 'T', description: 'D', location: undefined });
+    expect(alert).not.toHaveBeenCalled();
+  });
+
+  it('offers in, pay changed: nothing is saved and the poster is told what can still change', () => {
+    expect(applyOfferLock(paid, { ...edit, amount: 60 }, true, 'my_jobs')).toBeNull();
+    expect(alert.mock.calls[0][1]).toContain('You can still change the title, description, and location.');
+    expect(track).toHaveBeenCalledWith('bounty_edit_blocked', expect.objectContaining({ reason: 'offer_arrived_mid_edit' }));
+  });
 });
 
 describe('analytics', () => {

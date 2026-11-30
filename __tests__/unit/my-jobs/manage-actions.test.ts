@@ -22,14 +22,12 @@ describe('getJobManageActions — jobs you posted', () => {
   it('open with nobody chosen: edit and take down (danger last)', () => {
     const actions = getJobManageActions(job({ bounty: {} }));
     expect(actions.map((a) => a.key)).toEqual(['edit', 'take_down']);
-    expect(actions[0].disabledReason).toBeUndefined();
     expect(actions[1].tone).toBe('danger');
   });
 
   it('offers already in: edit stays available (the editor keeps the pay as it is)', () => {
     const [edit] = getJobManageActions(job({ bounty: {}, pendingOfferCount: 2 }));
     expect(edit.key).toBe('edit');
-    expect(edit.disabledReason).toBeUndefined();
     expect(edit.icon).toBe('edit');
   });
 

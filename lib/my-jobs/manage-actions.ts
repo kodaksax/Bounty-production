@@ -20,12 +20,6 @@ export interface ManageAction {
   label: string;
   icon: IconName;
   tone: 'neutral' | 'danger';
-  /**
-   * Set when the action is listed but can't run right now. The UI shows it
-   * dimmed and explains why on tap, rather than hiding a control the user
-   * expects to find.
-   */
-  disabledReason?: string;
 }
 
 /** Ordered: neutral actions first, destructive ones last. */

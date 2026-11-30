@@ -90,16 +90,13 @@ export function ManageActionsList({
       {actions.map((action) => {
         const danger = action.tone === 'danger'
         const color = danger ? theme.errorText : theme.text
-        const disabled = !!action.disabledReason
         return (
           <TouchableOpacity
             key={action.key}
             onPress={() => onSelect(action)}
-            style={[bitStyles.actionRow, disabled && { opacity: 0.55 }]}
+            style={bitStyles.actionRow}
             accessibilityRole="button"
             accessibilityLabel={title ? `${action.label}, ${title}` : action.label}
-            accessibilityHint={disabled ? action.disabledReason : undefined}
-            accessibilityState={{ disabled }}
             testID={`manage-action-${action.key}`}
           >
             <MaterialIcons name={action.icon} size={20} color={color} />
