@@ -9,6 +9,11 @@
  * is false, and it never runs with
  * a screen reader on (or until we know one isn't). It fires at most once, and
  * never after Go back, Change or unmount.
+ *
+ * With `seconds` null (or not a positive number) there is no countdown at
+ * all: no timer is started, so onConfirm('timeout') cannot be called, and the
+ * only way to confirm is the tap. FOCUS_POLICY.quickConfirmSeconds is null in
+ * the app, so the gate shows screen E instead of this view.
  */
 import { MaterialIcons } from '@expo/vector-icons';
 import { Image as ExpoImage } from 'expo-image';
@@ -52,7 +57,8 @@ export function QuickConfirm({
   idLine?: React.ReactNode;
   rows: QuickConfirmRow[];
   note: string;
-  seconds: number;
+  /** Countdown length; null or anything but a positive number means no countdown. */
+  seconds: number | null;
   /** False while the payment method is still loading: no countdown, no button. */
   ready: boolean;
   /**
@@ -78,7 +84,9 @@ export function QuickConfirm({
   const [appActive, setAppActive] = useState(AppState.currentState === 'active');
   // null = not known yet, treated as on.
   const [screenReader, setScreenReader] = useState<boolean | null>(null);
-  const [left, setLeft] = useState(seconds);
+  const total = typeof seconds === 'number' && Number.isFinite(seconds) && seconds > 0 ? Math.floor(seconds) : 0;
+  const countdown = total > 0;
+  const [left, setLeft] = useState(total);
   const settledRef = useRef(false);
   const confirmRef = useRef(onConfirm);
   confirmRef.current = onConfirm;
@@ -97,7 +105,7 @@ export function QuickConfirm({
     };
   }, []);
 
-  const auto = screenReader === false;
+  const auto = countdown && screenReader === false;
   const running = auto && ready && focused && appActive && !paused;
 
   const settle = (run: () => void) => {
@@ -107,7 +115,9 @@ export function QuickConfirm({
   };
 
   useEffect(() => {
-    if (!running || settledRef.current) return;
+    // `countdown` is checked here too, not only through `running`: with no
+    // countdown, no timer exists that could confirm.
+    if (!countdown || !running || settledRef.current) return;
     const t = setTimeout(() => {
       if (left > 1) {
         setLeft(left - 1);
@@ -119,7 +129,7 @@ export function QuickConfirm({
       confirmRef.current('timeout');
     }, 1000);
     return () => clearTimeout(t);
-  }, [running, left]);
+  }, [countdown, running, left]);
 
   const initial = name.trim().charAt(0).toUpperCase() || '?';
   return (
@@ -142,7 +152,7 @@ export function QuickConfirm({
         </View>
 
         <View style={s.sheet}>
-          <Text style={s.title} accessibilityRole="header">{`Choosing ${name}…`}</Text>
+          <Text style={s.title} accessibilityRole="header">{`Choose ${name}?`}</Text>
           {rows.map((row, i) => (
             <View key={row.title} style={[s.row, i < rows.length - 1 && s.rowDivider]}>
               <MaterialIcons name={row.icon as IconName} size={26} color={p.ink2} />
@@ -179,7 +189,7 @@ export function QuickConfirm({
           testID="quick-confirm-yes"
         >
           {auto && ready && !busy ? (
-            <View style={[s.fill, { width: `${((seconds - left) / seconds) * 100}%` }]} pointerEvents="none" />
+            <View style={[s.fill, { width: `${((total - left) / total) * 100}%` }]} pointerEvents="none" />
           ) : null}
           {busy ? <ActivityIndicator color={p.onFill} /> : null}
           <Text style={s.ctaText}>

@@ -116,6 +116,10 @@ jest.mock('lib/experiments/payment-promise-copy', () => ({
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { AcceptFundingGate, chargeAmountForShortfall, MIN_SHORTFALL_CHARGE } = require('components/accept-funding-gate');
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { QuickConfirm } = require('components/poster/quick-confirm');
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { FOCUS_POLICY } = require('lib/constants/focus-policy');
 
 const REQ = {
   bountyId: 'b1',
@@ -296,7 +300,145 @@ describe('AcceptFundingGate', () => {
     });
   });
 
-  describe('4b quick confirm', () => {
+  // fix/no-auto-hire (Whole-Job Test "7s auto-hire"): money moves only when
+  // the poster taps. Every host of the gate (the job page with its offers list
+  // and person view, which pass quickConfirm; the job chat and My Jobs, which
+  // don't) lands on screen E, on native and on web, and nothing confirms on a
+  // timer. These fail on the old code, where quickConfirmSeconds was 7.
+  describe('no auto-hire (quickConfirmSeconds: null)', () => {
+    const quick = { jobTitle: 'Clear the garage', jobIcon: 'chair', sub: '4.8 · 14 jobs' };
+    const covered = { ...REQ, posterBalance: 80, shortfall: 0 };
+    const tick = async (seconds: number) => {
+      for (let i = 0; i < seconds; i++) await act(async () => void jest.advanceTimersByTime(1000));
+    };
+
+    beforeEach(() => {
+      jest.useFakeTimers();
+      (AppState as any).currentState = 'active';
+      (AppState as any).addEventListener = jest.fn(() => ({ remove: jest.fn() }));
+      (AccessibilityInfo as any).addEventListener = jest.fn(() => ({ remove: jest.fn() }));
+      // The case the countdown was riskiest for: no screen reader.
+      (AccessibilityInfo as any).isScreenReaderEnabled = jest.fn(async () => false);
+    });
+    afterEach(() => jest.useRealTimers());
+
+    test('the policy ships with no countdown', () => {
+      expect(FOCUS_POLICY.quickConfirmSeconds).toBeNull();
+    });
+
+    // [entry point, props the host passes]
+    const hosts: [string, Record<string, unknown>][] = [
+      ['job page: offers list and person view', { quickConfirm: quick, hostSlides: true }],
+      ['job chat', {}],
+      ['My Jobs', { overTabBar: true }],
+    ];
+    const cases: [string, Record<string, unknown>, string][] = [
+      ['saved card pays the rest', {}, 'Pay $30 and choose Ada'],
+      ['balance covers it', { stage: 'confirm', requirement: covered }, 'Choose Ada'],
+    ];
+
+    describe.each(['ios', 'android', 'web'])('%s', (os) => {
+      beforeEach(() => {
+        Platform.OS = os as typeof Platform.OS;
+      });
+
+      describe.each(hosts)('%s', (_host, props) => {
+        test.each(cases)('%s: screen E, and 60 seconds later nothing has happened', async (_c, over, primary) => {
+          const gate = makeGate(over);
+          const { getByText, queryByTestId, queryByText } = render(<AcceptFundingGate gate={gate} {...props} />);
+          await act(async () => {});
+
+          expect(queryByTestId('quick-confirm')).toBeNull();
+          expect(getByText('Choose Ada for $50?')).toBeTruthy();
+          expect(getByText(primary)).toBeTruthy();
+          expect(getByText('Not yet')).toBeTruthy();
+          expect(queryByText(/Looks good|Confirms by itself|\(0:\d\d\)/)).toBeNull();
+
+          await tick(60);
+          expect(gate.onConfirm).not.toHaveBeenCalled();
+          expect(gate.onPaymentStarted).not.toHaveBeenCalled();
+          expect(mockPayWithCard).not.toHaveBeenCalled();
+          expect(mockPayWithApplePay).not.toHaveBeenCalled();
+          expect(mockPayWithPaymentSheet).not.toHaveBeenCalled();
+
+          // The poster's tap is still the way to hire.
+          fireEvent.press(getByText(primary));
+          if (over.stage === 'confirm') expect(gate.onConfirm).toHaveBeenCalledTimes(1);
+          else expect(mockPayWithCard).toHaveBeenCalledWith(30);
+        });
+      });
+    });
+
+    test.each([
+      ['null', null],
+      ['0', 0],
+      ['negative', -3],
+      ['NaN', Number.NaN],
+    ])('QuickConfirm with seconds=%s never calls onConfirm by itself', async (_n, seconds) => {
+      const onConfirm = jest.fn();
+      const { getByTestId, queryByText } = render(
+        <QuickConfirm
+          name="Ana"
+          rows={[{ icon: 'lock', title: 'Bounty holds your $60.00' }]}
+          note="No fees for you."
+          seconds={seconds}
+          ready
+          paddingTop={0}
+          paddingBottom={0}
+          onConfirm={onConfirm}
+          onBack={jest.fn()}
+        />
+      );
+      await act(async () => {});
+      expect(queryByText(/\(0:\d\d\)|Confirms by itself/)).toBeNull();
+      await tick(60);
+      expect(onConfirm).not.toHaveBeenCalled();
+      fireEvent.press(getByTestId('quick-confirm-yes'));
+      expect(onConfirm).toHaveBeenCalledTimes(1);
+      expect(onConfirm).toHaveBeenCalledWith('tap');
+    });
+
+    test('the policy switched off mid-countdown: no timeout confirm reaches the gate', async () => {
+      FOCUS_POLICY.quickConfirmSeconds = 2;
+      try {
+        const gate = makeGate({ stage: 'confirm', requirement: covered });
+        const view = render(<AcceptFundingGate gate={gate} quickConfirm={quick} />);
+        await act(async () => {});
+        expect(view.getByTestId('quick-confirm')).toBeTruthy();
+        // Turned off without a re-render: the mounted QuickConfirm still has its
+        // timer, and the gate must drop the 'timeout' it sends.
+        FOCUS_POLICY.quickConfirmSeconds = null;
+        await tick(10);
+        expect(gate.onConfirm).not.toHaveBeenCalled();
+        expect(mockPayWithCard).not.toHaveBeenCalled();
+      } finally {
+        FOCUS_POLICY.quickConfirmSeconds = null;
+      }
+    });
+
+    test('the quick view title asks, it does not say the hire is under way', async () => {
+      const { getByText, queryByText } = render(
+        <QuickConfirm
+          name="Ana"
+          rows={[]}
+          note=""
+          seconds={null}
+          ready
+          paddingTop={0}
+          paddingBottom={0}
+          onConfirm={jest.fn()}
+          onBack={jest.fn()}
+        />
+      );
+      await act(async () => {});
+      expect(getByText('Choose Ana?')).toBeTruthy();
+      expect(queryByText('Choosing Ana…')).toBeNull();
+    });
+  });
+
+  // The opt-in countdown, kept for if the policy is ever set again. These pin
+  // quickConfirmSeconds to 7 themselves; the app ships it null.
+  describe('4b quick confirm (opt-in countdown)', () => {
     const quick = { jobTitle: 'Clear the garage', jobIcon: 'chair', sub: '4.8 · 14 jobs' };
     const covered = { ...REQ, posterBalance: 80, shortfall: 0 };
     let readerOn: boolean;
@@ -311,6 +453,7 @@ describe('AcceptFundingGate', () => {
     };
 
     beforeEach(() => {
+      FOCUS_POLICY.quickConfirmSeconds = 7;
       jest.useFakeTimers();
       readerOn = false;
       onAppState = null;
@@ -322,7 +465,10 @@ describe('AcceptFundingGate', () => {
       (AccessibilityInfo as any).addEventListener = jest.fn(() => ({ remove: jest.fn() }));
       (AccessibilityInfo as any).isScreenReaderEnabled = jest.fn(async () => readerOn);
     });
-    afterEach(() => jest.useRealTimers());
+    afterEach(() => {
+      FOCUS_POLICY.quickConfirmSeconds = null;
+      jest.useRealTimers();
+    });
 
     test('charges exactly the shortfall once, at 0:00 and not before', async () => {
       const { gate, getByText, queryByTestId } = await open();
