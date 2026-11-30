@@ -16,7 +16,7 @@
  */
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { AppState, StyleSheet, View, type AppStateStatus } from 'react-native';
+import { AppState, Linking, StyleSheet, View, type AppStateStatus } from 'react-native';
 import {
   APP_VERSION_EVENTS,
   getAppVersionGateController,
@@ -25,7 +25,7 @@ import {
   type GateState,
 } from '../../lib/app-version';
 import { hideNativeSplashSafely } from '../../app/auth/splash';
-import { UpdateRequiredScreen } from './update-required-screen';
+import { UpdateRequiredScreen, updateHelpMailto } from './update-required-screen';
 
 // app.json expo-splash-screen backgroundColor, so a slow check looks like the splash.
 const SPLASH_BACKGROUND = '#15803d';
@@ -83,6 +83,16 @@ export function AppVersionGate({ children, controller: injected, openURL }: AppV
     return result.opened;
   }, [controller, openURL]);
 
+  const handleHelpPress = useCallback(() => {
+    if (!controller) return;
+    const { platform, version } = controller.installed;
+    const open = openURL ?? ((url: string) => Linking.openURL(url));
+    // No mail app: the address is in the link's own text.
+    void Promise.resolve()
+      .then(() => open(updateHelpMailto(platform, version)))
+      .catch(() => {});
+  }, [controller, openURL]);
+
   if (!controller || !state) return <>{children}</>;
 
   if (state.status === 'checking') {
@@ -95,6 +105,7 @@ export function AppVersionGate({ children, controller: injected, openURL }: AppV
         platform={controller.installed.platform}
         decision={state.decision}
         onUpdatePress={handleUpdatePress}
+        onHelpPress={handleHelpPress}
       />
     );
   }

@@ -195,6 +195,20 @@ describe('network failure and cache', () => {
     expect(h.named('app_update_gate_cleared')[0]).toMatchObject({ reason: 'policy_changed' });
   });
 
+  it('a cached "allowed" mounts the app at once, without waiting on the network', async () => {
+    // Long wait on purpose: the decision must not come from the timeout.
+    const remote = deferred<unknown>();
+    const h = setup({ fetch: () => remote.promise, cache: ALLOWS_2_2_4, startupWaitMs: 60_000 });
+    const done = h.controller.start();
+    await flush();
+    expect(h.controller.getState()).toMatchObject({ status: 'allowed', source: 'cache' });
+    // The remote answer still applies to the running app: here, a raised minimum.
+    remote.resolve(BLOCKS_2_2_4);
+    await done;
+    expect(h.controller.getState()).toMatchObject({ status: 'blocked', source: 'remote' });
+    expect(h.named('app_update_required')).toHaveLength(1);
+  });
+
   it('slow network: does not hang startup, then enforces when the answer arrives', async () => {
     const remote = deferred<unknown>();
     const h = setup({ fetch: () => remote.promise, startupWaitMs: 20 });

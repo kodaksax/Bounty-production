@@ -15,15 +15,26 @@ import React, { useCallback, useRef, useState } from 'react';
 import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { AppPlatform, GateDecision } from '../../lib/app-version/policy';
+import { SUPPORT_EMAIL } from '../../lib/constants/support';
 
 export const UPDATE_REQUIRED_COPY = {
   eyebrow: 'Update required',
   title: 'A newer version of Bounty is here.',
   body:
-    "You're using an outdated version of Bounty. Update your app to continue discovering opportunities, posting bounties, and getting things done.",
+    "You're using an older version of Bounty. Update the app to keep finding work, posting jobs and getting things done.",
   button: 'Update Bounty',
-  reassurance: 'Your account and existing bounty information will remain available after updating.',
+  reassurance: 'Your account, your jobs and your money will still be here after you update.',
+  // The way out for someone whose phone can't install the new version: the
+  // router isn't mounted here, so in-app support can't open.
+  help: `Can't update? Email ${SUPPORT_EMAIL}`,
 } as const;
+
+/** mailto: for "Can't update?", with the version so support needn't ask. */
+export function updateHelpMailto(platform: AppPlatform, installedVersion: string | null): string {
+  const subject = "I can't update Bounty";
+  const body = `My phone: ${platform === 'ios' ? 'iPhone' : 'Android'}. Bounty version: ${installedVersion ?? 'unknown'}.\n\n`;
+  return `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+}
 
 const BRAND_GREEN = '#008e2a';
 const BRAND_GREEN_PRESSED = '#007323';
@@ -40,9 +51,11 @@ export interface UpdateRequiredScreenProps {
   decision: GateDecision | null;
   /** Opens the store; resolves true when a store URL opened. */
   onUpdatePress: () => Promise<boolean>;
+  /** "Can't update?": opens an email to support. */
+  onHelpPress?: () => void;
 }
 
-export function UpdateRequiredScreen({ platform, decision, onUpdatePress }: UpdateRequiredScreenProps) {
+export function UpdateRequiredScreen({ platform, decision, onUpdatePress, onHelpPress }: UpdateRequiredScreenProps) {
   const insets = useSafeAreaInsets();
   const [opening, setOpening] = useState(false);
   const [openFailed, setOpenFailed] = useState(false);
@@ -135,6 +148,19 @@ export function UpdateRequiredScreen({ platform, decision, onUpdatePress }: Upda
           </View>
 
           {versionLine ? <Text style={styles.version}>{versionLine}</Text> : null}
+
+          {onHelpPress ? (
+            <Pressable
+              onPress={onHelpPress}
+              accessibilityRole="link"
+              accessibilityLabel={UPDATE_REQUIRED_COPY.help}
+              accessibilityHint="Opens an email to Bounty support"
+              style={styles.help}
+              testID="update-required-help"
+            >
+              <Text style={styles.helpText}>{UPDATE_REQUIRED_COPY.help}</Text>
+            </Pressable>
+          ) : null}
         </View>
       </ScrollView>
     </View>
@@ -218,4 +244,6 @@ const styles = StyleSheet.create({
   reassuranceIcon: { marginRight: 6, marginTop: 2 },
   reassurance: { flexShrink: 1, color: INK_MUTED, fontSize: 14, lineHeight: 20, textAlign: 'center' },
   version: { marginTop: 14, color: INK_MUTED, fontSize: 13, lineHeight: 18, textAlign: 'center' },
+  help: { marginTop: 8, minHeight: 48, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8 },
+  helpText: { color: INK, fontSize: 15, lineHeight: 21, fontWeight: '600', textAlign: 'center', textDecorationLine: 'underline' },
 });

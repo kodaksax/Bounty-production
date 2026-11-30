@@ -134,6 +134,29 @@ describe('AppVersionGate', () => {
     ).toBeNull();
   });
 
+  it('"Can\'t update?" emails support with the version, as a link, not a second button', async () => {
+    const { controller } = makeController({ fetch: jest.fn().mockResolvedValue(BLOCKS) });
+    const openURL = jest.fn().mockResolvedValue(true);
+    const screen = render(
+      <AppVersionGate controller={controller} openURL={openURL}>
+        <AppContent />
+      </AppVersionGate>
+    );
+    await waitFor(() => screen.getByTestId('update-required-help'));
+    // The address is in the visible text, so it works without a mail app.
+    expect(screen.getByText("Can't update? Email support@bountyfinder.app")).toBeTruthy();
+    expect(screen.getByTestId('update-required-help').props.accessibilityRole).toBe('link');
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('update-required-help'));
+    });
+    expect(openURL).toHaveBeenCalledTimes(1);
+    const url = String(openURL.mock.calls[0][0]);
+    expect(url.startsWith('mailto:support@bountyfinder.app?subject=')).toBe(true);
+    expect(decodeURIComponent(url)).toContain('Bounty version: 2.2.4.');
+    // Plain words: no "bounties" / "bounty information" on this screen.
+    expect(`${UPDATE_REQUIRED_COPY.body} ${UPDATE_REQUIRED_COPY.reassurance}`).not.toMatch(/bount(y|ies) (information)|bounties/i);
+  });
+
   it('uses the remote update_message when one is set', async () => {
     const { controller } = makeController({
       fetch: jest.fn().mockResolvedValue({ ...BLOCKS, update_message: 'Payments changed. Please update.' }),

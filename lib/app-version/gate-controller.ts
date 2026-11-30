@@ -4,10 +4,13 @@
  *
  * Startup:
  *   1. The gate starts in `checking` (the app tree is not mounted yet).
- *   2. A cached policy that blocks this binary blocks immediately.
- *   3. The remote policy is fetched. If it answers within startupWaitMs, it
- *      decides. Otherwise the cached decision (or, with no cache, "allowed")
- *      is applied so startup never hangs, and the remote answer is still
+ *   2. A cached policy decides immediately, either way: a cached block blocks,
+ *      and a cached "allowed" mounts the app without waiting on the network
+ *      (a cold start used to wait up to startupWaitMs on every launch, even
+ *      with enforcement off).
+ *   3. The remote policy is fetched. With no cache (first launch, or the
+ *      cache expired), the app waits for it up to startupWaitMs, then falls
+ *      back to "allowed" so startup never hangs. The remote answer is always
  *      applied when it arrives, blocking a running app if it must.
  *   4. A failed fetch keeps whatever was decided; it never turns "allowed"
  *      into "blocked" by itself.
@@ -170,9 +173,11 @@ export class AppVersionGateController {
       ? evaluatePolicy(normalizePolicy(cached.raw)?.policy ?? null, installed)
       : null;
 
-    // A cached block applies at once: no window where an unsupported binary
-    // reaches the app while the network is slow.
-    if (trigger === 'startup' && cachedDecision?.status === 'blocked') {
+    // A cached decision applies at once. A block: no window where an
+    // unsupported binary reaches the app while the network is slow. An
+    // "allowed": no network wait on every cold start; the remote answer below
+    // still blocks the running app if the policy changed since.
+    if (trigger === 'startup' && cachedDecision) {
       await this.apply(cachedDecision, 'cache', trigger);
     }
 
