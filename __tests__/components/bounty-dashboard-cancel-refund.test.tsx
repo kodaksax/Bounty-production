@@ -145,6 +145,12 @@ jest.mock('../../lib/my-jobs/side-labels-store', () => ({ useWorksBothSides: () 
 jest.mock('../../components/ui/app-modal', () => ({
   AppModal: ({ visible, children }: { visible: boolean; children: React.ReactNode }) => (visible ? children : null),
 }));
+// #1049: the add-only save. canAddBountyDetails and the length/contact checks are real.
+const mockAddBountyDetails = jest.fn();
+jest.mock('../../lib/services/bounty-add-details', () => ({
+  ...jest.requireActual('../../lib/services/bounty-add-details'),
+  addBountyDetails: (...a: unknown[]) => mockAddBountyDetails(...a),
+}));
 
 import BountyDashboard from '../../app/postings/[bountyId]/index';
 
@@ -239,15 +245,61 @@ describe('BountyDashboard — Cancel and refund', () => {
     expect(screen.getByText('edit-modal-open')).toBeTruthy();
   });
 
-  it('is still offered once hunters have applied; Edit explains why the terms are locked', async () => {
+  it('is still offered once hunters have applied; Edit becomes "Add details" (#1049)', async () => {
     mockApplicationCount = 2;
     render(<BountyDashboard />);
     openOtherOptions();
     expect(await screen.findByLabelText('Cancel and refund')).toBeTruthy();
-    fireEvent.press(screen.getByLabelText('Edit job details'));
+    // The terms they applied on can't be rewritten: no full editor.
+    expect(screen.queryByLabelText('Edit job details')).toBeNull();
+    fireEvent.press(screen.getByLabelText('Add details'));
     expect(screen.queryByText('edit-modal-open')).toBeNull();
-    expect(lastAlert().title).toBe('Details are locked');
-    expect(lastAlert().message).toContain('2 hunters have applied on these terms');
+    expect(screen.getByTestId('add-details-sheet')).toBeTruthy();
+    expect(screen.getByText(/The price, place and time stay the same/)).toBeTruthy();
+  });
+
+  it('Add details saves only the addition, then shows it and closes the sheet', async () => {
+    mockApplicationCount = 2;
+    mockAddBountyDetails.mockResolvedValue({});
+    render(<BountyDashboard />);
+    openOtherOptions();
+    fireEvent.press(screen.getByLabelText('Add details'));
+    fireEvent.changeText(screen.getByTestId('add-details-input'), '  The trailer is 14 feet long.  ');
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('add-details-save'));
+    });
+    expect(mockAddBountyDetails).toHaveBeenCalledWith('b1', 'The trailer is 14 feet long.');
+    expect(mockRefresh).toHaveBeenCalled();
+    expect(screen.queryByTestId('add-details-sheet')).toBeNull();
+    expect(screen.getByText('Added to your job details.')).toBeTruthy();
+  });
+
+  it('Add details refuses contact details in the sheet without saving', async () => {
+    mockApplicationCount = 1;
+    render(<BountyDashboard />);
+    openOtherOptions();
+    fireEvent.press(screen.getByLabelText('Add details'));
+    fireEvent.changeText(screen.getByTestId('add-details-input'), 'Text me at 555-123-4567');
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('add-details-save'));
+    });
+    expect(mockAddBountyDetails).not.toHaveBeenCalled();
+    expect(screen.getByTestId('add-details-error')).toBeTruthy();
+    expect(screen.getByTestId('add-details-sheet')).toBeTruthy();
+  });
+
+  it('a refused save keeps the sheet open and says why', async () => {
+    mockApplicationCount = 1;
+    mockAddBountyDetails.mockRejectedValue(new Error("This job has ended, so its details can't change now."));
+    render(<BountyDashboard />);
+    openOtherOptions();
+    fireEvent.press(screen.getByLabelText('Add details'));
+    fireEvent.changeText(screen.getByTestId('add-details-input'), 'More details.');
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('add-details-save'));
+    });
+    expect(screen.getByTestId('add-details-sheet')).toBeTruthy();
+    expect(screen.getByTestId('add-details-error')).toBeTruthy();
   });
 
   it('?openEdit=true opens the editor on an editable bounty', () => {
@@ -257,21 +309,39 @@ describe('BountyDashboard — Cancel and refund', () => {
     expect(screen.getByText('edit-modal-open')).toBeTruthy();
   });
 
-  it('?openEdit=true does not open the editor over a hired bounty', () => {
+  it('?openEdit=true opens "Add details", never the editor, over a hired bounty', () => {
     mockParams = { bountyId: 'b1', openEdit: 'true' };
     mockBounty = { ...mockBounty, status: 'in_progress', accepted_by: 'hunter-1' };
     render(<BountyDashboard />);
-    openOtherOptions();
     expect(screen.queryByText('edit-modal-open')).toBeNull();
+    expect(screen.getByTestId('add-details-sheet')).toBeTruthy();
+  });
+
+  it('?openEdit=true on an ended bounty explains instead of opening anything', () => {
+    mockParams = { bountyId: 'b1', openEdit: 'true' };
+    mockBounty = { ...mockBounty, status: 'completed', accepted_by: 'hunter-1' };
+    render(<BountyDashboard />);
+    expect(screen.queryByText('edit-modal-open')).toBeNull();
+    expect(screen.queryByTestId('add-details-sheet')).toBeNull();
     expect(lastAlert().title).toBe("Can't edit this bounty");
   });
 
-  it('a hired bounty says why it cannot be edited or cancelled instead of offering either', () => {
+  it('a hired bounty says what is locked, cannot be edited or cancelled, but offers "Add details"', () => {
     mockBounty = { ...mockBounty, status: 'in_progress', accepted_by: 'hunter-1' };
     render(<BountyDashboard />);
     openOtherOptions();
     expect(screen.getByTestId('bounty-manage-locked')).toBeTruthy();
     expect(screen.queryByLabelText('Edit job details')).toBeNull();
+    expect(screen.queryByLabelText('Cancel and refund')).toBeNull();
+    expect(screen.queryByLabelText('Take this job down')).toBeNull();
+    expect(screen.getByLabelText('Add details')).toBeTruthy();
+  });
+
+  it('a hired bounty with a cancellation pending offers nothing to add', () => {
+    mockBounty = { ...mockBounty, status: 'cancellation_requested', accepted_by: 'hunter-1' };
+    render(<BountyDashboard />);
+    openOtherOptions();
+    expect(screen.queryByLabelText('Add details')).toBeNull();
   });
 
   it('a completed bounty offers no edit or cancel', () => {

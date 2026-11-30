@@ -218,11 +218,16 @@ export function MyJobsScreen({ initialTab, linkBountyId, setActiveScreen, isActi
       // Close any sheet first so an edit modal or dialog never stacks on it.
       const sheetWasOpen = sheet !== null
       setSheet(null)
+      // The add-only sheet lives on the job page (#1049); ?openEdit opens it there.
+      if (action.key === 'add_details') {
+        router.push({ pathname: '/postings/[bountyId]', params: { bountyId: job.bountyId, openEdit: 'true' } } as never)
+        return
+      }
       // iOS drops a modal presented while another is still sliding away.
       if (sheetWasOpen && action.key === 'take_down') setTimeout(() => manage.runJobAction(action, job), 350)
       else manage.runJobAction(action, job)
     },
-    [manage, sheet]
+    [manage, sheet, router]
   )
 
   const openOfferJob = React.useCallback(
