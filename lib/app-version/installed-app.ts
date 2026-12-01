@@ -10,14 +10,32 @@
 
 import Constants from 'expo-constants';
 import { Platform } from 'react-native';
+import { getBuildChannel } from '../config/env-guard';
 import type { InstalledApp } from './policy';
 
 /**
- * The gate runs only in real iOS/Android builds. Skipped on web (no store
- * binary) and in Expo Go, where the native version is Expo Go's own.
+ * A development build: never sent to a store, so a store-version minimum
+ * means nothing for it. Its native version is whatever app.json said when the
+ * dev client was compiled, which falls behind the moment the version is
+ * bumped, so enforcing the gate would lock developers out.
+ *   - __DEV__: any debug bundle served by Metro, including local
+ *     `expo run:*` builds, which have no EAS channel.
+ *   - channel 'development': the eas.json development profile. The channel is
+ *     compiled into the binary (see env-guard.ts), so an OTA can't fake it.
+ */
+export function isDevelopmentBuild(): boolean {
+  if (typeof __DEV__ !== 'undefined' && __DEV__) return true;
+  return getBuildChannel() === 'development';
+}
+
+/**
+ * The gate runs only in real iOS/Android release builds. Skipped on web (no
+ * store binary), in Expo Go (the native version is Expo Go's own), and in
+ * development builds (see isDevelopmentBuild).
  */
 export function isEnforceableRuntime(): boolean {
   if (Platform.OS !== 'ios' && Platform.OS !== 'android') return false;
+  if (isDevelopmentBuild()) return false;
   try {
     // 'storeClient' = Expo Go.
     if ((Constants as { executionEnvironment?: string }).executionEnvironment === 'storeClient') {

@@ -137,6 +137,12 @@ export function UpdateRequiredScreen({ platform, decision, onUpdatePress, onHelp
             ]}
             testID="update-required-button"
           >
+            <MaterialIcons
+              name={opening ? 'hourglass-empty' : 'file-download'}
+              size={24}
+              color="#ffffff"
+              style={styles.buttonIcon}
+            />
             <Text style={styles.buttonText}>
               {opening ? `Opening ${store}…` : UPDATE_REQUIRED_COPY.button}
             </Text>
@@ -225,15 +231,31 @@ const styles = StyleSheet.create({
   noticeIcon: { marginRight: 10, marginTop: 2 },
   noticeText: { flex: 1, color: INK, fontSize: 15, lineHeight: 21 },
   button: {
-    minHeight: 58,
-    borderRadius: 18,
+    minHeight: 62,
+    borderRadius: 31,
     backgroundColor: BRAND_GREEN,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 20,
+    paddingHorizontal: 24,
     paddingVertical: 14,
+    // A darker lip under the button plus a soft shadow lifts it off the cream.
+    borderBottomWidth: 4,
+    borderBottomColor: BRAND_GREEN_PRESSED,
+    shadowColor: BRAND_GREEN_PRESSED,
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.35,
+    shadowRadius: 12,
+    elevation: 6,
   },
-  buttonText: { color: '#ffffff', fontSize: 19, fontWeight: '700', textAlign: 'center' },
+  buttonIcon: { marginRight: 10 },
+  buttonText: {
+    color: '#ffffff',
+    fontSize: 20,
+    fontWeight: '800',
+    letterSpacing: 0.2,
+    textAlign: 'center',
+  },
   reassuranceRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
