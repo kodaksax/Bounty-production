@@ -202,11 +202,17 @@ describe('Wallet (2.1.4 layout)', () => {
         date: new Date(),
         details: { title: 'Payment for bounty b2f8c0e0-1111-4222-8333-444455556666', bounty_id: 'b0', status: 'completed' },
       },
-      { id: 't2', type: 'escrow', amount: -25, date: new Date(), details: { title: 'Mow my lawn', status: 'completed' } },
+      { id: 't2', type: 'escrow', amount: -25, date: new Date(), details: { title: 'Escrow for bounty: Mow my lawn', status: 'completed' } },
+      { id: 't3', type: 'platform_fee', amount: -2, date: new Date(), details: { title: 'Escrow for bounty: Mow my lawn', status: 'pending' } },
+      { id: 't4', type: 'deposit', amount: 10, date: new Date(), details: { status: 'failed' } },
     ];
     const screen = render(<WalletScreen />);
     expect(screen.getByText('Released')).toBeTruthy();
     expect(screen.getByText('Escrow · Mow my lawn')).toBeTruthy();
+    expect(screen.getByText("Bounty's fee · Mow my lawn")).toBeTruthy();
+    expect(screen.getByText('Pending')).toBeTruthy();
+    expect(screen.getByText('Failed')).toBeTruthy();
+    expect(screen.queryByText('completed')).toBeNull();
     expect(allWords(screen)).not.toMatch(/b2f8c0e0/);
   });
 

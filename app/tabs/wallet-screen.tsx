@@ -31,7 +31,7 @@ import { trustSafetyStrings } from '../../lib/strings/trust-safety';
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext';
 import type { AppTheme } from '../../lib/themes/types';
 import { formatCurrency, formatCurrencyCents } from '../../lib/utils';
-import { describeOnTheWay } from '../../lib/wallet/helper-wallet';
+import { describeOnTheWay, titleFromDescription } from '../../lib/wallet/helper-wallet';
 import { useWallet, type WalletTransactionRecord } from '../../lib/wallet-context';
 
 
@@ -43,7 +43,8 @@ interface WalletScreenProps {
 // for bounty b2f8c0e0-…", E2E-18): the row then reads "Received", never a raw id.
 const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 function transactionTitle(tx: WalletTransactionRecord): string | null {
-  const title = tx.details.title?.trim();
+  const description = tx.details.title?.trim();
+  const title = titleFromDescription(description) ?? description;
   if (!title || UUID_RE.test(title)) return null;
   return title;
 }
@@ -70,6 +71,8 @@ function getTransactionLabel(tx: WalletTransactionRecord): string {
       return `Released${title ? ` · ${title}` : ''}`;
     case 'refund':
       return `Refund${title ? ` · ${title}` : ''}`;
+    case 'platform_fee':
+      return `Bounty's fee${title ? ` · ${title}` : ''}`;
     default:
       return 'Transaction';
   }
@@ -222,6 +225,7 @@ export function WalletScreen({ onBack }: WalletScreenProps = {}) {
       const isPositive = tx.amount > 0;
       const amountColor = isPositive ? theme.success : theme.text;
       const status = tx.details.status?.toLowerCase();
+      const statusLabel = status === 'pending' ? 'Pending' : status === 'failed' ? 'Failed' : null;
       const statusColor = status === 'failed' ? theme.error : status === 'pending' ? theme.warning : theme.success;
 
       return (
@@ -242,10 +246,10 @@ export function WalletScreen({ onBack }: WalletScreenProps = {}) {
               </View>
               <View style={s.bountyBottomRow}>
                 <Text style={s.bountyDate}>{format(tx.date, 'MMM d · h:mm a')}</Text>
-                {status && (
+                {statusLabel && (
                   <View style={s.bountyStatusRow}>
                     <View style={[s.bountyStatusDot, { backgroundColor: statusColor }]} />
-                    <Text style={[s.bountyStatusText, { color: statusColor }]}>{tx.details.status}</Text>
+                    <Text style={[s.bountyStatusText, { color: statusColor }]}>{statusLabel}</Text>
                   </View>
                 )}
               </View>

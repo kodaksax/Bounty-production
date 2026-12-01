@@ -692,10 +692,14 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
   // last-known value rather than flickering away on a flaky network. Both
   // lookups below opt into throwOnError because the services otherwise resolve
   // failures as "nothing found", which would clear or demote the cards.
+  const myActiveBountiesLoadVersionRef = useRef(0);
   const loadMyActiveBounties = useCallback(async () => {
+    const requestVersion = ++myActiveBountiesLoadVersionRef.current;
     const uid = validUserId ?? currentUserId;
     if (!uid) {
-      setMyActiveBounties([]);
+      setMyActiveBounties(prev =>
+        requestVersion === myActiveBountiesLoadVersionRef.current ? [] : prev
+      );
       return;
     }
     let rows: Bounty[] = [];
@@ -748,6 +752,7 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
     }
 
     setMyActiveBounties(prev => {
+      if (requestVersion !== myActiveBountiesLoadVersionRef.current) return prev;
       const priorStages = new Map(prev.map(item => [String(item.bounty.id), item.stage]));
       const items = live.map((bounty): MyBountyProgressItem => {
         if (bounty.status === 'open') return { bounty, stage: 'open' };
