@@ -76,6 +76,8 @@ jest.mock('expo-router', () => ({
   useLocalSearchParams: () => mockParams,
   useRouter: () => ({ push: jest.fn(), replace: jest.fn(), back: jest.fn() }),
 }));
+// The job chat now imports the call sheet (components/calls), whose PosterSheet reads safe-area insets.
+jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 jest.mock('../../hooks/useBountyThread', () => ({ useBountyThread: () => mockThread }));
 jest.mock('../../hooks/useJobWorkspaceData', () => ({
   useHireTime: () => mockHire,

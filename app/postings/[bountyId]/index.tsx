@@ -54,6 +54,7 @@ import {
   type OtherOption,
 } from '../../../components/poster';
 import { useConfirmDialog } from '../../../components/poster/confirm-dialog';
+import { CallButton, useCallLauncher } from '../../../components/calls';
 import { PushTransition } from '../../../components/ui/slide-in-screen';
 import { PosterReviewModal } from '../../../components/poster-review-modal';
 import { ScreenLoader } from '../../../components/ui/screen-loader';
@@ -868,6 +869,15 @@ export default function BountyDashboard() {
     [bounty, routeBountyId, openThread, helperId, router, lifecycleHandlers]
   );
 
+  // Call the hired helper through a Bounty number. The server decides when
+  // (hired, working, a week after it's done); no button before the hire.
+  const call = useCallLauncher({
+    bountyId: routeBountyId,
+    otherUserId: helperId,
+    otherName: helperName ? helperFirst : 'your helper',
+    onMessage: () => openThread(helperId),
+  });
+
   // ── States ────────────────────────────────────────────────────────────────
   const renderScreen = () => {
   if (isAuthLoading || (isLoading && !bounty)) {
@@ -1145,6 +1155,11 @@ export default function BountyDashboard() {
       {view.show.helperIdLine && helperName && typeof otherParty.idVerified === 'boolean' ? (
         <IdCheckLine name={helperName} verified={otherParty.idVerified} />
       ) : null}
+
+      {helperId && call.canShow ? (
+        <CallButton variant="full" otherName={helperName ? helperFirst : 'your helper'} onPress={() => call.open('job_page')} testID="poster-call-helper" />
+      ) : null}
+      {call.element}
 
       {view.show.checkPaymentAgain ? (
         <PosterButton

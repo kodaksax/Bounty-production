@@ -12,6 +12,7 @@ import type { AppTheme } from 'lib/themes/types';
 import React, { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, ScrollView, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { CallSettingsSection } from '../calls/call-settings-section';
 import { exportAndShareUserData } from '../../lib/services/data-export-service';
 import { deviceService, UserDevice } from '../../lib/services/device-service';
 import { supabase } from '../../lib/supabase';
@@ -432,6 +433,8 @@ export const PrivacySecurityScreen: React.FC<PrivacySecurityScreenProps> = ({ on
             right={<Switch {...switchProps(state.showCompletedBounties, v => persist({ showCompletedBounties: v }), 'Show completed bounties')} />}
           />
         </SettingsSection>
+
+        <CallSettingsSection />
 
         <SettingsSection title="Session Management" description="Active devices signed in to your account.">
           {state.sessions.map(session => (
