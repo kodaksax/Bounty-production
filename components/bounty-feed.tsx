@@ -3,7 +3,12 @@ import { useLocation } from 'app/hooks/useLocation';
 import { BountyCompactItem } from 'components/bounty-compact-item';
 import { BountyGridFeed } from 'components/bounty-grid-feed';
 import { BountyListItem } from 'components/bounty-list-item';
-import { YourJobsSection } from 'components/home/your-jobs-section';
+import {
+    LARGE_TAB_HEIGHT,
+    MyBountyProgressCarousel,
+    sortByProgress,
+    type MyBountyProgressItem,
+} from 'components/my-bounty-progress-banner';
 import { NotificationBell } from 'components/notifications/notification-bell';
 import {
     ActiveHuntersPill,
@@ -34,7 +39,6 @@ import type { NativeScrollEvent, NativeSyntheticEvent } from 'react-native';
 import {
     Animated,
     FlatList,
-    Platform,
     RefreshControl,
     StyleSheet,
     Text,
@@ -48,7 +52,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useActiveHunters } from '../hooks/useActiveHunters';
 import { useFeedLocation } from '../hooks/useFeedLocation';
 import { useForegroundRefresh } from '../hooks/useForegroundRefresh';
-import { useMyJobsData } from '../hooks/useMyJobsData';
 import { useRefreshOnReturn } from '../hooks/useRouteFocus';
 import { useShowTestBounties } from '../hooks/useShowTestBounties';
 import { useValidUserId } from '../hooks/useValidUserId';
@@ -59,15 +62,12 @@ import { pageTranslateX, useTabPager } from './ui/tab-pager';
 import { API_TIMEOUTS } from '../lib/config/network';
 import { SIZING, SPACING, TYPOGRAPHY } from '../lib/constants/accessibility';
 import { BOUNTY_CATEGORIES } from '../lib/constants/bounty-categories';
-import { BOTTOM_NAV_VISIBLE_HEIGHT } from '../lib/constants/navigation';
-import { shouldShowSideLabels } from '../lib/my-jobs/featured-job';
-import { homeYourJobs } from '../lib/my-jobs/home-your-jobs';
-import type { MyJob } from '../lib/my-jobs/types';
 import { analyticsService } from '../lib/services/analytics-service';
 import { authProfileService } from '../lib/services/auth-profile-service';
 import { searchBountiesNearby, type NearbyBounty } from '../lib/services/bounty-location-service';
 import { bountyRequestService } from '../lib/services/bounty-request-service';
 import { bountyService } from '../lib/services/bounty-service';
+import { completionService } from '../lib/services/completion-service';
 import type { Bounty } from '../lib/services/database.types';
 import { bountyDistanceMiles } from '../lib/utils/bounty-distance';
 import { storage } from '../lib/storage';
@@ -133,6 +133,10 @@ interface BountyFeedProps {
 }
 
 const PAGE_SIZE = 10;
+// The progress cards page through the poster's whole live set. Nearly every
+// poster fits in one page; the page cap only bounds a runaway loop.
+const MY_ACTIVE_BOUNTIES_PAGE_SIZE = 100;
+const MY_ACTIVE_BOUNTIES_MAX_PAGES = 10;
 
 // Grid banner fill. Solid brand green from the theme context (theme.primary);
 // kept as a 3-stop gradient so RootFrame's status-bar strip and the banner
@@ -252,6 +256,13 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
   // on count-fetch failure), in which case the badge falls back to the loaded
   // count. See bountyService.getOpenCount.
   const [activeCount, setActiveCount] = useState<number | null>(null);
+  // The viewer's own live bounties (open, in progress, or waiting on their
+  // review), furthest-along first. Drives the swipeable progress cards floating
+  // at the top of the feed, in every layout. See sortByProgress.
+  const [myActiveBounties, setMyActiveBounties] = useState<MyBountyProgressItem[]>([]);
+  // True while the progress cards are swiped away and only their tab shows.
+  const [progressTabVisible, setProgressTabVisible] = useState(false);
+
   // "See test bounties anyway" — internal accounts only (bounty_test_flag_
   // and_internal_profiles migration). isInternal reads the already-fetched
   // profile rather than a hook, matching this file's existing
@@ -677,24 +688,78 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
     }
   }, [validUserId, currentUserId]);
 
-  // ── "Your jobs" (components/home/your-jobs-section.tsx) ─────────────────
-  // The viewer's own jobs, both sides, from the loader My Jobs uses
-  // (hooks/useMyJobsData -> lib/my-jobs/build-my-jobs -> jobStage), so a row
-  // can't say something the job page doesn't. It loads on mount and is
-  // "ready" only once every read a stage depends on (offers included) is in.
-  // After that, the feed's own triggers below (tab visits, return,
-  // foreground, realtime, pull-to-refresh) reload it through
-  // loadMyActiveBounties, and the rows stay on screen meanwhile.
-  const myJobsData = useMyJobsData(validUserId ?? currentUserId);
-  // Where the card/compact list is scrolled to (see onYourJobsLayout).
-  const listOffsetRef = useRef(0);
-  const myJobsRefresh = myJobsData.refresh;
-  const myJobsLoading = myJobsData.loading;
+  // Non-fatal, like loadUserApplications: on failure the banner keeps its
+  // last-known value rather than flickering away on a flaky network. Both
+  // lookups below opt into throwOnError because the services otherwise resolve
+  // failures as "nothing found", which would clear or demote the cards.
   const loadMyActiveBounties = useCallback(async () => {
-    // The first load is still in flight; another would only repeat it.
-    if (myJobsLoading) return;
-    await myJobsRefresh();
-  }, [myJobsLoading, myJobsRefresh]);
+    const uid = validUserId ?? currentUserId;
+    if (!uid) {
+      setMyActiveBounties([]);
+      return;
+    }
+    let rows: Bounty[] = [];
+    try {
+      // Every live bounty, not a newest-first slice: the cards are ordered by
+      // stage then age, so a cap here could drop an older "Needs review" one.
+      for (let page = 0; page < MY_ACTIVE_BOUNTIES_MAX_PAGES; page++) {
+        const batch = await withTimeout(
+          bountyService.getAll({
+            userId: uid,
+            statuses: ['open', 'in_progress'],
+            limit: MY_ACTIVE_BOUNTIES_PAGE_SIZE,
+            offset: page * MY_ACTIVE_BOUNTIES_PAGE_SIZE,
+            throwOnError: true,
+          }),
+          API_TIMEOUTS.DEFAULT
+        );
+        rows = rows.concat(batch);
+        if (batch.length < MY_ACTIVE_BOUNTIES_PAGE_SIZE) break;
+      }
+    } catch (error) {
+      logger.warning('feed.my_active_bounties.request_failed', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return;
+    }
+
+    // An open bounty past its deadline can't be taken by anyone, so it isn't
+    // "live" progress worth a card. Statuses are checked explicitly rather than
+    // trusted from the query.
+    const live = rows.filter(
+      b => b.status === 'in_progress' || (b.status === 'open' && !isBountyDeadlinePassed(b))
+    );
+    const inProgressIds = live.filter(b => b.status === 'in_progress').map(b => String(b.id));
+
+    // null = the lookup failed; those bounties keep whatever stage they had.
+    let latestSubmissions: Map<string, { status?: string }> | null = new Map();
+    if (inProgressIds.length > 0) {
+      try {
+        latestSubmissions = await withTimeout(
+          completionService.getLatestSubmissionsForBounties(inProgressIds, { throwOnError: true }),
+          API_TIMEOUTS.DEFAULT
+        );
+      } catch (error) {
+        latestSubmissions = null;
+        logger.warning('feed.my_active_bounties.submissions_failed', {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+
+    setMyActiveBounties(prev => {
+      const priorStages = new Map(prev.map(item => [String(item.bounty.id), item.stage]));
+      const items = live.map((bounty): MyBountyProgressItem => {
+        if (bounty.status === 'open') return { bounty, stage: 'open' };
+        const id = String(bounty.id);
+        const isReview = latestSubmissions
+          ? latestSubmissions.get(id)?.status === 'pending'
+          : priorStages.get(id) === 'review';
+        return { bounty, stage: isReview ? 'review' : 'in_progress' };
+      });
+      return sortByProgress(items);
+    });
+  }, [validUserId, currentUserId]);
 
   // The realtime handler below is bound once per mount, so it reads the
   // latest loader through a ref instead of re-subscribing when the user changes.
@@ -1281,15 +1346,15 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
     };
   }, [instanceId]);
 
-  // A helper sending work (or the poster sending it back) moves a row
-  // between "Waiting on someone else" and "Needs you" without touching the bounty row,
+  // A hunter submitting work (or the poster sending it back) moves a card
+  // between "In progress" and "Needs review" without touching the bounty row,
   // so the bounties channel above never sees it. One feed-owned channel over
   // every working bounty's submissions — not completionService.subscribeSubmission
   // per bounty, whose fixed per-bounty topic My Postings also subscribes to
   // while this feed stays mounted.
-  const workingBountyIdsKey = myJobsData.myBounties
-    .filter(b => b.status === 'in_progress')
-    .map(b => String(b.id))
+  const workingBountyIdsKey = myActiveBounties
+    .filter(i => i.stage !== 'open')
+    .map(i => String(i.bounty.id))
     .sort()
     .join(',');
   useEffect(() => {
@@ -1487,96 +1552,6 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
   }, [isLoadingBounties, loadingMore, hasMore, loadBounties]);
 
   const ItemSeparator = useCallback(() => null, []);
-
-  // ── "Your jobs" header: first in the list, every layout ────────────────
-  // "The last 7 days" is counted from when the jobs last loaded.
-  const yourJobsRows = useMemo(() => homeYourJobs(myJobsData.jobs, new Date()), [myJobsData.jobs]);
-  const yourJobsShowSides = useMemo(() => shouldShowSideLabels(myJobsData.jobs, myJobsData.offers), [myJobsData.jobs, myJobsData.offers]);
-  // Shown for anyone with jobs. While the first load is in, only for someone
-  // this device last saw with jobs (so a new user never sees "Loading your
-  // jobs…" flash and vanish); afterwards whenever there is a row to show, or
-  // a failed load to retry.
-  const myJobsUid = validUserId ?? currentUserId ?? null;
-  const [hadJobsHint, setHadJobsHint] = useState<boolean | null>(null);
-  useEffect(() => {
-    let live = true;
-    setHadJobsHint(null);
-    if (!myJobsUid) return;
-    storage
-      .getItem(`BE:homeHasJobs:${myJobsUid}`)
-      .then(v => live && setHadJobsHint(v === '1'))
-      .catch(() => live && setHadJobsHint(false));
-    return () => {
-      live = false;
-    };
-  }, [myJobsUid]);
-  useEffect(() => {
-    if (!myJobsUid || myJobsData.loading) return;
-    storage.setItem(`BE:homeHasJobs:${myJobsUid}`, yourJobsRows.length > 0 ? '1' : '0').catch(() => {});
-  }, [myJobsUid, myJobsData.loading, yourJobsRows.length]);
-  const yourJobsState: 'loading' | 'error' | 'ready' = myJobsData.loading
-    ? 'loading'
-    : myJobsData.error
-      ? 'error'
-      : 'ready';
-  const showYourJobs = !!myJobsUid && (yourJobsState === 'loading' ? hadJobsHint === true : yourJobsRows.length > 0 || yourJobsState === 'error');
-  const openMyJob = useCallback(
-    (job: MyJob) =>
-      runNavigationPress(() =>
-        router.push(
-          (job.side === 'posted'
-            ? { pathname: '/postings/[bountyId]', params: { bountyId: job.bountyId } }
-            : { pathname: '/in-progress/[bountyId]/hunter', params: { bountyId: job.bountyId } }) as never
-        )
-      ),
-    [router]
-  );
-  const openAllMyJobs = useCallback(() => setActiveScreen('messages'), [setActiveScreen]);
-  // Height of the header in the card layout, so the cards below it still
-  // snap one per screen (see snapToOffsets on the list).
-  const [yourJobsHeight, setYourJobsHeight] = useState(0);
-  // Web: the card feed pages with CSS scroll-snap. When "Your jobs" appears
-  // above cards already on screen, the browser re-snaps to the card it was
-  // showing, which leaves the section out of sight. So the first time it
-  // appears, if the viewer is still on the first card, go back to the top.
-  // Native keeps its offset and shows the section without help.
-  const yourJobsShownRef = useRef(false);
-  const onYourJobsLayout = useCallback(
-    (e: { nativeEvent: { layout: { height: number } } }) => {
-      const height = e.nativeEvent.layout.height;
-      setYourJobsHeight(height);
-      if (yourJobsShownRef.current || height <= 0) return;
-      yourJobsShownRef.current = true;
-      if (Platform.OS === 'web' && listOffsetRef.current <= height + listHeight / 2) {
-        requestAnimationFrame(() => bountyListRef.current?.scrollToOffset?.({ offset: 0, animated: false }));
-      }
-    },
-    [listHeight]
-  );
-  const yourJobsHeader = showYourJobs ? (
-    <View onLayout={onYourJobsLayout}>
-      <YourJobsSection
-        state={yourJobsState}
-        rows={yourJobsRows}
-        showSides={yourJobsShowSides}
-        onOpenJob={openMyJob}
-        onSeeAll={openAllMyJobs}
-        onRetry={() => void myJobsData.refresh()}
-        // Card layout: the cards below fill the screen, so the last row needs
-        // room to scroll clear of the floating tab bar before they begin.
-        bottomInset={bountyFormat === 'card' ? BOTTOM_NAV_VISIBLE_HEIGHT + SPACING.COMPACT_GAP : 0}
-      />
-    </View>
-  ) : null;
-  // The card layout pages one card per screen. With the header above the
-  // cards, native paging would page the header too and cut cards in half, so
-  // the cards snap at offsets past the header instead. Web keeps
-  // pagingEnabled: react-native-web pages with CSS scroll-snap per child,
-  // which handles a header of any height.
-  const cardSnapOffsets = useMemo(() => {
-    if (isCompact || !showYourJobs || Platform.OS === 'web' || listHeight <= 0) return undefined;
-    return rankedFeedMeta.ordered.map((_, i) => yourJobsHeight + i * listHeight);
-  }, [isCompact, showYourJobs, listHeight, yourJobsHeight, rankedFeedMeta.ordered]);
 
   const EmptyListComponent = useCallback(() => {
     if (isLoadingBounties || !applicationsLoaded) {
@@ -1899,7 +1874,19 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
               <View>
                 {/* Banner */}
                 <View
-                  style={[s.gridBanner, { paddingTop: insets.top + 2 }]}
+                  style={[
+                    s.gridBanner,
+                    {
+                      // The minimized progress tab hangs from the top edge,
+                      // right where the title starts; push the title below it.
+                      paddingTop:
+                        insets.top +
+                        2 +
+                        (progressTabVisible && myActiveBounties.length > 0
+                          ? LARGE_TAB_HEIGHT + SPACING.COMPACT_GAP
+                          : 0),
+                    },
+                  ]}
                   onLayout={e => setGridBannerHeight(e.nativeEvent.layout.height)}
                 >
                   <LinearGradient
@@ -1983,7 +1970,6 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
                     removed styles (s.chip/*), which broke the build and rendered
                     unstyled chips with no Distance filter. */}
                 {renderFilterBar()}
-                {yourJobsHeader}
               </View>
             }
           />
@@ -1994,13 +1980,8 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
             ref={bountyListRef}
             data={rankedFeedMeta.ordered}
             keyExtractor={keyExtractor}
-            ListHeaderComponent={yourJobsHeader}
-            pagingEnabled={!isCompact && !cardSnapOffsets}
-            snapToInterval={isCompact || cardSnapOffsets ? undefined : listHeight}
-            snapToOffsets={cardSnapOffsets}
-            // With "Your jobs" above the cards, scroll freely through it and
-            // snap only once the cards begin.
-            snapToStart={!cardSnapOffsets}
+            pagingEnabled={!isCompact}
+            snapToInterval={isCompact ? undefined : listHeight}
             snapToAlignment="start"
             decelerationRate="fast"
             showsVerticalScrollIndicator={false}
@@ -2011,9 +1992,6 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
             }}
             onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], {
               useNativeDriver: false,
-              listener: (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-                listOffsetRef.current = e.nativeEvent.contentOffset.y;
-              },
             })}
             scrollEventThrottle={16}
             onEndReachedThreshold={0.5}
@@ -2049,10 +2027,33 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
         pointerEvents="none"
       />
 
-      {/* The swipeable progress cards (components/my-bounty-progress-banner)
-          used to float here, with their own three-stage reading of a job
-          ("A hunter is on it") that disagreed with the job page. "Your jobs"
-          above the feed replaces them. */}
+      {/* Your bounties' progress — every layout (card, compact, grid). Floats
+          over the top of the feed (last child, so it layers above everything,
+          the grid's green banner and the fade included)
+          and can be swiped up out of the way, leaving a small tab. One card
+          per live bounty, paged sideways; tapping opens the poster's command
+          center for it. */}
+      {myActiveBounties.length > 0 && (
+        <MyBountyProgressCarousel
+          items={myActiveBounties}
+          // Grid only: the minimized tab hangs over the green banner, so it
+          // drops its frosted background to blend in and is drawn larger so it
+          // still stands out. White reads on the
+          // green; once the banner scrolls away, fall back to the text color.
+          transparentTab={bountyFormat === 'grid'}
+          largeTab={bountyFormat === 'grid'}
+          onTabVisibleChange={setProgressTabVisible}
+          tabContentColor={gridBannerCoversStatusBar ? '#ffffff' : theme.text}
+          onPressItem={bounty =>
+            runNavigationPress(() =>
+              router.push({
+                pathname: '/postings/[bountyId]',
+                params: { bountyId: String(bounty.id) },
+              } as never)
+            )
+          }
+        />
+      )}
     </View>
   );
 });
