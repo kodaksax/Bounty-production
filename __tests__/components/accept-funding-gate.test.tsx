@@ -1045,7 +1045,7 @@ describe('AcceptFundingGate', () => {
       const gate = makeGate();
       const { getByText } = render(<AcceptFundingGate gate={gate} />);
       expect(
-        getByText(/Bounty’s payment protections cover only payments made through Bounty/)
+        getByText(/Bounty’s payment protections apply only to payments handled through Bounty/)
       ).toBeTruthy();
     });
 
