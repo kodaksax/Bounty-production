@@ -40,20 +40,9 @@ const { spawnSync } = require('child_process');
 // CLI args
 // ---------------------------------------------------------------------------
 function parseArgs(argv) {
-  const args = {
-    channel: 'production',
-    environment: 'production',
-    platforms: ['ios', 'android'],
-    // Optional per-platform pin: verify against THIS build instead of the latest
-    // finished one on the channel. Only for deliberately targeting an older
-    // binary still in the field (e.g. the 2.1.4 mandatory-update-gate backport,
-    // docs/deployment/EAS_UPDATE_GATE_BACKPORT.md). Never needed for a normal release.
-    buildIds: {},
-  };
+  const args = { channel: 'production', environment: 'production', platforms: ['ios', 'android'] };
   for (const raw of argv) {
     const [key, value] = raw.replace(/^--/, '').split('=');
-    if (key === 'build-id-ios' && value) args.buildIds.ios = value;
-    if (key === 'build-id-android' && value) args.buildIds.android = value;
     if (key === 'channel' && value) args.channel = value;
     if (key === 'environment' && value) args.environment = value;
     if (key === 'platforms' && value) args.platforms = value.split(',').map(p => p.trim()).filter(Boolean);
@@ -102,24 +91,6 @@ function getLatestFinishedBuild(channel, platform) {
     '--non-interactive',
   ]);
   return Array.isArray(builds) && builds.length > 0 ? builds[0] : null;
-}
-
-// Fetch one specific build and refuse it unless it is a finished build of the
-// requested platform on the requested channel -- a pin must not be able to
-// point the guardrail at a build that would not actually receive the update.
-function getPinnedBuild(buildId, platform, channel) {
-  const build = runEasJson(['build:view', buildId, '--json', '--non-interactive']);
-  const problems = [];
-  if (!build || build.id !== buildId) problems.push(`build ${buildId} not found`);
-  else {
-    if (String(build.platform || '').toLowerCase() !== platform) problems.push(`build is ${build.platform}, expected ${platform}`);
-    if (build.status !== 'FINISHED' && build.status !== 'finished') problems.push(`build status is ${build.status}, expected finished`);
-    if (build.channel !== channel) problems.push(`build channel is "${build.channel}", expected "${channel}"`);
-  }
-  if (problems.length) {
-    throw new Error(`Pinned build ${buildId} rejected for ${platform}: ${problems.join('; ')}`);
-  }
-  return build;
 }
 
 function getLocalFingerprint(platform, environment) {
@@ -182,7 +153,7 @@ function evaluateCompatibility({ platform, latestBuild, localFingerprint }) {
 // Main
 // ---------------------------------------------------------------------------
 function main() {
-  const { channel, environment, platforms, buildIds } = parseArgs(process.argv.slice(2));
+  const { channel, environment, platforms } = parseArgs(process.argv.slice(2));
 
   if (process.env.APP_ENV && process.env.APP_ENV !== environment) {
     console.error(
@@ -197,13 +168,8 @@ function main() {
   );
 
   const results = platforms.map(platform => {
-    const pinned = buildIds[platform];
-    console.log(
-      pinned
-        ? `[eas-update-guardrails] PINNED: verifying ${platform} against build ${pinned} (not the latest "${channel}" build)...`
-        : `[eas-update-guardrails] Fetching latest finished "${channel}" build for ${platform}...`
-    );
-    const latestBuild = pinned ? getPinnedBuild(pinned, platform, channel) : getLatestFinishedBuild(channel, platform);
+    console.log(`[eas-update-guardrails] Fetching latest finished "${channel}" build for ${platform}...`);
+    const latestBuild = getLatestFinishedBuild(channel, platform);
     console.log(`[eas-update-guardrails] Computing local fingerprint for ${platform} (environment=${environment})...`);
     const localFingerprint = getLocalFingerprint(platform, environment);
     return evaluateCompatibility({ platform, latestBuild, localFingerprint });
@@ -237,7 +203,7 @@ function main() {
   process.exit(0);
 }
 
-module.exports = { parseArgs, evaluateCompatibility, getPinnedBuild };
+module.exports = { parseArgs, evaluateCompatibility };
 
 if (require.main === module) {
   main();
