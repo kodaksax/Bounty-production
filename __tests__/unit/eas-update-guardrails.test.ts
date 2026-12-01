@@ -74,6 +74,7 @@ describe('eas-update-guardrails: parseArgs', () => {
       channel: 'production',
       environment: 'production',
       platforms: ['ios', 'android'],
+      buildIds: {},
     });
   });
 
@@ -82,6 +83,20 @@ describe('eas-update-guardrails: parseArgs', () => {
       channel: 'beta',
       environment: 'preview',
       platforms: ['ios'],
+      buildIds: {},
     });
+  });
+
+  it('accepts per-platform pinned build ids (older-binary backport only)', () => {
+    expect(parseArgs(['--platforms=ios', '--build-id-ios=684f4970', '--build-id-android=2c9304f2'])).toEqual({
+      channel: 'production',
+      environment: 'production',
+      platforms: ['ios'],
+      buildIds: { ios: '684f4970', android: '2c9304f2' },
+    });
+  });
+
+  it('ignores an empty pin so it can never silently fall back to a wrong build', () => {
+    expect(parseArgs(['--build-id-ios=']).buildIds).toEqual({});
   });
 });

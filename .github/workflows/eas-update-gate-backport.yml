@@ -1,0 +1,132 @@
+name: EAS Update - 2.1.4 Update-Gate Backport
+
+# ONE-OFF, manually-triggered workflow that delivers the mandatory-update gate
+# (commit 4062f126, app_version_policy) to binaries that shipped WITHOUT it, as
+# an OTA update. Run it from branch `ota/gate-backport-2.1.4`.
+#
+# It reuses the guardrail from eas-update-production.yml but pins it to the
+# exact 2.1.4 production builds, because the normal guardrail compares against
+# the LATEST production build (now 2.2.4), which would -- correctly -- refuse a
+# 2.1.4 runtime. The pin is still a real fingerprint check: the update is only
+# published if this commit's fingerprint equals the fingerprint EAS recorded on
+# the pinned build. See docs/deployment/EAS_UPDATE_GATE_BACKPORT.md.
+#
+# Rollback / kill switch (no new release needed):
+#   UPDATE public.app_version_policy SET force_update_enabled = false WHERE id = 1;
+#   and/or `eas update:revert-update-rollout --branch production`.
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: 'Which platform to publish. Do iOS first, verify, then Android.'
+        required: true
+        type: choice
+        options: [ios, android]
+      rollout_percentage:
+        description: 'Percentage of matching users to receive this immediately (1-100).'
+        required: true
+        default: '25'
+        type: string
+      confirm_production:
+        description: 'I understand this publishes an OTA update to PRODUCTION users still on 2.1.4.'
+        required: true
+        type: boolean
+        default: false
+
+concurrency:
+  group: eas-update-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  # Pinned 2.1.4 production builds (both cut from commit 9621356).
+  IOS_BUILD_ID: 684f4970-a497-4acb-987f-c297b9d2bffc      # iOS 2.1.4 (107)
+  ANDROID_BUILD_ID: 2c9304f2-3edf-4985-ae79-410903200e1b  # Android 2.1.4 (90)
+
+jobs:
+  publish:
+    name: Publish gate backport OTA
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+    steps:
+      - name: Require explicit confirmation and the right ref
+        run: |
+          if [ "${{ inputs.confirm_production }}" != "true" ]; then
+            echo "::error::confirm_production must be checked. Aborting."; exit 1
+          fi
+          if [ "${{ github.ref_name }}" != "ota/gate-backport-2.1.4" ]; then
+            echo "::error::Run this workflow from ota/gate-backport-2.1.4 (got '${{ github.ref_name }}')."; exit 1
+          fi
+          pct="${{ inputs.rollout_percentage }}"
+          if ! [[ "$pct" =~ ^[0-9]+$ ]] || [ "$pct" -lt 1 ] || [ "$pct" -gt 100 ]; then
+            echo "::error::rollout_percentage must be an integer 1-100, got '$pct'"; exit 1
+          fi
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --legacy-peer-deps
+
+      - name: Install EAS CLI
+        run: npm install -g eas-cli
+
+      - name: Normalize tokens
+        run: |
+          if [ -n "${{ secrets.EAS_TOKEN }}" ]; then RESOLVED='${{ secrets.EAS_TOKEN }}';
+          elif [ -n "${{ secrets.EXPO_TOKEN }}" ]; then RESOLVED='${{ secrets.EXPO_TOKEN }}';
+          else echo "::error::No EAS_TOKEN or EXPO_TOKEN secret configured."; exit 1; fi
+          echo "EAS_TOKEN=$RESOLVED" >> "$GITHUB_ENV"
+          echo "EXPO_TOKEN=$RESOLVED" >> "$GITHUB_ENV"
+
+      - name: Verify EAS auth
+        run: eas whoami
+
+      - name: Guardrail - fingerprint must equal the pinned 2.1.4 build
+        run: |
+          if [ "${{ inputs.platform }}" = "ios" ]; then
+            node scripts/eas-update-guardrails.js --channel=production --environment=production --platforms=ios --build-id-ios="$IOS_BUILD_ID"
+          else
+            node scripts/eas-update-guardrails.js --channel=production --environment=production --platforms=android --build-id-android="$ANDROID_BUILD_ID"
+          fi
+        env:
+          APP_ENV: production
+
+      - name: Publish update
+        run: |
+          eas update \
+            --branch production \
+            --platform "${{ inputs.platform }}" \
+            --environment production \
+            --message "Backport mandatory-update gate to 2.1.4 (${{ inputs.platform }}) - sha ${{ github.sha }}" \
+            --rollout-percentage "${{ inputs.rollout_percentage }}" \
+            --non-interactive \
+            --json > update-result.json
+          cat update-result.json
+        env:
+          APP_ENV: production
+
+      - name: Record publish result
+        if: always()
+        run: |
+          {
+            echo "### Gate backport OTA - ${{ inputs.platform }} @ ${{ inputs.rollout_percentage }}%"
+            echo "Commit \`${{ github.sha }}\` by @${{ github.actor }}"
+            echo '```json'; cat update-result.json 2>/dev/null || echo "(no output)"; echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eas-update-gate-backport-${{ github.run_id }}
+          path: update-result.json
+          retention-days: 90
+          if-no-files-found: ignore
