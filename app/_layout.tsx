@@ -1,4 +1,5 @@
 import { ThemeProvider } from 'components/theme-provider';
+import { AppVersionGate } from '../components/app-version/app-version-gate';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Asset } from 'expo-asset';
 import {
@@ -511,7 +512,11 @@ function RootLayout({ children }: { children: React.ReactNode }) {
             <BountyFormatProvider>
               <BackgroundColorProvider>
                 <TopInsetOverlayProvider>
-                  <LayoutContent />
+                  {/* Above the router, auth and every deep-link handler: an
+                      unsupported binary mounts none of them. */}
+                  <AppVersionGate>
+                    <LayoutContent />
+                  </AppVersionGate>
                 </TopInsetOverlayProvider>
               </BackgroundColorProvider>
             </BountyFormatProvider>

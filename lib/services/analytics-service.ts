@@ -87,6 +87,15 @@ export type AnalyticsEvent =
   // event (once per cold start). The SDK's duplicate `Application Opened` is
   // dropped in lib/posthog.ts before_send.
   | 'app_opened'
+  // Mandatory-update gate (lib/app-version/gate-controller.ts). New concept,
+  // retires nothing: no version-check events existed before 2026-11-30.
+  | 'app_version_check_started'
+  | 'app_version_check_completed'
+  | 'app_version_check_failed'
+  | 'app_update_required'
+  | 'app_update_button_clicked'
+  | 'app_update_store_opened'
+  | 'app_update_gate_cleared'
   // Auth events
   // `signup_completed` (renamed from `user_signed_up`) is the single signup
   // conversion event. Since SBA-13 the SERVER sends it, once per new profile
