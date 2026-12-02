@@ -17,10 +17,8 @@
  *    are held to. (Rendering the pages needs some thirty unrelated mocks; the
  *    inputs they pass are the lifecycle snapshot's, unchanged.)
  *
- * The file also loads on code from before jobStage (the module mock is
- * virtual and the page reference falls back to the side mappers, with the
- * poster page's old inline "hired" fallback), so the words check can be run
- * there to show it fails.
+ * The page reference still falls back to the side mappers (with the poster
+ * page's old inline "hired" fallback) when jobStage is absent.
  */
 import { render } from '@testing-library/react-native';
 import React from 'react';
@@ -39,26 +37,21 @@ import type { StageKey } from '../../lib/utils/stage-copy-types';
 
 // ── Watch jobStage: what the chat's status row was given ──────────────────
 const mockStageCalls: { role: string; stageKey: StageKey; step: JobStep }[] = [];
-jest.mock(
-  '../../lib/utils/job-stage',
-  () => {
-    let actual: any;
-    try {
-      actual = jest.requireActual('../../lib/utils/job-stage');
-    } catch {
-      return {};
-    }
-    return {
-      ...actual,
-      jobStage: (role: string, inputs: unknown) => {
-        const out = actual.jobStage(role, inputs);
-        mockStageCalls.push({ role, stageKey: out.stageKey, step: out.step });
-        return out;
-      },
-    };
-  },
-  { virtual: true }
-);
+// A plain (non-virtual) mock of a module that exists: a virtual mock is keyed
+// by an extensionless path and a failed requireActual was swallowed into `{}`,
+// which left the chat route on the real jobStage in some CI workers (the
+// "Tests annotations" failures on #1056 and on main).
+jest.mock('../../lib/utils/job-stage', () => {
+  const actual = jest.requireActual('../../lib/utils/job-stage');
+  return {
+    ...actual,
+    jobStage: (role: string, inputs: unknown) => {
+      const out = actual.jobStage(role, inputs);
+      mockStageCalls.push({ role, stageKey: out.stageKey, step: out.step });
+      return out;
+    },
+  };
+});
 
 // ── The chat route's data, answering from the fixture ─────────────────────
 let mockThread: any;
