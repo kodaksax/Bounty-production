@@ -65,6 +65,7 @@ import { BOUNTY_CATEGORIES } from '../lib/constants/bounty-categories';
 import { analyticsService } from '../lib/services/analytics-service';
 import { authProfileService } from '../lib/services/auth-profile-service';
 import { searchBountiesNearby, type NearbyBounty } from '../lib/services/bounty-location-service';
+import { usableName } from '../lib/services/public-names';
 import { bountyRequestService } from '../lib/services/bounty-request-service';
 import { bountyService } from '../lib/services/bounty-service';
 import { completionService } from '../lib/services/completion-service';
@@ -297,7 +298,6 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
   const [gridBannerCoversStatusBar, setGridBannerCoversStatusBar] = useState(true);
   const s = useMemo(() => makeStyles(theme), [theme]);
 
-  const scrollY = useRef(new Animated.Value(0)).current;
   // Drives the status-bar overlay's translateY so the seam with the banner
   // holds while the grid scrolls, without re-rendering RootFrame per frame.
   const gridScrollY = useRef(new Animated.Value(0)).current;
@@ -1513,7 +1513,10 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
       const props = {
         id: item.id,
         title: item.title,
-        username: item.username,
+        // bounties.username is a stored copy that defaults to '@user_unknown'.
+        // Passing the placeholder made the card treat it as a real name and
+        // skip the profile lookup, so posters showed as "@user_unknown".
+        username: usableName(item.username) ?? undefined,
         price: Number(item.amount),
         distance,
         // Neighborhood/city only (lib/utils/public-location). The server already
@@ -1995,10 +1998,6 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
               paddingBottom: 0,
               paddingHorizontal: 0,
             }}
-            onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], {
-              useNativeDriver: false,
-            })}
-            scrollEventThrottle={16}
             onEndReachedThreshold={0.5}
             onEndReached={handleEndReached}
             ItemSeparatorComponent={ItemSeparator}

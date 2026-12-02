@@ -98,17 +98,16 @@ function makeChipStyles(t: AppTheme) {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
+      // Fills, not outlines: the selected chip is the green tint, the rest
+      // sit quietly on the secondary surface. No strokes on either.
       backgroundColor: t.surfaceSecondary,
-      borderWidth: 1,
-      borderColor: t.border,
       paddingHorizontal: 14,
       borderRadius: 999,
       marginRight: SPACING.COMPACT_GAP,
       minHeight: SIZING.MIN_TOUCH_TARGET,
     },
     chipActive: {
-      backgroundColor: t.surface,
-      borderColor: t.primary,
+      backgroundColor: t.primaryTint,
     },
     leadingIcon: { marginRight: SPACING.COMPACT_GAP },
     trailingIcon: { marginLeft: 4, marginRight: -2 },

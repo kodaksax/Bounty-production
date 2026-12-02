@@ -241,7 +241,7 @@ export function BountyCard({
               color={theme.primaryLight}
             />
             <Text style={styles.metaText}>
-              {bounty.work_type === 'online' ? 'Online' : 'In Person'}
+              {bounty.work_type === 'online' ? 'Online' : 'In person'}
             </Text>
           </View>
         )}

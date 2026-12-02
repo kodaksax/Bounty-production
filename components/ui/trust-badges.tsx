@@ -120,8 +120,8 @@ export function TrustBadges({
             accessibilityLabel={badge.title}
             accessibilityHint={`Learn more about ${badge.title}`}
           >
-            <View style={[styles.badgeIconCircle, { backgroundColor: `${badge.color}20` }]}>
-              <MaterialIcons name={badge.icon} size={compact ? 20 : 24} color={badge.color} />
+            <View style={[styles.badgeIconCircle, { backgroundColor: theme.primaryTint }]}>
+              <MaterialIcons name={badge.icon} size={compact ? 20 : 24} color={theme.primaryLight} />
             </View>
             {!compact && (
               <View style={styles.badgeTextContainer}>
@@ -155,11 +155,11 @@ export function TrustBadges({
             {selectedBadge && (
               <>
                 <View style={styles.modalHeader}>
-                  <View style={[styles.modalIconCircle, { backgroundColor: `${selectedBadge.color}20` }]}>
+                  <View style={[styles.modalIconCircle, { backgroundColor: theme.primaryTint }]}>
                     <MaterialIcons 
                       name={selectedBadge.icon} 
                       size={40} 
-                      color={selectedBadge.color} 
+                      color={theme.primaryLight} 
                     />
                   </View>
                   <Text style={styles.modalTitle}>{selectedBadge.title}</Text>
@@ -168,7 +168,7 @@ export function TrustBadges({
                 <Text style={styles.modalDescription}>{selectedBadge.description}</Text>
 
                 <TouchableOpacity 
-                  style={[styles.closeButton, { backgroundColor: selectedBadge.color }]}
+                  style={[styles.closeButton, { backgroundColor: theme.primary }]}
                   onPress={() => setSelectedBadge(null)}
                   accessibilityRole="button"
                   accessibilityLabel="Close"
@@ -215,7 +215,7 @@ export function TrustBadgesCompact() {
             accessibilityLabel={badge.title}
             accessibilityHint={`Learn more about ${badge.title}`}
           >
-            <MaterialIcons name={badge.icon} size={16} color={badge.color} />
+            <MaterialIcons name={badge.icon} size={16} color={theme.primaryLight} />
             <Text style={styles.compactBadgeText}>{badge.title}</Text>
           </TouchableOpacity>
         ))}
@@ -238,11 +238,11 @@ export function TrustBadgesCompact() {
             {selectedBadge && (
               <>
                 <View style={styles.modalHeader}>
-                  <View style={[styles.modalIconCircle, { backgroundColor: `${selectedBadge.color}20` }]}>
+                  <View style={[styles.modalIconCircle, { backgroundColor: theme.primaryTint }]}>
                     <MaterialIcons 
                       name={selectedBadge.icon} 
                       size={40} 
-                      color={selectedBadge.color} 
+                      color={theme.primaryLight} 
                     />
                   </View>
                   <Text style={styles.modalTitle}>{selectedBadge.title}</Text>
@@ -251,7 +251,7 @@ export function TrustBadgesCompact() {
                 <Text style={styles.modalDescription}>{selectedBadge.description}</Text>
 
                 <TouchableOpacity 
-                  style={[styles.closeButton, { backgroundColor: selectedBadge.color }]}
+                  style={[styles.closeButton, { backgroundColor: theme.primary }]}
                   onPress={() => setSelectedBadge(null)}
                   accessibilityRole="button"
                   accessibilityLabel="Close"

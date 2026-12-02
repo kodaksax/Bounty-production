@@ -396,7 +396,7 @@ export function WalletScreen({ onBack }: WalletScreenProps = {}) {
                     accessibilityHint="Add funds to your wallet using a payment method"
                   >
                     <MaterialIcons name="add" size={20} color="#ffffff" accessibilityElementsHidden={true} />
-                    <Text style={s.actionButtonText}>Add money</Text>
+                    <Text style={s.actionButtonText} numberOfLines={1}>Add money</Text>
                   </TouchableOpacity>
                   <TouchableOpacity
                     style={s.actionButton}
@@ -409,7 +409,7 @@ export function WalletScreen({ onBack }: WalletScreenProps = {}) {
                     accessibilityHint="Transfer funds from your wallet to your bank account"
                   >
                     <MaterialIcons name="keyboard-arrow-down" size={20} color="#ffffff" accessibilityElementsHidden={true} />
-                    <Text style={s.actionButtonText}>Withdraw</Text>
+                    <Text style={s.actionButtonText} numberOfLines={1}>Withdraw</Text>
                   </TouchableOpacity>
                 </View>
               </View>
@@ -630,11 +630,12 @@ function makeStyles(t: AppTheme) { return StyleSheet.create({
     backgroundColor: t.primary,
     borderRadius: 12,
     paddingVertical: SPACING.ELEMENT_GAP,
-    paddingHorizontal: 18,
+    // 12, not 18: at 360pt wide "Add money" wrapped onto two lines.
+    paddingHorizontal: 12,
     flex: 1,
     justifyContent: 'center',
     minHeight: SIZING.BUTTON_HEIGHT_DEFAULT,
-    gap: SPACING.COMPACT_GAP,
+    gap: 6,
   },
   actionButtonText: {
     color: '#fff',
