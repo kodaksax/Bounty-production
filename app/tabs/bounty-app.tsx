@@ -39,6 +39,7 @@ import { API_TIMEOUTS } from '../../lib/config/network'
 import { authProfileService } from '../../lib/services/auth-profile-service'
 import { navigationIntent } from '../../lib/services/navigation-intent'
 import { getOnboardingCompleteKey } from '../../lib/storage/onboarding'
+import { markLaunchReady } from '../../lib/launch/launch-state'
 import { saveLastScreen } from '../../lib/storage/last-screen'
 import { parseBountyAppTabParams, parseBountyAppTabUrl } from '../../lib/navigation/bounty-app-tab'
 import { subscribeComposerRequests } from '../../lib/navigation/composer-request'
@@ -649,14 +650,6 @@ function BountyAppInner() {
     return () => sub.remove()
   }, [currentUserId])
 
-  // Redirect unauthenticated users immediately — do not wait for AsyncStorage.
-  if (!isLoading && !session) {
-    if (__DEV__) {
-      console.log('[bounty-app] Not authenticated, redirecting to index')
-    }
-    return <Redirect href="/" />
-  }
-
   // True while we are still waiting for async checks to complete:
   // - auth loading, OR
   // - per-user storage flag not yet read, OR
@@ -665,6 +658,21 @@ function BountyAppInner() {
     isLoading ||
     storageOnboardingDone === null ||
     (storageOnboardingDone === true && profile == null && profileVerifiedForLocalFlag === null)
+
+  // The shell's real content (or its onboarding redirect) is about to render:
+  // the launch screen can lift (lib/launch/launch-state.ts).
+  const shellSettled = !!session && !isVerificationInProgress
+  useEffect(() => {
+    if (shellSettled) markLaunchReady('home')
+  }, [shellSettled])
+
+  // Redirect unauthenticated users immediately — do not wait for AsyncStorage.
+  if (!isLoading && !session) {
+    if (__DEV__) {
+      console.log('[bounty-app] Not authenticated, redirecting to index')
+    }
+    return <Redirect href="/" />
+  }
 
   if (isVerificationInProgress) {
     return <ScreenLoader label="Loading..." />

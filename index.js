@@ -1,6 +1,12 @@
 // Load small runtime shims before any other imports to avoid native logger crashes
 require('./expo-shims');
 
+// Hold the native launch screen. Without this, iOS/Android and expo-router
+// each hide it on React's first frame, long before there is anything to show.
+// The in-app launch screen (components/launch/launch-screen.tsx) hides it
+// once its identical copy has painted. Must run before registerRootComponent.
+require('./lib/launch/native-splash').preventNativeSplashAutoHide();
+
 const { registerRootComponent } = require('expo');
 const { ExpoRoot } = require('expo-router');
 const React = require('react');
@@ -99,7 +105,7 @@ class RootErrorBoundary extends React.Component {
     componentDidCatch(error, info) {
         // Get the splash out of the way so the error is actually visible.
         try {
-            require('expo-splash-screen').hideAsync();
+            require('./lib/launch/native-splash').hideNativeSplash();
         } catch (e) {
             // no native splash registered — nothing to hide
         }
