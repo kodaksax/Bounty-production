@@ -39,12 +39,12 @@ jest.mock('react-native', () => {
       ListFooterComponent,
       keyExtractor,
     } = props;
-    // An element is rendered as is: wrapping it in a fresh component would
-    // remount it (and everything under it) on every render.
     const header = ListHeaderComponent
-      ? typeof ListHeaderComponent === 'function'
-        ? ReactMock.createElement(ListHeaderComponent)
-        : ListHeaderComponent
+      ? ReactMock.createElement(
+          typeof ListHeaderComponent === 'function'
+            ? ListHeaderComponent
+            : () => ListHeaderComponent
+        )
       : null;
     const footer = ListFooterComponent
       ? ReactMock.createElement(
@@ -104,7 +104,6 @@ jest.mock('react-native', () => {
     Animated,
     FlatList,
     RefreshControl: passthrough('RefreshControl'),
-    ActivityIndicator: passthrough('ActivityIndicator'),
     View: passthrough('View'),
     Text: passthrough('Text'),
     TouchableOpacity: passthrough('TouchableOpacity'),
@@ -166,7 +165,6 @@ jest.mock('../../components/ui/empty-state', () => ({
 }));
 
 jest.mock('../../hooks/useValidUserId', () => ({ useValidUserId: () => 'user-123' }));
-jest.mock('../../hooks/useMyJobsData', () => require('../helpers/my-jobs-data-mock').hookModule);
 jest.mock(
   'app/hooks/useLocation',
   () => ({ useLocation: () => ({ location: null, permission: { granted: false } }) }),
@@ -198,6 +196,23 @@ jest.mock('../../lib/services/bounty-request-service', () => ({
 }));
 jest.mock('../../lib/services/completion-service', () => ({
   completionService: { getLatestSubmissionsForBounties: jest.fn() },
+}));
+// The progress cards render as "<id>:<stage>" so tests can read what the feed
+// handed them; sortByProgress stays real.
+jest.mock('../../components/my-bounty-progress-banner', () => ({
+  ...jest.requireActual('../../components/my-bounty-progress-banner'),
+  MyBountyProgressCarousel: ({ items }: any) =>
+    require('react').createElement(
+      'View',
+      {},
+      items.map((i: any) =>
+        require('react').createElement(
+          'Text',
+          { key: i.bounty.id, testID: 'progress-card' },
+          `${i.bounty.id}:${i.stage}`
+        )
+      )
+    ),
 }));
 // Realtime mock that records the handlers the feed registers, so a test can
 // deliver a bounties UPDATE/DELETE the way Supabase would.
@@ -463,79 +478,85 @@ describe('BountyFeed lifecycle visibility', () => {
     });
   });
 
-  describe('Your jobs on Home', () => {
-    // The section's data is hooks/useMyJobsData's (tested on its own in
-    // __tests__/unit/hooks/use-my-jobs-data-first-paint.test.tsx): `loading`
-    // until the jobs, their offers, submissions, overlays and hire times are
-    // all in. These check what Home does with it.
-    const { myJobsDataMock, emptyMyJobsData } = require('../helpers/my-jobs-data-mock');
-    const { buildMyJobs } = require('../../lib/my-jobs/build-my-jobs');
-    const fx = require('../unit/my-jobs/fixtures');
-    const { storage } = require('../../lib/storage');
+  describe('your-bounty progress cards', () => {
+    const mine = (over: Record<string, unknown>) =>
+      openBounty({ poster_id: 'user-123', created_at: '2026-09-01T00:00:00Z', ...over });
+    // Progress loads are the getAll calls that pass a statuses allowlist.
+    const progressCalls = () =>
+      bountyService.getAll.mock.calls.filter((c: any[]) => c[0]?.statuses);
+    const cards = (queryAllByTestId: any) =>
+      queryAllByTestId('progress-card').map((n: any) => n.props.children);
 
-    const loadedJobs = () => {
-      const open = fx.bounty({ id: 'open-2', poster_id: fx.ME });
-      const working = fx.bounty({ id: 'working', status: 'in_progress', accepted_by: 'h1', poster_id: fx.ME });
-      const offers = ['a', 'b'].map((h) =>
-        fx.request({ bounty: open, hunter_id: h, id: `o-${h}` })
+    it('shows only live bounties, even if the backend ignores the status allowlist', async () => {
+      bountyService.getAll.mockImplementation(async (opts: any) =>
+        opts?.statuses
+          ? [
+              mine({ id: 'p1', status: 'open' }),
+              mine({ id: 'p2', status: 'completed' }),
+              mine({ id: 'p3', status: 'cancelled' }),
+            ]
+          : []
       );
-      return buildMyJobs(
-        fx.makeInput({ postedBounties: [working, open], pendingApplicationsByBounty: new Map([['open-2', offers]]) })
+
+      const { queryAllByTestId } = renderFeed();
+
+      await waitFor(() => expect(cards(queryAllByTestId)).toEqual(['p1:open']));
+    });
+
+    it('pages through every live bounty instead of stopping at the first page', async () => {
+      const firstPage = Array.from({ length: 100 }, (_, i) =>
+        mine({ id: `o${i}`, created_at: '2026-09-10T00:00:00Z' })
       );
-    };
-    const rowIds = (queryAllByTestId: any) =>
-      queryAllByTestId(/^your-job-row-/)
-        .map((n: any) => n.props.testID)
-        .filter((id: string) => !/^your-job-row-(title|step|next)$/.test(id));
-
-    afterEach(() => {
-      myJobsDataMock.current = null;
-    });
-
-    it('shows nothing while the first load runs for someone this device never saw with jobs', async () => {
-      myJobsDataMock.current = emptyMyJobsData({ loading: true });
-      const { queryByTestId } = renderFeed();
-      await act(async () => {});
-      expect(queryByTestId('your-jobs-section')).toBeNull();
-    });
-
-    it('says "Loading your jobs…" and lists no row until the jobs and their offers are in', async () => {
-      storage.getItem.mockImplementation(async (key: string) => (key === 'BE:homeHasJobs:user-123' ? '1' : null));
-      myJobsDataMock.current = emptyMyJobsData({ loading: true });
-      const view = renderFeed();
-      await waitFor(() => expect(view.getByTestId('your-jobs-loading')).toBeTruthy());
-      expect(rowIds(view.queryAllByTestId)).toEqual([]);
-
-      const m = loadedJobs();
-      myJobsDataMock.current = emptyMyJobsData({ jobs: m.jobs, offers: m.offers });
-      view.rerender(
-        React.createElement(BountyFeed, { activeScreen: 'bounty', setActiveScreen: jest.fn(), currentUserId: 'user-123' })
+      const older = mine({ id: 'old', status: 'in_progress', created_at: '2026-08-01T00:00:00Z' });
+      bountyService.getAll.mockImplementation(async (opts: any) => {
+        if (!opts?.statuses) return [];
+        return opts.offset === 0 ? firstPage : [older];
+      });
+      completionService.getLatestSubmissionsForBounties.mockResolvedValue(
+        new Map([['old', { status: 'pending' }]])
       );
-      // Needs you (2 offers to look at) before waiting on the helper.
-      await waitFor(() => expect(rowIds(view.queryAllByTestId)).toEqual(['your-job-row-open-2', 'your-job-row-working']));
-      expect(view.queryByTestId('your-jobs-loading')).toBeNull();
-      expect(view.getAllByText('Needs you').length).toBe(1);
-      storage.getItem.mockResolvedValue(null);
+
+      const { queryAllByTestId } = renderFeed();
+
+      await waitFor(() => expect(cards(queryAllByTestId)[0]).toBe('old:review'));
+      expect(cards(queryAllByTestId)).toHaveLength(101);
+      expect(progressCalls().map((c: any[]) => c[0].offset)).toEqual([0, 100]);
     });
 
-    it('a change to one of your jobs reloads them, through the same loader', async () => {
-      const m = loadedJobs();
-      const data = emptyMyJobsData({ jobs: m.jobs, offers: m.offers });
-      myJobsDataMock.current = data;
-      renderFeed();
-      await act(async () => {});
-      const before = (data.refresh as jest.Mock).mock.calls.length;
-      emitRealtime('UPDATE', { new: { id: 'working', poster_id: 'user-123', status: 'in_progress' } });
-      await waitFor(() => expect((data.refresh as jest.Mock).mock.calls.length).toBeGreaterThan(before));
-    });
+    it('keeps the last-known cards and stages when a reload fails', async () => {
+      bountyService.getAll.mockImplementation(async (opts: any) =>
+        opts?.statuses ? [mine({ id: 'w1', status: 'in_progress' })] : []
+      );
+      completionService.getLatestSubmissionsForBounties.mockResolvedValue(
+        new Map([['w1', { status: 'pending' }]])
+      );
 
-    it('keeps the rows on screen and says so when a reload fails', async () => {
-      const m = loadedJobs();
-      myJobsDataMock.current = emptyMyJobsData({ jobs: m.jobs, offers: m.offers, error: "We couldn't load your jobs." });
-      const view = renderFeed();
+      const { queryAllByTestId } = renderFeed();
+      await waitFor(() => expect(cards(queryAllByTestId)).toEqual(['w1:review']));
+
+      // Submission lookup fails: the card stays in review, not demoted.
+      completionService.getLatestSubmissionsForBounties.mockRejectedValue(new Error('offline'));
+      const lookupsBefore =
+        completionService.getLatestSubmissionsForBounties.mock.calls.length;
+      emitRealtime('UPDATE', { new: { id: 'w1', poster_id: 'user-123', status: 'in_progress' } });
+      await waitFor(() =>
+        expect(completionService.getLatestSubmissionsForBounties.mock.calls.length).toBeGreaterThan(
+          lookupsBefore
+        )
+      );
       await act(async () => {});
-      expect(rowIds(view.queryAllByTestId)).toHaveLength(2);
-      expect(view.getByTestId('your-jobs-stale')).toBeTruthy();
+      expect(cards(queryAllByTestId)).toEqual(['w1:review']);
+
+      // The bounty load itself fails: the cards stay rather than vanishing.
+      const loadsBefore = progressCalls().length;
+      bountyService.getAll.mockImplementation(async (opts: any) => {
+        if (opts?.statuses) throw new Error('offline');
+        return [];
+      });
+      emitRealtime('UPDATE', { new: { id: 'w1', poster_id: 'user-123', status: 'in_progress' } });
+      await waitFor(() => expect(progressCalls().length).toBeGreaterThan(loadsBefore));
+      await act(async () => {});
+      expect(cards(queryAllByTestId)).toEqual(['w1:review']);
     });
   });
 });

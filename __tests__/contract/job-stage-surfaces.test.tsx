@@ -1,19 +1,14 @@
 /**
  * One job, one stage, on every surface (refactor/single-job-stage).
  *
- * For every fixture state, from both sides, the job page, My Jobs, Home's
- * "Your jobs" and the job chat must name the same moment (stageKey) on the
- * same step, and say it in the same words. Each fixture is the server's records for one job: the job
+ * For every fixture state, from both sides, the job page, My Jobs and the job
+ * chat must name the same moment (stageKey) on the same step, and say it in
+ * the same words. Each fixture is the server's records for one job: the job
  * row, the offers, the latest submission, an open report, a pending request
  * to cancel, when the helper was chosen and when they last wrote.
  *
  *  - My Jobs: the real builder (lib/my-jobs/build-my-jobs.ts), fed the way
  *    hooks/useMyJobsData feeds it.
- *  - Home: the real "Your jobs" section (components/home/your-jobs-section.tsx)
- *    rendered from that builder's jobs, as components/bounty-feed.tsx does;
- *    its step line and next line are read from the screen. (On code from
- *    before "Your jobs", Home's swipe card is rendered instead, so the check
- *    can be run there to show Home disagreed.)
  *  - The chat: the real route (app/tabs/bounty-thread/[bountyId].tsx)
  *    rendered with its data hooks answering from the fixture; the status
  *    row's text is read from the screen and jobStage is watched for its key.
@@ -22,12 +17,10 @@
  *    are held to. (Rendering the pages needs some thirty unrelated mocks; the
  *    inputs they pass are the lifecycle snapshot's, unchanged.)
  *
- * The file also loads on code from before jobStage (the module mock is
- * virtual and the page reference falls back to the side mappers, with the
- * poster page's old inline "hired" fallback), so the words check can be run
- * there to show it fails.
+ * The page reference still falls back to the side mappers (with the poster
+ * page's old inline "hired" fallback) when jobStage is absent.
  */
-import { render, within } from '@testing-library/react-native';
+import { render } from '@testing-library/react-native';
 import React from 'react';
 import { FOCUS_POLICY } from '../../lib/constants/focus-policy';
 import { buildMyJobs, type BuildMyJobsInput } from '../../lib/my-jobs/build-my-jobs';
@@ -44,26 +37,21 @@ import type { StageKey } from '../../lib/utils/stage-copy-types';
 
 // ── Watch jobStage: what the chat's status row was given ──────────────────
 const mockStageCalls: { role: string; stageKey: StageKey; step: JobStep }[] = [];
-jest.mock(
-  '../../lib/utils/job-stage',
-  () => {
-    let actual: any;
-    try {
-      actual = jest.requireActual('../../lib/utils/job-stage');
-    } catch {
-      return {};
-    }
-    return {
-      ...actual,
-      jobStage: (role: string, inputs: unknown) => {
-        const out = actual.jobStage(role, inputs);
-        mockStageCalls.push({ role, stageKey: out.stageKey, step: out.step });
-        return out;
-      },
-    };
-  },
-  { virtual: true }
-);
+// A plain (non-virtual) mock of a module that exists: a virtual mock is keyed
+// by an extensionless path and a failed requireActual was swallowed into `{}`,
+// which left the chat route on the real jobStage in some CI workers (the
+// "Tests annotations" failures on #1056 and on main).
+jest.mock('../../lib/utils/job-stage', () => {
+  const actual = jest.requireActual('../../lib/utils/job-stage');
+  return {
+    ...actual,
+    jobStage: (role: string, inputs: unknown) => {
+      const out = actual.jobStage(role, inputs);
+      mockStageCalls.push({ role, stageKey: out.stageKey, step: out.step });
+      return out;
+    },
+  };
+});
 
 // ── The chat route's data, answering from the fixture ─────────────────────
 let mockThread: any;
@@ -317,7 +305,7 @@ interface Said {
 }
 
 /** The job page: the snapshot useBountyLifecycle returns, passed on as the pages pass it. */
-function jobPage(side: Side, f: Fixture): Said & { headline: string; stageLine: string; nextLabel: string | null } {
+function jobPage(side: Side, f: Fixture): Said & { headline: string } {
   const b = bountyRow(f);
   const sub = submissionRow(f);
   const viewerId = side === 'poster' ? POSTER : HELPER;
@@ -369,7 +357,7 @@ function jobPage(side: Side, f: Fixture): Said & { headline: string; stageLine: 
   };
   if (jobStage) {
     const out = jobStage(side, side === 'poster' ? posterInput : hunterInput);
-    return { stageKey: out.stageKey, step: out.step, headline: out.headline, stageLine: out.view.stage, nextLabel: out.nextAction?.label ?? null };
+    return { stageKey: out.stageKey, step: out.step, headline: out.headline };
   }
   // Before jobStage: the pages called the mappers, the poster page with its
   // own fallback to "hired" while the phase reads weren't in.
@@ -381,11 +369,11 @@ function jobPage(side: Side, f: Fixture): Said & { headline: string; stageLine: 
             posterInput.hired ?? (hiredWorking ? { phase: 'hired', hiredAt, silentSince: null, othersClosed: [] } : null),
         } as any)
       : describeHunterStage(hunterInput as any, NOW);
-  return { stageKey: old.stageKey, step: old.step, headline: old.now, stageLine: old.stage, nextLabel: old.primary?.label ?? null };
+  return { stageKey: old.stageKey, step: old.step, headline: old.now };
 }
 
-/** What hooks/useMyJobsData hands lib/my-jobs/build-my-jobs for this job. */
-function myJobsInput(side: Side, f: Fixture): BuildMyJobsInput {
+/** My Jobs: the card (or the "Your offers" entry) for this job. */
+function myJobs(side: Side, f: Fixture): Said & { text: string } {
   const b = bountyRow(f);
   const sub = submissionRow(f);
   const viewerId = side === 'poster' ? POSTER : HELPER;
@@ -430,58 +418,13 @@ function myJobsInput(side: Side, f: Fixture): BuildMyJobsInput {
         ...overlays(f, row),
       }),
   };
-  return input;
-}
-
-/** My Jobs: the card (or the "Your offers" entry) for this job. */
-function myJobs(side: Side, f: Fixture): Said & { text: string } {
-  const model = buildMyJobs(myJobsInput(side, f));
+  const model = buildMyJobs(input);
   const job = model.jobs.find((j) => j.bountyId === 'job-1');
   const offer = model.offers.find((o) => o.bountyId === 'job-1' && o.status !== 'chosen');
   const entry: any = job ?? offer;
   if (!entry) throw new Error('My Jobs has no entry for this job');
   return { stageKey: entry.stageKey, step: entry.step, text: job ? job.status.text : offer!.statusText };
 }
-
-/** Home: this job's "Your jobs" row, as the screen shows it. Null: Home lists no row for it. */
-function home(side: Side, f: Fixture): { stepLine: string; nextLine: string } | null {
-  let section: any = null;
-  let rowsFor: any = null;
-  try {
-    section = require('../../components/home/your-jobs-section');
-    rowsFor = require('../../lib/my-jobs/home-your-jobs');
-  } catch {
-    section = null;
-  }
-  const textOf = (node: { props: { children?: unknown } }) => [node.props.children].flat().join('');
-  if (section && rowsFor) {
-    const model = buildMyJobs(myJobsInput(side, f));
-    const rows = rowsFor.homeYourJobs(model.jobs, NOW);
-    const view = render(
-      <section.YourJobsSection state="ready" rows={rows} onOpenJob={jest.fn()} onSeeAll={jest.fn()} onRetry={jest.fn()} />
-    );
-    const row = view.queryByTestId('your-job-row-job-1');
-    const out = row
-      ? { stepLine: textOf(within(row).getByTestId('your-job-row-step')), nextLine: textOf(within(row).getByTestId('your-job-row-next')) }
-      : null;
-    view.unmount();
-    return out;
-  }
-  // Before "Your jobs": Home's swipe card, for the poster's open and
-  // in-progress jobs, with its own three stages (components/bounty-feed.tsx
-  // loadMyActiveBounties on main 81d4dff1).
-  const b = bountyRow(f);
-  if (side !== 'poster' || (b.status !== 'open' && b.status !== 'in_progress')) return null;
-  const { MyBountyProgressBanner } = require('../../components/my-bounty-progress-banner');
-  const stage = b.status === 'open' ? 'open' : submissionRow(f)?.status === 'pending' ? 'review' : 'in_progress';
-  const view = render(<MyBountyProgressBanner bounty={b} stage={stage} onPress={jest.fn()} />);
-  const words = view.UNSAFE_root.findAll((n: any) => typeof n.props?.children === 'string').map((n: any) => n.props.children).join(' · ');
-  view.unmount();
-  return { stepLine: words, nextLine: words };
-}
-
-/** Over: Home lists them only while recent. */
-const OVER_KEYS: ReadonlySet<StageKey> = new Set<StageKey>(['releasing', 'finished', 'closed', 'not_chosen']);
 
 /** The chat: the status row for this job's thread. */
 function chat(side: Side, f: Fixture): Said & { line: string | null } {
@@ -542,21 +485,6 @@ describe.each(Object.entries(FIXTURES))('%s', (_label, f) => {
       const thread = chat(side, f);
       expect({ stageKey: card.stageKey, step: card.step }).toEqual({ stageKey: page.stageKey, step: page.step });
       expect({ stageKey: thread.stageKey, step: thread.step }).toEqual({ stageKey: page.stageKey, step: page.step });
-    });
-
-    it(`${side}: Home's "Your jobs" row prints the job page's step line and next step`, () => {
-      const page = jobPage(side, f);
-      const row = home(side, f);
-      // Every live job the viewer posted or was chosen for has a row; a job
-      // that's over has one only in its first 7 days (none of these fixtures
-      // say when a cancelled job closed, so it has none); an offer has none.
-      const isJob = side === 'poster' || f.request?.status === 'accepted';
-      if (isJob && !OVER_KEYS.has(expected)) expect(row).not.toBeNull();
-      if (!row) return;
-      expect(row.stepLine).toBe(page.stageLine);
-      const said = [page.headline.replace(/\.$/, '')];
-      if (page.nextLabel) said.push(`Next: ${page.nextLabel}`);
-      expect(said).toContain(row.nextLine);
     });
 
     it(`${side}: My Jobs and the chat say it in the job page's words`, () => {

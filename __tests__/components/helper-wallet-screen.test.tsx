@@ -1,10 +1,9 @@
 /**
- * The Wallet and Withdraw screens as a helper sees them (feat/helper-wallet),
- * rendered with the real screens; data hooks are stubbed.
+ * The Wallet (back on its 2.1.4 layout), the Withdraw screen and the helper's
+ * job-page setup card, rendered with the real screens; data hooks are stubbed.
  *
- * Regression: a helper with $70 held across two jobs saw "Balance $0.00",
- * "Add money" first and "Linked accounts · Add payment method"; Withdraw said
- * "Stripe Connect Required · Complete Onboarding".
+ * Regression: Withdraw said "Stripe Connect Required · Complete Onboarding"
+ * and "Pending $0.00" for a helper with $70 held across two jobs.
  */
 import { fireEvent, render } from '@testing-library/react-native';
 import * as React from 'react';
@@ -44,8 +43,14 @@ jest.mock('../../hooks/use-email-verification', () => ({
 }));
 
 let mockTransactions: any[] = [];
+let mockSecureStoreAvailable = true;
 jest.mock('../../lib/wallet-context', () => ({
-  useWallet: () => ({ balance: 23.75, transactions: mockTransactions, refreshFromApi: jest.fn(async () => {}) }),
+  useWallet: () => ({
+    balance: 23.75,
+    transactions: mockTransactions,
+    refreshFromApi: jest.fn(async () => {}),
+    secureStoreAvailable: mockSecureStoreAvailable,
+  }),
 }));
 jest.mock('../../hooks/use-wallet-balance-display', () => ({
   useWalletBalanceDisplay: () => ({
@@ -157,102 +162,38 @@ function allWords(tree: ReturnType<typeof render>): string {
 
 beforeEach(() => {
   mockTransactions = [];
+  mockSecureStoreAvailable = true;
   mockPaymentMethods = [];
   mockEligibility = { loading: false, error: null, isFullyOnboarded: false, connectedAccountExists: false };
   mockHelper = helperState();
 });
 
-describe('Wallet, as a helper', () => {
-  it('leads with what is on the way and ready to move; no "Add money"', () => {
+describe('Wallet (2.1.4 layout)', () => {
+  it('shows the balance card, Linked accounts and Transaction history, as in 2.1.4', () => {
     const screen = render(<WalletScreen />);
-    expect(screen.getByTestId('wallet-on-the-way-amount').props.children).toBe('$64.40');
-    expect(screen.getByText('2 jobs waiting for approval')).toBeTruthy();
-    expect(screen.getByText('Pick up my dry cleaning')).toBeTruthy();
-    expect(screen.getByText('Fix a dripping kitchen tap')).toBeTruthy();
-    expect(screen.getByTestId('wallet-ready-to-move-amount').props.children).toBe('$23.75');
-    expect(screen.queryByText('Add money')).toBeNull();
-    expect(screen.queryByText(/payment method/i)).toBeNull();
-    expect(screen.queryByText('Security Notice')).toBeNull();
-  });
-
-  // REGRESSION (Whole-Job Test rerun 2026-11-29): 2 of 2 first-time helpers
-  // couldn't say what was on the way, what was ready, or how it reaches their bank.
-  it('always shows the three lines, in order: on the way, ready to take out, how it reaches your bank', () => {
-    const words = allWords(render(<WalletScreen />));
-    const order = ['On the way to you', 'Ready to take out', 'How it reaches your bank'].map((w) => words.indexOf(w));
-    expect(order.every((i) => i >= 0)).toBe(true);
+    const words = allWords(screen);
+    expect(screen.getByText('BALANCE')).toBeTruthy();
+    expect(screen.getByText('$23.75')).toBeTruthy();
+    expect(screen.getByText('Add money')).toBeTruthy();
+    expect(screen.getByText('Withdraw')).toBeTruthy();
+    expect(screen.getByText('Linked accounts')).toBeTruthy();
+    expect(screen.getByText('Add payment method')).toBeTruthy();
+    expect(screen.getByText('Transaction history')).toBeTruthy();
+    const order = ['BALANCE', 'Linked accounts', 'Transaction history'].map((w) => words.indexOf(w));
     expect([...order].sort((a, b) => a - b)).toEqual(order);
-    expect(words).toContain('Add your bank so we can send your $88.15');
-    expect(words).not.toMatch(/Stripe Connect|Complete Onboarding|onboarding|Pending/);
-    expect(words).not.toMatch(JARGON);
-
-    // A helper with nothing held yet still sees the line, at $0.00.
-    mockHelper = helperState({ heldJobs: [] });
-    const fresh = render(<WalletScreen />);
-    expect(fresh.getByTestId('wallet-on-the-way-empty')).toBeTruthy();
-    expect(fresh.getByTestId('wallet-on-the-way-amount').props.children).toBe('$0.00');
-    expect(fresh.getByText("Nothing yet. When someone hires you, what you'll get shows here.")).toBeTruthy();
-    expect(fresh.getByText('Add your bank so we can send your $23.75')).toBeTruthy();
-
-    // While the jobs load, no $0.00 that might be wrong.
-    mockHelper = helperState({ heldJobs: [], loading: true });
-    expect(render(<WalletScreen />).queryByTestId('wallet-on-the-way-empty')).toBeNull();
+    // None of the Nov 29 helper-first sections.
+    expect(words).not.toMatch(/On the way to you|Ready to take out|How it reaches your bank|Paying for jobs/);
   });
 
-  it('shows the setup card, and not "Move to my bank", only without a payout account', () => {
-    const without = render(<WalletScreen />);
-    expect(without.getByTestId('payout-setup-card')).toBeTruthy();
-    expect(without.getByText('Add your bank so we can send your $88.15')).toBeTruthy();
-    expect(without.getByText('Add my bank')).toBeTruthy();
-    expect(without.queryByText('Move to my bank')).toBeNull();
-
-    mockEligibility = { loading: false, error: null, isFullyOnboarded: true, connectedAccountExists: true };
-    const withAccount = render(<WalletScreen />);
-    expect(withAccount.queryByTestId('payout-setup-card')).toBeNull();
-    expect(withAccount.getByText('Move to my bank')).toBeTruthy();
-    expect(withAccount.getByText('Tap Move to my bank. It arrives in 1–3 business days. No fee.')).toBeTruthy();
-
-    mockEligibility = { loading: true, error: null, isFullyOnboarded: false, connectedAccountExists: null };
-    expect(render(<WalletScreen />).queryByTestId('payout-setup-card')).toBeNull();
-    mockEligibility = { loading: false, error: 'Could not reach the server.', isFullyOnboarded: false, connectedAccountExists: null };
-    expect(render(<WalletScreen />).queryByTestId('payout-setup-card')).toBeNull();
+  // E2E-21: the notice fired on every web session, and its "not stored
+  // encrypted" claim was false. It stays gone in the restored layout.
+  it('shows no Security Notice even when secure storage is unavailable', () => {
+    mockSecureStoreAvailable = false;
+    expect(render(<WalletScreen />).queryByText('Security Notice')).toBeNull();
   });
 
-  it('moves "Add money" and cards to "Paying for jobs" for someone who has posted', () => {
-    mockHelper = helperState({ hasPosted: true });
-    const both = render(<WalletScreen />);
-    expect(both.getByText('Paying for jobs')).toBeTruthy();
-    expect(both.getByText('Add money')).toBeTruthy();
-    expect(both.getByText('Add a card to pay with')).toBeTruthy();
-
-    mockHelper = helperState({ heldJobs: [], helperActivity: false, hasPosted: true });
-    const posterOnly = render(<WalletScreen />);
-    expect(posterOnly.queryByTestId('wallet-ready-to-move')).toBeNull();
-    expect(posterOnly.queryByTestId('payout-setup-card')).toBeNull();
-    expect(posterOnly.getByText('In your wallet')).toBeTruthy();
-  });
-
-  // #1037 review: a slow or failed jobs read must never hide a poster's
-  // "Add money" and cards.
-  it('keeps "Paying for jobs" while the jobs read is still loading', () => {
-    mockHelper = helperState({ heldJobs: [], helperActivity: null, hasPosted: null, loading: true });
-    const ui = render(<WalletScreen />);
-    expect(ui.getByTestId('wallet-add-money')).toBeTruthy();
-    expect(ui.getByTestId('wallet-ready-to-move')).toBeTruthy();
-  });
-
-  it('says the jobs read failed, offers a retry, and keeps "Add money"', () => {
-    const reload = jest.fn(async () => {});
-    mockHelper = helperState({ heldJobs: [], helperActivity: null, hasPosted: null, error: "We couldn't load your jobs.", reload });
-    const ui = render(<WalletScreen />);
-    expect(ui.getByTestId('wallet-helper-error')).toBeTruthy();
-    expect(ui.getAllByText("We couldn't load your jobs.").length).toBeGreaterThan(0);
-    expect(ui.getByTestId('wallet-add-money')).toBeTruthy();
-    fireEvent.press(ui.getByTestId('wallet-helper-retry'));
-    expect(reload).toHaveBeenCalledTimes(1);
-  });
-
-  it('names the job and who paid in history', () => {
+  // E2E-18: "Received · Payment for bounty b2f8c0e0-…" printed a raw id.
+  it('never prints a raw id in history, and keeps a real job name', () => {
     mockTransactions = [
       {
         id: 't1',
@@ -261,38 +202,28 @@ describe('Wallet, as a helper', () => {
         date: new Date(),
         details: { title: 'Payment for bounty b2f8c0e0-1111-4222-8333-444455556666', bounty_id: 'b0', status: 'completed' },
       },
+      { id: 't2', type: 'escrow', amount: -25, date: new Date(), details: { title: 'Escrow for bounty: Mow my lawn', status: 'completed' } },
+      { id: 't3', type: 'platform_fee', amount: -2, date: new Date(), details: { title: 'Escrow for bounty: Mow my lawn', status: 'pending' } },
+      { id: 't4', type: 'deposit', amount: 10, date: new Date(), details: { status: 'failed' } },
     ];
     const screen = render(<WalletScreen />);
-    expect(screen.getByTestId('wallet-history-title-t1').props.children).toBe('Paid for: Pick up my dry cleaning');
-    expect(screen.getByText('Paid by Lee · Today')).toBeTruthy();
-    expect(screen.getByText('+$23.75')).toBeTruthy();
+    expect(screen.getByText('Released')).toBeTruthy();
+    expect(screen.getByText('Escrow · Mow my lawn')).toBeTruthy();
+    expect(screen.getByText("Bounty's fee · Mow my lawn")).toBeTruthy();
+    expect(screen.getByText('Pending')).toBeTruthy();
+    expect(screen.getByText('Failed')).toBeTruthy();
+    expect(screen.queryByText('completed')).toBeNull();
     expect(allWords(screen)).not.toMatch(/b2f8c0e0/);
   });
 
-  it('uses no jargon, in any state', () => {
-    for (const elig of [
-      { loading: false, error: null, isFullyOnboarded: false, connectedAccountExists: false },
-      { loading: false, error: null, isFullyOnboarded: false, connectedAccountExists: true },
-      { loading: false, error: null, isFullyOnboarded: true, connectedAccountExists: true },
-    ]) {
-      mockEligibility = elig;
-      mockHelper = helperState({ hasPosted: true });
-      mockTransactions = (['release', 'escrow', 'refund', 'deposit', 'withdrawal'] as const).map((type, i) => ({
-        id: `t${i}`,
-        type,
-        amount: type === 'escrow' || type === 'withdrawal' ? -10 : 10,
-        date: new Date(),
-        details: { title: 'Escrow for bounty: Mow my lawn', status: 'pending' },
-      }));
-      expect(allWords(render(<WalletScreen />))).not.toMatch(JARGON);
-    }
-    // Empty history (staging helper 16 has none): this read "posting a
-    // bounty" / "Browse Bounties" before.
-    mockTransactions = [];
-    const empty = allWords(render(<WalletScreen />));
-    expect(empty).toContain('Nothing here yet');
-    expect(empty).not.toMatch(JARGON);
-    expect(empty).not.toMatch(/Bounties/);
+  // REGRESSION (Whole-Job rerun): Withdraw read "Pending $0.00" while $70 was
+  // held for the helper. The restored Wallet still hands it the held jobs.
+  it('opens Withdraw with money held for hired jobs counted as on the way', () => {
+    const screen = render(<WalletScreen />);
+    fireEvent.press(screen.getByText('Withdraw'));
+    expect(allWords(screen)).toContain('On the way to you');
+    // $25 + $45 held, less Bounty's 8% fee.
+    expect(screen.getByText('$64.40')).toBeTruthy();
   });
 });
 
