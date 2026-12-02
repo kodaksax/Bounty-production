@@ -26,7 +26,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Animated, Image, StyleSheet } from 'react-native';
 import {
   currentLaunchScheme,
+  LAUNCH_MARK_IMAGES,
   LAUNCH_MARK_SIZE,
+  LAUNCH_MARK_SPAN,
   LAUNCH_PALETTE,
   type LaunchScheme,
 } from '../../lib/launch/launch-palette';
@@ -53,17 +55,12 @@ const EXIT_MARK_SCALE = 1.06;
 // The ping starts on the crosshair's own ring (72% of the mark's span,
 // measured off the logo — see components/onboarding/FounderNoteCrosshair.tsx)
 // and travels outward once.
-const RING_DIAMETER = Math.round(LAUNCH_MARK_SIZE * 0.72);
+const RING_DIAMETER = Math.round(LAUNCH_MARK_SPAN * 0.72);
 const RING_STROKE = 1.5;
 const RING_SCALE_TO = 2.4;
 const RING_OPACITY_FROM = 0.4;
 const RING_PING_MS = 1600;
 const RING_PAUSE_MS = 500;
-
-const MARKS: Record<LaunchScheme, number> = {
-  light: require('../../assets/images/splash-mark.png'),
-  dark: require('../../assets/images/splash-mark-dark.png'),
-};
 
 export interface LaunchScreenProps {
   /** The app's fonts are loaded (or failed to load), so no text will re-flow under the fade. */
@@ -263,7 +260,7 @@ function LaunchScreenOverlay({ fontsReady }: LaunchScreenProps) {
       <Animated.View style={{ transform: [{ scale: markScale }] }}>
         <Image
           testID="launch-screen-mark"
-          source={MARKS[scheme]}
+          source={LAUNCH_MARK_IMAGES[scheme]}
           style={styles.mark}
           resizeMode="contain"
           // Android fades images in by default; this must be on screen at once.

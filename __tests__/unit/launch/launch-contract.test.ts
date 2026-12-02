@@ -8,7 +8,11 @@
  */
 import fs from 'fs';
 import path from 'path';
-import { LAUNCH_MARK_SIZE, LAUNCH_PALETTE } from '../../../lib/launch/launch-palette';
+import {
+  LAUNCH_MARK_SIZE,
+  LAUNCH_MARK_SPAN,
+  LAUNCH_PALETTE,
+} from '../../../lib/launch/launch-palette';
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const generator = require('../../../scripts/generate-launch-assets.js');
@@ -45,9 +49,13 @@ describe('native splash matches the in-app launch screen', () => {
     expect(cfg.imageWidth).toBe(LAUNCH_MARK_SIZE);
     expect(cfg.image).toBe('./assets/images/splash-mark.png');
     expect(cfg.dark.image).toBe('./assets/images/splash-mark-dark.png');
-    const screen = read('components/launch/launch-screen.tsx');
-    expect(screen).toContain("require('../../assets/images/splash-mark.png')");
-    expect(screen).toContain("require('../../assets/images/splash-mark-dark.png')");
+    const launchPalette = read('lib/launch/launch-palette.ts');
+    expect(launchPalette).toContain("require('../../assets/images/splash-mark.png')");
+    expect(launchPalette).toContain("require('../../assets/images/splash-mark-dark.png')");
+  });
+
+  it('the marks are cropped to the crosshair, so the ring sizes off the full box', () => {
+    expect(LAUNCH_MARK_SPAN).toBe(LAUNCH_MARK_SIZE);
   });
 
   it('the generator is tuned to the same size and colours', () => {

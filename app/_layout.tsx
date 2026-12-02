@@ -170,8 +170,8 @@ const RootFrame = ({
   const overlayEntries = Object.entries(overlays);
   const focusOverlay =
     (focusKey !== null ? overlays[focusKey] : undefined) ?? overlays[DEFAULT_OVERLAY_KEY];
-  // The launch screen (green or graphite) covers everything until the first
-  // real screen is up; its icons are light in both schemes.
+  // The launch screen (green, or graphite in dark mode) covers everything
+  // until the first real screen is up; its status-bar icons are light.
   const launchScreenVisible = useLaunchScreenVisible();
   const barStyle = launchScreenVisible
     ? 'light'
