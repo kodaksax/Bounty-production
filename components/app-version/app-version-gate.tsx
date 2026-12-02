@@ -7,8 +7,8 @@
  * Branch link, an auth callback, or a notification tap. A route-level
  * redirect (like auth/environment-error) would leave those entry points open.
  *
- * - checking: a splash-colored view for at most the controller's
- *   startupWaitMs (the native splash is normally still up).
+ * - checking: a launch-colored view for at most the controller's
+ *   startupWaitMs (the launch screen normally covers it).
  * - blocked:  UpdateRequiredScreen.
  * - allowed:  children, untouched.
  *
@@ -25,10 +25,9 @@ import {
   type GateState,
 } from '../../lib/app-version';
 import { hideNativeSplashSafely } from '../../app/auth/splash';
+import { currentLaunchScheme, LAUNCH_PALETTE } from '../../lib/launch/launch-palette';
+import { markLaunchReady } from '../../lib/launch/launch-state';
 import { UpdateRequiredScreen, updateHelpMailto } from './update-required-screen';
-
-// app.json expo-splash-screen backgroundColor, so a slow check looks like the splash.
-const SPLASH_BACKGROUND = '#15803d';
 
 export interface AppVersionGateProps {
   children: React.ReactNode;
@@ -62,12 +61,13 @@ export function AppVersionGate({ children, controller: injected, openURL }: AppV
     };
   }, [controller]);
 
-  // The root layout hides the native splash after initial navigation, which
-  // never happens while blocked (the router isn't mounted), so it would sit
-  // out its full timeout. Reveal the update screen as soon as it's decided.
+  // No route mounts while blocked, so nothing else would ever lift the
+  // launch screen. Reveal the update screen as soon as it's decided.
   const blocked = state?.status === 'blocked';
   useEffect(() => {
-    if (blocked) void hideNativeSplashSafely();
+    if (!blocked) return;
+    void hideNativeSplashSafely();
+    markLaunchReady('update_required');
   }, [blocked]);
 
   const handleUpdatePress = useCallback(async () => {
@@ -96,7 +96,12 @@ export function AppVersionGate({ children, controller: injected, openURL }: AppV
   if (!controller || !state) return <>{children}</>;
 
   if (state.status === 'checking') {
-    return <View style={styles.checking} testID="app-version-gate-checking" />;
+    // Launch colours, so a slow check reads as the launch screen (which
+    // normally covers it anyway).
+    const background = LAUNCH_PALETTE[currentLaunchScheme()].background;
+    return (
+      <View style={[styles.checking, { backgroundColor: background }]} testID="app-version-gate-checking" />
+    );
   }
 
   if (state.status === 'blocked') {
@@ -114,5 +119,5 @@ export function AppVersionGate({ children, controller: injected, openURL }: AppV
 }
 
 const styles = StyleSheet.create({
-  checking: { flex: 1, backgroundColor: SPLASH_BACKGROUND },
+  checking: { flex: 1 },
 });
