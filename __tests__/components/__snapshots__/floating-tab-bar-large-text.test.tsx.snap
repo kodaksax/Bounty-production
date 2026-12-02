@@ -6,6 +6,7 @@ exports[`large text: 200% system text matches the large-text snapshot 1`] = `
   style={
     [
       {
+        "alignItems": "center",
         "left": 16,
         "position": "absolute",
         "right": 16,
@@ -20,25 +21,32 @@ exports[`large text: 200% system text matches the large-text snapshot 1`] = `
   <View
     style={
       {
-        "backgroundColor": "rgba(11, 15, 20, 0.82)",
-        "borderColor": "rgba(255, 255, 255, 0.14)",
+        "backgroundColor": "transparent",
+        "borderColor": "rgba(255, 255, 255, 0.1)",
         "borderRadius": 32,
-        "borderWidth": NaN,
-        "elevation": 10,
+        "borderWidth": undefined,
         "height": 64,
+        "maxWidth": 440,
         "overflow": "hidden",
         "padding": 5,
-        "shadowColor": "#000",
-        "shadowOffset": {
-          "height": 8,
-          "width": 0,
-        },
-        "shadowOpacity": 0.45,
-        "shadowRadius": 18,
+        "width": "100%",
       }
     }
+    testID="tab-bar-blur"
   >
     <View
+      pointerEvents="none"
+      style={
+        [
+          undefined,
+          {
+            "backgroundColor": "rgba(17, 24, 39, 0.45)",
+          },
+        ]
+      }
+    />
+    <View
+      accessibilityRole="tabbar"
       onLayout={[Function]}
       style={
         {
@@ -49,14 +57,15 @@ exports[`large text: 200% system text matches the large-text snapshot 1`] = `
     >
       <TouchableOpacity
         accessibilityLabel="My jobs"
-        accessibilityRole="button"
         accessibilityState={
           {
             "selected": false,
           }
         }
-        activeOpacity={0.7}
+        activeOpacity={0.6}
+        aria-selected={false}
         onPress={[Function]}
+        role="tab"
         style={
           {
             "alignItems": "center",
@@ -70,8 +79,8 @@ exports[`large text: 200% system text matches the large-text snapshot 1`] = `
         <View>
           <MaterialIcons
             color="#9CA3AF"
-            name="inbox"
-            size={23}
+            name="work"
+            size={24}
           />
         </View>
         <Text
@@ -82,9 +91,9 @@ exports[`large text: 200% system text matches the large-text snapshot 1`] = `
                 "color": "#9CA3AF",
                 "fontSize": 14,
                 "fontWeight": "600",
+                "letterSpacing": 0.1,
                 "textAlign": "center",
               },
-              false,
               false,
             ]
           }
@@ -95,14 +104,15 @@ exports[`large text: 200% system text matches the large-text snapshot 1`] = `
       </TouchableOpacity>
       <TouchableOpacity
         accessibilityLabel="View bounty dashboard - Main screen"
-        accessibilityRole="button"
         accessibilityState={
           {
             "selected": true,
           }
         }
-        activeOpacity={0.7}
+        activeOpacity={0.6}
+        aria-selected={true}
         onPress={[Function]}
+        role="tab"
         style={
           {
             "alignItems": "center",
@@ -115,9 +125,9 @@ exports[`large text: 200% system text matches the large-text snapshot 1`] = `
       >
         <View>
           <MaterialIcons
-            color="#059669"
+            color="#10B981"
             name="gps-fixed"
-            size={25}
+            size={24}
           />
         </View>
         <Text
@@ -128,13 +138,11 @@ exports[`large text: 200% system text matches the large-text snapshot 1`] = `
                 "color": "#9CA3AF",
                 "fontSize": 14,
                 "fontWeight": "600",
+                "letterSpacing": 0.1,
                 "textAlign": "center",
               },
               {
-                "color": "#FFFFFF",
-              },
-              {
-                "color": "#6ee7b7",
+                "color": "#10B981",
               },
             ]
           }
@@ -145,14 +153,15 @@ exports[`large text: 200% system text matches the large-text snapshot 1`] = `
       </TouchableOpacity>
       <TouchableOpacity
         accessibilityLabel="Post a new bounty"
-        accessibilityRole="button"
         accessibilityState={
           {
             "selected": false,
           }
         }
-        activeOpacity={0.7}
+        activeOpacity={0.6}
+        aria-selected={false}
         onPress={[Function]}
+        role="tab"
         style={
           {
             "alignItems": "center",
@@ -166,8 +175,8 @@ exports[`large text: 200% system text matches the large-text snapshot 1`] = `
         <View>
           <MaterialIcons
             color="#9CA3AF"
-            name="post-add"
-            size={23}
+            name="add-circle"
+            size={24}
           />
         </View>
         <Text
@@ -178,9 +187,9 @@ exports[`large text: 200% system text matches the large-text snapshot 1`] = `
                 "color": "#9CA3AF",
                 "fontSize": 14,
                 "fontWeight": "600",
+                "letterSpacing": 0.1,
                 "textAlign": "center",
               },
-              false,
               false,
             ]
           }
@@ -191,14 +200,15 @@ exports[`large text: 200% system text matches the large-text snapshot 1`] = `
       </TouchableOpacity>
       <TouchableOpacity
         accessibilityLabel="More: Wallet and Profile"
-        accessibilityRole="button"
         accessibilityState={
           {
             "selected": false,
           }
         }
-        activeOpacity={0.7}
+        activeOpacity={0.6}
+        aria-selected={false}
         onPress={[Function]}
+        role="tab"
         style={
           {
             "alignItems": "center",
@@ -213,7 +223,7 @@ exports[`large text: 200% system text matches the large-text snapshot 1`] = `
           <MaterialIcons
             color="#9CA3AF"
             name="menu"
-            size={23}
+            size={24}
           />
         </View>
         <Text
@@ -224,9 +234,9 @@ exports[`large text: 200% system text matches the large-text snapshot 1`] = `
                 "color": "#9CA3AF",
                 "fontSize": 14,
                 "fontWeight": "600",
+                "letterSpacing": 0.1,
                 "textAlign": "center",
               },
-              false,
               false,
             ]
           }
@@ -246,6 +256,7 @@ exports[`large text: a browser zoomed to 200% (195pt wide) matches the large-tex
   style={
     [
       {
+        "alignItems": "center",
         "left": 16,
         "position": "absolute",
         "right": 16,
@@ -260,25 +271,32 @@ exports[`large text: a browser zoomed to 200% (195pt wide) matches the large-tex
   <View
     style={
       {
-        "backgroundColor": "rgba(11, 15, 20, 0.82)",
-        "borderColor": "rgba(255, 255, 255, 0.14)",
+        "backgroundColor": "transparent",
+        "borderColor": "rgba(255, 255, 255, 0.1)",
         "borderRadius": 32,
-        "borderWidth": NaN,
-        "elevation": 10,
+        "borderWidth": undefined,
         "height": 64,
+        "maxWidth": 440,
         "overflow": "hidden",
         "padding": 5,
-        "shadowColor": "#000",
-        "shadowOffset": {
-          "height": 8,
-          "width": 0,
-        },
-        "shadowOpacity": 0.45,
-        "shadowRadius": 18,
+        "width": "100%",
       }
     }
+    testID="tab-bar-blur"
   >
     <View
+      pointerEvents="none"
+      style={
+        [
+          undefined,
+          {
+            "backgroundColor": "rgba(17, 24, 39, 0.45)",
+          },
+        ]
+      }
+    />
+    <View
+      accessibilityRole="tabbar"
       onLayout={[Function]}
       style={
         {
@@ -289,14 +307,15 @@ exports[`large text: a browser zoomed to 200% (195pt wide) matches the large-tex
     >
       <TouchableOpacity
         accessibilityLabel="My jobs"
-        accessibilityRole="button"
         accessibilityState={
           {
             "selected": false,
           }
         }
-        activeOpacity={0.7}
+        activeOpacity={0.6}
+        aria-selected={false}
         onPress={[Function]}
+        role="tab"
         style={
           {
             "alignItems": "center",
@@ -310,8 +329,8 @@ exports[`large text: a browser zoomed to 200% (195pt wide) matches the large-tex
         <View>
           <MaterialIcons
             color="#9CA3AF"
-            name="inbox"
-            size={23}
+            name="work"
+            size={24}
           />
         </View>
         <Text
@@ -322,9 +341,9 @@ exports[`large text: a browser zoomed to 200% (195pt wide) matches the large-tex
                 "color": "#9CA3AF",
                 "fontSize": 14,
                 "fontWeight": "600",
+                "letterSpacing": 0.1,
                 "textAlign": "center",
               },
-              false,
               false,
             ]
           }
@@ -335,14 +354,15 @@ exports[`large text: a browser zoomed to 200% (195pt wide) matches the large-tex
       </TouchableOpacity>
       <TouchableOpacity
         accessibilityLabel="View bounty dashboard - Main screen"
-        accessibilityRole="button"
         accessibilityState={
           {
             "selected": true,
           }
         }
-        activeOpacity={0.7}
+        activeOpacity={0.6}
+        aria-selected={true}
         onPress={[Function]}
+        role="tab"
         style={
           {
             "alignItems": "center",
@@ -355,9 +375,9 @@ exports[`large text: a browser zoomed to 200% (195pt wide) matches the large-tex
       >
         <View>
           <MaterialIcons
-            color="#059669"
+            color="#10B981"
             name="gps-fixed"
-            size={25}
+            size={24}
           />
         </View>
         <Text
@@ -368,13 +388,11 @@ exports[`large text: a browser zoomed to 200% (195pt wide) matches the large-tex
                 "color": "#9CA3AF",
                 "fontSize": 14,
                 "fontWeight": "600",
+                "letterSpacing": 0.1,
                 "textAlign": "center",
               },
               {
-                "color": "#FFFFFF",
-              },
-              {
-                "color": "#6ee7b7",
+                "color": "#10B981",
               },
             ]
           }
@@ -385,14 +403,15 @@ exports[`large text: a browser zoomed to 200% (195pt wide) matches the large-tex
       </TouchableOpacity>
       <TouchableOpacity
         accessibilityLabel="Post a new bounty"
-        accessibilityRole="button"
         accessibilityState={
           {
             "selected": false,
           }
         }
-        activeOpacity={0.7}
+        activeOpacity={0.6}
+        aria-selected={false}
         onPress={[Function]}
+        role="tab"
         style={
           {
             "alignItems": "center",
@@ -406,8 +425,8 @@ exports[`large text: a browser zoomed to 200% (195pt wide) matches the large-tex
         <View>
           <MaterialIcons
             color="#9CA3AF"
-            name="post-add"
-            size={23}
+            name="add-circle"
+            size={24}
           />
         </View>
         <Text
@@ -418,9 +437,9 @@ exports[`large text: a browser zoomed to 200% (195pt wide) matches the large-tex
                 "color": "#9CA3AF",
                 "fontSize": 14,
                 "fontWeight": "600",
+                "letterSpacing": 0.1,
                 "textAlign": "center",
               },
-              false,
               false,
             ]
           }
@@ -431,14 +450,15 @@ exports[`large text: a browser zoomed to 200% (195pt wide) matches the large-tex
       </TouchableOpacity>
       <TouchableOpacity
         accessibilityLabel="More: Wallet and Profile"
-        accessibilityRole="button"
         accessibilityState={
           {
             "selected": false,
           }
         }
-        activeOpacity={0.7}
+        activeOpacity={0.6}
+        aria-selected={false}
         onPress={[Function]}
+        role="tab"
         style={
           {
             "alignItems": "center",
@@ -453,7 +473,7 @@ exports[`large text: a browser zoomed to 200% (195pt wide) matches the large-tex
           <MaterialIcons
             color="#9CA3AF"
             name="menu"
-            size={23}
+            size={24}
           />
         </View>
         <Text
@@ -464,9 +484,9 @@ exports[`large text: a browser zoomed to 200% (195pt wide) matches the large-tex
                 "color": "#9CA3AF",
                 "fontSize": 14,
                 "fontWeight": "600",
+                "letterSpacing": 0.1,
                 "textAlign": "center",
               },
-              false,
               false,
             ]
           }
