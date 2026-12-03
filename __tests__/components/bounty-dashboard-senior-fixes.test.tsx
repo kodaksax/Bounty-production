@@ -284,7 +284,7 @@ describe('Fix 1: Contact support', () => {
     const [target] = mockPush.mock.calls[0];
     expect(target).toEqual({
       pathname: '/support/contact',
-      params: { bountyId: 'b1', bountyTitle: 'Remove old furniture from my garage' },
+      params: { entry: 'job_poster', bountyId: 'b1', bountyTitle: 'Remove old furniture from my garage' },
     });
     expect(JSON.stringify(mockPush.mock.calls)).not.toContain('need-help-screen');
   });

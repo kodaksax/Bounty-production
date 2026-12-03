@@ -1,15 +1,14 @@
-import { MaterialIcons } from '@expo/vector-icons';
 import { SettingsRow } from 'components/ui/settings-row';
 import { SettingsScreenHeader } from 'components/ui/settings-screen-header';
 import { SettingsSection } from 'components/ui/settings-section';
-import * as Clipboard from 'expo-clipboard';
+import { router } from 'expo-router';
 import React, { useMemo, useState } from 'react';
-import { Alert, Linking, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Alert, Linking, ScrollView, StyleSheet, View } from 'react-native';
 import { feedbackService } from '../../lib/services/feedback-service';
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext';
 import type { AppTheme } from '../../lib/themes/types';
 import { FeedbackForm } from './feedback-form';
-import { showToast } from '../../lib/toast';
+import { supportInboxHref } from '../../lib/navigation/support';
 
 interface FeedbackSupportScreenProps {
   onBack: () => void;
@@ -21,31 +20,13 @@ export const FeedbackSupportScreen: React.FC<FeedbackSupportScreenProps> = ({ on
   const { theme } = useAppThemeContext();
   const s = useMemo(() => makeStyles(theme), [theme]);
   const [panel, setPanel] = useState<Panel>('root');
-  const [contactProcessing, setContactProcessing] = useState(false);
   const [rateProcessing, setRateProcessing] = useState(false);
-  const [showEmailFallback, setShowEmailFallback] = useState(false);
 
-  const handleContactSupport = async () => {
-    if (contactProcessing) return;
-    setContactProcessing(true);
-    try {
-      const url = feedbackService.getSupportMailtoUrl();
-      await Linking.openURL(url);
-    } catch (e) {
-      console.error('[FeedbackSupport] Failed to open mail composer:', e);
-      setShowEmailFallback(true);
-    } finally {
-      setContactProcessing(false);
-    }
-  };
-
-  const handleCopyEmail = async () => {
-    try {
-      await Clipboard.setStringAsync(feedbackService.getSupportEmail());
-      showToast({ message: 'Support email copied to clipboard.' });
-    } catch (e) {
-      console.error('[FeedbackSupport] Failed to copy email:', e);
-    }
+  // The support chat (PostHog Support): one place for every conversation with
+  // the team, readable on any device. It falls back to the email form itself
+  // when the chat is unavailable.
+  const handleContactSupport = () => {
+    router.push(supportInboxHref('help_center') as never);
   };
 
   const handleRateBounty = async () => {
@@ -132,10 +113,8 @@ export const FeedbackSupportScreen: React.FC<FeedbackSupportScreenProps> = ({ on
           <SettingsRow
             icon="support-agent"
             label="Contact Support"
-            description="Email our support team directly."
+            description="Message the Bounty team. A real person replies."
             onPress={handleContactSupport}
-            loading={contactProcessing}
-            hideChevron
           />
           <SettingsRow
             icon="star-rate"
@@ -146,29 +125,6 @@ export const FeedbackSupportScreen: React.FC<FeedbackSupportScreenProps> = ({ on
             hideChevron
           />
         </SettingsSection>
-
-        {showEmailFallback && (
-          <View style={s.fallbackCard}>
-            <Text style={s.fallbackTitle}>Email not available</Text>
-            <Text style={s.fallbackDescription}>
-              No email app is set up on this device. You can reach us at:
-            </Text>
-            <View style={s.emailRow}>
-              <Text style={s.emailText} selectable>
-                {feedbackService.getSupportEmail()}
-              </Text>
-              <TouchableOpacity
-                onPress={handleCopyEmail}
-                accessibilityRole="button"
-                accessibilityLabel="Copy support email"
-                style={s.copyButton}
-              >
-                <MaterialIcons name="content-copy" size={16} color="#ffffff" />
-                <Text style={s.copyButtonText}>Copy</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        )}
       </ScrollView>
     </View>
   );
@@ -178,55 +134,6 @@ function makeStyles(t: AppTheme) {
   return StyleSheet.create({
     screen: {
       backgroundColor: t.background,
-    },
-    fallbackCard: {
-      backgroundColor: t.surface,
-      borderRadius: 16,
-      borderWidth: 1,
-      ...t.insetBorder, // pressed-in edge: dark top → light bottom
-      padding: 16,
-      marginTop: 8,
-    },
-    fallbackTitle: {
-      color: t.text,
-      fontSize: 14,
-      fontWeight: '600',
-      marginBottom: 4,
-    },
-    fallbackDescription: {
-      color: t.textSecondary,
-      fontSize: 12,
-      lineHeight: 16,
-      marginBottom: 12,
-    },
-    emailRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      backgroundColor: t.surfaceSecondary,
-      borderRadius: 12,
-      paddingHorizontal: 12,
-      paddingVertical: 10,
-    },
-    emailText: {
-      color: t.text,
-      fontSize: 13,
-      flex: 1,
-      marginRight: 8,
-    },
-    copyButton: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      paddingHorizontal: 12,
-      paddingVertical: 6,
-      borderRadius: 8,
-      backgroundColor: t.primary,
-    },
-    copyButtonText: {
-      color: '#ffffff',
-      fontSize: 12,
-      fontWeight: '600',
-      marginLeft: 4,
     },
   });
 }

@@ -337,7 +337,7 @@ export default function HunterWorkInProgressScreen() {
 
   const contactSupport = React.useCallback(() => {
     if (!routeBountyId) return;
-    router.push({ pathname: '/support/contact', params: { bountyId: routeBountyId, bountyTitle: bounty?.title ?? '' } } as never);
+    router.push({ pathname: '/support/contact', params: { entry: 'hunter_work', bountyId: routeBountyId, bountyTitle: bounty?.title ?? '' } } as never);
   }, [routeBountyId, bounty?.title, router]);
 
   const heldAmount = bounty && !bounty.is_for_honor ? formatJobAmount(bounty.amount) : null;

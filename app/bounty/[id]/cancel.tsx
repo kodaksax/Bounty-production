@@ -1,6 +1,7 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useAuthContext } from 'hooks/use-auth-context';
-import { EMAIL_SUBJECTS, SUPPORT_EMAIL, createSupportTel } from 'lib/constants/support';
+import { createSupportTel } from 'lib/constants/support';
+import { supportContactHref } from 'lib/navigation/support';
 import { getBottomNavContentGap, getBottomNavOccludedHeight } from 'lib/constants/navigation';
 import { bountyService } from 'lib/services/bounty-service';
 import type { CancellationReasonCategory } from 'lib/services/cancellation-service';
@@ -8,7 +9,7 @@ import { cancellationService } from 'lib/services/cancellation-service';
 import type { Bounty } from 'lib/services/database.types';
 import { useAppThemeContext } from 'lib/themes/AppThemeContext';
 import type { AppTheme } from 'lib/themes/types';
-import { AlertCircle, ArrowLeft, HelpCircle, Mail, Phone } from 'lucide-react-native';
+import { AlertCircle, ArrowLeft, HelpCircle, Mail, MessageCircle, Phone } from 'lucide-react-native';
 import { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -151,9 +152,10 @@ function CancellationRequestScreen() {
     }
   });
 
+  // The support chat with this job attached, instead of handing off to a mail
+  // app; Back returns here. The chat falls back to the email form itself.
   const handleContactSupport = () => {
-    const subject = bounty ? EMAIL_SUBJECTS.cancellation(bounty.title) : EMAIL_SUBJECTS.general;
-    Linking.openURL(`mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(subject)}`);
+    router.push(supportContactHref({ entry: 'cancel', bountyId: bounty?.id != null ? String(bounty.id) : id ?? null, bountyTitle: bounty?.title ?? null }) as never);
   };
 
   const handleCallSupport = () => {
@@ -382,8 +384,8 @@ function CancellationRequestScreen() {
               </Text>
               <View style={s.supportRow}>
                 <TouchableOpacity accessibilityRole="button" onPress={handleContactSupport} style={s.supportButton}>
-                  <Mail size={14} color={ON_ACCENT_TEXT} />
-                  <Text style={s.supportButtonText}>Email</Text>
+                  <MessageCircle size={14} color={ON_ACCENT_TEXT} />
+                  <Text style={s.supportButtonText}>Message</Text>
                 </TouchableOpacity>
                 <TouchableOpacity accessibilityRole="button" onPress={handleCallSupport} style={s.supportButton}>
                   <Phone size={14} color={ON_ACCENT_TEXT} />
