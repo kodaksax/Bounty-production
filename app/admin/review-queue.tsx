@@ -21,6 +21,7 @@ import {
 import { useAppTheme } from '../../hooks/use-app-theme';
 import {
   TRUST_REVIEW_RESOLUTION_LABELS,
+  clearEarningsHold,
   describeTrustReviewItem,
   fetchTrustReviewQueue,
   updateTrustReviewItem,
@@ -62,6 +63,31 @@ export default function AdminReviewQueueScreen() {
       } catch (e) {
         Alert.alert("Couldn't update", e instanceof Error ? e.message : String(e));
       }
+    },
+    [load]
+  );
+
+  const allowCashOut = useCallback(
+    (item: TrustReviewItem) => {
+      Alert.alert(
+        'Allow cash out?',
+        `The hunter can then cash out up to ${formatMoney(Number(item.facts?.amount ?? 0))} from this job. Only do this after checking the two accounts are not the same person.`,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Allow cash out',
+            onPress: async () => {
+              try {
+                const { moved } = await clearEarningsHold(item.id);
+                await load();
+                Alert.alert('Done', `${formatMoney(moved)} can now be cashed out.`);
+              } catch (e) {
+                Alert.alert("Couldn't update", e instanceof Error ? e.message : String(e));
+              }
+            },
+          },
+        ]
+      );
     },
     [load]
   );
@@ -127,6 +153,7 @@ export default function AdminReviewQueueScreen() {
               onViewDispute={item.disputeId != null ? () => router.push(ROUTES.ADMIN.DISPUTE_DETAIL(item.disputeId!) as never) : undefined}
               onMessage={(userId) => router.push(ROUTES.MESSAGES.WITH_USER(userId) as never)}
               onContacted={item.status === 'open' ? () => update(item, 'contacted') : undefined}
+              onAllowCashOut={item.kind === 'wallet_earnings_hold' ? () => allowCashOut(item) : undefined}
               onResolve={() => resolve(item)}
             />
           )}
@@ -147,6 +174,7 @@ function QueueRow({
   onViewDispute,
   onMessage,
   onContacted,
+  onAllowCashOut,
   onResolve,
 }: {
   item: TrustReviewItem;
@@ -154,6 +182,7 @@ function QueueRow({
   onViewDispute?: () => void;
   onMessage: (userId: string) => void;
   onContacted?: () => void;
+  onAllowCashOut?: () => void;
   onResolve: () => void;
 }) {
   const { theme } = useAppTheme();
@@ -199,6 +228,7 @@ function QueueRow({
         {item.posterId ? <Action icon="message" label="Poster" onPress={() => onMessage(item.posterId!)} /> : null}
         {item.hunterId ? <Action icon="message" label="Hunter" onPress={() => onMessage(item.hunterId!)} /> : null}
         {onContacted ? <Action icon="phone-in-talk" label="Contacted" onPress={onContacted} /> : null}
+        {onAllowCashOut ? <Action icon="lock-open" label="Allow cash out" onPress={onAllowCashOut} /> : null}
         <Action icon="check-circle" label="Resolve" onPress={onResolve} />
       </View>
     </View>

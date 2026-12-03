@@ -69,6 +69,9 @@ export default function AdminWithdrawalRecoveryScreen() {
   const [adjustAmount, setAdjustAmount] = useState('');
   const [adjustReason, setAdjustReason] = useState('');
   const [adjustRelatedTx, setAdjustRelatedTx] = useState('');
+  // Off by default: an adjustment is spendable in the app only. Tick it only
+  // for money the user earned (e.g. a release that never landed).
+  const [adjustWithdrawable, setAdjustWithdrawable] = useState(false);
   const [adjusting, setAdjusting] = useState(false);
   // One idempotency key per intended adjustment. Re-submitting the same
   // user/amount/reason (e.g. after a timeout) reuses it, so the server replays
@@ -155,7 +158,9 @@ export default function AdminWithdrawalRecoveryScreen() {
     }
     Alert.alert(
       'Apply manual balance adjustment?',
-      `This will ${amountNum > 0 ? 'credit' : 'debit'} $${Math.abs(amountNum).toFixed(2)} on this user's balance immediately. This is a real, audited financial action.`,
+      `This will ${amountNum > 0 ? 'credit' : 'debit'} $${Math.abs(amountNum).toFixed(2)} on this user's balance immediately${
+        adjustWithdrawable ? ', as money they can cash out' : ', as money they can only spend in the app'
+      }. This is a real, audited financial action.`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -163,7 +168,13 @@ export default function AdminWithdrawalRecoveryScreen() {
           style: 'destructive',
           onPress: async () => {
             setAdjusting(true);
-            const fingerprint = [adjustUserId.trim(), amountNum, adjustReason.trim(), adjustRelatedTx.trim()].join('|');
+            const fingerprint = [
+              adjustUserId.trim(),
+              amountNum,
+              adjustReason.trim(),
+              adjustRelatedTx.trim(),
+              adjustWithdrawable,
+            ].join('|');
             if (adjustmentKeyRef.current?.fingerprint !== fingerprint) {
               adjustmentKeyRef.current = { fingerprint, key: `admin-adj-${uuidv4()}` };
             }
@@ -175,6 +186,7 @@ export default function AdminWithdrawalRecoveryScreen() {
                 reason: adjustReason.trim(),
                 relatedTransactionId: adjustRelatedTx.trim() || undefined,
                 idempotencyKey: adjustmentKeyRef.current.key,
+                withdrawable: adjustWithdrawable,
               });
               adjustmentKeyRef.current = null;
               const balance = `$${Number(data.newBalance).toFixed(2)}`;
@@ -188,6 +200,7 @@ export default function AdminWithdrawalRecoveryScreen() {
               setAdjustAmount('');
               setAdjustReason('');
               setAdjustRelatedTx('');
+              setAdjustWithdrawable(false);
               loadLog();
             } catch (err) {
               // The key is kept on purpose: retrying this same adjustment is safe.
@@ -398,6 +411,22 @@ export default function AdminWithdrawalRecoveryScreen() {
             onChangeText={setAdjustReason}
             multiline
           />
+          <TouchableOpacity
+            style={styles.checkboxRow}
+            onPress={() => setAdjustWithdrawable(v => !v)}
+            accessibilityRole="checkbox"
+            accessibilityState={{ checked: adjustWithdrawable }}
+          >
+            <MaterialIcons
+              name={adjustWithdrawable ? 'check-box' : 'check-box-outline-blank'}
+              size={20}
+              color={theme.primary}
+            />
+            <Text style={styles.checkboxLabel}>
+              The user can cash this out (earned money). Leave unticked for money they can only
+              spend in the app.
+            </Text>
+          </TouchableOpacity>
           <TouchableOpacity
             style={[styles.button, adjusting && styles.buttonDisabled]}
             onPress={submitAdjustment}

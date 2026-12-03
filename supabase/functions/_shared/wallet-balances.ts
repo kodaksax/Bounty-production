@@ -1,0 +1,118 @@
+// Two wallet balances (migration 20261203120000_wallet_two_balances.sql).
+//
+//   profiles.balance               everything the user can spend
+//   profiles.withdrawable_balance  the part earned from completed bounties,
+//                                  the only part that can be cashed out
+//
+// Money added by card can be spent on bounties or returned to the card it
+// came from ("Return unspent money to my card"). The SQL functions own every
+// balance change; this module holds the small decisions the edge functions
+// make around them, kept pure so jest can test them.
+
+/** metadata.purpose on a Stripe Refund created by POST /wallet/refund-to-card. */
+export const WALLET_CARD_REFUND_PURPOSE = 'wallet_refund_to_card'
+
+/**
+ * Deposits older than this are not refunded from the app; their amount opens
+ * a support case. Card refunds have no hard Stripe limit, but other methods
+ * stop at 180 days and old card refunds fail when the card is closed.
+ */
+export const CARD_REFUND_WINDOW_DAYS = 180
+
+export interface WalletProfileLike {
+  balance?: number | string | null
+  withdrawable_balance?: number | string | null
+  balance_on_hold?: number | string | null
+  account_status?: string | null
+}
+
+const n = (v: unknown): number => {
+  const x = typeof v === 'string' ? Number(v) : typeof v === 'number' ? v : 0
+  return Number.isFinite(x) ? x : 0
+}
+const cents = (x: number): number => Math.round(x * 100) / 100
+
+/** What can be cashed out now: earned money less anything held by a dispute. */
+export function cashOutAvailable(p: WalletProfileLike | null | undefined): number {
+  if (!p) return 0
+  return Math.max(0, cents(n(p.withdrawable_balance) - n(p.balance_on_hold)))
+}
+
+/** Unspent added money that can go back to the card. 0 for suspended/banned. */
+export function refundableToCard(p: WalletProfileLike | null | undefined): number {
+  if (!p) return 0
+  if ((p.account_status ?? 'active') !== 'active') return 0
+  return Math.max(0, cents(n(p.balance) - n(p.withdrawable_balance) - n(p.balance_on_hold)))
+}
+
+/** The subset of PaymentIntent.last_payment_error the velocity rule reads. */
+export interface PaymentErrorLike {
+  code?: string | null
+  decline_code?: string | null
+  type?: string | null
+}
+
+/**
+ * A decline that counts toward the "2 fraud declines in 24 h" rule: Radar
+ * blocks and issuer fraud declines. Stripe reports a Radar block as
+ * `card_declined` with decline_code `fraudulent` (risk) or
+ * `merchant_blacklist` (a block-list rule).
+ */
+const FRAUD_DECLINE_CODES = new Set(['fraudulent', 'merchant_blacklist', 'stolen_card', 'lost_card'])
+
+export function isFraudDecline(err: PaymentErrorLike | null | undefined): boolean {
+  if (!err) return false
+  return FRAUD_DECLINE_CODES.has(String(err.decline_code ?? '').toLowerCase())
+}
+
+/** The subset of a Stripe Refund needed to route it. */
+export interface RefundRouteLike {
+  id: string
+  status?: string | null
+  metadata?: Record<string, string> | null
+}
+
+/** The wallet_transactions row a card refund settles, or null if it is not one. */
+export function walletCardRefundTxId(refund: RefundRouteLike | null | undefined): string | null {
+  const md = refund?.metadata
+  if (!md || md.purpose !== WALLET_CARD_REFUND_PURPOSE) return null
+  const tx = md.wallet_tx_id
+  return typeof tx === 'string' && /^[0-9a-f-]{36}$/i.test(tx) ? tx : null
+}
+
+/**
+ * True when Stripe definitely did not create the refund, so the reserved
+ * amount can go straight back to the wallet. Anything else (network error,
+ * 5xx, rate limit, unknown) leaves the row pending: the refund may exist, and
+ * the webhook or reconciliation settles it. Never put money back on a guess.
+ */
+export function isDefinitiveRefundFailure(err: { type?: string; statusCode?: number } | null | undefined): boolean {
+  if (!err) return false
+  // Same key, different request: the first refund may well exist.
+  if (err.type === 'StripeIdempotencyError') return false
+  if (err.type === 'StripeInvalidRequestError' || err.type === 'StripeCardError') return true
+  return typeof err.statusCode === 'number' && err.statusCode >= 400 && err.statusCode < 500 &&
+    err.statusCode !== 409 && err.statusCode !== 429
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+export function isUuid(v: unknown): v is string {
+  return typeof v === 'string' && UUID_RE.test(v)
+}
+
+/** profiles.withdrawable_balance for analytics. Never throws; null if unread. */
+export async function readWithdrawableBalance(supabase: any, userId: string | null | undefined): Promise<number | null> {
+  if (!userId) return null
+  try {
+    const { data, error } = await supabase
+      .from('profiles')
+      .select('withdrawable_balance')
+      .eq('id', userId)
+      .maybeSingle()
+    if (error || !data) return null
+    const v = Number((data as { withdrawable_balance?: unknown }).withdrawable_balance)
+    return Number.isFinite(v) ? v : null
+  } catch {
+    return null
+  }
+}

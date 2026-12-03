@@ -34,6 +34,7 @@ import { WithdrawNowCard } from './withdraw-now-card';
 import { describePayoutSetup, payoutSetupAmount, READY_TO_MOVE } from '../lib/wallet/helper-wallet';
 import { KeyboardAwareScrollView, KeyboardAvoidingScreen } from './ui/keyboard-avoiding';
 import { withAlpha } from '../lib/utils';
+import { EMPTY_BALANCE_SPLIT, cashOutExplanation, withdrawableAfterProps } from '../lib/services/wallet-balance-split';
 
 interface WithdrawWithBankScreenProps {
   onBack?: () => void;
@@ -75,7 +76,7 @@ export function WithdrawWithBankScreen({
   const [submittedDestinationLabel, setSubmittedDestinationLabel] = useState('');
   const [withdrawalResult, setWithdrawalResult] = useState<WithdrawalResultData | null>(null);
 
-  const { balance: walletBalance, refreshFromApi, transactions } = useWallet();
+  const { balance: walletBalance, refreshFromApi, transactions, balanceSplit } = useWallet();
   const { session } = useAuthContext();
   const { isEmailVerified, canWithdrawFunds, userEmail } = useEmailVerification();
   const { theme } = useAppThemeContext();
@@ -103,6 +104,14 @@ export function WithdrawWithBankScreen({
     isLoading: isLoadingAccounts,
   } = payoutMethods;
   const hasConnectedAccount = eligibility.isFullyOnboarded;
+  // Two balances: only money earned from completed bounties can be cashed
+  // out. The server's figure (GET /connect/bank-accounts) wins; until it
+  // arrives use the wallet's own split, never the whole balance.
+  const split = balanceSplit ?? EMPTY_BALANCE_SPLIT;
+  const cashOut = serverAvailableBalance ?? split.cashOutAvailable;
+  // Earned money held by an open dispute: earned, but not movable yet.
+  const disputeHeld = Math.max(split.withdrawableBalance - cashOut, 0);
+  const cashOutNote = cashOutExplanation(balance, cashOut);
   // Plain words for the payout account step (no "Stripe Connect", no
   // "onboarding"): the same card the Wallet shows.
   const setupCopy = describePayoutSetup(
@@ -228,7 +237,7 @@ export function WithdrawWithBankScreen({
 
   const handleMaxWithdrawal = () => {
     setWithdrawalAmount(
-      (maxWithdrawal != null ? Math.min(balance, maxWithdrawal) : balance).toFixed(2)
+      (maxWithdrawal != null ? Math.min(cashOut, maxWithdrawal) : cashOut).toFixed(2)
     );
   };
 
@@ -260,9 +269,11 @@ export function WithdrawWithBankScreen({
       return;
     }
 
-    const availableForWithdrawal = serverAvailableBalance ?? balance;
-    if (amount > availableForWithdrawal) {
-      Alert.alert('Insufficient Balance', 'You cannot withdraw more than your available balance.');
+    if (amount > cashOut) {
+      Alert.alert(
+        'More than you can cash out',
+        `You can cash out up to ${formatCurrency(cashOut)}. Only money you earn from completed bounties can be cashed out.`
+      );
       return;
     }
 
@@ -399,13 +410,16 @@ export function WithdrawWithBankScreen({
 
       // Funnel: Stripe accepted the transfer. Final bank settlement is async.
       // Fire-and-forget — see the payout_initiated tracking above.
-      void analyticsService
-        .trackEvent('payout_success', {
-          amount,
-          currency: 'usd',
-          method: 'stripe_connect_bank',
-          transferId: transferId ? String(transferId) : undefined,
-        })
+      void withdrawableAfterProps()
+        .then(after =>
+          analyticsService.trackEvent('payout_success', {
+            amount,
+            currency: 'usd',
+            method: 'stripe_connect_bank',
+            transferId: transferId ? String(transferId) : undefined,
+            ...after,
+          })
+        )
         .catch(() => {
           /* analytics is best-effort */
         });
@@ -420,17 +434,20 @@ export function WithdrawWithBankScreen({
         stripeAttempted: error?.stripeAttempted,
         duplicate: error?.duplicate,
       });
-      void analyticsService
-        .trackEvent(eventName, {
-          amount,
-          currency: 'usd',
-          method: 'stripe_connect_bank',
-          code: error?.code ?? 'unknown',
-          stripeAttempted: error?.stripeAttempted === true,
-          duplicate: error?.duplicate === true,
-          ...(typeof error?.pendingAmount === 'number' ? { pendingAmount: error.pendingAmount } : {}),
-          reason: error?.message ? String(error.message).slice(0, 200) : 'unknown',
-        })
+      void withdrawableAfterProps()
+        .then(after =>
+          analyticsService.trackEvent(eventName, {
+            amount,
+            currency: 'usd',
+            method: 'stripe_connect_bank',
+            code: error?.code ?? 'unknown',
+            stripeAttempted: error?.stripeAttempted === true,
+            duplicate: error?.duplicate === true,
+            ...(typeof error?.pendingAmount === 'number' ? { pendingAmount: error.pendingAmount } : {}),
+            reason: error?.message ? String(error.message).slice(0, 200) : 'unknown',
+            ...after,
+          })
+        )
         .catch(() => {
           /* analytics is best-effort */
         });
@@ -574,20 +591,22 @@ export function WithdrawWithBankScreen({
             <View style={s.breakdownItem}>
               <Text style={s.breakdownLabel}>{READY_TO_MOVE.label}</Text>
               <Text style={s.breakdownValue}>
-                {formatCurrency(serverAvailableBalance ?? balance)}
+                {formatCurrency(cashOut)}
               </Text>
             </View>
             <View style={s.breakdownDivider} />
             <View style={s.breakdownItem}>
               <Text style={s.breakdownLabel}>On the way to you</Text>
               <Text style={s.breakdownValue}>
-                {formatCurrency(
-                  onTheWayCents / 100 +
-                    (serverAvailableBalance != null ? Math.max(balance - serverAvailableBalance, 0) : 0)
-                )}
+                {formatCurrency(onTheWayCents / 100 + disputeHeld)}
               </Text>
             </View>
           </View>
+          {cashOutNote ? (
+            <Text style={s.cashOutNote} testID="withdraw-cash-out-note">
+              {cashOutNote}
+            </Text>
+          ) : null}
         </View>
 
         {/* Standard vs Instant chooser — always visible once a payout
@@ -754,7 +773,7 @@ export function WithdrawWithBankScreen({
           <View style={s.quickAmounts}>
             <TouchableOpacity
               style={s.quickAmountButton}
-              onPress={() => setWithdrawalAmount((balance * 0.25).toFixed(2))}
+              onPress={() => setWithdrawalAmount((cashOut * 0.25).toFixed(2))}
               accessibilityLabel="Withdraw 25% of balance"
               accessibilityRole="button"
             >
@@ -762,7 +781,7 @@ export function WithdrawWithBankScreen({
             </TouchableOpacity>
             <TouchableOpacity
               style={s.quickAmountButton}
-              onPress={() => setWithdrawalAmount((balance * 0.5).toFixed(2))}
+              onPress={() => setWithdrawalAmount((cashOut * 0.5).toFixed(2))}
               accessibilityLabel="Withdraw 50% of balance"
               accessibilityRole="button"
             >
@@ -770,7 +789,7 @@ export function WithdrawWithBankScreen({
             </TouchableOpacity>
             <TouchableOpacity
               style={s.quickAmountButton}
-              onPress={() => setWithdrawalAmount((balance * 0.75).toFixed(2))}
+              onPress={() => setWithdrawalAmount((cashOut * 0.75).toFixed(2))}
               accessibilityLabel="Withdraw 75% of balance"
               accessibilityRole="button"
             >
@@ -954,6 +973,13 @@ function makeStyles(t: AppTheme) { return StyleSheet.create({
     fontSize: 15,
     fontWeight: '600',
     color: t.text,
+  },
+  cashOutNote: {
+    marginTop: 12,
+    fontSize: 13,
+    lineHeight: 18,
+    color: t.textSecondary,
+    textAlign: 'center',
   },
   manageMethodsLink: {
     flexDirection: 'row',
