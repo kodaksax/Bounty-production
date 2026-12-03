@@ -2,9 +2,9 @@ import type { BountyDraft } from 'app/hooks/useBountyDraft';
 import {
   validateAmount,
   validateContactInfo,
-  validateDescription,
   validateTitle,
 } from 'lib/utils/bounty-validation';
+import { validateTaskDetail } from './quick/taskDetails';
 
 /**
  * Field vocabulary for post_step_abandoned's `last_field`, `fields_touched`
@@ -67,7 +67,9 @@ export function incompleteFieldsForStep(stepName: string | undefined, draft: Bou
   switch (stepName) {
     case 'Task':
       if (validateTitle(draft.title)) missing.push('title');
-      if (validateDescription(draft.description)) missing.push('description');
+      // Same gate as StepTask's Next: an untouched template example is
+      // incomplete; an edited one passes under a template title.
+      if (validateTaskDetail(draft)) missing.push('description');
       if (validateContactInfo(draft.title, draft.description)) missing.push('contact_info');
       break;
     case 'Location':

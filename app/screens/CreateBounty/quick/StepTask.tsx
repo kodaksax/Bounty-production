@@ -18,14 +18,11 @@ import {
 import { useIsScreenFocused } from '../../../../hooks/useRouteFocus';
 import { DEFAULT_OVERLAY_KEY, useTopInsetOverlay } from '../../../../lib/context/TopInsetOverlayContext';
 import { pageTranslateX, useTabPager } from '../../../../components/ui/tab-pager';
+import { useComposerTemplateDetails } from '../../../../lib/experiments/composer-template-details';
 import { usePaymentPromiseCopy } from '../../../../lib/experiments/payment-promise-copy';
 import { analyticsService } from '../../../../lib/services/analytics-service';
 import { paymentPromiseStrings } from '../../../../lib/strings/payment-promise';
-import {
-  validateContactInfo,
-  validateDescription,
-  validateTitle,
-} from '../../../../lib/utils/bounty-validation';
+import { validateContactInfo, validateTitle } from '../../../../lib/utils/bounty-validation';
 import { useAppThemeContext } from '../../../../lib/themes/AppThemeContext';
 import type { AppTheme } from '../../../../lib/themes/types';
 import { InfoTooltip } from '../../../../components/ui/tooltip';
@@ -36,6 +33,7 @@ import { StepProgressRow, useStepEntrance } from './QuickStepLayout';
 import { SuggestionPlaceholder } from './SuggestionPlaceholder';
 import { withAlpha } from '../../../../lib/utils';
 import { findTaskTemplateByTitle, TASK_TEMPLATES, type TaskTemplate } from './taskTemplates';
+import { detailNeedsMinLength, isTemplateExample, validateTaskDetail } from './taskDetails';
 import {
   MAX_TITLE_LENGTH as MAX_LENGTH,
   MIN_DETAIL_LENGTH,
@@ -100,9 +98,14 @@ interface StepTaskProps {
  * description) and the Next button, and a list of concrete task templates
  * below. Tapping a template prefills title, category and a suggested price,
  * then stays here and focuses the details field: a template alone used to be
- * a four-tap path to a title-only listing (SBA-03). Next stays disabled until
- * the details have at least 20 characters, for templates and typed titles
- * alike.
+ * a four-tap path to a title-only listing (SBA-03).
+ *
+ * With the composer-template-details flag on (the default), a template tap
+ * into an empty details field writes the template's example there as real
+ * text and selects it, so the first keystroke replaces it. Next stays
+ * disabled while the details are still exactly an example; any edit passes,
+ * even under 20 characters. A typed title keeps the 20-character minimum
+ * (quick/taskDetails.ts).
  *
  * Unlike the later steps this doesn't use QuickStepLayout: at rest the CTA
  * lives in the card next to the fields. While a field is focused it moves to
@@ -117,6 +120,7 @@ interface StepTaskProps {
 export function StepTask({ draft, onUpdate, onNext, onFieldFocus, onClose, tintStatusBar = true, topInset = 0, telemetry, step, totalSteps }: StepTaskProps) {
   const { theme } = useAppThemeContext();
   const showPaymentPromise = usePaymentPromiseCopy();
+  const templateDetailsOn = useComposerTemplateDetails();
   // Scales off the viewport width so the headline stays proportionate from
   // small phones up to tablets. 375 is the reference width.
   const { width } = useWindowDimensions();
@@ -166,7 +170,11 @@ export function StepTask({ draft, onUpdate, onNext, onFieldFocus, onClose, tintS
   const isEmpty = length === 0;
   const detail = draft.description || '';
   const detailLength = detail.trim().length;
-  const detailError = validateDescription(detail);
+  const detailError = validateTaskDetail(draft);
+  // Still exactly a template's example: shown with its "Example" label and
+  // selected on focus, and Next stays disabled.
+  const uneditedExample = isTemplateExample(detail);
+  const needsMinLength = detailNeedsMinLength(draft);
   // Checked here rather than only at publish, where it surfaces as a generic
   // failure after the poster has already picked a location and price.
   const contactError = validateContactInfo(draft.title, detail);
@@ -295,7 +303,7 @@ export function StepTask({ draft, onUpdate, onNext, onFieldFocus, onClose, tintS
         : missingField === 'contact'
           ? contactField
           : null;
-  const copyInput = { title: draft.title || '', detail, missingField };
+  const copyInput = { title: draft.title || '', detail, missingField, uneditedExample, needsMinLength };
   const blockedNotice = blockedTapped && !canContinue ? stepTaskBlockedNotice(copyInput) : null;
 
   useEffect(() => {
@@ -312,20 +320,24 @@ export function StepTask({ draft, onUpdate, onNext, onFieldFocus, onClose, tintS
 
   const titleErrorShown = touched && !!error && !isEmpty;
   const contactErrorShown = !!contactError;
-  // The card's "Add what and when" / "N more characters" hint, or the red line
-  // under the field. The hint gives way to the character counter on long titles.
-  const detailLengthShown =
-    !contactError &&
-    ((length <= 90 && detailLength < MIN_DETAIL_LENGTH) ||
-      (detailTouched && !!detailError && detailLength > 0));
+  // The red line under the details, which waits for the field to lose focus.
+  const detailErrorShown = !contactError && detailTouched && !!detailError && detailLength > 0;
+  // A message about the details the poster can actually see: the red line, or
+  // the bold notice after a tap on the disabled Next. Not the grey hint beside
+  // Next ("Add what and when to continue"), which is there from the first
+  // render: counting it made post_validation_shown fire ~40 ms after every
+  // template tap, before the poster had done anything.
+  const detailMessageShown =
+    detailErrorShown || (!!blockedNotice && missingField === 'description');
+  const detailRule = uneditedExample ? 'template_example' : 'min_length';
 
   useEffect(() => {
     if (!telemetry) return;
     const title = draft.title;
     if (titleErrorShown) telemetry.validationShown({ step, title, field: 'title', rule: 'title' });
     if (contactErrorShown) telemetry.validationShown({ step, title, field: 'contact', rule: 'contact_info' });
-    if (detailLengthShown) telemetry.validationShown({ step, title, field: 'description', rule: 'min_length' });
-  }, [telemetry, step, draft.title, titleErrorShown, contactErrorShown, detailLengthShown]);
+    if (detailMessageShown) telemetry.validationShown({ step, title, field: 'description', rule: detailRule });
+  }, [telemetry, step, draft.title, titleErrorShown, contactErrorShown, detailMessageShown, detailRule]);
 
   const cardHint = blockedNotice ?? stepTaskHint(copyInput);
   // While a field is focused the footer is pinned to the bottom of the step,
@@ -346,14 +358,40 @@ export function StepTask({ draft, onUpdate, onNext, onFieldFocus, onClose, tintS
     trackTrustContentViewed('how_it_works', composerScreen, { composer_screen: composerScreen, term });
   };
 
+  // ---- the template's example as editable text ----
+  // Set by a template tap that wrote its example into the details. Once that
+  // text reaches the field (the draft update lands a render later), select
+  // it all so the first keystroke replaces it.
+  const pendingExampleSelectRef = useRef<string | null>(null);
+  useEffect(() => {
+    const pending = pendingExampleSelectRef.current;
+    if (!pending || detail !== pending) return;
+    pendingExampleSelectRef.current = null;
+    const timer = setTimeout(() => {
+      // Native TextInput has setSelection; on web the ref is the <textarea>.
+      const node = detailInputRef.current as unknown as {
+        setSelection?: (start: number, end: number) => void;
+        setSelectionRange?: (start: number, end: number) => void;
+      } | null;
+      if (node?.setSelection) node.setSelection(0, pending.length);
+      else node?.setSelectionRange?.(0, pending.length);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [detail]);
+
   const handleTemplate = (template: TaskTemplate) => {
     onFieldFocus?.('template');
+    // Only into an empty field, or over another template's untouched example:
+    // anything the poster wrote is kept.
+    const writeExample = templateDetailsOn && (detailLength === 0 || uneditedExample);
+    if (writeExample) pendingExampleSelectRef.current = template.detailExample;
     onUpdate({
       title: template.title,
       category: template.category,
       requirements: undefined,
       amount: template.amount,
       isForHonor: false,
+      ...(writeExample ? { description: template.detailExample, detailExampleId: template.id } : {}),
     });
     analyticsService.trackEvent('category_selected', {
       surface: 'create_flow',
@@ -481,6 +519,11 @@ export function StepTask({ draft, onUpdate, onNext, onFieldFocus, onClose, tintS
             <Text style={styles.detailLabel}>
               What exactly, and when?
             </Text>
+            {uneditedExample ? (
+              <Text style={styles.exampleLabel} testID="step-task-example-label">
+                Example — change it to your task
+              </Text>
+            ) : null}
             <TextInput
               ref={detailInputRef}
               value={detail}
@@ -490,18 +533,26 @@ export function StepTask({ draft, onUpdate, onNext, onFieldFocus, onClose, tintS
               onSubmitEditing={canContinue ? onNext : undefined}
               placeholder={detailExample}
               placeholderTextColor={theme.textDisabled}
+              // Coming back to an untouched example selects it again.
+              selectTextOnFocus={uneditedExample}
               multiline
               submitBehavior="blurAndSubmit"
               textAlignVertical="top"
               style={styles.detailInput}
               accessibilityLabel="What exactly, and when?"
-              accessibilityHint={`Required, at least ${MIN_DETAIL_LENGTH} characters. For example: ${detailExample}`}
+              accessibilityHint={
+                uneditedExample
+                  ? 'Required. This is an example: change it to your task and when.'
+                  : needsMinLength
+                    ? `Required, at least ${MIN_DETAIL_LENGTH} characters. For example: ${detailExample}`
+                    : 'Required. Say what you need and when.'
+              }
             />
           </View>
 
           {contactError ? (
             <Text style={styles.error}>{contactError}</Text>
-          ) : detailTouched && detailError && detailLength > 0 ? (
+          ) : detailErrorShown ? (
             <Text style={styles.error}>{detailError}</Text>
           ) : null}
 
@@ -638,6 +689,12 @@ function makeStyles(theme: AppTheme, scale: number) {
       fontWeight: '700',
       color: theme.textSecondary,
       marginBottom: 6,
+    },
+    exampleLabel: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: theme.primaryLight,
+      marginBottom: 4,
     },
     detailInput: {
       minHeight: 48,

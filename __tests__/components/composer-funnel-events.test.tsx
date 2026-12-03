@@ -142,6 +142,7 @@ describe('post_next_tapped on Task (step 1)', () => {
         blocked: true,
         missing_field: 'description',
         detail_length: 12,
+        details_source: 'typed',
         title_source: 'template',
         template_id: 'walk_dog',
         composer_screen: 'composer_task',
@@ -243,12 +244,48 @@ describe('first keystroke events', () => {
 });
 
 describe('post_validation_shown on Task', () => {
-  it('fires for the template-tap case: title filled, details under 20 characters', () => {
+  it('stays silent at a template tap, when nothing is on screen yet', () => {
     const { getByLabelText } = render(<StepTaskHarness telemetry={createComposerTelemetry()} />);
-    expect(eventsNamed('post_validation_shown')).toEqual([]);
 
     fireEvent.press(getByLabelText('Walk my dog, suggested $20'));
 
+    expect(eventsNamed('post_validation_shown')).toEqual([]);
+  });
+
+  it('fires template_example once the poster taps the disabled Next over the example', () => {
+    const { getByLabelText, getByTestId } = render(
+      <StepTaskHarness telemetry={createComposerTelemetry()} />
+    );
+    fireEvent.press(getByLabelText('Walk my dog, suggested $20'));
+
+    fireEvent.press(getByTestId(BLOCKED_TAP));
+
+    expect(eventsNamed('post_validation_shown')).toEqual([
+      { field: 'description', rule: 'template_example', composer_screen: 'composer_task' },
+    ]);
+  });
+
+  it('fires template_example when the field loses focus with the example unchanged', () => {
+    const { getByLabelText } = render(<StepTaskHarness telemetry={createComposerTelemetry()} />);
+    fireEvent.press(getByLabelText('Walk my dog, suggested $20'));
+    expect(eventsNamed('post_validation_shown')).toEqual([]);
+
+    fireEvent(getByLabelText(DETAIL_LABEL), 'blur');
+
+    expect(eventsNamed('post_validation_shown')).toEqual([
+      { field: 'description', rule: 'template_example', composer_screen: 'composer_task' },
+    ]);
+  });
+
+  it('does not fire for the grey hint while a typed title has short details', () => {
+    const { getByLabelText } = render(
+      <StepTaskHarness telemetry={createComposerTelemetry()} initial={{ title: 'Fix my bike chain' }} />
+    );
+    fireEvent.changeText(getByLabelText(DETAIL_LABEL), 'Sat');
+    expect(eventsNamed('post_validation_shown')).toEqual([]);
+
+    // The red line appears once the field loses focus.
+    fireEvent(getByLabelText(DETAIL_LABEL), 'blur');
     expect(eventsNamed('post_validation_shown')).toEqual([
       { field: 'description', rule: 'min_length', composer_screen: 'composer_task' },
     ]);
@@ -256,11 +293,15 @@ describe('post_validation_shown on Task', () => {
 
   it('fires once per field and rule per composer session', () => {
     const telemetry = createComposerTelemetry();
-    const first = render(<StepTaskHarness telemetry={telemetry} initial={{ title: 'Walk my dog' }} />);
+    const first = render(<StepTaskHarness telemetry={telemetry} initial={{ title: 'Fix my bike chain' }} />);
     fireEvent.changeText(first.getByLabelText(DETAIL_LABEL), 'Sat');
+    fireEvent(first.getByLabelText(DETAIL_LABEL), 'blur');
     fireEvent.changeText(first.getByLabelText(DETAIL_LABEL), 'Satu');
     first.unmount();
-    render(<StepTaskHarness telemetry={telemetry} initial={{ title: 'Walk my dog' }} />);
+    const second = render(
+      <StepTaskHarness telemetry={telemetry} initial={{ title: 'Fix my bike chain', description: 'Satu' }} />
+    );
+    fireEvent.press(second.getByTestId(BLOCKED_TAP));
 
     expect(eventsNamed('post_validation_shown')).toHaveLength(1);
   });

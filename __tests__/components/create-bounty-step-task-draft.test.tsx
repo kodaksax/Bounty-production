@@ -91,7 +91,8 @@ jest.mock('app/screens/CreateBounty/quick/PostCelebration', () => ({ PostCelebra
 import { CreateBountyFlow } from 'app/screens/CreateBounty';
 
 const DETAIL_LABEL = 'What exactly, and when?';
-const DETAIL = 'One 30-minute walk for a friendly lab, Saturday morning';
+const EXAMPLE = 'One 30-minute walk for a friendly lab, Saturday morning';
+const DETAIL = 'One 30-minute walk for my beagle, Sunday at 8am';
 
 const savedDraft = () => JSON.parse(mockStore.get('bounty-draft-v1:poster-1') ?? '{}');
 
@@ -108,7 +109,10 @@ describe('step 1 details in the composer draft', () => {
     fireEvent.press(screen.getByLabelText('Walk my dog, suggested $20'));
     await waitFor(() => expect(savedDraft().title).toBe('Walk my dog'));
 
-    // Still on step 1, with Next held until the details are written.
+    // Still on step 1, with the template's example written in as draft text
+    // and Next held until the poster changes it.
+    await waitFor(() => expect(savedDraft().description).toBe(EXAMPLE));
+    expect(savedDraft().detailExampleId).toBe('walk_dog');
     expect(screen.queryByText('StepWhere')).toBeNull();
     expect(screen.getByLabelText('Next').props.accessibilityState).toEqual({ disabled: true });
 
