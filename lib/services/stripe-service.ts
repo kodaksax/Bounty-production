@@ -52,7 +52,7 @@ import {
   mapPaymentIntentStatus,
   validateCardNumber as validateCardNumberFn,
 } from './stripe-internal';
-import { stripeSdk } from './stripe-sdk';
+import { stripeSdk, sdkUnavailableError } from './stripe-sdk';
 
 // Type-only imports for method signatures below (duplicates what we re-export,
 // but imports must come before any `export ... from` statements).
@@ -95,6 +95,56 @@ export interface PaymentSheetPayResult {
   outcome: 'succeeded' | 'cancelled' | 'failed' | 'pending';
   paymentIntentId?: string;
   failure?: FailureEventProps;
+}
+
+/**
+ * Code of the error confirmPayment throws when a confirmation may have reached
+ * Stripe and the PaymentIntent could not be read back. The card may or may
+ * not have been charged: callers treat it as pending, never as a decline, and
+ * never start another charge for the same money until it is reconciled.
+ */
+export const PAYMENT_OUTCOME_UNKNOWN = 'payment_outcome_unknown';
+
+export function paymentOutcomeUnknownError(paymentIntentId?: string) {
+  return {
+    type: 'api_error',
+    code: PAYMENT_OUTCOME_UNKNOWN,
+    message: "We couldn't confirm this payment yet. Check your wallet before trying again.",
+    retryable: false,
+    ...(paymentIntentId ? { payment_intent_id: paymentIntentId } : {}),
+  };
+}
+
+export function isPaymentOutcomeUnknown(error: unknown): boolean {
+  return (error as { code?: unknown } | null)?.code === PAYMENT_OUTCOME_UNKNOWN;
+}
+
+/** PaymentIntent statuses that mean no money moved and none will. */
+const NO_CHARGE_STATUSES = new Set<StripePaymentIntent['status']>(['requires_payment_method', 'canceled']);
+
+/**
+ * Stripe codes that say nothing about whether this intent was charged.
+ * payment_intent_unexpected_state is what re-confirming an intent that
+ * already succeeded returns.
+ */
+const INDETERMINATE_CONFIRM_CODES = new Set(['payment_intent_unexpected_state']);
+
+/** The Stripe React Native SDK's own error enum: not a Stripe answer. */
+const SDK_ERROR_ENUM = new Set(['failed', 'unknown', 'timeout']);
+
+/**
+ * True when a confirm error is Stripe's own answer that this attempt was not
+ * charged: a decline, an error carrying a real Stripe code, or the payer
+ * cancelling. Transport failures, empty results and the SDK's bare 'Failed'
+ * are not: the confirmation may have gone through.
+ */
+function isDefinitiveConfirmFailure(error: unknown): boolean {
+  const e = (error && typeof error === 'object' ? error : {}) as Record<string, unknown>;
+  const code = typeof e.code === 'string' ? e.code : '';
+  if (code.toLowerCase() === 'canceled') return true;
+  if (typeof e.decline_code === 'string' && e.decline_code) return true;
+  if (e.type === 'api_connection_error' || INDETERMINATE_CONFIRM_CODES.has(code)) return false;
+  return !!code && !SDK_ERROR_ENUM.has(code.toLowerCase());
 }
 
 /**
@@ -337,6 +387,11 @@ class StripeService {
   /**
    * Confirm a payment using the Stripe SDK. Handles 3D Secure authentication
    * when required. Notifies the backend after successful confirmation.
+   *
+   * When the SDK reports an error the intent is read back before deciding
+   * (see settleConfirmError): the returned status may then be 'processing'
+   * or 'requires_capture', and an unreadable result throws
+   * PAYMENT_OUTCOME_UNKNOWN rather than a decline.
    */
   async confirmPayment(
     paymentIntentClientSecret: string,
@@ -355,55 +410,19 @@ class StripeService {
 
       // Try to use the native Stripe SDK for confirmation (handles 3DS)
       if (sdk?.confirmPayment) {
-        const { paymentIntent: confirmedIntent, error } = await sdk.confirmPayment(
-          paymentIntentClientSecret,
-          {
-            paymentMethodType: 'Card',
-            paymentMethodData: {
-              paymentMethodId,
-            },
-          }
-        );
-
-        if (error) {
-          // Handle specific error cases
-          if (error.code === 'Canceled') {
-            throw {
-              type: 'card_error',
-              code: 'canceled',
-              message: 'Payment was cancelled',
-            };
-          }
-          // `error.code` is the SDK's enum ('Failed'); the Stripe code is
-          // `stripeErrorCode`. Rethrowing only `code` is what made
-          // payment_failed say "Failed" whenever there was no decline code.
-          throw {
-            type: error.type || 'card_error',
-            code: error.stripeErrorCode || error.code,
-            sdk_code: error.code,
-            decline_code: error.declineCode,
-            message: error.message || 'Payment confirmation failed',
-          };
+        try {
+          paymentIntent = await this.confirmWithSdk(sdk, paymentIntentClientSecret, paymentMethodId);
+        } catch (confirmError) {
+          // An error is not proof that nothing was charged: the response can be
+          // lost after Stripe took the money. Stripe's own record decides.
+          paymentIntent = await this.settleConfirmError(paymentIntentClientSecret, confirmError);
         }
-
-        if (confirmedIntent) {
-          paymentIntent = {
-            id: confirmedIntent.id,
-            client_secret: paymentIntentClientSecret,
-            amount: confirmedIntent.amount,
-            currency: confirmedIntent.currency,
-            status: mapPaymentIntentStatus(confirmedIntent.status),
-          };
-        } else {
-          throw {
-            type: 'api_error',
-            code: 'unknown',
-            message: 'Payment confirmation returned empty result',
-          };
-        }
+      } else if (!__DEV__) {
+        // Nothing can be confirmed without the SDK, so nothing was charged.
+        // Never report a payment that did not happen.
+        throw sdkUnavailableError();
       } else {
-        // Fallback for non-native environments (development/testing)
-        // In production, this should always use the native SDK
+        // Development only (web, tests): simulate a confirmed payment.
         paymentIntent = {
           id: paymentIntentClientSecret.split('_secret_')[0],
           client_secret: paymentIntentClientSecret,
@@ -414,40 +433,6 @@ class StripeService {
 
         // Simulate processing time
         await new Promise(resolve => setTimeout(resolve, 1500));
-      }
-
-      // Handle requires_action status (3D Secure)
-      if (paymentIntent.status === 'requires_action') {
-        // The SDK should have already handled 3DS if native SDK is available
-        // If we get here in fallback mode, we need to handle it manually
-        if (!sdk?.handleNextAction) {
-          throw {
-            type: 'card_error',
-            code: 'authentication_required',
-            message: 'Additional authentication required. Please try again in a supported browser.',
-          };
-        }
-
-        const { paymentIntent: handledIntent, error } =
-          await sdk.handleNextAction(paymentIntentClientSecret);
-
-        if (error) {
-          throw {
-            type: 'card_error',
-            code: error.code || 'authentication_failed',
-            message: error.message || 'Authentication failed',
-          };
-        }
-
-        if (handledIntent) {
-          paymentIntent = {
-            id: handledIntent.id,
-            client_secret: paymentIntentClientSecret,
-            amount: handledIntent.amount,
-            currency: handledIntent.currency,
-            status: mapPaymentIntentStatus(handledIntent.status),
-          };
-        }
       }
 
       if (paymentIntent.status === 'succeeded') {
@@ -487,12 +472,16 @@ class StripeService {
     } catch (error) {
       logger.error('[StripeService] Error confirming payment:', { error });
 
-      await analyticsService.trackEvent('payment_failed', {
-        paymentMethodId,
-        payment_intent_id: getPaymentIntentIdFromClientSecret(paymentIntentClientSecret),
-        ...failureEventProps(error, 'unknown', 'card'),
-        stage: 'confirm',
-      });
+      // An unknown outcome is not a failure: it is reconciled from Stripe's
+      // record later, and counting it here would report charges as declines.
+      if (!isPaymentOutcomeUnknown(error)) {
+        await analyticsService.trackEvent('payment_failed', {
+          paymentMethodId,
+          payment_intent_id: getPaymentIntentIdFromClientSecret(paymentIntentClientSecret),
+          ...failureEventProps(error, 'unknown', 'card'),
+          stage: 'confirm',
+        });
+      }
 
       await performanceService.endMeasurement('payment_confirm', {
         success: false,
@@ -501,6 +490,162 @@ class StripeService {
 
       throw handleStripeError(error);
     }
+  }
+
+  /**
+   * One confirmation through the native SDK, including the 3-D Secure step.
+   * Throws the SDK's error as a Stripe-shaped object.
+   */
+  private async confirmWithSdk(
+    sdk: any,
+    paymentIntentClientSecret: string,
+    paymentMethodId: string
+  ): Promise<StripePaymentIntent> {
+    let paymentIntent: StripePaymentIntent;
+    const { paymentIntent: confirmedIntent, error } = await sdk.confirmPayment(
+      paymentIntentClientSecret,
+      {
+        paymentMethodType: 'Card',
+        paymentMethodData: {
+          paymentMethodId,
+        },
+      }
+    );
+
+    if (error) {
+      // Handle specific error cases
+      if (error.code === 'Canceled') {
+        throw {
+          type: 'card_error',
+          code: 'canceled',
+          message: 'Payment was cancelled',
+        };
+      }
+      // `error.code` is the SDK's enum ('Failed'); the Stripe code is
+      // `stripeErrorCode`. Rethrowing only `code` is what made
+      // payment_failed say "Failed" whenever there was no decline code.
+      throw {
+        type: error.type || 'card_error',
+        code: error.stripeErrorCode || error.code,
+        sdk_code: error.code,
+        decline_code: error.declineCode,
+        message: error.message || 'Payment confirmation failed',
+      };
+    }
+
+    if (confirmedIntent) {
+      paymentIntent = {
+        id: confirmedIntent.id,
+        client_secret: paymentIntentClientSecret,
+        amount: confirmedIntent.amount,
+        currency: confirmedIntent.currency,
+        status: mapPaymentIntentStatus(confirmedIntent.status),
+      };
+    } else {
+      throw {
+        type: 'api_error',
+        code: 'unknown',
+        message: 'Payment confirmation returned empty result',
+      };
+    }
+
+    // Handle requires_action status (3D Secure)
+    if (paymentIntent.status === 'requires_action') {
+      // The SDK should have already handled 3DS if native SDK is available
+      // If we get here in fallback mode, we need to handle it manually
+      if (!sdk?.handleNextAction) {
+        throw {
+          type: 'card_error',
+          code: 'authentication_required',
+          message: 'Additional authentication required. Please try again in a supported browser.',
+        };
+      }
+
+      const { paymentIntent: handledIntent, error: actionError } =
+        await sdk.handleNextAction(paymentIntentClientSecret);
+
+      if (actionError) {
+        throw {
+          type: 'card_error',
+          code: actionError.code || 'authentication_failed',
+          message: actionError.message || 'Authentication failed',
+        };
+      }
+
+      if (handledIntent) {
+        paymentIntent = {
+          id: handledIntent.id,
+          client_secret: paymentIntentClientSecret,
+          amount: handledIntent.amount,
+          currency: handledIntent.currency,
+          status: mapPaymentIntentStatus(handledIntent.status),
+        };
+      }
+    }
+
+    return paymentIntent;
+  }
+
+  /**
+   * Decides a confirmation that errored from the PaymentIntent itself, the
+   * way payWithPaymentSheet does. Never confirms again: a second confirm of
+   * an intent that already succeeded only answers
+   * payment_intent_unexpected_state.
+   *   succeeded / still in progress  -> returns the intent with that status
+   *   requires_payment_method / canceled -> throws the decline Stripe recorded
+   *   unreadable -> throws the SDK's decline when it is one, otherwise
+   *                 PAYMENT_OUTCOME_UNKNOWN
+   */
+  private async settleConfirmError(
+    paymentIntentClientSecret: string,
+    confirmError: unknown
+  ): Promise<StripePaymentIntent> {
+    const paymentIntentId =
+      getPaymentIntentIdFromClientSecret(paymentIntentClientSecret) ??
+      paymentIntentClientSecret.split('_secret_')[0];
+    const retrieved = await this.readLastPaymentFailure(
+      paymentIntentClientSecret,
+      paymentIntentId,
+      'card'
+    );
+    const status = retrieved?.status;
+
+    if (status && !NO_CHARGE_STATUSES.has(status)) {
+      logger.warning('[StripeService] Card confirm errored; using the intent status Stripe reports', {
+        paymentIntentId,
+        status,
+      });
+      return {
+        id: paymentIntentId,
+        client_secret: paymentIntentClientSecret,
+        amount: retrieved?.amount ?? 0,
+        currency: retrieved?.currency ?? 'usd',
+        status,
+      };
+    }
+
+    if (status) {
+      // Stripe says no money moved. Prefer the decline it recorded on the
+      // intent over whatever the SDK relayed.
+      const recorded = retrieved?.failure;
+      if (recorded) {
+        throw {
+          type: recorded.type ?? 'card_error',
+          code: recorded.code ?? recorded.error_code,
+          ...(recorded.decline_code ? { decline_code: recorded.decline_code } : {}),
+          ...((confirmError as { sdk_code?: string } | null)?.sdk_code
+            ? { sdk_code: (confirmError as { sdk_code?: string }).sdk_code }
+            : {}),
+          message: recorded.error_message,
+        };
+      }
+      throw confirmError;
+    }
+
+    if (isDefinitiveConfirmFailure(confirmError)) throw confirmError;
+
+    logger.warning('[StripeService] Card confirm outcome needs reconciliation', { paymentIntentId });
+    throw paymentOutcomeUnknownError(paymentIntentId);
   }
 
   /**
@@ -714,8 +859,14 @@ class StripeService {
   /** The intent's last_payment_error as failure props, or null when none / unreadable. */
   private async readLastPaymentFailure(
     clientSecret: string,
-    paymentIntentId: string
-  ): Promise<{ status?: StripePaymentIntent['status']; failure: FailureEventProps | null } | null> {
+    paymentIntentId: string,
+    method: PaymentMethodTypeTag = 'payment_sheet'
+  ): Promise<{
+    status?: StripePaymentIntent['status'];
+    amount?: number;
+    currency?: string;
+    failure: FailureEventProps | null;
+  } | null> {
     try {
       const sdk = stripeSdk.getSDK();
       if (!sdk?.retrievePaymentIntent) return null;
@@ -741,10 +892,12 @@ class StripeService {
         ...(typeof rawStatus === 'string' && knownStatuses.includes(rawStatus)
           ? { status: mapPaymentIntentStatus(rawStatus) }
           : {}),
+        ...(typeof paymentIntent?.amount === 'number' ? { amount: paymentIntent.amount } : {}),
+        ...(typeof paymentIntent?.currency === 'string' ? { currency: paymentIntent.currency } : {}),
         failure: failureFromLastPaymentError(
           paymentIntent?.lastPaymentError,
           paymentIntentId,
-          'payment_sheet'
+          method
         ),
       };
     } catch (error) {
@@ -773,6 +926,9 @@ class StripeService {
 
       const sdk = stripeSdk.getSDK();
       if (!sdk?.handleNextAction) {
+        // Nothing can be authenticated without the SDK; outside development
+        // never report a payment that did not happen.
+        if (!__DEV__) throw sdkUnavailableError();
         // Fallback: assume succeeded for dev environments
         const fallback: StripePaymentIntent = {
           id: clientSecret.split('_secret_')[0],
@@ -921,16 +1077,10 @@ class StripeService {
     const { userId } = options || {};
 
     try {
-      const result = await withPaymentRetry(
-        async () => {
-          return await this.confirmPayment(paymentIntentClientSecret, paymentMethodId, authToken);
-        },
-        {
-          maxRetries: 2, // Fewer retries for confirmation
-          baseDelayMs: 2000,
-          maxDelayMs: 5000,
-        }
-      );
+      // Confirmed once, never retried: a confirm whose response was lost may
+      // already have charged the card, and a second confirm cannot tell.
+      // confirmPayment reads the intent back instead.
+      const result = await this.confirmPayment(paymentIntentClientSecret, paymentMethodId, authToken);
 
       return result;
     } catch (error) {

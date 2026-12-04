@@ -174,6 +174,12 @@ async function getAccessToken(): Promise<string> {
   return token;
 }
 
+/**
+ * How long one call may take. Release and cancel move money through Stripe,
+ * so this is generous; without it a stalled connection spun forever.
+ */
+const REQUEST_TIMEOUT_MS = 30_000;
+
 async function postBountyPayments<T>(path: string, body: Record<string, unknown>): Promise<T> {
   if (!FINANCIAL_API_BASE_URL) {
     throw new BountyPaymentError('Payments service is not configured.', 500, 'not_configured');
@@ -181,6 +187,8 @@ async function postBountyPayments<T>(path: string, body: Record<string, unknown>
   const token = await getAccessToken();
 
   let response: Response;
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), REQUEST_TIMEOUT_MS);
   try {
     response = await fetch(`${FINANCIAL_API_BASE_URL}/bounty-payments${path}`, {
       method: 'POST',
@@ -189,10 +197,22 @@ async function postBountyPayments<T>(path: string, body: Record<string, unknown>
         Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify(body),
+      signal: abort.signal,
     });
   } catch (networkErr) {
+    if ((networkErr as { name?: string } | null)?.name === 'AbortError') {
+      // The request may have been handled; the server's answer never came.
+      logger.error?.('[bountyPayments] request timed out', { path });
+      throw new BountyPaymentError(
+        "We couldn't confirm this went through. Check the bounty before trying again.",
+        0,
+        'timeout'
+      );
+    }
     logger.error?.('[bountyPayments] network error', { path, networkErr });
     throw new BountyPaymentError('Network error. Please check your connection and try again.', 0, 'network_error');
+  } finally {
+    clearTimeout(timer);
   }
 
   const data = await response.json().catch(() => ({}));

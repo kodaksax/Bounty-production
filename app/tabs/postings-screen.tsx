@@ -174,7 +174,7 @@ export function PostingsScreen({ onBack, initialTab, activeScreen, setActiveScre
   const BOTTOM_ACTIONS_HEIGHT = 64 // compact height to free more scroll space
   const HEADER_TOP_OFFSET = 55 // how far the header is visually pulled up
   const STICKY_BOTTOM_EXTRA = 44 // extra height used by chips/title in sticky bar
-  const { balance, deposit, createEscrow, refundEscrow, refreshFromApi } = useWallet()
+  const { balance, createEscrow, refundEscrow, refreshFromApi } = useWallet()
   const { theme } = useAppThemeContext()
   const styles = useMemo(() => makeStyles(theme), [theme])
   // Filter chip state for each tab; kept separate so toggling one doesn't affect the other.
@@ -243,6 +243,11 @@ export function PostingsScreen({ onBack, initialTab, activeScreen, setActiveScre
     currentUserId,
     balance,
     createEscrow,
+    refundEscrow,
+    refreshWallet: () =>
+      walletSession?.access_token
+        ? refreshFromApi(walletSession.access_token, { silent: true, force: true })
+        : undefined,
     isEmailVerified,
     onBountyPosted,
     setActiveScreen,
@@ -873,8 +878,13 @@ export function PostingsScreen({ onBack, initialTab, activeScreen, setActiveScre
     alternateScreen = (
       <AddMoneyScreen
         onBack={() => setShowAddMoney(false)}
-        onAddMoney={(amt: number) => {
-          deposit(amt)
+        onAddMoney={() => {
+          // The deposit hook already credited the wallet and persisted the
+          // top-up; crediting it again here doubled the local balance. Re-read
+          // the server's figure instead, as the Wallet tab does.
+          if (walletSession?.access_token) {
+            void refreshFromApi(walletSession.access_token, { silent: true })
+          }
           setShowAddMoney(false)
         }}
       />

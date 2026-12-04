@@ -274,8 +274,10 @@ export async function withPaymentRetry<T>(
       lastError = error;
       const paymentError = parsePaymentError(error);
 
-      // Only retry if the error is retryable
-      if (!paymentError.retryable) {
+      // Only retry if the error is retryable. An error that says outright it
+      // is not (no SDK on this device, a payment whose result is unknown)
+      // wins over the category guess.
+      if (!paymentError.retryable || error?.retryable === false) {
         throw error;
       }
 
