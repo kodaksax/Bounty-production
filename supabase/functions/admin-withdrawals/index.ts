@@ -1067,6 +1067,38 @@ Deno.serve(async (req: Request) => {
     }
     if (!retryUpdateError && retryPayout) await finishAccountOperation(supabase, accountOperation);
 
+    if (retryUpdateError) {
+      // Money moved but the ledger does not say so. Not a success: the admin
+      // must reconcile this row before anything else touches it.
+      await logAdminAction(supabase, {
+        adminUserId: adminUser.id,
+        actionType: 'force_retry_withdrawal',
+        targetUserId,
+        targetTransactionId: transactionId,
+        amount,
+        reason,
+        result: 'failure',
+        metadata: {
+          error: 'ledger_update_failed',
+          transferId: transfer.id,
+          payoutId: retryPayout?.id ?? null,
+          retryCount: retryCount + 1,
+        },
+      });
+      return jsonResponse(
+        {
+          success: false,
+          error:
+            'The transfer went through but the withdrawal record could not be updated. Do not retry — reconcile this transaction manually.',
+          code: 'ledger_update_failed',
+          transferId: transfer.id,
+          payoutId: retryPayout?.id ?? null,
+          transactionId,
+        },
+        500
+      );
+    }
+
     await logAdminAction(supabase, {
       adminUserId: adminUser.id,
       actionType: 'force_retry_withdrawal',
@@ -1438,8 +1470,10 @@ Deno.serve(async (req: Request) => {
         },
       }, { idempotencyKey: `admin_reverse_${transactionId}` });
     } catch (stripeError) {
-      if (isDefinitiveStripeRejection(stripeError)) await finishAccountOperation(supabase, accountOperation);
+      const definitive = isDefinitiveStripeRejection(stripeError);
+      if (definitive) await finishAccountOperation(supabase, accountOperation);
       const errMsg = (stripeError as { message?: string })?.message ?? 'Unknown Stripe error';
+      const errType = (stripeError as { type?: string })?.type;
       await logAdminAction(supabase, {
         adminUserId: adminUser.id,
         actionType: 'reverse_stripe_transfer',
@@ -1448,8 +1482,30 @@ Deno.serve(async (req: Request) => {
         amount: t.amount,
         reason,
         result: 'failure',
-        metadata: { error: errMsg },
+        metadata: { error: errMsg, outcome: definitive ? 'rejected' : 'uncertain' },
       });
+      if (errType === 'StripeIdempotencyError') {
+        // A reversal for this transaction was already requested with
+        // different details; it may exist. Verify, do not report failure.
+        return jsonResponse(
+          {
+            error:
+              'A reversal for this transaction was already requested with different details and may have gone through. Check the transfer in Stripe before trying again.',
+            code: 'reversal_conflict',
+          },
+          409
+        );
+      }
+      if (!definitive) {
+        return jsonResponse(
+          {
+            error:
+              'Could not confirm the reversal with Stripe — it may have gone through. Retry with the same reason (it replays, never reverses twice) or check the transfer in Stripe.',
+            code: 'reversal_unconfirmed',
+          },
+          503
+        );
+      }
       return jsonResponse({ error: `Failed to reverse transfer: ${errMsg}` }, 502);
     }
 
@@ -1469,8 +1525,29 @@ Deno.serve(async (req: Request) => {
       logCritical('transfer reversed on Stripe but failed to record reversal metadata — manual backfill required', {
         transactionId, reversalId: reversal.id, error: updateError,
       });
+      await logAdminAction(supabase, {
+        adminUserId: adminUser.id,
+        actionType: 'reverse_stripe_transfer',
+        targetUserId: t.user_id,
+        targetTransactionId: transactionId,
+        amount: t.amount,
+        reason,
+        result: 'failure',
+        metadata: { error: 'reversal_record_failed', reversalId: reversal.id },
+      });
+      return jsonResponse(
+        {
+          success: false,
+          error:
+            'The reversal was created in Stripe but could not be recorded on the transaction. Retry with the same reason to record it (it replays the same reversal), or backfill it manually.',
+          code: 'reversal_record_failed',
+          transactionId,
+          reversalId: reversal.id,
+        },
+        500
+      );
     }
-    if (!updateError) await finishAccountOperation(supabase, accountOperation);
+    await finishAccountOperation(supabase, accountOperation);
 
     await logAdminAction(supabase, {
       adminUserId: adminUser.id,
