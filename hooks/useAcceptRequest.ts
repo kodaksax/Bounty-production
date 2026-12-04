@@ -2,12 +2,15 @@ import type { BountyRequestWithDetails } from 'lib/services/bounty-request-servi
 import { bountyRequestService } from 'lib/services/bounty-request-service'
 import { bountyService } from 'lib/services/bounty-service'
 import type { Bounty } from 'lib/services/database.types'
-import { messageService } from 'lib/services/message-service'
 import { analyticsService } from 'lib/services/analytics-service'
-import { amountBucket } from 'lib/services/bounty-funding-service'
+import {
+  amountBucket,
+  classifyAcceptFundingError,
+  describeAcceptFundingFailure,
+} from 'lib/services/bounty-funding-service'
 import { logClientError, logClientInfo } from 'lib/services/monitoring'
 import { navigationIntent } from 'lib/services/navigation-intent'
-import { sendMessage as sendSupabaseMessage } from 'lib/services/supabase-messaging'
+import { getOrCreateJobThread, sendMessage as sendSupabaseMessage } from 'lib/services/supabase-messaging'
 import { supabase } from 'lib/supabase'
 import { wasApplicantProfileViewed } from 'lib/analytics/sessionFlags'
 import type { AcceptFundingContext } from './useAcceptFunding'
@@ -74,7 +77,7 @@ interface UseAcceptRequestParams {
  * Plain-language reason a hire didn't go through. Every caller reloads the
  * lists straight afterwards, so none of these ask the poster to refresh.
  */
-function showAcceptFailure(status: number | null) {
+function showAcceptFailure(status: number | null, error?: unknown) {
   if (status === 409) {
     Alert.alert(
       'This bounty changed',
@@ -90,6 +93,10 @@ function showAcceptFailure(status: number | null) {
       "Couldn't hire this hunter",
       "This application is no longer open. We've refreshed your list."
     )
+  } else if (classifyAcceptFundingError(error) === 'network') {
+    // No answer: the hire may have gone through, so don't say it didn't.
+    const { title, message } = describeAcceptFundingFailure('network')
+    Alert.alert(title, message)
   } else {
     Alert.alert(
       "Couldn't hire this hunter",
@@ -234,6 +241,8 @@ export function useAcceptRequest({
             const retryStatus = retryErr?.status || null
             if (retryStatus === 409 || retryStatus === 403 || retryStatus === 400) {
               showAcceptFailure(retryStatus)
+            } else if (classifyAcceptFundingError(retryErr) === 'network') {
+              showAcceptFailure(null, retryErr)
             } else {
               Alert.alert(
                 "Couldn't hire this hunter",
@@ -251,7 +260,7 @@ export function useAcceptRequest({
           const status = (acceptErr && (acceptErr as any).status) || null
           console.error('Accept request failed for', requestId, acceptErr)
           if (!handleAcceptFailure) {
-            showAcceptFailure(status)
+            showAcceptFailure(status, acceptErr)
           }
 
           // Reload lists to attempt to restore correct state
@@ -411,6 +420,8 @@ export function useAcceptRequest({
           const { data, error } = await supabase.rpc('rpc_create_conversation', { p_participant_ids: participantIds, p_bounty_id: String(bountyId), p_name: convName })
           if (error) throw error
           const convId = (data as any) ?? null
+          // No id means no conversation, whatever the status said.
+          if (!convId) throw new Error('rpc_create_conversation returned no conversation id')
 
           if (convId) {
             // send initial message via supabase function or messages table
@@ -432,31 +443,31 @@ export function useAcceptRequest({
         }
       } catch (convError) {
         console.error('Error creating supabase conversation:', convError)
-        // If creating the conversation in Supabase fails, fall back to the local persistent layer
-        // so the user still has a conversation to coordinate in the app.
+        // One more try at this job's real thread on Supabase. Never a
+        // device-only conversation: the hunter would never see it, and the
+        // poster would be told a conversation exists when it doesn't. If this
+        // fails too, the poster is told messaging still needs setting up.
         try {
-          const localConv = await messageService.getOrCreateJobConversation(
+          if (!currentUserId) throw new Error('No signed-in user to open the job thread')
+          const thread = await getOrCreateJobThread(
+            String(currentUserId),
             String(hunterIdForConv),
-            request.profile?.username || 'Hunter',
             String(bountyId)
           )
+          if (!thread?.id) throw new Error('No conversation was returned')
 
-          // Send initial local message (best-effort)
+          // Send the welcome message (best-effort)
           try {
-            await messageService.sendMessage(
-              localConv.id,
-              buildHireWelcomeMessage((bountyObj as any)?.title),
-              currentUserId
-            )
-          } catch (localMsgErr) {
-            logClientError('Failed to send initial local message', { err: localMsgErr, localConvId: localConv.id })
+            await sendSupabaseMessage(thread.id, buildHireWelcomeMessage((bountyObj as any)?.title), currentUserId)
+          } catch (msgErr) {
+            logClientError('Failed to send initial message via supabase messaging', { err: msgErr, convId: thread.id, bountyId })
           }
 
-          pendingConvId = localConv.id
+          pendingConvId = String(thread.id)
           try { await navigationIntent.setPendingConversationId(pendingConvId) } catch { /* best-effort */ }
         } catch (fallbackErr) {
-          console.error('Fallback to local conversation also failed:', fallbackErr)
-          logClientError('Fallback to local conversation failed', { err: fallbackErr })
+          console.error('Fallback to the job thread also failed:', fallbackErr)
+          logClientError('Fallback job thread creation failed', { err: fallbackErr })
           messagingSetupError =
             'The hunter was accepted, but we could not set up your conversation. Please retry messaging before coordinating work.'
         }
@@ -525,9 +536,11 @@ export function useAcceptRequest({
         text: 'Retry Messaging Setup',
         onPress: async () => {
           try {
-            const conversation = await messageService.getOrCreateJobConversation(
+            // The job's thread on Supabase only (see the fallback above).
+            if (!currentUserId) throw new Error('No signed-in user to open the job thread')
+            const conversation = await getOrCreateJobThread(
+              String(currentUserId),
               String(hunterIdForConv),
-              request.profile?.username || 'Hunter',
               String(bountyId)
             )
             if (!conversation?.id) throw new Error('No conversation was returned')
