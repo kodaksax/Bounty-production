@@ -75,6 +75,7 @@ export function AddMoneyScreen({ onBack, onAddMoney, initialAmount, headerLabel,
     isApplePayAvailable,
     error, setError,
     successInfo, setSuccessInfo,
+    pendingInfo, setPendingInfo,
     showPaymentMethodsModal, setShowPaymentMethodsModal,
     primaryCardPaymentMethod, stripeLoading, stripeError, loadPaymentMethods,
     payWithCard, payWithApplePay,
@@ -361,6 +362,21 @@ export function AddMoneyScreen({ onBack, onAddMoney, initialAmount, headerLabel,
           if (info) {
             onAddMoney?.(info.amount)
           }
+        }}
+      />
+
+      {/* A charge whose result is unknown. No "Try again": paying again could
+          charge twice. Leaving this screen is the way out; the wallet shows
+          the money once Stripe confirms it. */}
+      <FeedbackModal
+        visible={!!pendingInfo}
+        variant="warning"
+        title="Not confirmed yet"
+        message={`We couldn't confirm your $${(pendingInfo?.amount ?? 0).toFixed(2)} payment yet. Check your wallet before trying again.`}
+        actionLabel="OK"
+        onDismiss={() => {
+          setPendingInfo(null)
+          onBack?.()
         }}
       />
     </View>
