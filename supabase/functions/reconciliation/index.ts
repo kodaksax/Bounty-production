@@ -189,19 +189,28 @@ serve(async (req: Request) => {
   // action: health — admin dashboard summary
   // =====================================================================
   if (action === 'health') {
-    const { data: latest } = await supabase
+    const { data: latest, error: latestErr } = await supabase
       .from('reconciliation_reports')
       .select('*')
       .order('run_at', { ascending: false })
       .limit(1)
       .maybeSingle();
 
-    const { data: openFindings } = await supabase
+    const { data: openFindings, error: findingsErr } = await supabase
       .from('reconciliation_findings')
       .select('id, finding_type, severity, user_id, details, run_at')
       .is('resolved_at', null)
       .order('run_at', { ascending: false })
       .limit(100);
+    // Fail closed: an unreadable findings list must not read as "no open
+    // findings" (which let the last report's GREEN stand).
+    const healthUnreadable = !!latestErr || !!findingsErr;
+    if (healthUnreadable) {
+      console.error('[reconciliation] health inputs unreadable', {
+        reportsError: latestErr?.message ?? null,
+        findingsError: findingsErr?.message ?? null,
+      });
+    }
 
     const findings = (openFindings ?? []) as Array<Record<string, unknown>>;
     // Severity is stored lowercased — reconciliation_findings carries
@@ -226,12 +235,14 @@ serve(async (req: Request) => {
 
     let health: Health = (report?.health as Health) ?? 'RED';
     if (jobStale) health = 'RED';
+    else if (healthUnreadable) health = 'RED';
     else if (criticalOpen > 0) health = 'RED';
     else if (warningOpen > 0 && health === 'GREEN') health = 'YELLOW';
 
     return jsonResponse({
       health,
       jobStale,
+      healthUnreadable,
       minutesSinceLastRun: minutesSinceRun,
       lastReport: report,
       openFindings: {
@@ -1385,7 +1396,7 @@ serve(async (req: Request) => {
       unreconciled,
     };
 
-    await supabase.from('reconciliation_reports').insert({
+    const { error: reportWriteErr } = await supabase.from('reconciliation_reports').insert({
       duration_ms: report.durationMs,
       reconciled,
       mismatched,
@@ -1399,6 +1410,14 @@ serve(async (req: Request) => {
       safe_repairs: safeRepairs,
       unreconciled,
     });
+    if (reportWriteErr) {
+      // Without the row, health reads this run as missing and goes RED once
+      // stale; say why now rather than leave it to look like a skipped job.
+      alert('CRITICAL', 'reconciliation_report_write_failed', {
+        error: reportWriteErr.message,
+        health,
+      });
+    }
 
     console.log('[reconciliation] run complete', {
       health,
@@ -1421,13 +1440,16 @@ serve(async (req: Request) => {
 
     // Write a report even on failure. A crashed job that leaves no row is
     // indistinguishable from a job that never ran, and both look like silence.
-    await supabase.from('reconciliation_reports').insert({
+    const { error: failureReportErr } = await supabase.from('reconciliation_reports').insert({
       duration_ms: Date.now() - startedAt,
       health: 'RED',
       error: message,
       unreconciled: [],
     });
-    alert('CRITICAL', 'reconciliation_run_failed', { error: message });
+    alert('CRITICAL', 'reconciliation_run_failed', {
+      error: message,
+      reportWritten: !failureReportErr,
+    });
 
     return jsonResponse(
       { error: 'Reconciliation run failed', detail: message, health: 'RED' },
