@@ -69,7 +69,7 @@ jest.mock('../../lib/services/payment-service', () => ({
 }));
 
 // Import after mocking
-import { disputeService } from '../../lib/services/dispute-service';
+import { DisputeAlreadyActiveError, disputeService } from '../../lib/services/dispute-service';
 
 describe('DisputeService', () => {
   beforeEach(() => {
@@ -1801,7 +1801,9 @@ describe('DisputeService', () => {
         }
       });
 
-      const dispute = await disputeService.createWorkflowDispute(
+      // HUN-07: a typed conflict carrying the dispute to open, not a null
+      // the screens can only turn into "Please try again" forever.
+      const attempt = disputeService.createWorkflowDispute(
         'bounty-123',
         'user-1',
         'user-2',
@@ -1809,7 +1811,59 @@ describe('DisputeService', () => {
         'Test reason'
       );
 
-      expect(dispute).toBeNull();
+      await expect(attempt).rejects.toBeInstanceOf(DisputeAlreadyActiveError);
+      await expect(attempt).rejects.toMatchObject({ existingDisputeId: 'existing-dispute', status: 409 });
+    });
+
+    it('returns the evidence that did not save, with the dispute that was created', async () => {
+      const evidenceInsert = jest
+        .fn()
+        .mockResolvedValueOnce({ error: null })
+        .mockResolvedValueOnce({ error: { code: '42501', message: 'new row violates row-level security policy' } });
+      mockFrom.mockImplementation(table => {
+        if (table === 'bounty_disputes') {
+          return {
+            insert: jest.fn().mockReturnValue({
+              select: jest.fn().mockReturnValue({
+                single: jest.fn().mockResolvedValue({
+                  data: { id: 'wd-9', bounty_id: 'bounty-123', initiator_id: 'user-1', status: 'open' },
+                  error: null,
+                }),
+              }),
+            }),
+            select: jest.fn().mockReturnValue({
+              eq: jest.fn().mockReturnValue({
+                in: jest.fn().mockReturnValue({
+                  order: jest.fn().mockReturnValue({
+                    limit: jest.fn().mockReturnValue({
+                      maybeSingle: jest.fn().mockResolvedValue({ data: null, error: null }),
+                    }),
+                  }),
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === 'dispute_evidence') return { insert: evidenceInsert };
+        return { insert: jest.fn().mockResolvedValue({ error: null }) };
+      });
+      const { bountyService: mockBountyService } = require('../../lib/services/bounty-service');
+      (mockBountyService.getById as jest.Mock).mockResolvedValue({ id: 'bounty-123', title: 'Test' });
+
+      const saved = { id: 'e1', type: 'text' as const, content: 'statement', uploadedAt: '2026-12-04T00:00:00Z' };
+      const lost = { id: 'e2', type: 'image' as const, content: 'https://x/y.jpg', description: 'photo', uploadedAt: '2026-12-04T00:00:00Z' };
+      const dispute = await disputeService.createWorkflowDispute(
+        'bounty-123',
+        'user-1',
+        'user-2',
+        'in_progress',
+        'Test reason',
+        [saved, lost]
+      );
+
+      expect(dispute?.id).toBe('wd-9');
+      expect(evidenceInsert).toHaveBeenCalledTimes(2);
+      expect(dispute?.failedEvidence).toEqual([lost]);
     });
 
     it('should return disputes where user is either initiator or respondent', async () => {

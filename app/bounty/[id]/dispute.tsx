@@ -7,7 +7,12 @@ import { bountyService } from 'lib/services/bounty-service';
 import { cancellationService } from 'lib/services/cancellation-service';
 import { completionService } from 'lib/services/completion-service';
 import type { Bounty } from 'lib/services/database.types';
-import { disputeService, type CreatedDispute, type DisputeReasonCode } from 'lib/services/dispute-service';
+import {
+  DisputeAlreadyActiveError,
+  disputeService,
+  type CreatedDispute,
+  type DisputeReasonCode,
+} from 'lib/services/dispute-service';
 import { getDisputeReasonOptions } from 'lib/utils/dispute-reasons';
 import type { BountyCancellation, BountyDispute, LocalDisputeEvidence } from 'lib/types';
 import { AlertCircle, ArrowLeft, HelpCircle, Mail, Phone } from 'lucide-react-native';
@@ -224,6 +229,16 @@ function DisputeScreen() {
               message: `Report sent. We usually reply within ${SUPPORT_RESPONSE_TIMES.dispute}.`,
             }
       );
+    } catch (error) {
+      if (error instanceof DisputeAlreadyActiveError) {
+        // Someone (often the other party) opened one first, so "try again"
+        // could never work. Open that dispute; this form stays mounted
+        // underneath, so what the user typed is still here if they come back.
+        showToast({ tone: 'info', message: 'This job already has an open dispute. Opening it now.' });
+        router.push(`/dispute/${error.existingDisputeId}` as never);
+        return;
+      }
+      throw error;
     } finally {
       setSubmitting(false);
     }

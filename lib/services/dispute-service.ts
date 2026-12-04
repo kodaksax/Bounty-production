@@ -124,7 +124,26 @@ export type CreatedDispute = BountyDispute & {
    * failure has been reported for support.
    */
   holdPlaced?: boolean;
+  /** Evidence items that did not save (createWorkflowDispute). */
+  failedEvidence?: LocalDisputeEvidence[];
 };
+
+/**
+ * createWorkflowDispute found an open or under-review dispute on the bounty,
+ * often opened by the other party. Trying again can never succeed: take the
+ * user to `existingDisputeId` instead.
+ */
+export class DisputeAlreadyActiveError extends Error {
+  readonly code = 'dispute_already_active';
+  readonly status = 409;
+  readonly existingDisputeId: string;
+
+  constructor(existingDisputeId: string) {
+    super('A dispute is already active for this bounty');
+    this.name = 'DisputeAlreadyActiveError';
+    this.existingDisputeId = existingDisputeId;
+  }
+}
 
 /** PostgREST could not find the RPC (not deployed to this database yet). */
 function isMissingFunction(error: unknown): boolean {
@@ -2047,6 +2066,10 @@ export const disputeService = {
   /**
    * Create a workflow-stage dispute (no cancellation required).
    * Can be initiated by either poster or hunter during 'in_progress' or 'review_verify' stages.
+   *
+   * Returns null when the dispute could not be created. Throws
+   * DisputeAlreadyActiveError when the bounty already has one. Evidence that
+   * did not save is returned in `failedEvidence`: the dispute exists either way.
    */
   async createWorkflowDispute(
     bountyId: string,
@@ -2056,7 +2079,7 @@ export const disputeService = {
     reason: string,
     evidence?: LocalDisputeEvidence[],
     reasonCode?: DisputeReasonCode
-  ): Promise<BountyDispute | null> {
+  ): Promise<CreatedDispute | null> {
     try {
       if (!isSupabaseConfigured) {
         throw new Error('Supabase not configured');
@@ -2069,7 +2092,7 @@ export const disputeService = {
           bountyId,
           existingId: existing.id,
         });
-        throw new Error('A dispute is already active for this bounty');
+        throw new DisputeAlreadyActiveError(String(existing.id));
       }
 
       const disputeData: Record<string, unknown> = {
@@ -2144,14 +2167,17 @@ export const disputeService = {
         /* analytics is best-effort */
       }
 
-      // Upload evidence items if provided
+      // Upload evidence items if provided. uploadEvidence reports failure by
+      // returning false; keep what didn't save so the caller can say so.
+      const failedEvidence: LocalDisputeEvidence[] = [];
       if (evidence && evidence.length > 0) {
         for (const ev of evidence) {
-          await this.uploadEvidence(dispute.id, initiatorId, {
+          const saved = await this.uploadEvidence(dispute.id, initiatorId, {
             type: ev.type,
             content: ev.content,
             description: ev.description,
           });
+          if (!saved) failedEvidence.push(ev);
         }
       }
 
@@ -2182,8 +2208,10 @@ export const disputeService = {
         respondentId,
       });
 
-      return dispute;
+      return failedEvidence.length > 0 ? { ...dispute, failedEvidence } : dispute;
     } catch (err) {
+      // Not a failure to retry: the caller routes to the existing dispute.
+      if (err instanceof DisputeAlreadyActiveError) throw err;
       const error = err instanceof Error ? err : new Error('Unknown error');
       logger.error('Error in createWorkflowDispute', {
         bountyId,

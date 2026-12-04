@@ -1,5 +1,6 @@
 import { sanitizeErrorMessage } from '../lib/utils/error-messages'
 import { MaterialIcons } from '@expo/vector-icons'
+import { useRouter } from 'expo-router'
 import { useMemo, useState } from 'react'
 import {
   ActivityIndicator,
@@ -14,11 +15,12 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useAttachmentUpload } from '../hooks/use-attachment-upload'
 import { KeyboardAvoidingScreen, KeyboardAwareScrollView } from './ui/keyboard-avoiding'
-import { disputeService } from '../lib/services/dispute-service'
+import { DisputeAlreadyActiveError, disputeService } from '../lib/services/dispute-service'
 import { useAppThemeContext } from '../lib/themes/AppThemeContext'
 import type { AppTheme } from '../lib/themes/types'
 import type { LocalDisputeEvidence } from '../lib/types'
 import { withAlpha } from '../lib/utils';
+import { showToast } from '../lib/toast'
 import { useSingleFlight } from '../hooks/useSingleFlight'
 
 /** Pinned footer (12pt padding + 48pt button + 12pt padding) plus breathing room. */
@@ -59,6 +61,7 @@ export function WorkflowDisputeModal({
   onDisputeCreated,
 }: Props) {
   const insets = useSafeAreaInsets()
+  const router = useRouter()
   const { theme } = useAppThemeContext()
   const styles = useMemo(() => makeStyles(theme), [theme]);
 
@@ -72,11 +75,13 @@ export function WorkflowDisputeModal({
   // Two confirmations (from a double tap on Submit) must create one dispute.
   const submitFlight = useSingleFlight()
 
-  const { pickAttachment } = useAttachmentUpload({
+  const { pickAttachment, isUploading } = useAttachmentUpload({
     bucket: 'bounty-attachments',
     folder: `disputes/${bountyId}`,
     maxSizeMB: 10,
     allowsMultiple: true,
+    // An on-device cache key is not evidence anyone else can open.
+    requireRemote: true,
     onUploaded: (attachment) => {
       const evidence: LocalDisputeEvidence = {
         id: attachment.id,
@@ -172,9 +177,40 @@ export function WorkflowDisputeModal({
     setEvidenceItems((prev) => prev.filter((e) => e.id !== id))
   }
 
+  // The dispute exists; these items didn't save to it. Keep them so the user
+  // can try again without picking the files a second time.
+  const announceUnsavedEvidence = (disputeId: string, unsaved: LocalDisputeEvidence[]) => {
+    const n = unsaved.length
+    showToast({
+      tone: 'error',
+      message: `Dispute filed, but ${n} ${n === 1 ? 'piece' : 'pieces'} of evidence didn't save.`,
+      action: { label: 'Try again', onPress: () => void retryUnsavedEvidence(disputeId, unsaved) },
+    })
+  }
+
+  const retryUnsavedEvidence = async (disputeId: string, unsaved: LocalDisputeEvidence[]) => {
+    const stillUnsaved: LocalDisputeEvidence[] = []
+    for (const ev of unsaved) {
+      const saved = await disputeService.uploadEvidence(disputeId, initiatorId, {
+        type: ev.type,
+        content: ev.content,
+        description: ev.description,
+      })
+      if (!saved) stillUnsaved.push(ev)
+    }
+    if (stillUnsaved.length > 0) announceUnsavedEvidence(disputeId, stillUnsaved)
+    else showToast({ tone: 'success', message: 'Evidence saved.' })
+  }
+
   const handleSubmit = async () => {
     if (!canProceedFromReason) {
       Alert.alert('Reason Required', 'Please provide a detailed reason (at least 20 characters).')
+      return
+    }
+    // A file still uploading isn't in the evidence list yet, so it would be
+    // left out of the dispute.
+    if (isUploading) {
+      Alert.alert('Still uploading', 'Wait for your files to finish uploading, then submit.')
       return
     }
 
@@ -199,12 +235,25 @@ export function WorkflowDisputeModal({
               )
 
               if (dispute) {
+                const unsaved = dispute.failedEvidence ?? []
                 resetState()
                 onDisputeCreated(dispute.id)
+                // After onDisputeCreated: the parent closes this Modal, and a
+                // toast can't draw above an open one.
+                if (unsaved.length > 0) announceUnsavedEvidence(dispute.id, unsaved)
               } else {
                 Alert.alert("Couldn't create dispute", "Please try again.")
               }
             } catch (err) {
+              if (err instanceof DisputeAlreadyActiveError) {
+                // Trying again could never work. Close and open the dispute
+                // that is already there (often filed by the other party). The
+                // draft is kept in case the user comes back to it.
+                onClose()
+                showToast({ tone: 'info', message: 'This job already has an open dispute. Opening it now.' })
+                router.push(`/dispute/${err.existingDisputeId}` as never)
+                return
+              }
               console.error('Error creating workflow dispute:', err)
               Alert.alert("Something went wrong", 'Something went wrong. Please try again.')
             } finally {
@@ -354,9 +403,17 @@ export function WorkflowDisputeModal({
       <TouchableOpacity accessibilityRole="button"
         style={styles.uploadButton}
         onPress={() => pickAttachment()}
+        disabled={isUploading}
+        accessibilityState={{ disabled: isUploading, busy: isUploading }}
       >
-        <MaterialIcons name="attach-file" size={20} color={accentColor} />
-        <Text style={styles.uploadButtonText}>Upload Image or Document</Text>
+        {isUploading ? (
+          <ActivityIndicator size="small" color={accentColor} />
+        ) : (
+          <MaterialIcons name="attach-file" size={20} color={accentColor} />
+        )}
+        <Text style={styles.uploadButtonText}>
+          {isUploading ? 'Uploading…' : 'Upload Image or Document'}
+        </Text>
       </TouchableOpacity>
 
       {/* Evidence list */}
@@ -489,12 +546,18 @@ export function WorkflowDisputeModal({
 
           {currentStep === 'confirm' ? (
             <TouchableOpacity accessibilityRole="button"
-              style={[styles.submitBtn, isSubmitting && styles.submitBtnDisabled]}
+              style={[styles.submitBtn, (isSubmitting || isUploading) && styles.submitBtnDisabled]}
               onPress={handleSubmit}
-              disabled={isSubmitting}
+              disabled={isSubmitting || isUploading}
+              accessibilityState={{ disabled: isSubmitting || isUploading, busy: isSubmitting || isUploading }}
             >
               {isSubmitting ? (
                 <ActivityIndicator size="small" color="#fff" />
+              ) : isUploading ? (
+                <>
+                  <ActivityIndicator size="small" color="#fff" />
+                  <Text style={styles.submitBtnText}>Uploading files…</Text>
+                </>
               ) : (
                 <>
                   <MaterialIcons name="gavel" size={20} color="#fff" />
