@@ -131,6 +131,8 @@ async function resolveStripeCustomerForUser(params: {
   }
 
   let customerId = profile?.stripe_customer_id ?? null;
+  // Customer this create replaces (stale id) — part of the idempotency key.
+  let replacedCustomerId: string | null = null;
   if (customerId) {
     try {
       await stripe.customers.retrieve(customerId);
@@ -142,6 +144,7 @@ async function resolveStripeCustomerForUser(params: {
           stripeCustomerId: customerId,
         });
 
+        replacedCustomerId = customerId;
         customerId = null;
         try {
           await withDbTimeout(
@@ -168,10 +171,16 @@ async function resolveStripeCustomerForUser(params: {
     };
   }
 
-  const customer = await stripe.customers.create({
-    email: resolvedEmail,
-    metadata: { user_id: userId },
-  });
+  // Keyed (same scheme as bounty-payments) so a retry after a failed profile
+  // write, or two first payments racing, reuse one customer instead of
+  // leaving duplicates behind.
+  const customer = await stripe.customers.create(
+    {
+      email: resolvedEmail,
+      metadata: { user_id: userId },
+    },
+    { idempotencyKey: `stripe_customer_${userId}_${replacedCustomerId ?? 'none'}` }
+  );
   customerId = customer.id;
 
   // Use .update() instead of .upsert() to save the stripe_customer_id.

@@ -106,7 +106,8 @@ describe('bounty-payments edge function request/error contract', () => {
   it('outer handler returns sanitized errors with request ids', () => {
     const catchStart = bountyPaymentsSource.lastIndexOf('} catch (err: any) {');
     expect(catchStart).toBeGreaterThan(-1);
-    const catchBlock = bountyPaymentsSource.slice(catchStart, catchStart + 1000);
+    // The outer catch is the last block in the file.
+    const catchBlock = bountyPaymentsSource.slice(catchStart);
     expect(catchBlock).toContain('requestId');
     expect(catchBlock).toContain("code: 'db_timeout'");
     expect(catchBlock).toContain("code: err?.code ?? 'bounty_payment_service_error'");
