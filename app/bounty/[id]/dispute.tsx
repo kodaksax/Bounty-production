@@ -7,7 +7,7 @@ import { bountyService } from 'lib/services/bounty-service';
 import { cancellationService } from 'lib/services/cancellation-service';
 import { completionService } from 'lib/services/completion-service';
 import type { Bounty } from 'lib/services/database.types';
-import { disputeService, type DisputeReasonCode } from 'lib/services/dispute-service';
+import { disputeService, type CreatedDispute, type DisputeReasonCode } from 'lib/services/dispute-service';
 import { getDisputeReasonOptions } from 'lib/utils/dispute-reasons';
 import type { BountyCancellation, BountyDispute, LocalDisputeEvidence } from 'lib/types';
 import { AlertCircle, ArrowLeft, HelpCircle, Mail, Phone } from 'lucide-react-native';
@@ -122,7 +122,7 @@ function DisputeScreen() {
 
     setSubmitting(true);
     try {
-      let result: BountyDispute | null;
+      let result: CreatedDispute | null;
       if (cancellation && cancellation.status === 'pending') {
         result = await disputeService.createDispute(cancellation.id, userId, reason, evidence);
       } else {
@@ -200,12 +200,24 @@ function DisputeScreen() {
       // second tap failed with "already active". The toast host draws on web
       // and native.
       setDispute(result);
-      showToast(
+      const filesNote =
         evidenceFailures > 0
+          ? `${evidenceFailures} ${evidenceFailures === 1 ? 'file' : 'files'} didn't upload. You can add ${evidenceFailures === 1 ? 'it' : 'them'} again on this page.`
+          : '';
+      showToast(
+        result.holdPlaced === false
+          ? {
+              // The report exists; only the payment freeze is missing, and it
+              // has been reported for support (dispute-service).
+              tone: 'error',
+              duration: 10000,
+              message: `Report sent, but we couldn't freeze the job's payment automatically. We've flagged it for our support team.${filesNote ? ` ${filesNote}` : ''}`,
+            }
+          : evidenceFailures > 0
           ? {
               tone: 'error',
               duration: 8000,
-              message: `Report sent, but ${evidenceFailures} ${evidenceFailures === 1 ? 'file' : 'files'} didn't upload. You can add ${evidenceFailures === 1 ? 'it' : 'them'} again on this page.`,
+              message: `Report sent, but ${filesNote}`,
             }
           : {
               tone: 'success',
