@@ -79,7 +79,7 @@ export default function UsernameScreen() {
   const {
     isAppleAvailable,
     isGoogleConfigured,
-    googleRequest,
+    googleReady,
     promptGoogleSignIn,
     googleSessionReady,
     signInWithApple,
@@ -257,10 +257,10 @@ export default function UsernameScreen() {
           <TouchableOpacity
             style={styles.googleButton}
             onPress={handleGooglePress}
-            disabled={!googleRequest || loading}
+            disabled={!googleReady || loading}
             accessibilityRole="button"
             accessibilityLabel="Continue with Google"
-            accessibilityState={{ disabled: !googleRequest || loading, busy: loading }}
+            accessibilityState={{ disabled: !googleReady || loading, busy: loading }}
           >
             {loading ? (
               <ActivityIndicator color={palette.black} style={styles.buttonIcon} />

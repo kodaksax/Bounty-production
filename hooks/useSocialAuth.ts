@@ -12,6 +12,13 @@ import { useIdTokenAuthRequest } from 'expo-auth-session/providers/google';
 import * as WebBrowser from 'expo-web-browser';
 import { useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
+import { shouldUseNativeGoogleSignIn, signInWithNativeGoogle } from '../lib/auth/google-native';
+import {
+    APPLE_CANCELED_CODE,
+    describeAuthError,
+    isUserInitiatedGooglePromptResult,
+    socialAuthRetryMessage,
+} from '../lib/auth/social-auth-failure';
 import { capture as posthogCapture } from '../lib/posthog';
 import { supabase } from '../lib/supabase';
 import { runAuthStageWithTimeout } from '../lib/utils/auth-diagnostics';
@@ -73,6 +80,8 @@ export function useSocialAuth() {
   const isGoogleConfigured = Boolean(
     googleClientIdForPlatform && !googleClientIdForPlatform.includes('placeholder')
   );
+  // Android uses the native account picker; see lib/auth/google-native.ts.
+  const useNativeGoogle = shouldUseNativeGoogleSignIn(webGoogleClientId);
 
   // See app/auth/sign-in-form.tsx for why no custom redirectUri is passed here.
   const [googleRequest, googleResponse, promptGoogleAsync] = useIdTokenAuthRequest({
@@ -88,6 +97,49 @@ export function useSocialAuth() {
     scopes: ['openid', 'email', 'profile'],
   });
 
+  // Exchange a Google id token for a Supabase session. Shared by the browser
+  // flow (iOS / web, via the `googleResponse` effect) and the native Android
+  // picker, so both report the same events with the same fields.
+  const exchangeGoogleIdToken = async (idToken: string, correlationId: string, promptKind: string) => {
+    try {
+      setLoading(true);
+      posthogCapture('AUTH_ATTEMPT_STARTED', {
+        correlation_id: correlationId,
+        method: 'google',
+        stage: 'google_token_exchange',
+        prompt_kind: promptKind,
+      });
+      const { error: authError } = await runAuthStageWithTimeout({
+        correlationId,
+        stage: 'social-auth:google-signInWithIdToken',
+        timeoutMs: AUTH_RETRY_CONFIG.SOCIAL_AUTH_TIMEOUT,
+        run: () =>
+          supabase.auth.signInWithIdToken({
+            provider: 'google',
+            token: idToken,
+          }),
+        metadata: { surface: 'useSocialAuth' },
+      });
+      if (authError) throw authError;
+      setGoogleSessionReady(true);
+    } catch (e: any) {
+      const timedOut = e?.code === 'AUTH_STAGE_TIMEOUT';
+      setError(timedOut ? getAuthErrorMessage(e) : socialAuthRetryMessage('google', 'token_exchange', e));
+      posthogCapture('AUTH_ATTEMPT_FAILED', {
+        correlation_id: correlationId,
+        method: 'google',
+        error_code: e?.code ?? 'unknown',
+        failure_stage: 'google_token_exchange',
+        prompt_kind: promptKind,
+        user_initiated: false,
+        ...describeAuthError(e),
+        outcome: timedOut ? 'timed_out' : 'rejected',
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
+
   useEffect(() => {
     if (!googleResponse) return;
     (async () => {
@@ -97,10 +149,7 @@ export function useSocialAuth() {
         // recorded. Previously only `type === 'error'` was handled, so the
         // `dismiss` / `cancel` / `locked` outcomes returned here silently: the
         // button cleared its spinner and nothing else happened, with no event
-        // emitted. On Android that is the whole observed failure — production
-        // telemetry shows users tapping "Continue with Google" repeatedly with
-        // no AUTH_ATTEMPT_* event of any kind following the tap — so the break
-        // was invisible in the funnel and looked to the user like a dead button.
+        // emitted.
         //
         // Reuse the id stashed when the prompt started so this failure stitches
         // to its AUTH_ATTEMPT_STARTED. The fallback only fires if this effect
@@ -108,6 +157,9 @@ export function useSocialAuth() {
         // exists after promptGoogleSignIn ran) and exists purely so the event
         // still carries an id rather than throwing.
         const correlationId = googleCorrelationIdRef.current ?? generateCorrelationId('social_google');
+        // True only for a cancel the person chose: see
+        // isUserInitiatedGooglePromptResult for why `dismiss` never counts.
+        const userInitiated = isUserInitiatedGooglePromptResult(googleResponse.type);
         if (googleResponse.type === 'error') {
           setError(
             googleResponse.error?.message ??
@@ -118,16 +170,9 @@ export function useSocialAuth() {
             method: 'google',
             error_code: googleResponse.error?.code ?? 'google_prompt_error',
             failure_stage: 'google_prompt',
+            prompt_kind: 'browser',
+            user_initiated: false,
             outcome: 'unavailable',
-          });
-        } else if (googleResponse.type === 'cancel') {
-          // Explicit user cancellation — no error banner, but still measurable.
-          posthogCapture('AUTH_ATTEMPT_FAILED', {
-            correlation_id: correlationId,
-            method: 'google',
-            error_code: 'google_prompt_cancelled',
-            failure_stage: 'google_prompt',
-            outcome: 'cancelled',
           });
         } else if (googleResponse.type === 'locked') {
           setError('A sign-in window is already open. Close it and try again.');
@@ -136,20 +181,34 @@ export function useSocialAuth() {
             method: 'google',
             error_code: 'google_prompt_locked',
             failure_stage: 'google_prompt',
+            prompt_kind: 'browser',
+            user_initiated: false,
             outcome: 'rejected',
           });
+        } else if (userInitiated) {
+          // The person closed the sheet. No banner (callers show this as an
+          // Alert), but still measurable.
+          posthogCapture('AUTH_ATTEMPT_FAILED', {
+            correlation_id: correlationId,
+            method: 'google',
+            error_code: 'google_prompt_cancelled',
+            failure_stage: 'google_prompt',
+            prompt_kind: 'browser',
+            user_initiated: true,
+            outcome: 'cancelled',
+          });
         } else {
-          // `dismiss` (and anything new): the browser closed without returning
-          // a result. This is what a misconfigured native Google client looks
-          // like from JS, so say something actionable rather than nothing.
-          setError(
-            'Google sign-in did not complete. Please try again, or continue with email instead.'
-          );
+          // `dismiss`, an Android `cancel` (the tab never opened), or any new
+          // type: the sheet closed without the person choosing to, so say how
+          // to retry.
+          setError(socialAuthRetryMessage('google', 'prompt'));
           posthogCapture('AUTH_ATTEMPT_FAILED', {
             correlation_id: correlationId,
             method: 'google',
             error_code: `google_prompt_${googleResponse.type}`,
             failure_stage: 'google_prompt',
+            prompt_kind: 'browser',
+            user_initiated: false,
             outcome: 'dismissed',
           });
         }
@@ -164,41 +223,55 @@ export function useSocialAuth() {
       // Same reuse-over-regenerate rule as above — this is the same user
       // attempt continuing into the token-exchange stage, not a new one.
       const correlationId = googleCorrelationIdRef.current ?? generateCorrelationId('social_google');
-      try {
-        posthogCapture('AUTH_ATTEMPT_STARTED', {
-          correlation_id: correlationId,
-          method: 'google',
-          stage: 'google_token_exchange',
-        });
-        const { error: authError } = await runAuthStageWithTimeout({
-          correlationId,
-          stage: 'social-auth:google-signInWithIdToken',
-          timeoutMs: AUTH_RETRY_CONFIG.SOCIAL_AUTH_TIMEOUT,
-          run: () =>
-            supabase.auth.signInWithIdToken({
-              provider: 'google',
-              token: idToken,
-            }),
-          metadata: { surface: 'useSocialAuth' },
-        });
-        if (authError) throw authError;
-        setGoogleSessionReady(true);
-      } catch (e: any) {
-        setError(getAuthErrorMessage(e));
-        posthogCapture('AUTH_ATTEMPT_FAILED', {
-          correlation_id: correlationId,
-          method: 'google',
-          error_code: e?.code ?? 'unknown',
-          outcome: e?.code === 'AUTH_STAGE_TIMEOUT' ? 'timed_out' : 'rejected',
-        });
-      } finally {
-        setLoading(false);
-      }
+      await exchangeGoogleIdToken(idToken, correlationId, 'browser');
     })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [googleResponse]);
 
   const promptGoogleSignIn = async () => {
     setError(null);
+
+    if (useNativeGoogle) {
+      setLoading(true);
+      const correlationId = generateCorrelationId('social_google');
+      googleCorrelationIdRef.current = correlationId;
+      posthogCapture('AUTH_ATTEMPT_STARTED', {
+        correlation_id: correlationId,
+        method: 'google',
+        stage: 'google_prompt',
+        prompt_kind: 'native',
+      });
+      const result = await signInWithNativeGoogle(webGoogleClientId);
+      if (result.type === 'success') {
+        await exchangeGoogleIdToken(result.idToken, correlationId, 'native');
+        return;
+      }
+      setLoading(false);
+      if (result.type === 'cancelled') {
+        posthogCapture('AUTH_ATTEMPT_FAILED', {
+          correlation_id: correlationId,
+          method: 'google',
+          error_code: 'google_prompt_cancelled',
+          failure_stage: 'google_prompt',
+          prompt_kind: 'native',
+          user_initiated: true,
+          outcome: 'cancelled',
+        });
+        return;
+      }
+      setError(socialAuthRetryMessage('google', 'prompt'));
+      posthogCapture('AUTH_ATTEMPT_FAILED', {
+        correlation_id: correlationId,
+        method: 'google',
+        error_code: result.code,
+        failure_stage: 'google_prompt',
+        prompt_kind: 'native',
+        user_initiated: false,
+        ...describeAuthError({ message: result.message }),
+        outcome: 'unavailable',
+      });
+      return;
+    }
 
     // `promptAsync` is a no-op until the AuthRequest has finished loading its
     // discovery document. Tapping before then produced no prompt, no response
@@ -210,6 +283,8 @@ export function useSocialAuth() {
         method: 'google',
         error_code: 'google_request_not_ready',
         failure_stage: 'google_prompt',
+        prompt_kind: 'browser',
+        user_initiated: false,
         outcome: 'unavailable',
       });
       return;
@@ -229,6 +304,7 @@ export function useSocialAuth() {
       correlation_id: correlationId,
       method: 'google',
       stage: 'google_prompt',
+      prompt_kind: 'browser',
     });
     try {
       // Previously fire-and-forget: a throw from the native prompt became an
@@ -242,6 +318,8 @@ export function useSocialAuth() {
         method: 'google',
         error_code: e?.code ?? 'google_prompt_threw',
         failure_stage: 'google_prompt',
+        prompt_kind: 'browser',
+        user_initiated: false,
         outcome: 'rejected',
       });
     }
@@ -251,6 +329,10 @@ export function useSocialAuth() {
     setError(null);
     setLoading(true);
     let correlationId: string | undefined;
+    // Which side failed: Apple's own sheet (ERR_REQUEST_UNKNOWN comes from
+    // here, before any request to Supabase) or the Supabase token exchange
+    // (where a 500 from /token surfaces as `unexpected_failure`).
+    let failureStage: 'apple_prompt' | 'apple_token_exchange' = 'apple_prompt';
     try {
       const credential = await AppleAuthentication.signInAsync({
         requestedScopes: [
@@ -264,6 +346,7 @@ export function useSocialAuth() {
       }
       const identityToken = credential.identityToken;
       correlationId = generateCorrelationId('social_apple');
+      failureStage = 'apple_token_exchange';
       posthogCapture('AUTH_ATTEMPT_STARTED', { correlation_id: correlationId, method: 'apple' });
       const { error: authError } = await runAuthStageWithTimeout({
         correlationId,
@@ -279,13 +362,25 @@ export function useSocialAuth() {
       if (authError) throw authError;
       return true;
     } catch (e: any) {
-      if (e?.code !== 'ERR_REQUEST_CANCELED') {
-        setError(getAuthErrorMessage(e));
+      if (e?.code !== APPLE_CANCELED_CODE) {
+        const timedOut = e?.code === 'AUTH_STAGE_TIMEOUT';
+        setError(
+          timedOut
+            ? getAuthErrorMessage(e)
+            : socialAuthRetryMessage(
+                'apple',
+                failureStage === 'apple_prompt' ? 'prompt' : 'token_exchange',
+                e
+              )
+        );
         posthogCapture('AUTH_ATTEMPT_FAILED', {
           correlation_id: correlationId ?? 'unknown',
           method: 'apple',
           error_code: e?.code ?? 'unknown',
-          outcome: e?.code === 'AUTH_STAGE_TIMEOUT' ? 'timed_out' : 'rejected',
+          failure_stage: failureStage,
+          user_initiated: false,
+          ...describeAuthError(e),
+          outcome: timedOut ? 'timed_out' : 'rejected',
         });
       }
       return false;
@@ -298,6 +393,9 @@ export function useSocialAuth() {
     isAppleAvailable,
     isGoogleConfigured,
     googleRequest,
+    // Whether tapping Google can open a prompt now. The native Android picker
+    // needs no AuthRequest, so it is ready immediately.
+    googleReady: useNativeGoogle || Boolean(googleRequest),
     promptGoogleSignIn,
     googleSessionReady,
     signInWithApple,

@@ -232,7 +232,7 @@ export function SignUpForm() {
   const {
     isAppleAvailable,
     isGoogleConfigured,
-    googleRequest,
+    googleReady,
     promptGoogleSignIn,
     googleSessionReady,
     signInWithApple,
@@ -866,12 +866,12 @@ export function SignUpForm() {
               button as actionable. */}
           <TouchableOpacity
             onPress={handleGooglePress}
-            disabled={!isGoogleConfigured || !googleRequest || socialLoading}
+            disabled={!isGoogleConfigured || !googleReady || socialLoading}
             style={[styles.googleButton, !isGoogleConfigured && styles.buttonUnavailable]}
             accessibilityRole="button"
             accessibilityLabel="Continue with Google"
             accessibilityState={{
-              disabled: !isGoogleConfigured || !googleRequest || socialLoading,
+              disabled: !isGoogleConfigured || !googleReady || socialLoading,
               busy: socialLoading,
             }}
           >

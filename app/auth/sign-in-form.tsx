@@ -35,6 +35,13 @@ import {
     requestEmailSignInCode,
     verifyEmailSignInCode,
 } from '../../lib/auth/email-code-sign-in';
+import { shouldUseNativeGoogleSignIn, signInWithNativeGoogle } from '../../lib/auth/google-native';
+import {
+    APPLE_CANCELED_CODE,
+    describeAuthError,
+    isUserInitiatedGooglePromptResult,
+    socialAuthRetryMessage,
+} from '../../lib/auth/social-auth-failure';
 import useScreenBackground from '../../lib/hooks/useScreenBackground';
 import { capture as posthogCapture, identify as posthogIdentify } from '../../lib/posthog';
 import { ROUTES } from '../../lib/routes';
@@ -581,6 +588,7 @@ export function SignInForm() {
           // looked exactly like a rejected password in the funnel.
           failure_stage: err?.failureStage ?? 'sign_in_request',
           error_category: parsed.category,
+          user_initiated: false,
           outcome: timedOut ? 'timed_out' : 'rejected',
         });
 
@@ -628,6 +636,8 @@ export function SignInForm() {
   const isGoogleConfigured = Boolean(
     googleClientIdForPlatform && !googleClientIdForPlatform.includes('placeholder')
   );
+  // Android uses the native account picker; see lib/auth/google-native.ts.
+  const useNativeGoogle = shouldUseNativeGoogleSignIn(webGoogleClientId);
 
   // NOTE: Do NOT pass a custom `redirectUri` here. Google's iOS OAuth client
   // only accepts the reversed-client-id scheme (com.googleusercontent.apps.*),
@@ -969,6 +979,9 @@ export function SignInForm() {
         // after the button's onPress ran).
         const socialCorrelationId =
           googleCorrelationIdRef.current ?? generateCorrelationId('signin_google');
+        // True only for a cancel the person chose: see
+        // isUserInitiatedGooglePromptResult for why `dismiss` never counts.
+        const userInitiated = isUserInitiatedGooglePromptResult(response.type);
         if (response.type === 'error') {
           setSocialAuthError(
             response.error?.message ??
@@ -976,10 +989,8 @@ export function SignInForm() {
           );
         } else if (response.type === 'locked') {
           setSocialAuthError('A sign-in window is already open. Close it and try again.');
-        } else if (response.type !== 'cancel') {
-          setSocialAuthError(
-            'Google sign-in did not complete. Please try again, or use your email and password.'
-          );
+        } else if (!userInitiated) {
+          setSocialAuthError(socialAuthRetryMessage('google', 'prompt'));
         }
         posthogCapture('AUTH_ATTEMPT_FAILED', {
           correlation_id: socialCorrelationId,
@@ -989,6 +1000,8 @@ export function SignInForm() {
               ? (response.error?.code ?? 'google_prompt_error')
               : `google_prompt_${response.type}`,
           failure_stage: 'google_prompt',
+          prompt_kind: 'browser',
+          user_initiated: userInitiated,
           // 'locked' is an explicit rejection (a sign-in window is already
           // open — the user-facing copy above says so), not an ambient
           // dismissal, so it must not fall into the 'dismissed' bucket below.
@@ -1010,163 +1023,178 @@ export function SignInForm() {
         setSocialAuthLoading(false);
         return;
       }
-      if (!isSupabaseConfigured) {
-        setSocialAuthError(
-          'Supabase is not configured. Set EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY.'
-        );
-        setSocialAuthLoading(false);
-        return;
-      }
-      let socialCorrelationId: string | undefined;
-      try {
-        setSocialAuthLoading(true);
-        console.log('[google] Starting Google sign-in with id_token');
+      await completeGoogleSignIn(idToken, 'browser');
+    };
+    run();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [response]);
 
-        // Simplified: Let Supabase handle its own timeout
-        // See SIGN_IN_SIMPLIFICATION_SUMMARY.md for rationale
-        // Same reuse-over-regenerate rule as the failure branch above — this
-        // is the same user attempt continuing into the token-exchange stage.
-        socialCorrelationId =
-          googleCorrelationIdRef.current ?? generateCorrelationId('signin_google');
-        posthogCapture('AUTH_ATTEMPT_STARTED', {
-          correlation_id: socialCorrelationId,
-          method: 'google',
-          stage: 'google_token_exchange',
-        });
-        const socialLoginStartMs = socialLoginStartMsRef.current ?? Date.now();
-        const { data, error } = await runStageWithTimeout(
-          'socialSignIn',
-          () =>
-            supabase.auth.signInWithIdToken({
-              provider: 'google',
-              token: idToken,
-            }),
-          socialCorrelationId
-        );
+  // Exchange a Google id token for a session and route on from there. Shared
+  // by the browser flow (iOS / web, via the `response` effect above) and the
+  // native Android picker (the Google button's onPress), so both report the
+  // same events.
+  async function completeGoogleSignIn(idToken: string, promptKind: 'browser' | 'native') {
+    if (!isSupabaseConfigured) {
+      setSocialAuthError(
+        'Supabase is not configured. Set EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY.'
+      );
+      setSocialAuthLoading(false);
+      return;
+    }
+    let socialCorrelationId: string | undefined;
+    try {
+      setSocialAuthLoading(true);
+      console.log('[google] Starting Google sign-in with id_token');
 
-        if (error) throw error;
-        if (data.session) {
-          console.log('[google] Sign-in successful, checking profile');
+      // Simplified: Let Supabase handle its own timeout
+      // See SIGN_IN_SIMPLIFICATION_SUMMARY.md for rationale
+      // Same reuse-over-regenerate rule as the failure branch above — this
+      // is the same user attempt continuing into the token-exchange stage.
+      socialCorrelationId =
+        googleCorrelationIdRef.current ?? generateCorrelationId('signin_google');
+      posthogCapture('AUTH_ATTEMPT_STARTED', {
+        correlation_id: socialCorrelationId,
+        method: 'google',
+        stage: 'google_token_exchange',
+        prompt_kind: promptKind,
+      });
+      const socialLoginStartMs = socialLoginStartMsRef.current ?? Date.now();
+      const { data, error } = await runStageWithTimeout(
+        'socialSignIn',
+        () =>
+          supabase.auth.signInWithIdToken({
+            provider: 'google',
+            token: idToken,
+          }),
+        socialCorrelationId
+      );
 
-          // Profile check to determine onboarding status
-          // Let Supabase SDK handle network timeouts and retry logic
-          try {
-            const { data: profile } = await runStageWithTimeout(
-              'profileCheck',
-              () =>
-                supabase
-                  .from('profiles')
-                  .select('username, onboarding_completed')
-                  .eq('id', data.session.user.id)
-                  .single(),
-              socialCorrelationId
-            );
+      if (error) throw error;
+      if (data.session) {
+        console.log('[google] Sign-in successful, checking profile');
 
-            // Check if user needs to complete onboarding
-            // User needs onboarding if:
-            // 1. No profile exists
-            // 2. Profile exists but has no username (incomplete)
-            // 3. Profile exists but onboarding_completed is not true (handles false, null, undefined)
-            if (!profile || !profile.username || profile.onboarding_completed !== true) {
-              // Before redirecting, check the per-user AsyncStorage flag as a fallback.
-              if (
-                profile?.username &&
-                (await runStageWithTimeout(
-                  'localOnboardingCheck',
-                  () => hasLocalOnboardingFlag(data.session.user.id),
-                  socialCorrelationId
-                ))
-              ) {
-                console.log(
-                  '[google] Supabase flag missing but local flag set — skipping onboarding'
-                );
-                await emitAuthLoginSuccess({
-                  correlationId: socialCorrelationId,
-                  userId: data.session.user.id,
-                  totalDurationMs: Date.now() - socialLoginStartMs,
-                  method: 'google',
-                  destination: ROUTES.TABS.BOUNTY_APP,
-                  metadata: { reason: 'local_onboarding_flag' },
-                });
-                navigateToApp();
-                try {
-                  markInitialNavigationDone();
-                } catch {}
-              } else {
-                // User needs to complete onboarding
-                console.log(
-                  '[google] Profile incomplete or onboarding not completed, redirecting to onboarding',
-                  {
-                    hasUsername: !!profile?.username,
-                    onboardingCompleted: profile?.onboarding_completed,
-                  }
-                );
-                await emitAuthLoginSuccess({
-                  correlationId: socialCorrelationId,
-                  userId: data.session.user.id,
-                  totalDurationMs: Date.now() - socialLoginStartMs,
-                  method: 'google',
-                  destination: '/onboarding',
-                  metadata: { reason: 'profile_incomplete' },
-                });
-                router.replace('/onboarding');
-                try {
-                  markInitialNavigationDone();
-                } catch {}
-              }
-            } else {
-              // User has completed onboarding, go to app
+        // Profile check to determine onboarding status
+        // Let Supabase SDK handle network timeouts and retry logic
+        try {
+          const { data: profile } = await runStageWithTimeout(
+            'profileCheck',
+            () =>
+              supabase
+                .from('profiles')
+                .select('username, onboarding_completed')
+                .eq('id', data.session.user.id)
+                .single(),
+            socialCorrelationId
+          );
+
+          // Check if user needs to complete onboarding
+          // User needs onboarding if:
+          // 1. No profile exists
+          // 2. Profile exists but has no username (incomplete)
+          // 3. Profile exists but onboarding_completed is not true (handles false, null, undefined)
+          if (!profile || !profile.username || profile.onboarding_completed !== true) {
+            // Before redirecting, check the per-user AsyncStorage flag as a fallback.
+            if (
+              profile?.username &&
+              (await runStageWithTimeout(
+                'localOnboardingCheck',
+                () => hasLocalOnboardingFlag(data.session.user.id),
+                socialCorrelationId
+              ))
+            ) {
+              console.log(
+                '[google] Supabase flag missing but local flag set — skipping onboarding'
+              );
               await emitAuthLoginSuccess({
                 correlationId: socialCorrelationId,
                 userId: data.session.user.id,
                 totalDurationMs: Date.now() - socialLoginStartMs,
                 method: 'google',
                 destination: ROUTES.TABS.BOUNTY_APP,
-                metadata: { reason: 'profile_complete' },
+                metadata: { reason: 'local_onboarding_flag' },
               });
               navigateToApp();
               try {
                 markInitialNavigationDone();
               } catch {}
+            } else {
+              // User needs to complete onboarding
+              console.log(
+                '[google] Profile incomplete or onboarding not completed, redirecting to onboarding',
+                {
+                  hasUsername: !!profile?.username,
+                  onboardingCompleted: profile?.onboarding_completed,
+                }
+              );
+              await emitAuthLoginSuccess({
+                correlationId: socialCorrelationId,
+                userId: data.session.user.id,
+                totalDurationMs: Date.now() - socialLoginStartMs,
+                method: 'google',
+                destination: '/onboarding',
+                metadata: { reason: 'profile_incomplete' },
+              });
+              router.replace('/onboarding');
+              try {
+                markInitialNavigationDone();
+              } catch {}
             }
-          } catch {
-            console.log(
-              '[google] Profile check failed, proceeding to app. AuthProvider will sync.'
-            );
-            // On error, proceed to app - AuthProvider will handle profile sync
+          } else {
+            // User has completed onboarding, go to app
             await emitAuthLoginSuccess({
               correlationId: socialCorrelationId,
               userId: data.session.user.id,
               totalDurationMs: Date.now() - socialLoginStartMs,
               method: 'google',
               destination: ROUTES.TABS.BOUNTY_APP,
-              metadata: { reason: 'profile_check_exception_fallback' },
+              metadata: { reason: 'profile_complete' },
             });
             navigateToApp();
             try {
               markInitialNavigationDone();
             } catch {}
           }
-        } else {
-          setSocialAuthError('No session returned after Google sign-in.');
+        } catch {
+          console.log(
+            '[google] Profile check failed, proceeding to app. AuthProvider will sync.'
+          );
+          // On error, proceed to app - AuthProvider will handle profile sync
+          await emitAuthLoginSuccess({
+            correlationId: socialCorrelationId,
+            userId: data.session.user.id,
+            totalDurationMs: Date.now() - socialLoginStartMs,
+            method: 'google',
+            destination: ROUTES.TABS.BOUNTY_APP,
+            metadata: { reason: 'profile_check_exception_fallback' },
+          });
+          navigateToApp();
+          try {
+            markInitialNavigationDone();
+          } catch {}
         }
-      } catch (e: any) {
-        const errorMsg = getAuthErrorMessage(e);
-        setSocialAuthError(errorMsg);
-        console.error('[google] Error:', e);
-        posthogCapture('AUTH_ATTEMPT_FAILED', {
-          correlation_id: socialCorrelationId ?? 'unknown',
-          method: 'google',
-          error_code: e?.code ?? 'unknown',
-          outcome: isTimeoutError(e) || e?.code === 'AUTH_STAGE_TIMEOUT' ? 'timed_out' : 'rejected',
-        });
-      } finally {
-        setSocialAuthLoading(false);
+      } else {
+        setSocialAuthError('No session returned after Google sign-in.');
       }
-    };
-    run();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [response]);
+    } catch (e: any) {
+      const timedOut = isTimeoutError(e) || e?.code === 'AUTH_STAGE_TIMEOUT';
+      setSocialAuthError(
+        timedOut ? getAuthErrorMessage(e) : socialAuthRetryMessage('google', 'token_exchange', e)
+      );
+      console.error('[google] Error:', e);
+      posthogCapture('AUTH_ATTEMPT_FAILED', {
+        correlation_id: socialCorrelationId ?? 'unknown',
+        method: 'google',
+        error_code: e?.code ?? 'unknown',
+        failure_stage: 'google_token_exchange',
+        prompt_kind: promptKind,
+        user_initiated: false,
+        ...describeAuthError(e),
+        outcome: timedOut ? 'timed_out' : 'rejected',
+      });
+    } finally {
+      setSocialAuthLoading(false);
+    }
+  }
 
   return (
     <AnimatedScreen animationType="fade" duration={400}>
@@ -1527,6 +1555,11 @@ export function SignInForm() {
                       setSocialAuthLoading(true);
                       socialLoginStartMsRef.current = Date.now();
                       let socialCorrelationId: string | undefined;
+                      // Apple's own sheet (ERR_REQUEST_UNKNOWN comes from here,
+                      // before any request) vs the Supabase token exchange
+                      // (a 500 from /token surfaces as `unexpected_failure`).
+                      let appleFailureStage: 'apple_prompt' | 'apple_token_exchange' =
+                        'apple_prompt';
                       try {
                         console.log('[apple] Starting Apple sign-in');
                         const credential = await AppleAuthentication.signInAsync({
@@ -1549,6 +1582,7 @@ export function SignInForm() {
                           return;
                         }
 
+                        appleFailureStage = 'apple_token_exchange';
                         posthogCapture('AUTH_ATTEMPT_STARTED', {
                           correlation_id: socialCorrelationId,
                           method: 'apple',
@@ -1679,18 +1713,26 @@ export function SignInForm() {
                           }
                         }
                       } catch (e: any) {
-                        if (e?.code !== 'ERR_REQUEST_CANCELED') {
-                          const errorMsg = getAuthErrorMessage(e);
-                          setSocialAuthError(errorMsg);
+                        if (e?.code !== APPLE_CANCELED_CODE) {
+                          const timedOut = isTimeoutError(e) || e?.code === 'AUTH_STAGE_TIMEOUT';
+                          setSocialAuthError(
+                            timedOut
+                              ? getAuthErrorMessage(e)
+                              : socialAuthRetryMessage(
+                                  'apple',
+                                  appleFailureStage === 'apple_prompt' ? 'prompt' : 'token_exchange',
+                                  e
+                                )
+                          );
                           console.error('[apple] Error:', e);
                           posthogCapture('AUTH_ATTEMPT_FAILED', {
                             correlation_id: socialCorrelationId ?? 'unknown',
                             method: 'apple',
                             error_code: e?.code ?? 'unknown',
-                            outcome:
-                              isTimeoutError(e) || e?.code === 'AUTH_STAGE_TIMEOUT'
-                                ? 'timed_out'
-                                : 'rejected',
+                            failure_stage: appleFailureStage,
+                            user_initiated: false,
+                            ...describeAuthError(e),
+                            outcome: timedOut ? 'timed_out' : 'rejected',
                           });
                         }
                       } finally {
@@ -1711,7 +1753,7 @@ export function SignInForm() {
                   disabled/aria-disabled — assistive tech reads it as actionable. */}
               {isGoogleConfigured && (
                 <TouchableOpacity
-                  disabled={isSubmitting || !request || socialAuthLoading}
+                  disabled={isSubmitting || (!request && !useNativeGoogle) || socialAuthLoading}
                   onPress={async () => {
                     setSocialAuthError(null);
                     setSocialAuthLoading(true);
@@ -1721,11 +1763,38 @@ export function SignInForm() {
                     // prompt resolves) reuses it instead of minting its own.
                     const socialCorrelationId = generateCorrelationId('signin_google');
                     googleCorrelationIdRef.current = socialCorrelationId;
+                    const promptKind = useNativeGoogle ? 'native' : 'browser';
                     posthogCapture('AUTH_ATTEMPT_STARTED', {
                       correlation_id: socialCorrelationId,
                       method: 'google',
                       stage: 'google_prompt',
+                      prompt_kind: promptKind,
                     });
+                    if (useNativeGoogle) {
+                      const result = await signInWithNativeGoogle(webGoogleClientId);
+                      if (result.type === 'success') {
+                        await completeGoogleSignIn(result.idToken, 'native');
+                        return;
+                      }
+                      setSocialAuthLoading(false);
+                      if (result.type !== 'cancelled') {
+                        setSocialAuthError(socialAuthRetryMessage('google', 'prompt'));
+                      }
+                      posthogCapture('AUTH_ATTEMPT_FAILED', {
+                        correlation_id: socialCorrelationId,
+                        method: 'google',
+                        error_code:
+                          result.type === 'cancelled' ? 'google_prompt_cancelled' : result.code,
+                        failure_stage: 'google_prompt',
+                        prompt_kind: 'native',
+                        user_initiated: result.type === 'cancelled',
+                        ...(result.type === 'error'
+                          ? describeAuthError({ message: result.message })
+                          : {}),
+                        outcome: result.type === 'cancelled' ? 'cancelled' : 'unavailable',
+                      });
+                      return;
+                    }
                     try {
                       // Awaited so a throw from the native prompt surfaces here
                       // instead of becoming an unhandled rejection that leaves
@@ -1739,6 +1808,8 @@ export function SignInForm() {
                         method: 'google',
                         error_code: e?.code ?? 'google_prompt_threw',
                         failure_stage: 'google_prompt',
+                        prompt_kind: 'browser',
+                        user_initiated: false,
                         outcome: 'rejected',
                       });
                     }
@@ -1747,7 +1818,7 @@ export function SignInForm() {
                   accessibilityRole="button"
                   accessibilityLabel="Continue with Google"
                   accessibilityState={{
-                    disabled: isSubmitting || !request || socialAuthLoading,
+                    disabled: isSubmitting || (!request && !useNativeGoogle) || socialAuthLoading,
                   }}
                 >
                   {socialAuthLoading ? (
