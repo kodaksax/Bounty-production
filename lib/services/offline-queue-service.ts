@@ -35,6 +35,9 @@ export interface MessageQueueData {
   text: string;
   senderId: string;
   tempId?: string; // Temporary ID for optimistic UI
+  // Id the message is inserted with, so a replay of an attempt that already
+  // reached the server can't store it twice. Absent on items queued by older builds.
+  clientMessageId?: string;
   isEncrypted?: boolean; // optional flag indicating queued payload is encrypted
   mediaUrl?: string | null; // public URL of an attachment uploaded before going offline
   replyTo?: string | null; // id of the message this one quotes, if it is a reply
@@ -372,7 +375,8 @@ class OfflineQueueService {
       data.text,
       data.senderId,
       data.mediaUrl,
-      data.replyTo
+      data.replyTo,
+      data.clientMessageId
     );
   }
 

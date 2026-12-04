@@ -1,6 +1,7 @@
 import { RealtimeChannel } from '@supabase/supabase-js';
 import { supabase } from '../supabase';
 import { uniqueRealtimeTopic } from '../utils/realtime-topic';
+import { realtimeStatusHandler } from './realtime-health';
 
 /**
  * Reference-counted realtime subscription for a user's follower/following
@@ -41,7 +42,8 @@ export function subscribeToFollowChanges(userId: string, onChange: () => void): 
         { event: 'DELETE', schema: 'public', table: 'user_follows', filter: `following_id=eq.${userId}` },
         notify
       )
-      .subscribe();
+      // Back after a drop: refetch what was missed (lib/services/realtime-health).
+      .subscribe(realtimeStatusHandler('follows', notify));
 
     entry = { channel, listeners };
     subscriptions.set(channelName, entry);

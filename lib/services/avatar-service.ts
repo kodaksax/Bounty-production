@@ -47,7 +47,8 @@ export const avatarService = {
       })
 
       if (uploaded.status !== 'uploaded' || !uploaded.remoteUri) {
-        throw new Error('Upload failed - no remote URI returned')
+        // Shown to the user as is (e.g. app/onboarding/poster-profile.tsx).
+        throw new Error("We couldn't upload your photo. Check your connection and try again.")
       }
 
       // If profileId is provided, update the profile with the new avatar URL
@@ -57,8 +58,13 @@ export const avatarService = {
         })
 
         if (!updatedProfile) {
-          // Upload succeeded but profile update failed
+          // The photo is uploaded but the profile still shows the old one:
+          // not a success.
           console.error('Avatar uploaded but profile update failed')
+          return {
+            avatarUrl: null,
+            error: new Error("Your photo uploaded, but we couldn't add it to your profile. Please try again."),
+          }
         }
       }
 
