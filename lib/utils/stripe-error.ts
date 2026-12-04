@@ -121,6 +121,11 @@ export type FailureEventProps = {
   request_id?: string;
   payment_intent_id?: string;
   charge_id?: string;
+  /**
+   * Set only on an attempt Bounty stopped before Stripe because this card was
+   * already declined as fraudulent this session (lib/services/payment-method-block.ts).
+   */
+  retry_blocked?: boolean;
 };
 
 /**
