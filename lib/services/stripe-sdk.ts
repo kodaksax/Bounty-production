@@ -132,3 +132,15 @@ class StripeSdkManager {
 
 /** Shared singleton — must only be instantiated once per process. */
 export const stripeSdk = new StripeSdkManager();
+
+/**
+ * What a payment call throws when the native SDK is not loaded (web, a
+ * missing publishable key, initStripe() failing) outside development. Nothing
+ * was sent to Stripe, so nothing was charged or saved, and retrying the same
+ * call cannot succeed.
+ */
+export function sdkUnavailableError(
+  message = 'Card payments are not available on this device right now.'
+): { type: 'api_error'; code: 'sdk_unavailable'; message: string; retryable: false } {
+  return { type: 'api_error', code: 'sdk_unavailable', message, retryable: false };
+}
