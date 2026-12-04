@@ -34,7 +34,8 @@ function isMimeType(value: string | undefined): value is string {
 }
 
 /**
- * Attachment upload service using Supabase Storage with AsyncStorage fallback.
+ * Attachment upload service using Supabase Storage. An attachment is only
+ * 'uploaded' once it is in the bucket: a device-only cache key is a failure.
  */
 export const attachmentService = {
   /**
@@ -78,6 +79,11 @@ export const attachmentService = {
 
       if (!result.success) {
         throw new Error(result.error || 'Upload failed')
+      }
+      // Portfolio items, avatars and dispute evidence are seen by other
+      // people; a key that only opens on this device is not an upload.
+      if (result.fallbackToLocal || !result.url) {
+        throw new Error('Upload did not reach storage')
       }
 
       onProgress?.(1.0)
