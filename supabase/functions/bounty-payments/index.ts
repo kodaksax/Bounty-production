@@ -1571,21 +1571,113 @@ Deno.serve(async (req: Request) => {
       }
 
       // Pre-capture: cancel the PaymentIntent (no charge ever settles).
+      let capturedBeforeCancel = false;
       if (bp.status === 'pending_payment' || bp.status === 'authorized') {
         if (bp.stripe_payment_intent_id) {
+          let cancelErr: any = null;
           try {
             await stripe.paymentIntents.cancel(bp.stripe_payment_intent_id);
-          } catch (cancelErr: any) {
-            // If it already captured between our read and now, fall through to
-            // the refund path below by re-reading status.
-            if (cancelErr?.code !== 'payment_intent_unexpected_state') {
-              if (isDefinitiveStripeRejection(cancelErr)) {
-                await releaseOwnerRefundClaim(supabaseAdmin, bountyId, userId);
-              }
+          } catch (err: any) {
+            cancelErr = err;
+          }
+          if (cancelErr) {
+            // Stripe refusing because the intent is no longer cancelable is a
+            // definite "nothing was canceled"; any other non-definitive error
+            // leaves the outcome unknown. Either way the intent's real status
+            // decides what happened, never the error alone: an intent that
+            // already succeeded (webhook still in flight) is a captured charge
+            // and must be refunded, not recorded as canceled.
+            const notCancelable = cancelErr?.code === 'payment_intent_unexpected_state';
+            if (!notCancelable && isDefinitiveStripeRejection(cancelErr)) {
+              await releaseOwnerRefundClaim(supabaseAdmin, bountyId, userId);
               throw cancelErr;
+            }
+            let livePi: any = null;
+            try {
+              livePi = await stripe.paymentIntents.retrieve(bp.stripe_payment_intent_id);
+            } catch (readErr: any) {
+              console.error('[bounty-payments] cancel: could not read payment intent state', {
+                bountyId,
+                requestId,
+                bpId: bp.id,
+                notCancelable,
+                readErrType: readErr?.type,
+              });
+            }
+            const liveStatus = livePi?.status ?? null;
+            if (liveStatus === 'succeeded') {
+              // Record the capture the payment_intent.succeeded webhook would
+              // have, then refund it in the post-capture branch below. Same
+              // non-regressing guard as the webhook.
+              const liveChargeId =
+                typeof livePi.latest_charge === 'string'
+                  ? livePi.latest_charge
+                  : (livePi.latest_charge?.id ?? null);
+              const { error: capturedErr } = (await withDbTimeout(
+                supabaseAdmin
+                  .from('bounty_payments')
+                  .update({
+                    status: 'captured',
+                    stripe_charge_id: liveChargeId,
+                    updated_at: new Date().toISOString(),
+                  })
+                  .eq('id', bp.id)
+                  .in('status', ['pending_payment', 'authorized'])
+              )) as any;
+              if (capturedErr) {
+                // The refund below still runs and writes the final status.
+                console.error('[bounty-payments] cancel: could not record late capture', {
+                  bountyId,
+                  requestId,
+                  bpId: bp.id,
+                  capturedErr,
+                });
+              }
+              bp.status = 'captured';
+              bp.stripe_charge_id = liveChargeId;
+              capturedBeforeCancel = true;
+            } else if (liveStatus !== 'canceled') {
+              if (notCancelable && liveStatus) {
+                // Nothing was canceled and nothing moved (typically still
+                // processing): release the claim so a later retry can run.
+                await releaseOwnerRefundClaim(supabaseAdmin, bountyId, userId);
+                return reply(
+                  {
+                    error:
+                      'This payment is still being processed. Nothing was changed — try again in a few minutes.',
+                    code: 'payment_processing',
+                    retryable: true,
+                  },
+                  409
+                );
+              }
+              // Outcome unknown: the cancel may still land. Keep the claim so a
+              // hire cannot slip in, and say so rather than "try again".
+              console.error('[bounty-payments] cancel outcome unconfirmed', {
+                bountyId,
+                requestId,
+                bpId: bp.id,
+                liveStatus,
+                cancelErrType: cancelErr?.type,
+                cancelErrCode: cancelErr?.code,
+              });
+              return reply(
+                {
+                  error:
+                    "We couldn't confirm whether this payment was cancelled. Nothing more will be charged — support will check it and update the bounty.",
+                  code: 'cancel_unconfirmed',
+                  retryable: false,
+                },
+                503
+              );
             }
           }
         }
+      }
+      if (
+        !capturedBeforeCancel &&
+        (bp.status === 'pending_payment' || bp.status === 'authorized')
+      ) {
         const { error: updErr } = (await withDbTimeout(
           supabaseAdmin
             .from('bounty_payments')
