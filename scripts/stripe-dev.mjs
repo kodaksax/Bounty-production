@@ -138,7 +138,7 @@ async function endpoints() {
   const needed = [
     'payment_intent.succeeded', 'payment_intent.payment_failed', 'payment_intent.canceled',
     'payment_intent.amount_capturable_updated', 'charge.refunded', 'refund.created', 'refund.updated',
-    'refund.failed', 'charge.dispute.created', 'charge.dispute.closed', 'checkout.session.completed',
+    'refund.failed', 'charge.dispute.created', 'charge.dispute.closed', 'checkout.session.completed', 'checkout.session.expired',
     'account.updated', 'transfer.created', 'transfer.reversed', 'payout.created', 'payout.paid',
     'payout.failed', 'payout.canceled',
   ];

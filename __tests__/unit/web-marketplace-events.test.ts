@@ -15,6 +15,7 @@ import {
   buildWebApplicationAcceptedEvent,
   buildWebBountyCompletedEvent,
   buildWebBountyPublishedEvent,
+  buildWebCheckoutExpiredEvent,
   deterministicEventUuid,
   sendWebBountyPublished,
 } from '../../supabase/functions/_shared/web-marketplace-events';
@@ -353,5 +354,21 @@ describe('call sites (source contract)', () => {
     expect(paid).toMatch(/\.eq\('status', 'in_progress'\)\s*\.select\('id'\)/);
     expect(paid).toMatch(/completedByThisCall: !completeErr && \(completedRows \?\? \[\]\)\.length > 0/);
     expect(posterWeb.match(/buildWebBountyCompletedEvent\(/g)).toHaveLength(2);
+  });
+});
+
+describe('web_checkout_expired', () => {
+  const PENDING = '11111111-1111-4111-8111-111111111111';
+  it('sends nothing unless this call expired the row', async () => {
+    expect(await buildWebCheckoutExpiredEvent({ expiredByThisCall: false, pendingBountyId: PENDING })).toBeNull();
+    expect(await buildWebCheckoutExpiredEvent({ expiredByThisCall: true, pendingBountyId: '' })).toBeNull();
+  });
+
+  it('uses a v5 uuid derived from the pending id, and only known modes', async () => {
+    const e = await buildWebCheckoutExpiredEvent({ expiredByThisCall: true, pendingBountyId: PENDING, checkoutMode: 'subscription' });
+    expect(e!.uuid).toBe(referenceV5(`web_checkout_expired:${PENDING}`, NAMESPACE));
+    expect(e!.uuid).toMatch(UUID_V5);
+    expect(e!.properties.checkout_mode).toBeNull();
+    expect(e!.timestamp).toBeUndefined();
   });
 });
