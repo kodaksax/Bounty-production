@@ -1,7 +1,7 @@
 import Constants from 'expo-constants';
 import { API_BASE_URL } from 'lib/config/api';
 import { analyticsService } from 'lib/services/analytics-service';
-import { failureEventProps, type FailureEventProps } from 'lib/utils/stripe-error';
+import { failureEventProps, type FailureEventProps, type PaymentFlow } from 'lib/utils/stripe-error';
 import { stripeSdk } from 'lib/services/stripe-sdk';
 import { supabase } from 'lib/supabase';
 import { logger } from 'lib/utils/error-logger';
@@ -25,6 +25,12 @@ export interface ApplePayPaymentRequest {
   description: string;
   bountyId?: string;
   attemptId?: string;
+  /**
+   * Which money flow this Apple Pay charge pays for (payment_failed's
+   * `flow`). Defaults to 'apple_pay', which means only "a caller that did
+   * not say": pass the real flow.
+   */
+  flow?: PaymentFlow;
 }
 
 export interface ApplePayResult {
@@ -220,6 +226,7 @@ class ApplePayService {
    * Process payment with Apple Pay
    */
   async processPayment(request: ApplePayPaymentRequest, authToken?: string): Promise<ApplePayResult> {
+    const flow: PaymentFlow = request.flow ?? 'apple_pay';
     try {
       await analyticsService.trackEvent('payment_initiated', {
         method: 'apple_pay',
@@ -367,7 +374,11 @@ class ApplePayService {
           ...getDiagnosticContext(),
         });
         const failure = {
-          ...failureEventProps(confirmError ?? failureMessage, 'backend_not_succeeded', 'apple_pay'),
+          ...failureEventProps(confirmError ?? failureMessage, {
+            flow,
+            fallbackCode: 'backend_not_succeeded',
+            paymentMethodType: 'apple_pay',
+          }),
           payment_intent_id: paymentIntentId,
         };
         try {
@@ -397,7 +408,7 @@ class ApplePayService {
         await analyticsService.trackEvent('payment_failed', {
           method: 'apple_pay',
           stage: 'unhandled',
-          ...failureEventProps(error, 'unknown', 'apple_pay'),
+          ...failureEventProps(error, { flow, paymentMethodType: 'apple_pay' }),
           ...getDiagnosticContext(),
         });
       } catch {
@@ -406,7 +417,7 @@ class ApplePayService {
       return {
         success: false,
         error: error instanceof Error ? error.message : 'Unknown error',
-        failure: failureEventProps(error, 'unknown', 'apple_pay'),
+        failure: failureEventProps(error, { flow, paymentMethodType: 'apple_pay' }),
       };
     }
   }

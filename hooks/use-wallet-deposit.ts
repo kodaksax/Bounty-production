@@ -8,7 +8,7 @@ import { stripeService } from '../lib/services/stripe-service';
 import { useStripe } from '../lib/stripe-context';
 import { logger } from '../lib/utils/error-logger';
 import { describePaymentFailure } from '../lib/utils/payment-failure-message';
-import { failureEventProps, type FailureEventProps } from '../lib/utils/stripe-error';
+import { failureEventProps, type FailureEventProps, type PaymentFlow } from '../lib/utils/stripe-error';
 import { useWallet } from '../lib/wallet-context';
 import { useAuthContext } from './use-auth-context';
 import { useSingleFlight } from './useSingleFlight';
@@ -39,10 +39,16 @@ export interface DepositResult {
   paymentIntentId?: string;
 }
 
-const failed = (code: string): DepositResult => ({
+const failedFor = (flow: DepositFlow, code: string): DepositResult => ({
   outcome: 'failed',
-  failure: failureEventProps(undefined, code),
+  failure: failureEventProps(undefined, { flow, fallbackCode: code }),
 });
+
+/**
+ * Which money flow a deposit pays for, payment_failed's `flow`: a wallet
+ * top-up, or the charge due when a poster hires (components/accept-funding-gate.tsx).
+ */
+export type DepositFlow = Extract<PaymentFlow, 'wallet_deposit' | 'accept_funding'>;
 
 /**
  * Shared wallet-deposit business logic behind both the general "Add Cash"
@@ -129,7 +135,8 @@ async function persistDeposit(
   return false;
 }
 
-export function useWalletDeposit() {
+export function useWalletDeposit({ flow }: { flow: DepositFlow }) {
+  const failed = (code: string) => failedFor(flow, code);
   const [isProcessing, setIsProcessing] = useState(false);
   const [isApplePayAvailable, setIsApplePayAvailable] = useState(false);
   const [isGooglePayAvailable, setIsGooglePayAvailable] = useState(false);
@@ -262,6 +269,7 @@ Platform.OS === 'ios'
 
       // processPaymentSecure handles idempotent payment intent creation and confirmation
       const result = await processPaymentSecure(numAmount, {
+        flow,
         userId: session?.user?.id,
         purpose: 'wallet_deposit',
         paymentMethodId: primaryCardPaymentMethod.id,
@@ -276,7 +284,7 @@ Platform.OS === 'ios'
     } catch (err: any) {
       console.error('Payment error:', err);
       setError(err);
-      return { outcome: 'failed', failure: failureEventProps(err, 'unknown', 'card') };
+      return { outcome: 'failed', failure: failureEventProps(err, { flow, paymentMethodType: 'card' }) };
     } finally {
       setIsProcessing(false);
     }
@@ -304,6 +312,7 @@ Platform.OS === 'ios'
         authToken: session.access_token,
         userId: session.user?.id,
         purpose: 'wallet_deposit',
+        flow,
       });
       if (result.outcome === 'succeeded') {
         await settleDeposit(numAmount, result.paymentIntentId, 'paymentSheet');
@@ -318,7 +327,10 @@ Platform.OS === 'ios'
     } catch (err: any) {
       console.error('Payment sheet error:', err);
       setError(err);
-      return { outcome: 'failed', failure: failureEventProps(err, 'unknown', 'payment_sheet') };
+      return {
+        outcome: 'failed',
+        failure: failureEventProps(err, { flow, paymentMethodType: 'payment_sheet' }),
+      };
     } finally {
       setIsProcessing(false);
     }
@@ -381,6 +393,7 @@ Platform.OS === 'ios'
         {
           amount: numAmount,
           description: 'Add Money to Wallet',
+          flow,
         },
         session?.access_token
       );
@@ -392,13 +405,14 @@ Platform.OS === 'ios'
         // user cancelled - no alert
         return { outcome: 'cancelled' };
       }
-      const failure = result.failure ?? failureEventProps(result.error, 'unknown', 'apple_pay');
+      const failure =
+        result.failure ?? failureEventProps(result.error, { flow, paymentMethodType: 'apple_pay' });
       showFailure(failure);
       return { outcome: 'failed', failure };
     } catch (err) {
       console.error('Apple Pay error:', err);
       setError(err);
-      return { outcome: 'failed', failure: failureEventProps(err, 'unknown', 'apple_pay') };
+      return { outcome: 'failed', failure: failureEventProps(err, { flow, paymentMethodType: 'apple_pay' }) };
     } finally {
       setIsProcessing(false);
     }

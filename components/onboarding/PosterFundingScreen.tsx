@@ -70,7 +70,7 @@ export function PosterFundingScreen({ styles, price, posting, onBack, onFunded, 
     showPaymentMethodsModal, setShowPaymentMethodsModal,
     primaryCardPaymentMethod, stripeLoading, stripeError, loadPaymentMethods,
     payWithCard, payWithApplePay,
-  } = useWalletDeposit();
+  } = useWalletDeposit({ flow: 'wallet_deposit' });
 
   const hasPaymentMethod = !!primaryCardPaymentMethod;
   const busy = isProcessing || stripeLoading || posting;

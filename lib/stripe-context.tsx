@@ -7,7 +7,7 @@ import {
     stripeService,
 } from './services/stripe-service';
 import { logger } from './utils/error-logger';
-import { failureEventProps, type FailureEventProps } from './utils/stripe-error';
+import { failureEventProps, type FailureEventProps, type PaymentFlow } from './utils/stripe-error';
 import { getNetworkErrorMessage } from './utils/network-connectivity';
 
 export interface ProcessPaymentResult {
@@ -35,7 +35,8 @@ interface StripeContextType {
   processPayment: (amount: number, paymentMethodId?: string) => Promise<ProcessPaymentResult>;
   processPaymentSecure: (
     amount: number,
-    options?: { userId?: string; purpose?: string; paymentMethodId?: string }
+    /** `flow`: which money flow this charge pays for (payment_failed's `flow`). */
+    options: { flow: PaymentFlow; userId?: string; purpose?: string; paymentMethodId?: string }
   ) => Promise<ProcessPaymentResult>;
   createSetupIntent: () => Promise<StripeSetupIntent | null>;
   clearError: () => void;
@@ -246,6 +247,7 @@ export const StripeProvider: React.FC<StripeProviderProps> = ({ children }) => {
     paymentMethodId?: string
   ): Promise<ProcessPaymentResult> => {
     return processPaymentSecure(amount, {
+      flow: 'wallet_deposit',
       paymentMethodId,
       purpose: 'wallet_deposit',
       userId: session?.user?.id,
@@ -254,8 +256,9 @@ export const StripeProvider: React.FC<StripeProviderProps> = ({ children }) => {
 
   const processPaymentSecure = async (
     amount: number,
-    options?: { userId?: string; purpose?: string; paymentMethodId?: string }
+    options: { flow: PaymentFlow; userId?: string; purpose?: string; paymentMethodId?: string }
   ): Promise<ProcessPaymentResult> => {
+    const { flow } = options;
     try {
       setLoadingSafe(true);
       clearError();
@@ -276,7 +279,7 @@ export const StripeProvider: React.FC<StripeProviderProps> = ({ children }) => {
       );
 
       // Use provided payment method or default payment method
-      const pmId = options?.paymentMethodId || paymentMethods[0]?.id;
+      const pmId = options.paymentMethodId || paymentMethods[0]?.id;
 
       if (!pmId) {
         throw new Error('No payment method available. Please add a payment method first.');
@@ -287,7 +290,7 @@ export const StripeProvider: React.FC<StripeProviderProps> = ({ children }) => {
         paymentIntent.client_secret,
         pmId,
         undefined,
-        { userId: options?.userId }
+        { userId: options.userId, flow }
       );
 
       if (confirmedIntent.status === 'succeeded') {
@@ -297,7 +300,11 @@ export const StripeProvider: React.FC<StripeProviderProps> = ({ children }) => {
           success: false,
           error: 'Payment was not completed. Please try again.',
           failure: {
-            ...failureEventProps(undefined, `intent_${confirmedIntent.status}`, 'card'),
+            ...failureEventProps(undefined, {
+              flow,
+              fallbackCode: `intent_${confirmedIntent.status}`,
+              paymentMethodType: 'card',
+            }),
             payment_intent_id: paymentIntent.id,
           },
         };
@@ -310,7 +317,7 @@ export const StripeProvider: React.FC<StripeProviderProps> = ({ children }) => {
       return {
         success: false,
         error: errorMessage,
-        failure: failureEventProps(err, 'unknown', 'card'),
+        failure: failureEventProps(err, { flow, paymentMethodType: 'card' }),
       };
     } finally {
       setLoadingSafe(false);
