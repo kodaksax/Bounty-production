@@ -27,8 +27,26 @@ describe('describePaymentFailure', () => {
     expect(copy.message).not.toContain('or Apple Pay');
   });
 
-  test('fraud-flavoured declines read as an ordinary bank decline', () => {
-    for (const declineCode of ['fraudulent', 'stolen_card', 'lost_card', 'generic_decline', 'do_not_honor']) {
+  test('fraudulent: the card cannot be used on Bounty, with no wallet suggestion and no fraud wording', () => {
+    const declined = describePaymentFailure(
+      sdkError({ stripeErrorCode: 'card_declined', declineCode: 'fraudulent' }, 'card'),
+      { walletName: 'Apple Pay' }
+    );
+    expect(declined).toEqual({
+      title: "This card can't be used on Bounty.",
+      message: 'Try a different card.',
+      action: 'another_method',
+    });
+    expect(`${declined.title} ${declined.message}`).not.toMatch(/fraud/i);
+
+    // A retry Bounty stopped before Stripe reads the same.
+    expect(
+      describePaymentFailure({ error_code: 'unknown', error_message: '', retry_blocked: true })
+    ).toEqual(declined);
+  });
+
+  test('other fraud-flavoured declines still read as an ordinary bank decline', () => {
+    for (const declineCode of ['stolen_card', 'lost_card', 'generic_decline', 'do_not_honor']) {
       const copy = describePaymentFailure(
         sdkError({ stripeErrorCode: 'card_declined', declineCode }, 'card'),
         { walletName: 'Apple Pay' }
