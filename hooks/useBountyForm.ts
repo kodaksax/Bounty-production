@@ -50,7 +50,10 @@ const UNCONFIRMED_MESSAGE =
  */
 async function readEscrowFunding(bountyId: string | number): Promise<'funded' | 'not_funded' | 'unknown'> {
   try {
-    const { alreadyFunded } = await getBountyFundingRequirement(bountyId)
+    const { alreadyFunded, known } = await getBountyFundingRequirement(bountyId)
+    // A read the server didn't answer comes back as "already funded"; that is
+    // a fallback, not a reading.
+    if (known === false) return 'unknown'
     return alreadyFunded ? 'funded' : 'not_funded'
   } catch {
     return 'unknown'

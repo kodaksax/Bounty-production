@@ -148,6 +148,19 @@ describe('wallet-funded bounty, escrow call failed', () => {
     expect(alertTitles()).toEqual(["We couldn't confirm this bounty"]);
   });
 
+  test('a funding read the server did not answer (known: false) is unknown, not "funded"', async () => {
+    // getBountyFundingRequirement's fallback on a failed RPC says "already funded".
+    mockGetFunding.mockResolvedValue({ alreadyFunded: true, known: false });
+    const { result, params } = setup();
+
+    await post(result);
+
+    expect(mockDelete).not.toHaveBeenCalled();
+    expect(mockCancelAndRefund).not.toHaveBeenCalled();
+    expect(params.setMyBounties).not.toHaveBeenCalled();
+    expect(alertTitles()).toEqual(["We couldn't confirm this bounty"]);
+  });
+
   test('an undo that fails leaves the bounty and says so', async () => {
     mockGetFunding.mockResolvedValue({ alreadyFunded: false });
     mockCancelAndRefund.mockRejectedValue(new Error('Failed to delete bounty'));

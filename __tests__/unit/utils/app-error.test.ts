@@ -98,6 +98,23 @@ describe('normalizeError', () => {
       });
       expect(normalizeError(offline, { kind: 'payment' }).outcome).toBe('failed');
     });
+
+    it('a read that timed out is a connection problem, not a server error', () => {
+      // withTimeout's message contains "500"; it used to classify as server.
+      const err = normalizeError(new Error('Network request timed out after 15000ms'), { kind: 'read' });
+      expect(err.category).toBe('network');
+      expect(err.message).toBe(COPY.timeout);
+      expect(err.retryable).toBe(true);
+    });
+
+    it('a supabase-js wrapped fetch failure is a connection problem, not a database error', () => {
+      const err = normalizeError(
+        { message: 'TypeError: Network request failed', details: 'x', hint: '', code: '' },
+        { kind: 'read' }
+      );
+      expect(err.category).toBe('network');
+      expect(err.code).toBe('network_error');
+    });
   });
 
   it('treats user cancellations as cancelled, never as failures', () => {

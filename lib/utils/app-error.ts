@@ -338,6 +338,29 @@ export function normalizeError(error: unknown, ctx: ErrorContext = {}): AppError
     };
   }
 
+  // A read, or a request refused before it was sent, whose answer never
+  // arrived is a connection problem whatever the wrapper's text says:
+  // withTimeout's "Network request timed out after 15000ms" contains "500",
+  // and supabase-js wraps a failed fetch with details/hint fields that read
+  // as a database error.
+  if (transport) {
+    const e = (error && typeof error === 'object' ? error : {}) as { code?: unknown };
+    const timedOut = /timed? ?out|timeout/i.test(diagnostic);
+    return {
+      ...base,
+      type: 'network',
+      code: typeof e.code === 'string' && e.code ? e.code : 'network_error',
+      category: 'network',
+      severity: 'warning',
+      recoverability: 'recoverable',
+      outcome: 'failed',
+      title: timedOut ? 'Request Timeout' : 'Connection Error',
+      message: ctx.userMessage ?? (timedOut ? COPY.timeout : COPY.network),
+      action: 'Try again',
+      retryable: true,
+    };
+  }
+
   const classified = classifyError(error);
   let category = TYPE_TO_CATEGORY[classified.type];
   if (status === 409) category = 'conflict';
