@@ -106,6 +106,26 @@ describe('MFA challenge screen — Cancel sign-in', () => {
     expect(clearAllSessionData).toHaveBeenCalledWith('test-project-storage-key');
   });
 
+  it('marks the sign-out as the user\'s own, so no "Session expired" prompt appears', async () => {
+    const { clearIntentionalSignOut, isSignOutIntentional } = require('lib/utils/session-handler');
+    clearIntentionalSignOut();
+
+    await pressCancel();
+
+    expect(isSignOutIntentional()).toBe(true);
+  });
+
+  it('signs out again locally when the revocation request returns an error', async () => {
+    signOut.mockResolvedValueOnce({ error: { name: 'AuthRetryableFetchError', message: 'Network request failed', status: 0 } });
+
+    await pressCancel();
+
+    // Second call runs with the stored session already gone: no network, and
+    // it emits SIGNED_OUT for the rest of the app.
+    expect(signOut).toHaveBeenCalledTimes(2);
+    for (const call of signOut.mock.calls) expect(call[0]).toEqual({ scope: 'local' });
+  });
+
   it('still navigates to sign-in when cleanup fails', async () => {
     signOut.mockRejectedValue(new Error('network request failed'));
     clearAllSessionData.mockRejectedValue(new Error('storage error'));

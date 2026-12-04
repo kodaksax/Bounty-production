@@ -188,3 +188,46 @@ describe('root auth gate — resume last tab', () => {
     });
   });
 });
+
+describe('root auth gate — two-factor challenge', () => {
+  const { setMfaChallengeRequired } = require('../../lib/auth/mfa-gate');
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    __resetDeferredDeepLinksForTests();
+    mockSearchParams = {};
+    mockBootstrap = { status: 'authenticated', onboardingComplete: true };
+    mockAuth = {
+      session: { user: { id: 'user-1' } },
+      isPasswordRecovery: false,
+      accountBlockedReason: null,
+      environmentError: false,
+      isAuthStale: false,
+      attemptRefresh: jest.fn(),
+    };
+  });
+
+  afterEach(() => {
+    setMfaChallengeRequired(null);
+  });
+
+  it('sends a restored aal1 session of a two-factor account to the challenge, not the app', async () => {
+    setMfaChallengeRequired('user-1');
+    mockGetRestorableLastScreen.mockResolvedValue('wallet');
+
+    render(<Index />);
+
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/auth/mfa-challenge'));
+    expect(mockReplace).toHaveBeenCalledTimes(1);
+  });
+
+  it('puts the challenge ahead of onboarding', async () => {
+    setMfaChallengeRequired('user-1');
+    mockBootstrap = { status: 'authenticated', onboardingComplete: false };
+
+    render(<Index />);
+
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/auth/mfa-challenge'));
+    expect(mockReplace).not.toHaveBeenCalledWith('/onboarding');
+  });
+});
