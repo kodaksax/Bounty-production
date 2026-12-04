@@ -13,6 +13,7 @@ import * as WebBrowser from 'expo-web-browser';
 import { useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 import { capture as posthogCapture } from '../lib/posthog';
+import { assessSessionMfa, MFA_CHALLENGE_ROUTE, type MfaSessionLike } from '../lib/auth/mfa-gate';
 import { supabase } from '../lib/supabase';
 import { runAuthStageWithTimeout } from '../lib/utils/auth-diagnostics';
 import {
@@ -26,6 +27,24 @@ import {
 // here too keeps this hook self-contained if it's ever used somewhere that
 // screen isn't loaded. Safe to call more than once.
 WebBrowser.maybeCompleteAuthSession();
+
+/**
+ * A new session of an account with a second factor goes to the challenge
+ * before the caller routes anywhere. Returns true when it did.
+ */
+function sendToMfaChallengeIfRequired(session: MfaSessionLike): boolean {
+  if (assessSessionMfa(session) === 'satisfied') return false;
+  try {
+    // Required lazily, like lib/utils/present-error.ts: keeps this hook
+    // importable where the router isn't (tests, early startup).
+    // eslint-disable-next-line @typescript-eslint/no-var-requires, global-require
+    const { router } = require('expo-router');
+    router.replace(MFA_CHALLENGE_ROUTE);
+  } catch {
+    // The root gate and session monitor route there as well.
+  }
+  return true;
+}
 
 export function useSocialAuth() {
   const [loading, setLoading] = useState(false);
@@ -170,7 +189,7 @@ export function useSocialAuth() {
           method: 'google',
           stage: 'google_token_exchange',
         });
-        const { error: authError } = await runAuthStageWithTimeout({
+        const { data: googleData, error: authError } = await runAuthStageWithTimeout({
           correlationId,
           stage: 'social-auth:google-signInWithIdToken',
           timeoutMs: AUTH_RETRY_CONFIG.SOCIAL_AUTH_TIMEOUT,
@@ -182,6 +201,7 @@ export function useSocialAuth() {
           metadata: { surface: 'useSocialAuth' },
         });
         if (authError) throw authError;
+        if (sendToMfaChallengeIfRequired(googleData?.session)) return;
         setGoogleSessionReady(true);
       } catch (e: any) {
         setError(getAuthErrorMessage(e));
@@ -265,7 +285,7 @@ export function useSocialAuth() {
       const identityToken = credential.identityToken;
       correlationId = generateCorrelationId('social_apple');
       posthogCapture('AUTH_ATTEMPT_STARTED', { correlation_id: correlationId, method: 'apple' });
-      const { error: authError } = await runAuthStageWithTimeout({
+      const { data: appleData, error: authError } = await runAuthStageWithTimeout({
         correlationId,
         stage: 'social-auth:apple-signInWithIdToken',
         timeoutMs: AUTH_RETRY_CONFIG.SOCIAL_AUTH_TIMEOUT,
@@ -277,6 +297,8 @@ export function useSocialAuth() {
         metadata: { surface: 'useSocialAuth' },
       });
       if (authError) throw authError;
+      // false: the caller must not route; the challenge screen takes over.
+      if (sendToMfaChallengeIfRequired(appleData?.session)) return false;
       return true;
     } catch (e: any) {
       if (e?.code !== 'ERR_REQUEST_CANCELED') {

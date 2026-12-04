@@ -24,6 +24,8 @@ import {
 import { analyticsService } from '../lib/services/analytics-service';
 import { authProfileService } from '../lib/services/auth-profile-service';
 import { getSentry } from '../lib/services/sentry-init';
+import { assessSessionMfa, setMfaChallengeRequired } from '../lib/auth/mfa-gate';
+import { signOutOnThisDevice } from '../lib/auth/sign-out';
 import { isSupabaseConfigured, PROJECT_STORAGE_KEY, supabase, supabaseEnv } from '../lib/supabase';
 import {
     getNetworkSnapshot,
@@ -133,6 +135,35 @@ export default function AuthProvider({ children }: PropsWithChildren) {
   const pendingAppStateRef = useRef<AppStateStatus | null>(null);
 
   /**
+   * Records whether this session still has to pass the two-factor challenge
+   * (lib/auth/mfa-gate.ts); the root gate and the session monitor keep the
+   * user on /auth/mfa-challenge until it does. Pure and synchronous, so it is
+   * safe inside the onAuthStateChange callback. When the level can't be read
+   * for an account that has a second factor, the session is removed from this
+   * device instead of being left usable.
+   */
+  const applyMfaGate = (current: Session | null | undefined) => {
+    const userId = current?.user?.id ?? null;
+    if (!current || !userId) {
+      setMfaChallengeRequired(null);
+      return;
+    }
+    const assessment = assessSessionMfa(current);
+    if (assessment === 'satisfied') {
+      setMfaChallengeRequired(null);
+      return;
+    }
+    setMfaChallengeRequired(userId);
+    if (assessment === 'indeterminate') {
+      reportWarning('[AuthProvider] Session assurance level unreadable; signing out on this device');
+      // Deferred off gotrue's auth lock (this can run inside onAuthStateChange).
+      setTimeout(() => {
+        void signOutOnThisDevice({ scope: 'local' });
+      }, 0);
+    }
+  };
+
+  /**
    * Manually refresh the session token with promise-based queueing
    * If a refresh is already in progress, subsequent calls wait for it to complete
    */
@@ -203,6 +234,7 @@ export default function AuthProvider({ children }: PropsWithChildren) {
           // Clear stale flag on success
           setIsAuthStale(false);
           if (isMountedRef.current) {
+            applyMfaGate(data.session);
             setSession(data.session);
             try {
               await authProfileService.setSession(data.session);
@@ -374,6 +406,7 @@ export default function AuthProvider({ children }: PropsWithChildren) {
           reportWarning('[AuthProvider] Restored session from local storage after startup failure');
           sessionFound = true;
           const localSession = persisted as unknown as Session;
+          applyMfaGate(localSession);
           setSession(localSession);
           setIsAuthStale(false);
           sessionIdRef.current = localSession.user?.id ?? null;
@@ -486,6 +519,10 @@ export default function AuthProvider({ children }: PropsWithChildren) {
           void resetStartupTimeoutCount().catch(e => {
             reportWarning('[AuthProvider] Failed to reset startup timeout count:', e);
           });
+          // Before the session is published: a restored aal1 session of an
+          // account with a second factor must land on the challenge, not in
+          // the app.
+          applyMfaGate(session);
           setSession(session);
           sessionIdRef.current = session.user.id;
           previousUserIdRef.current = session.user.id;
@@ -801,7 +838,11 @@ export default function AuthProvider({ children }: PropsWithChildren) {
             setIsLoading(true);
           }
 
-          // Now update the session in state (after cleanup if applicable)
+          // Now update the session in state (after cleanup if applicable).
+          // Every event re-evaluates the two-factor gate: SIGNED_IN at aal1,
+          // MFA_CHALLENGE_VERIFIED at aal2, TOKEN_REFRESHED that newly lists a
+          // factor, SIGNED_OUT clears it.
+          applyMfaGate(session);
           setSession(session);
           sessionIdRef.current = incomingUserId;
 

@@ -1,6 +1,7 @@
-import { useRouter } from 'expo-router';
+import { type Href, usePathname, useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Alert } from 'react-native';
+import { MFA_CHALLENGE_ROUTE, useMfaChallengeRequired } from '../lib/auth/mfa-gate';
 import { safeCleanup } from '../lib/utils/lifecycle';
 import {
     checkSessionExpiration,
@@ -97,6 +98,20 @@ export function useSessionMonitor(options: SessionMonitorOptions = {}) {
     // listeners) on every render where router returns a new object reference.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled]);
+
+  // Two-factor gate (lib/auth/mfa-gate.ts): while the signed-in session still
+  // has to pass the challenge, any app screen it reaches (a cold-start deep
+  // link, a social sign-in that navigated straight in, a refresh that newly
+  // lists a factor) is replaced by the challenge. "/" routes there itself, and
+  // the /auth screens hold no app content.
+  const mfaChallengeRequired = useMfaChallengeRequired();
+  const pathname = usePathname();
+  useEffect(() => {
+    if (!enabled || !mfaChallengeRequired) return;
+    if (!pathname || pathname === '/' || pathname.startsWith('/auth/')) return;
+    router.replace(MFA_CHALLENGE_ROUTE as Href);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [enabled, mfaChallengeRequired, pathname]);
 
   return sessionState;
 }

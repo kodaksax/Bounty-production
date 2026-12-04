@@ -35,6 +35,8 @@ import {
     requestEmailSignInCode,
     verifyEmailSignInCode,
 } from '../../lib/auth/email-code-sign-in';
+import { assessSessionMfa } from '../../lib/auth/mfa-gate';
+import { signOutOnThisDevice } from '../../lib/auth/sign-out';
 import useScreenBackground from '../../lib/hooks/useScreenBackground';
 import { capture as posthogCapture, identify as posthogIdentify } from '../../lib/posthog';
 import { ROUTES } from '../../lib/routes';
@@ -413,6 +415,9 @@ export function SignInForm() {
               // indistinguishable in analytics from a wrong password.
               mfaBlockedError.code = 'mfa_check_failed';
             }
+            // Fail closed all the way: don't leave the unverified session on
+            // this device.
+            await signOutOnThisDevice();
             throw mfaBlockedError;
           }
 
@@ -926,7 +931,11 @@ export function SignInForm() {
       }
 
       const { data: aal, error: aalError } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
-      if (aalError) throw aalError;
+      if (aalError) {
+        // Can't tell whether a second factor is due: don't keep the session.
+        await signOutOnThisDevice();
+        throw aalError;
+      }
       if (aal?.nextLevel === 'aal2' && aal.currentLevel !== 'aal2') {
         navigateToMfa();
         return;
@@ -1046,6 +1055,14 @@ export function SignInForm() {
 
         if (error) throw error;
         if (data.session) {
+          // Two-factor accounts complete the challenge before anything else.
+          if (assessSessionMfa(data.session) !== 'satisfied') {
+            navigateToMfa();
+            try {
+              markInitialNavigationDone();
+            } catch {}
+            return;
+          }
           console.log('[google] Sign-in successful, checking profile');
 
           // Profile check to determine onboarding status
@@ -1565,6 +1582,14 @@ export function SignInForm() {
 
                         if (error) throw error;
                         if (data.session) {
+                          // Two-factor accounts complete the challenge first.
+                          if (assessSessionMfa(data.session) !== 'satisfied') {
+                            navigateToMfa();
+                            try {
+                              markInitialNavigationDone();
+                            } catch {}
+                            return;
+                          }
                           console.log('[apple] Sign-in successful, checking profile');
 
                           // Profile check to determine onboarding status
