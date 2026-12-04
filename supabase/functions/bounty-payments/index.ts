@@ -145,12 +145,15 @@ async function resolveStripeCustomerForUser(params: {
   }
 
   let customerId: string | null = profile?.stripe_customer_id ?? null;
+  // Customer this create replaces (stale id) — part of the idempotency key.
+  let replacedCustomerId: string | null = null;
   if (customerId) {
     try {
       await stripe.customers.retrieve(customerId);
       return { customerId };
     } catch (err: any) {
       if (err?.code === 'resource_missing') {
+        replacedCustomerId = customerId;
         customerId = null;
         try {
           await withDbTimeout(
@@ -174,10 +177,16 @@ async function resolveStripeCustomerForUser(params: {
     };
   }
 
-  const customer = await stripe.customers.create({
-    email: resolvedEmail,
-    metadata: { user_id: userId },
-  });
+  // Keyed (same scheme as the payments function) so a retry after a failed
+  // profile write, or a concurrent first payment, reuses one customer instead
+  // of creating another.
+  const customer = await stripe.customers.create(
+    {
+      email: resolvedEmail,
+      metadata: { user_id: userId },
+    },
+    { idempotencyKey: `stripe_customer_${userId}_${replacedCustomerId ?? 'none'}` }
+  );
   customerId = customer.id;
 
   const updatePatch: Record<string, unknown> = { stripe_customer_id: customerId };
@@ -188,9 +197,15 @@ async function resolveStripeCustomerForUser(params: {
   if (saveRes?.error) {
     // Fallback: targeted update of just the customer id.
     try {
-      await withDbTimeout(
+      const fallbackRes = (await withDbTimeout(
         supabaseAdmin.from('profiles').update({ stripe_customer_id: customerId }).eq('id', userId)
-      );
+      )) as any;
+      if (fallbackRes?.error) {
+        console.error('[bounty-payments] could not save stripe_customer_id', {
+          userId,
+          code: fallbackRes.error.code,
+        });
+      }
     } catch (_fallbackErr) {
       /* best-effort — customer still returned; a later call will re-persist */
     }
@@ -214,6 +229,14 @@ const ACTIVE_BP_STATUSES = [
   'refunded',
   'disputed',
 ];
+
+// v3 notice kinds that notifications_type_check does not list. Their in-app
+// row is written as 'payment' (allowed, category payments); data.type keeps
+// the precise kind.
+const NOTIFICATION_ROW_TYPE_FALLBACK: Record<string, string> = {
+  release_failed: 'payment',
+  release_delayed: 'payment',
+};
 
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
@@ -449,18 +472,25 @@ Deno.serve(async (req: Request) => {
             capture_method: 'manual',
             automatic_payment_methods: { enabled: true },
             transfer_group: v3TransferGroup,
+            // No per-request values here: Stripe rejects a reused key whose
+            // parameters differ, so a request id would turn every retry into
+            // an idempotency error. The request id is logged instead.
             metadata: {
               user_id: userId,
               bounty_id: bountyId,
               purpose: 'bounty_escrow_v3',
               payment_architecture_version: '3',
-              request_id: requestId,
             },
           },
           // Stripe-level idempotency: a retried publish cannot create a
           // second authorization for the same bounty.
           { idempotencyKey: `v3_bounty_authorize_${bountyId}` }
         );
+        console.log('[bounty-payments] v3 authorization requested', {
+          bountyId,
+          requestId,
+          paymentIntentId: v3PaymentIntent.id,
+        });
 
         // Roll the authorization back if we cannot record it. An unrecorded
         // hold on a real card is the one outcome worth failing loudly for.
@@ -626,15 +656,20 @@ Deno.serve(async (req: Request) => {
           capture_method: 'automatic',
           automatic_payment_methods: { enabled: true },
           transfer_group: transferGroup,
+          // No request id: the key is fixed, so the parameters must be too.
           metadata: {
             user_id: userId,
             bounty_id: bountyId,
             purpose: 'bounty_escrow',
-            request_id: requestId,
           },
         },
         { idempotencyKey: `bounty_payment_create_${bountyId}_${amountCents}` }
       );
+      console.log('[bounty-payments] payment intent requested', {
+        bountyId,
+        requestId,
+        paymentIntentId: paymentIntent.id,
+      });
 
       // Persist the bounty_payments row. Existing terminal rows are updated by
       // id; fresh rows are inserted. The database also enforces one active row
@@ -820,21 +855,42 @@ Deno.serve(async (req: Request) => {
           bodyText: string
         ) => {
           try {
-            await supabaseAdmin.from('notifications').insert({
+            // notifications.type is CHECK-constrained; release_failed and
+            // release_delayed are not in the list, so those rows were refused
+            // (silently: the {error} was never read). Store them under the
+            // allowed generic 'payment' type and keep the precise kind in data.
+            const rowType = NOTIFICATION_ROW_TYPE_FALLBACK[type] ?? type;
+            const { error: inAppErr } = await supabaseAdmin.from('notifications').insert({
               user_id: recipientId,
-              type,
+              type: rowType,
               title,
               body: bodyText,
               category: 'payments',
               data: { bountyId, type },
             });
-            await supabaseAdmin.from('notifications_outbox').insert({
+            if (inAppErr) {
+              console.error('[bounty-payments] v3 in-app notification insert failed', {
+                bountyId,
+                requestId,
+                type,
+                code: inAppErr.code,
+              });
+            }
+            const { error: outboxErr } = await supabaseAdmin.from('notifications_outbox').insert({
               recipients: [recipientId],
               title,
               body: bodyText,
               data: { bountyId, type, skipInApp: true },
               status: 'pending',
             });
+            if (outboxErr) {
+              console.error('[bounty-payments] v3 push/email enqueue failed', {
+                bountyId,
+                requestId,
+                type,
+                code: outboxErr.code,
+              });
+            }
           } catch (notifyErr) {
             console.error('[bounty-payments] v3 notify failed (non-fatal)', {
               bountyId,
@@ -1023,8 +1079,17 @@ Deno.serve(async (req: Request) => {
           );
         }
 
-        const failCapture = async (code: string, message: string, httpStatus: number) => {
-          await withDbTimeout(
+        // outcome: 'card' = the capture was definitively refused (the poster's
+        // card really was not charged); 'transfer' = the card was charged but
+        // the transfer was refused; 'unconfirmed' = Stripe's answer is unknown.
+        // Only 'card' may tell the poster their card could not be charged.
+        const failCapture = async (
+          code: string,
+          message: string,
+          httpStatus: number,
+          outcome: 'card' | 'transfer' | 'unconfirmed' = 'card'
+        ) => {
+          const { error: failStateErr } = (await withDbTimeout(
             supabaseAdmin
               .from('bounty_v3_funding')
               .update({
@@ -1036,30 +1101,51 @@ Deno.serve(async (req: Request) => {
                 updated_at: new Date().toISOString(),
               })
               .eq('bounty_id', bountyId)
-          );
-          await supabaseAdmin
-            .from('ledger_entries')
-            .update({
-              app_state: 'failed',
-              stripe_state: 'failed',
-              updated_at: new Date().toISOString(),
-            })
-            .eq('bounty_id', bountyId)
-            .eq('leg', 'capture_release');
+          )) as any;
+          if (failStateErr) {
+            console.error('[bounty-payments] v3 could not record release failure', {
+              bountyId,
+              requestId,
+              code,
+              failStateErr,
+            });
+          }
+          // An unconfirmed outcome is not a failure: never mark an earlier
+          // capture_release leg failed on a guess.
+          if (outcome !== 'unconfirmed') {
+            await supabaseAdmin
+              .from('ledger_entries')
+              .update({
+                app_state: 'failed',
+                stripe_state: 'failed',
+                updated_at: new Date().toISOString(),
+              })
+              .eq('bounty_id', bountyId)
+              .eq('leg', 'capture_release');
+          }
           // The poster gets a retry path; the hunter is told it is delayed,
           // not lost. Neither party is left with a silently stuck bounty.
-          await notifyV3(
-            v3PosterId,
-            'release_failed',
-            'Payment could not be completed',
-            'We could not charge your card to pay this bounty. Open the bounty to try again — the hunter has been told the payment is delayed, not cancelled.'
-          );
-          await notifyV3(
-            v3HunterId,
-            'release_delayed',
-            'Your payment is delayed',
-            'There was a problem taking payment from the poster. Your payment is delayed, not lost — we have asked them to retry.'
-          );
+          if (outcome === 'card') {
+            await notifyV3(
+              v3PosterId,
+              'release_failed',
+              'Payment could not be completed',
+              'We could not charge your card to pay this bounty. Open the bounty to try again — the hunter has been told the payment is delayed, not cancelled.'
+            );
+            await notifyV3(
+              v3HunterId,
+              'release_delayed',
+              'Your payment is delayed',
+              'There was a problem taking payment from the poster. Your payment is delayed, not lost — we have asked them to retry.'
+            );
+          } else {
+            await notifyV3(
+              v3HunterId,
+              'release_delayed',
+              'Your payment is delayed',
+              'Your payment is delayed, not lost. We are looking into it.'
+            );
+          }
           return reply(
             { error: message, code, architectureVersion: 3, retryable: true },
             httpStatus
@@ -1076,27 +1162,90 @@ Deno.serve(async (req: Request) => {
         } catch {
           return reply({ error: 'Hunter payout account changed or is busy. Resume/cancel account replacement or contact support for reconciliation.', code: 'account_operation_blocked' }, 409);
         }
+        const captureUnconfirmedMessage =
+          'We could not confirm the charge. Financial operations are blocked until support reconciles this release.';
         let v3Captured: any;
-        try {
-          v3Captured = await stripe.paymentIntents.capture(
-            v3Funding.stripe_payment_intent_id,
-            {},
-            { idempotencyKey: `v3_capture_${bountyId}` }
-          );
-        } catch (capErr: any) {
-          if (isDefinitiveStripeRejection(capErr)) await finishAccountOperation(supabaseAdmin, accountOperation);
-          else return await failCapture('capture_uncertain',
-            'We could not confirm the charge. Financial operations are blocked until support reconciles this release.', 503);
-          const expired =
-            capErr?.code === 'payment_intent_unexpected_state' ||
-            capErr?.raw?.code === 'payment_intent_unexpected_state';
-          return await failCapture(
-            expired ? 'capture_failed_expired' : 'capture_failed',
-            expired
-              ? 'The card authorization for this bounty expired and could not be charged.'
-              : (capErr?.message ?? 'The payment could not be captured.'),
-            409
-          );
+        if (v3Funding.stripe_charge_id) {
+          // An earlier attempt already captured this authorization and only a
+          // later step failed. Never capture again: once the idempotency window
+          // lapses Stripe refuses it as unexpected_state, which must not be
+          // read as an expired authorization. Read the intent instead.
+          try {
+            v3Captured = await stripe.paymentIntents.retrieve(v3Funding.stripe_payment_intent_id);
+          } catch (readErr: any) {
+            console.error('[bounty-payments] v3 could not read the captured intent', {
+              bountyId,
+              requestId,
+              readErrType: readErr?.type,
+            });
+            await finishAccountOperation(supabaseAdmin, accountOperation);
+            return reply(
+              {
+                error:
+                  'We could not reach Stripe to check this payment. No funds have moved — please try again.',
+                code: 'stripe_unavailable',
+                retryable: true,
+              },
+              503
+            );
+          }
+        } else {
+          try {
+            v3Captured = await stripe.paymentIntents.capture(
+              v3Funding.stripe_payment_intent_id,
+              {},
+              { idempotencyKey: `v3_capture_${bountyId}` }
+            );
+          } catch (capErr: any) {
+            if (!isDefinitiveStripeRejection(capErr)) {
+              return await failCapture(
+                'capture_uncertain',
+                captureUnconfirmedMessage,
+                capErr?.type === 'StripeIdempotencyError' ? 409 : 503,
+                'unconfirmed'
+              );
+            }
+            const notCapturable =
+              capErr?.code === 'payment_intent_unexpected_state' ||
+              capErr?.raw?.code === 'payment_intent_unexpected_state';
+            if (!notCapturable) {
+              await finishAccountOperation(supabaseAdmin, accountOperation);
+              return await failCapture(
+                'capture_failed',
+                capErr?.message ?? 'The payment could not be captured.',
+                409
+              );
+            }
+            // Not capturable: the intent's real status decides. 'succeeded'
+            // means an earlier capture already landed — continue to the
+            // transfer rather than asking the poster to authorize (and pay) again.
+            let livePi: any = null;
+            try {
+              livePi = await stripe.paymentIntents.retrieve(v3Funding.stripe_payment_intent_id);
+            } catch (readErr: any) {
+              console.error('[bounty-payments] v3 could not read intent after capture refusal', {
+                bountyId,
+                requestId,
+                readErrType: readErr?.type,
+              });
+            }
+            if (livePi?.status === 'succeeded') {
+              v3Captured = livePi;
+            } else if (!livePi) {
+              await finishAccountOperation(supabaseAdmin, accountOperation);
+              return await failCapture('capture_uncertain', captureUnconfirmedMessage, 503, 'unconfirmed');
+            } else {
+              await finishAccountOperation(supabaseAdmin, accountOperation);
+              const expired = ['canceled', 'requires_payment_method'].includes(livePi.status);
+              return await failCapture(
+                expired ? 'capture_failed_expired' : 'capture_failed',
+                expired
+                  ? 'The card authorization for this bounty expired and could not be charged.'
+                  : 'The payment could not be captured yet. Please try again shortly.',
+                409
+              );
+            }
+          }
         }
 
         const v3ChargeId =
@@ -1111,7 +1260,7 @@ Deno.serve(async (req: Request) => {
           );
         }
 
-        await withDbTimeout(
+        const { error: chargeRecordErr } = (await withDbTimeout(
           supabaseAdmin
             .from('bounty_v3_funding')
             .update({
@@ -1123,7 +1272,16 @@ Deno.serve(async (req: Request) => {
               updated_at: new Date().toISOString(),
             })
             .eq('bounty_id', bountyId)
-        );
+        )) as any;
+        if (chargeRecordErr) {
+          // Not fatal: a retry reads the intent back instead of re-capturing.
+          console.error('[bounty-payments] v3 could not record the captured charge', {
+            bountyId,
+            requestId,
+            chargeId: v3ChargeId,
+            chargeRecordErr,
+          });
+        }
 
         // 2. Transfer the after-fee amount, drawn from this exact charge and
         //    carrying the bounty's transfer_group.
@@ -1136,12 +1294,12 @@ Deno.serve(async (req: Request) => {
               destination: v3Hunter.stripe_connect_account_id,
               source_transaction: v3ChargeId,
               transfer_group: v3Funding.transfer_group ?? `bounty_${bountyId}`,
+              // No request id: a retry must replay this exact request.
               metadata: {
                 bounty_id: bountyId,
                 hunter_id: v3HunterId,
                 purpose: 'bounty_release_v3',
                 payment_architecture_version: '3',
-                request_id: requestId,
               },
             },
             { idempotencyKey: `v3_release_${bountyId}` }
@@ -1161,7 +1319,8 @@ Deno.serve(async (req: Request) => {
             isDefinitiveStripeRejection(trErr)
               ? (trErr?.message ?? 'The payment was captured but could not be sent to the hunter.')
               : 'We could not confirm the transfer. Financial operations are blocked until support reconciles this release.',
-            502
+            trErr?.type === 'StripeIdempotencyError' ? 409 : 502,
+            isDefinitiveStripeRejection(trErr) ? 'transfer' : 'unconfirmed'
           );
         }
 
@@ -1191,7 +1350,10 @@ Deno.serve(async (req: Request) => {
             },
           })
         )) as any;
-        if (v3RelLedgerErr) {
+        // 23505: a retry already wrote this transfer's row (one per leg+transfer).
+        const v3LedgerRecorded =
+          !v3RelLedgerErr || (v3RelLedgerErr as { code?: string }).code === '23505';
+        if (!v3LedgerRecorded) {
           console.error('[bounty-payments] v3 release ledger insert failed', {
             bountyId,
             requestId,
@@ -1212,7 +1374,30 @@ Deno.serve(async (req: Request) => {
             })
             .eq('bounty_id', bountyId)
         ) as any;
-        if (!v3RelLedgerErr && !v3FundingUpdateError) {
+        if (v3FundingUpdateError) {
+          // Stripe accepted the transfer but it is not recorded, so the
+          // transfer.created webhook cannot confirm it and the bounty would
+          // stay in progress. Not a success: a retry replays the same capture
+          // and transfer (both keyed) and records it — nothing moves twice.
+          console.error('[bounty-payments] CRITICAL: v3 transfer created but funding row not updated', {
+            bountyId,
+            requestId,
+            transferId: v3Transfer.id,
+            v3FundingUpdateError,
+          });
+          return reply(
+            {
+              error:
+                'The payment was sent but we could not record it. Try again to finish — nothing will be charged or paid twice.',
+              code: 'record_update_failed',
+              transferId: v3Transfer.id,
+              architectureVersion: 3,
+              retryable: true,
+            },
+            503
+          );
+        }
+        if (v3LedgerRecorded) {
           await finishAccountOperation(supabaseAdmin, accountOperation);
         }
 
@@ -1424,11 +1609,11 @@ Deno.serve(async (req: Request) => {
             destination: hunterProfile.stripe_connect_account_id,
             source_transaction: chargeId,
             transfer_group: bp.transfer_group ?? `bounty_${bountyId}`,
+            // No request id: a retry must replay this exact request.
             metadata: {
               bounty_id: bountyId,
               hunter_id: hunterId,
               poster_id: bp.poster_id,
-              request_id: requestId,
             },
           },
           { idempotencyKey: transferIdempotencyKey }
@@ -1444,6 +1629,19 @@ Deno.serve(async (req: Request) => {
           bpId: bp.id,
           transferErr,
         });
+        if (transferErr?.type === 'StripeIdempotencyError') {
+          // An earlier attempt under this key used different parameters and
+          // may have succeeded. Never a definite failure: verify first.
+          return reply(
+            {
+              error:
+                'An earlier release attempt for this bounty may already have gone through. Check the bounty before trying again — support can confirm it.',
+              code: 'idempotency_conflict',
+              retryable: false,
+            },
+            409
+          );
+        }
         return reply(
           {
             error:
@@ -1833,6 +2031,19 @@ Deno.serve(async (req: Request) => {
       type: err?.type,
       code: err?.code,
     });
+    if (err?.type === 'StripeIdempotencyError') {
+      // A keyed Stripe request was replayed with different parameters: the
+      // first attempt may have succeeded, so this is not a failure to retry.
+      return reply(
+        {
+          error:
+            'This payment request conflicts with an earlier attempt that may have gone through. Refresh the bounty to check its status before trying again.',
+          code: 'idempotency_conflict',
+          retryable: false,
+        },
+        409
+      );
+    }
     return reply(
       {
         error: 'Payment service temporarily unavailable. Please try again.',
