@@ -241,3 +241,48 @@ export function reportError(error: AppError, options: ErrorReportOptions = {}): 
 }
 
 export default { logClientError, logClientInfo, reportError };
+
+/** Groups "Error fetching bounty 3f2a… (attempt 2)" with its siblings. */
+export function normalizeLogMessage(message: string): string {
+  return message
+    .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '<id>')
+    .replace(/\d+/g, '<n>')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80);
+}
+
+/**
+ * Bridge for lib/utils/error-logger.ts. Its error/critical calls (several
+ * hundred, previously console-only) become structured rows grouped by
+ * message. They rank P2 unless logged as critical: a logged error was handled
+ * somewhere, so it is evidence, not an incident on its own. Never throws.
+ */
+export function reportLoggedError(
+  level: 'error' | 'critical',
+  message: string,
+  context?: Record<string, unknown>
+): void {
+  try {
+    if (process.env.NODE_ENV === 'test') return;
+    const cause = context ? (context.error ?? context.err) : undefined;
+    // eslint-disable-next-line @typescript-eslint/no-var-requires, global-require
+    const { normalizeError } = require('../utils/app-error') as typeof import('../utils/app-error');
+    const appError = normalizeError(cause ?? new Error(message), {
+      operation: normalizeLogMessage(message),
+      workflow: 'log',
+      metadata: context,
+    });
+    if (appError.outcome === 'cancelled' || appError.severity === 'info') return;
+    reportError(
+      {
+        ...appError,
+        code: appError.code === 'unknown_error' ? 'logged_error' : appError.code,
+        severity: level === 'critical' ? 'critical' : 'warning',
+      },
+      { recovery: 'none' }
+    );
+  } catch {
+    // monitoring must never break the app
+  }
+}

@@ -7,7 +7,14 @@ const captureException = jest.fn();
 jest.mock('../../../lib/posthog', () => ({ captureException: (...args: unknown[]) => captureException(...args) }));
 
 // eslint-disable-next-line import/first
-import { buildErrorReport, priorityOf, reportError, takeReportSlot } from '../../../lib/services/monitoring';
+import {
+  buildErrorReport,
+  normalizeLogMessage,
+  priorityOf,
+  reportError,
+  reportLoggedError,
+  takeReportSlot,
+} from '../../../lib/services/monitoring';
 
 function withNodeEnv(value: string, fn: () => void) {
   const previous = process.env.NODE_ENV;
@@ -109,5 +116,46 @@ describe('reportError', () => {
     });
     const err = normalizeError({ status: 503, message: 'down' }, { operation: 'report.sinkfail' });
     expect(() => withNodeEnv('production', () => reportError(err))).not.toThrow();
+  });
+});
+
+describe('reportLoggedError (logger bridge)', () => {
+  beforeEach(() => {
+    rpc.mockClear();
+    captureException.mockClear();
+  });
+
+  it('groups by message with ids and numbers removed', () => {
+    expect(normalizeLogMessage('Error fetching bounty 123e4567-e89b-12d3-a456-426614174000 attempt 3')).toBe(
+      'Error fetching bounty <id> attempt <n>'
+    );
+  });
+
+  it('records logger.error as a P2 row without paging PostHog', () => {
+    withNodeEnv('production', () =>
+      reportLoggedError('error', 'Error updating profile 42', { error: new Error('boom'), phone: '+15551234567' })
+    );
+    expect(rpc).toHaveBeenCalledWith(
+      'write_client_log',
+      expect.objectContaining({
+        p_level: 'warn',
+        p_metadata: expect.objectContaining({ priority: 'P2', workflow: 'log', operation: 'Error updating profile <n>' }),
+      })
+    );
+    expect(JSON.stringify(rpc.mock.calls[0])).not.toContain('5551234567');
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it('records logger.critical as P0 and sends it to PostHog', () => {
+    withNodeEnv('production', () => reportLoggedError('critical', 'ledger update failed after transfer'));
+    expect(rpc).toHaveBeenCalledWith('write_client_log', expect.objectContaining({ p_level: 'error' }));
+    expect(captureException).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips expected conditions (validation, not found)', () => {
+    withNodeEnv('production', () =>
+      reportLoggedError('error', 'lookup missed', { error: { code: 'PGRST116', message: 'no rows' } })
+    );
+    expect(rpc).not.toHaveBeenCalled();
   });
 });
