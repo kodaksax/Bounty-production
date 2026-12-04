@@ -29,7 +29,7 @@ import {
   StripeSetupIntent,
   validateCardNumber,
 } from './stripe-internal';
-import { stripeSdk } from './stripe-sdk';
+import { stripeSdk, sdkUnavailableError } from './stripe-sdk';
 
 class PaymentMethodsService {
   /**
@@ -82,6 +82,12 @@ class PaymentMethodsService {
 
       // Fallback: Create payment method using card details (for development/testing)
       // In production, this should use CardField or PaymentSheet
+      // Outside development nothing below reaches Stripe: it would hand back
+      // an id Stripe has never seen and report a card as saved. Refuse
+      // instead; cards are saved through the SetupIntent form.
+      if (!__DEV__) {
+        throw sdkUnavailableError("Cards can't be added this way right now. Nothing was saved.");
+      }
       // Validate basic card inputs for fallback
       const cleanNumber = cardData.cardNumber.replace(/\s/g, '');
       if (!validateCardNumber(cleanNumber)) {
