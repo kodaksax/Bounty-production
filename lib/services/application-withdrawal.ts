@@ -6,8 +6,10 @@
 // one place and can be unit-tested.
 
 import { hideBountyForHunter } from '../utils/hunter-hidden-bounties';
+import { normalizeReadError, toThrownAppError } from '../utils/read-error';
 import { analyticsService } from './analytics-service';
 import { bountyRequestService } from './bounty-request-service';
+import { reportError } from './monitoring';
 
 export type WithdrawApplicationSurface = 'my_postings' | 'inbox' | 'hunter_detail';
 
@@ -20,6 +22,32 @@ export interface WithdrawApplicationParams {
 
 export interface WithdrawApplicationResult {
   applicationId: string;
+}
+
+/**
+ * The hunter's own applications for one bounty. A failed lookup throws a
+ * connection error (an Error carrying AppError fields, so `err.message` is the
+ * user copy): resolving `[]` here used to tell an offline hunter "No
+ * application found" while their offer was still live.
+ */
+async function getOwnApplications(
+  bountyId: string | number,
+  userId: string,
+  status: 'pending' | undefined,
+  operation: string
+) {
+  try {
+    return await bountyRequestService.getAll({
+      bountyId: String(bountyId),
+      userId,
+      ...(status ? { status } : {}),
+      throwOnError: true,
+    });
+  } catch (err) {
+    const appError = normalizeReadError(err, { operation, workflow: 'bounty' });
+    reportError(appError);
+    throw toThrownAppError(appError);
+  }
 }
 
 /**
@@ -43,19 +71,12 @@ export async function withdrawApplication(
   // Scope the lookup to pending applications so the intent matches what the
   // hunter delete policy allows (own row, still pending). A non-pending row
   // deletes zero rows under RLS and would report a false success.
-  const pending = await bountyRequestService.getAll({
-    bountyId: String(bountyId),
-    userId: currentUserId,
-    status: 'pending',
-  });
+  const pending = await getOwnApplications(bountyId, currentUserId, 'pending', 'application.withdraw.lookup');
 
   if (pending.length === 0) {
     // Distinguish "never existed" from an application that existed but is no
     // longer eligible for withdrawal so the hunter sees the right recovery.
-    const all = await bountyRequestService.getAll({
-      bountyId: String(bountyId),
-      userId: currentUserId,
-    });
+    const all = await getOwnApplications(bountyId, currentUserId, undefined, 'application.withdraw.lookup');
     const existingNonPending = all.find((r) => r.status !== 'pending');
     if (existingNonPending?.status === 'accepted') {
       throw new Error(
@@ -119,10 +140,7 @@ export async function discardApplication(
     throw new Error('You must be signed in to discard an application.');
   }
 
-  const all = await bountyRequestService.getAll({
-    bountyId: String(bountyId),
-    userId: currentUserId,
-  });
+  const all = await getOwnApplications(bountyId, currentUserId, undefined, 'application.discard.lookup');
 
   const rejected = all.find((r) => r.status === 'rejected');
 

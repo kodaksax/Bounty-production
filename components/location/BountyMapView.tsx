@@ -20,7 +20,9 @@ import {
     searchBountiesNearby,
     type NearbyBounty,
 } from '../../lib/services/bounty-location-service';
+import { reportError } from '../../lib/services/monitoring';
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext';
+import { normalizeReadError } from '../../lib/utils/read-error';
 import { coarseRegionFromLocationText, getDeviceServiceabilityContext } from '../../lib/utils/serviceable-region';
 
 // Continental US centroid — starting viewport only, when we have neither the
@@ -101,6 +103,9 @@ function BountyMapViewInner({ category, height = '100%' }: BountyMapViewProps) {
   const { location: userLocation, permission } = useLocation();
   const [bounties, setBounties] = useState<NearbyBounty[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  // A failed load keeps the pins already shown and says so over the map;
+  // an empty map after a dropped connection read as "nothing near you".
+  const [loadFailed, setLoadFailed] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -112,7 +117,9 @@ function BountyMapViewInner({ category, height = '100%' }: BountyMapViewProps) {
         radiusMiles: null, // Anywhere — the map itself is the filter (pan/zoom)
         category: category ?? null,
         limit: 100,
+        throwOnError: true,
       });
+      setLoadFailed(false);
       const plottable = results.filter(
         b => b.approx_latitude != null && b.approx_longitude != null
       );
@@ -129,6 +136,12 @@ function BountyMapViewInner({ category, height = '100%' }: BountyMapViewProps) {
         metro_region: coarseRegionFromLocationText(authProfileService.getCurrentProfile()?.location),
         ...getDeviceServiceabilityContext(),
       });
+    } catch (error) {
+      reportError(normalizeReadError(error, { operation: 'map.load', workflow: 'bounty' }), {
+        screen: 'bounty_map',
+        recovery: 'retry_offered',
+      });
+      setLoadFailed(true);
     } finally {
       setIsLoading(false);
     }
@@ -192,6 +205,33 @@ function BountyMapViewInner({ category, height = '100%' }: BountyMapViewProps) {
         >
           <ActivityIndicator size="small" color={theme.primary} />
         </View>
+      )}
+
+      {!isLoading && loadFailed && (
+        <TouchableOpacity
+          onPress={() => void load()}
+          style={{
+            position: 'absolute',
+            top: 12,
+            alignSelf: 'center',
+            flexDirection: 'row',
+            alignItems: 'center',
+            backgroundColor: theme.surface,
+            borderRadius: 999,
+            borderWidth: 1,
+            borderColor: theme.border,
+            paddingHorizontal: 14,
+            paddingVertical: 8,
+          }}
+          accessibilityRole="button"
+          accessibilityLabel="Couldn't load bounties. Try again"
+          testID="map-load-error"
+        >
+          <MaterialIcons name="cloud-off" size={16} color={theme.textSecondary} />
+          <Text style={{ color: theme.text, fontWeight: '600', marginLeft: 6 }}>
+            Couldn't load bounties · Try again
+          </Text>
+        </TouchableOpacity>
       )}
 
       {selected && (
