@@ -88,7 +88,9 @@ jest.mock('app/screens/CreateBounty/quick/StepWhen', () => ({ StepWhen: () => nu
 jest.mock('app/screens/CreateBounty/quick/StepPostPublish', () => ({ StepPostPublish: () => null }));
 jest.mock('app/screens/CreateBounty/quick/PostCelebration', () => ({ PostCelebration: () => null }));
 
+import { seedBountyDraftTitle } from 'app/hooks/useBountyDraft';
 import { CreateBountyFlow } from 'app/screens/CreateBounty';
+import { analyticsService } from 'lib/services/analytics-service';
 
 const DETAIL_LABEL = 'What exactly, and when?';
 const EXAMPLE = 'One 30-minute walk for a friendly lab, Saturday morning';
@@ -133,5 +135,69 @@ describe('step 1 details in the composer draft', () => {
     render(<CreateBountyFlow entryPoint="test" />);
     await waitFor(() => expect(screen.getByLabelText(DETAIL_LABEL).props.value).toBe(DETAIL));
     expect(screen.getByLabelText('What do you need done?').props.value).toBe('Walk my dog');
+  });
+});
+
+describe('"When do you need it?" chips in the composer draft', () => {
+  it('a resumed draft keeps the chip text, and the next chip still replaces it', async () => {
+    const first = render(<CreateBountyFlow entryPoint="test" />);
+    await waitFor(() => expect(screen.getByLabelText('What do you need done?')).toBeTruthy());
+
+    await act(async () => {
+      fireEvent.changeText(screen.getByLabelText('What do you need done?'), 'Take trash to dump');
+    });
+    fireEvent.press(screen.getByTestId('step-task-when-tomorrow'));
+    await waitFor(() => expect(savedDraft().description).toBe('Take trash to dump, tomorrow.'));
+    expect(savedDraft().whenChipId).toBe('tomorrow');
+    expect(screen.getByLabelText('Next').props.accessibilityState).toEqual({ disabled: false });
+
+    first.unmount();
+    render(<CreateBountyFlow entryPoint="test" />);
+    await waitFor(() =>
+      expect(screen.getByLabelText(DETAIL_LABEL).props.value).toBe('Take trash to dump, tomorrow.')
+    );
+    expect(screen.getByTestId('step-task-when-tomorrow').props.accessibilityState).toEqual({ selected: true });
+
+    fireEvent.press(screen.getByTestId('step-task-when-this_weekend'));
+    await waitFor(() => expect(savedDraft().description).toBe('Take trash to dump, this weekend.'));
+  });
+});
+
+describe("Search's \"Post this\" (entry_point search_fallback)", () => {
+  it('opens step 1 with the title filled and the details focused, without counting that as a tap', async () => {
+    // What Search's "Post this" writes (components/search/post-from-search.ts).
+    await seedBountyDraftTitle('poster-1', 'Take trash to dump');
+    const focused: string[] = [];
+    render(<CreateBountyFlow entryPoint="search_fallback" />, {
+      createNodeMock: (element: { props: { accessibilityLabel?: string } }) => ({
+        focus: () => focused.push(element.props.accessibilityLabel ?? ''),
+        scrollTo: () => {},
+      }),
+    });
+
+    await waitFor(() => expect(focused).toEqual([DETAIL_LABEL]));
+    expect(screen.getByLabelText('What do you need done?').props.value).toBe('Take trash to dump');
+    expect(screen.getByTestId('step-task-when-chips')).toBeTruthy();
+
+    // The focus lands; it is the app's, not the poster's.
+    fireEvent(screen.getByLabelText(DETAIL_LABEL), 'focus');
+    const names = (analyticsService.trackEvent as jest.Mock).mock.calls.map((c: unknown[]) => c[0]);
+    expect(names).not.toContain('post_field_focused');
+    expect(names).not.toContain('bounty_started');
+  });
+
+  it('any other entry point leaves focus alone', async () => {
+    // What Search's "Post this" writes (components/search/post-from-search.ts).
+    await seedBountyDraftTitle('poster-1', 'Take trash to dump');
+    const focused: string[] = [];
+    render(<CreateBountyFlow entryPoint="need_help_tab" />, {
+      createNodeMock: (element: { props: { accessibilityLabel?: string } }) => ({
+        focus: () => focused.push(element.props.accessibilityLabel ?? ''),
+        scrollTo: () => {},
+      }),
+    });
+    await waitFor(() => expect(screen.getByLabelText('What do you need done?').props.value).toBe('Take trash to dump'));
+    await new Promise((r) => setTimeout(r, 400));
+    expect(focused).toEqual([]);
   });
 });

@@ -451,6 +451,11 @@ export type AnalyticsEvent =
   | 'post_title_first_typed'
   | 'post_detail_typed'
   | 'post_validation_shown'
+  // A "When do you need it?" chip under step 1's details
+  // (app/screens/CreateBounty/quick/whenChips.ts). `chip` is the chip id,
+  // `details_length_after` the trimmed details length after the tap. Never
+  // the text. Not `post_chip_tapped`, which counts template taps.
+  | 'post_when_chip_tapped'
   // Canonical terminal event for a live bounty. `post_published` (the old
   // posting-funnel terminal) was folded into this on 2026-08-28 — the two
   // used to BOTH fire on every create_flow publish, which was a duplicate.
