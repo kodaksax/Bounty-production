@@ -401,7 +401,7 @@ function CancellationResponseScreen() {
           Cancellation request not found
         </Text>
         <Text className="text-center mt-2" style={{ color: theme.textSecondary }}>
-          There's no cancellation request for this job. Please contact support if you believe this is an error.
+          {"There's no cancellation request for this job. Please contact support if you believe this is an error."}
         </Text>
         <View className="mt-6 space-y-3 w-full max-w-xs">
           <TouchableOpacity accessibilityRole="button"

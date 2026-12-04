@@ -1,7 +1,6 @@
 // Global JS error handlers to capture uncaught exceptions and unhandled promise rejections
 import { Alert } from 'react-native';
-import { reportError } from './services/monitoring';
-import { COPY, normalizeError } from './utils/app-error';
+import { COPY } from './utils/app-error';
 
 // Preserve original handlers
 const originalConsoleError = console.error;
@@ -10,10 +9,16 @@ let installed = false;
 
 /**
  * Writes an uncaught error to client_logs. PostHog's autocapture already
- * records it as `$exception`, so it is not sent there twice.
+ * records it as `$exception`, so it is not sent there twice. Required lazily:
+ * these handlers install before anything else, and monitoring pulls in the
+ * Supabase client.
  */
 function reportUncaught(error: unknown, isFatal?: boolean, operation = 'global.uncaught') {
   try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires, global-require
+    const { reportError } = require('./services/monitoring') as typeof import('./services/monitoring');
+    // eslint-disable-next-line @typescript-eslint/no-var-requires, global-require
+    const { normalizeError } = require('./utils/app-error') as typeof import('./utils/app-error');
     const appError = normalizeError(error, { operation, workflow: 'app' });
     reportError(
       { ...appError, severity: isFatal ? 'critical' : appError.severity === 'info' ? 'warning' : appError.severity },
