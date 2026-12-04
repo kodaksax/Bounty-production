@@ -13,6 +13,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ErrorState } from '../../../../components/ui/error-state';
 import { HunterDashboardSkeleton } from '../../../../components/ui/skeleton-loaders';
 import { WorkflowDisputeModal } from '../../../../components/workflow-dispute-modal';
 import { bountyRequestService } from '../../../../lib/services/bounty-request-service';
@@ -20,7 +21,12 @@ import { bountyService } from '../../../../lib/services/bounty-service';
 import type { Bounty, BountyRequest } from '../../../../lib/services/database.types';
 import { disputeService } from '../../../../lib/services/dispute-service';
 import { messageService } from '../../../../lib/services/message-service';
+import { reportError } from '../../../../lib/services/monitoring';
+import { getOrCreateJobThread } from '../../../../lib/services/supabase-messaging';
+import { sendOutcome } from '../../../../lib/messaging/send-outcome';
 import type { Conversation } from '../../../../lib/types';
+import { normalizeError, type AppError } from '../../../../lib/utils/app-error';
+import { presentError } from '../../../../lib/utils/present-error';
 import { getCurrentUserId } from '../../../../lib/utils/data-utils';
 import { formatPublicLocation } from '../../../../lib/utils/public-location';
 import { formatExactAddress, useBountyExactLocation } from '../../../../hooks/useBountyExactLocation';
@@ -53,6 +59,8 @@ import { HelperPayoutSetup } from '../../../../components/wallet/payout-setup-ca
 import { calculateHunterEarnings } from '../../../../lib/constants/fees';
 import { payoutSetupAmount } from '../../../../lib/wallet/helper-wallet';
 
+const LOAD_CONTEXT = { operation: 'hunter.work.load', workflow: 'bounty', kind: 'read' } as const;
+
 export default function HunterWorkInProgressScreen() {
   const { theme } = useAppThemeContext();
   const styles = React.useMemo(() => makeStyles(theme), [theme]);
@@ -69,7 +77,7 @@ export default function HunterWorkInProgressScreen() {
   const [bounty, setBounty] = useState<Bounty | null>(null);
   const [request, setRequest] = useState<BountyRequest | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<AppError | null>(null);
   const [messageText, setMessageText] = useState('');
   const [conversation, setConversation] = useState<Conversation | null>(null);
   const confirmSend = useChatSendProtection(conversation?.id);
@@ -117,7 +125,7 @@ export default function HunterWorkInProgressScreen() {
 
   useEffect(() => {
     if (!routeBountyId) {
-      setError('Invalid bounty id');
+      setError(normalizeError(new Error('Invalid bounty id'), LOAD_CONTEXT));
       setIsLoading(false);
       return;
     }
@@ -133,15 +141,20 @@ export default function HunterWorkInProgressScreen() {
       // Load bounty
       const bountyData = await bountyService.getById(id);
       if (!bountyData) {
-        throw new Error('Bounty not found');
+        // getById also answers null when the read failed, so this is shown
+        // as a load that didn't work, never as "not found".
+        throw new Error('Job could not be loaded');
       }
 
       setBounty(bountyData);
 
-      // Check if hunter has an accepted request for this bounty
+      // Check if hunter has an accepted request for this bounty. A failed
+      // lookup is an error to retry here: read as "no application" it sent
+      // the hired helper away to the apply page.
       const requests = await bountyRequestService.getAll({
         bountyId: id,
         userId: currentUserId,
+        throwOnError: true,
       });
 
       if (requests.length === 0) {
@@ -167,10 +180,19 @@ export default function HunterWorkInProgressScreen() {
       }
     } catch (err) {
       console.error('Error loading data:', err);
-      setError(err instanceof Error ? err.message : 'Failed to load data');
+      const appError = normalizeError(err, LOAD_CONTEXT);
+      reportError(appError, { screen: 'hunter/work-in-progress', recovery: 'retry_offered' });
+      setError(appError);
     } finally {
       setIsLoading(false);
     }
+  };
+
+  // Try again re-reads this screen's own load and the shared lifecycle.
+  const retryLoad = () => {
+    if (!routeBountyId) return;
+    void loadData(routeBountyId);
+    void lifecycle.refresh();
   };
 
   const loadConversation = async (idStr: string) => {
@@ -183,44 +205,83 @@ export default function HunterWorkInProgressScreen() {
     }
   };
 
+  // This job's thread with the poster on the server. The list read above
+  // (messageService.getConversations) is the on-device store, which only
+  // holds threads made while the server couldn't be reached, and
+  // getOrCreateJobConversation falls back to it: a message written there
+  // never reaches the poster. So send to the job's server thread, opening it
+  // if there isn't one yet; not reaching the server is an error to show.
+  const resolveJobThreadId = async (): Promise<string | null> => {
+    if (jobConversation.conversationId) return String(jobConversation.conversationId);
+    const viewerId = session?.user?.id ?? currentUserId;
+    if (!bounty || !bounty.user_id || !viewerId) return null;
+    const thread = await getOrCreateJobThread(String(viewerId), String(bounty.user_id), routeBountyId);
+    return thread?.id ? String(thread.id) : null;
+  };
+
+  // Only a message the server has is "sent". One queued on this device
+  // while offline says so; one refused (too long, empty) keeps the draft.
+  // Returns true when the draft can be cleared.
+  const showSendOutcome = (result: Parameters<typeof sendOutcome>[0], sentCopy: string): boolean => {
+    const outcome = sendOutcome(result);
+    if (outcome.kind === 'sent') {
+      showToast({ message: sentCopy });
+      return true;
+    }
+    if (outcome.kind === 'queued') {
+      showToast({ message: "You're offline. It will send when you're back online.", tone: 'info' });
+      return true;
+    }
+    showToast({ message: outcome.reason || "It wasn't sent. Please try again.", tone: 'error' });
+    return false;
+  };
+
+  // `sendStarted`: the message itself went out, so a dropped connection
+  // leaves it unknown. Before that (opening the thread) nothing was sent.
+  const presentSendError = (err: unknown, sendStarted: boolean) => {
+    presentError(
+      normalizeError(err, {
+        operation: sendStarted ? 'message.send' : 'message.open_thread',
+        workflow: 'messaging',
+        kind: sendStarted ? 'write' : 'read',
+        userMessage: "It wasn't sent. Check your connection and try again.",
+        unknownOutcomeMessage: "We couldn't confirm it was sent. Check the chat before sending it again.",
+      }),
+      { screen: 'hunter/work-in-progress', onCheckStatus: openThread }
+    );
+  };
+
   const handleSendMessage = async () => {
     const text = messageText.trim();
     if (!text || isSendingMessage || sendInFlightRef.current) return;
     sendInFlightRef.current = true;
     const isCurrentSend = captureSendScope();
     let started = false;
+    let sendStarted = false;
 
-    let conv = conversation;
     try {
       if (!(await confirmSend(text)) || !isCurrentSend()) return;
       started = true;
       setIsSendingMessage(true);
 
-      // If no existing conversation, create or get one for this bounty and participants
-      if (!conv) {
-        if (!bounty || !bounty.user_id) {
-          Alert.alert('No Conversation', 'No active conversation found for this bounty.');
-          setIsSendingMessage(false);
-          return;
-        }
-
-        // This job's thread with the poster, never an older job's.
-        conv = await messageService.getOrCreateJobConversation(String(bounty.user_id), '', routeBountyId || undefined);
-        if (!isCurrentSend()) return;
-        setConversation(conv);
+      // This job's thread with the poster, never an older job's.
+      const threadId = await resolveJobThreadId();
+      if (!isCurrentSend()) return;
+      if (!threadId) {
+        Alert.alert('No Conversation', 'No active conversation found for this bounty.');
+        return;
       }
 
-      // conv will be set by getOrCreateConversation above; no further null-check required
-
-      await messageService.sendMessage(conv.id, text);
+      sendStarted = true;
+      const result = await messageService.sendMessage(threadId, text);
       if (!isCurrentSend()) return;
+      if (!showSendOutcome(result, 'Message sent successfully!')) return;
       // Their own word moves the stage (hired → working, silent → working).
       jobConversation.reload();
       setMessageText('');
-      showToast({ message: 'Message sent successfully!' });
     } catch (err) {
       console.error('Error sending message:', err);
-      Alert.alert("Couldn't send message", "Please try again.");
+      if (isCurrentSend()) presentSendError(err, sendStarted);
     } finally {
       sendInFlightRef.current = false;
       if (started && isCurrentSend()) setIsSendingMessage(false);
@@ -237,29 +298,38 @@ export default function HunterWorkInProgressScreen() {
     sendInFlightRef.current = true;
     const isCurrentSend = captureSendScope();
     let started = false;
+    let sendStarted = false;
 
     try {
       if (!(await confirmSend(text)) || !isCurrentSend()) return;
       started = true;
       setIsPostingUpdate(true);
-      
-      // Send progress update via message
-      if (conversation) {
-        await messageService.sendMessage(
-          conversation.id,
-          `📋 Progress Update: ${text}`,
-          currentUserId
-        );
+
+      // Send progress update via message, to this job's thread with the
+      // poster (opened if there isn't one yet). With nowhere to send it, say
+      // so and keep the text: never "posted" for an update that went nowhere.
+      const threadId = await resolveJobThreadId();
+      if (!isCurrentSend()) return;
+      if (!threadId) {
+        Alert.alert('No Conversation', 'No active conversation found for this bounty.');
+        return;
       }
 
+      sendStarted = true;
+      const result = await messageService.sendMessage(
+        threadId,
+        `📋 Progress Update: ${text}`,
+        currentUserId
+      );
+
       if (!isCurrentSend()) return;
-      if (conversation) jobConversation.reload();
+      if (!showSendOutcome(result, 'Progress update posted successfully!')) return;
+      jobConversation.reload();
       setProgressUpdate('');
       setShowProgressForm(false);
-      showToast({ message: 'Progress update posted successfully!' });
     } catch (err) {
       console.error('Error posting progress update:', err);
-      Alert.alert("Couldn't post progress update", "Please try again.");
+      if (isCurrentSend()) presentSendError(err, sendStarted);
     } finally {
       sendInFlightRef.current = false;
       if (started && isCurrentSend()) setIsPostingUpdate(false);
@@ -397,27 +467,29 @@ export default function HunterWorkInProgressScreen() {
     );
   }
 
-  if (error || !bounty || !request) {
+  // A failed read says so and offers Try again; it never claims the job is
+  // gone, and never sends the hired helper somewhere else.
+  const lifecycleFailed = !lifecycle.state && (!!lifecycle.error || lifecycle.notFound);
+  if (error || (!view && lifecycleFailed)) {
+    const shown = error ?? normalizeError(new Error(lifecycle.error || 'Job could not be loaded'), LOAD_CONTEXT);
     return (
       <View style={[styles.errorContainer, { paddingTop: insets.top }]}>
-        <MaterialIcons name="error-outline" size={48} color={theme.errorText} />
-        <Text style={styles.errorText}>{error || 'Data not found'}</Text>
-        <TouchableOpacity accessibilityRole="button"
-          style={styles.retryButton}
-          onPress={() => routeBountyId && loadData(routeBountyId)}
-        >
-          <Text style={styles.retryButtonText}>Try again</Text>
-        </TouchableOpacity>
-        <TouchableOpacity accessibilityRole="button" style={styles.backButton} onPress={goBack}>
-          <Text style={styles.backButtonText}>Go back</Text>
-        </TouchableOpacity>
+        <ErrorState
+          error={shown}
+          title="We couldn't load this job"
+          onRetry={routeBountyId ? retryLoad : undefined}
+          secondaryActionLabel="Go back"
+          onSecondaryAction={goBack}
+          style={styles.errorState}
+        />
       </View>
     );
   }
 
-  if (request.status !== 'accepted' || !currentUserId ||
+  if (!bounty || !request || request.status !== 'accepted' || !currentUserId ||
     String(bounty.accepted_by ?? '') !== String(currentUserId) ||
     bounty.status !== 'in_progress' || !view) {
+    // On the way to the step that fits this job (see loadData).
     return <HunterDashboardSkeleton />;
   }
 
@@ -600,6 +672,9 @@ function makeStyles(theme: AppTheme) {
     alignItems: 'center',
     padding: 24,
     gap: 16,
+  },
+  errorState: {
+    alignSelf: 'stretch',
   },
   errorText: {
     color: theme.errorText,
