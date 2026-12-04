@@ -2,9 +2,11 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CACHE_KEYS } from '../lib/services/cached-data-service';
 import * as supabaseMessaging from '../lib/services/supabase-messaging';
 import type { Conversation } from '../lib/types';
+import { normalizeError } from '../lib/utils/app-error';
 import { getCurrentUserId } from '../lib/utils/data-utils';
 import { logger } from '../lib/utils/error-logger';
 import { useCachedData } from './useCachedData';
+import { useForegroundRefresh } from './useForegroundRefresh';
 
 interface UseConversationsResult {
   conversations: Conversation[];
@@ -37,7 +39,10 @@ export function useConversations(): UseConversationsResult {
 
   const fetchFn = useCallback(async () => {
     if (!hasValidUser) return [];
-    return supabaseMessaging.fetchConversations(currentUserId);
+    // Throws on a failed read so it isn't mistaken for an empty inbox ("No
+    // Messages Yet"). useCachedData still shows this user's saved list when
+    // there is one, and reports the error when there isn't.
+    return supabaseMessaging.fetchConversations(currentUserId, { throwOnError: true });
   }, [currentUserId, hasValidUser]);
 
   const {
@@ -61,9 +66,16 @@ export function useConversations(): UseConversationsResult {
   }, [fetchedConversations]);
 
   useEffect(() => {
-    if (fetchError) {
-      setError(fetchError.message);
-    }
+    setError(
+      fetchError
+        ? normalizeError(fetchError, {
+            operation: 'conversations.load',
+            workflow: 'messaging',
+            category: 'messaging',
+            userMessage: "We couldn't load your messages. Check your connection and try again.",
+          }).message
+        : null
+    );
   }, [fetchError]);
 
   const fetchConversations = useCallback(async (): Promise<Conversation[] | null> => {
@@ -79,7 +91,7 @@ export function useConversations(): UseConversationsResult {
     try {
       await supabaseMessaging.markAsRead(conversationId, currentUserId);
     } catch (err) {
-      // Revert on error
+      // Revert on error: the unread badge comes back from the server.
       await fetchConversations();
     }
   };
@@ -91,7 +103,16 @@ export function useConversations(): UseConversationsResult {
     try {
       await supabaseMessaging.softDeleteConversation(conversationId, currentUserId);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to delete conversation');
+      setError(
+        normalizeError(err, {
+          operation: 'conversation.delete',
+          workflow: 'messaging',
+          kind: 'write',
+          idempotent: true,
+          category: 'messaging',
+          userMessage: "We couldn't delete that conversation. Please try again.",
+        }).message
+      );
       // Revert on error
       await fetchConversations();
       // Rethrow so callers (e.g. a merged-row delete awaiting several
@@ -109,6 +130,13 @@ export function useConversations(): UseConversationsResult {
     async (): Promise<Conversation[] | null> => fetchConversations(),
     [fetchConversations]
   );
+
+  // Realtime doesn't replay what arrived while the app was in the background.
+  useForegroundRefresh(() => {
+    if (hasValidUser) {
+      refetch().catch(err => logger.error('Error refetching conversations on foreground', { error: err }));
+    }
+  });
 
   useEffect(() => {
     let unsubscribe: (() => void) | null = null;

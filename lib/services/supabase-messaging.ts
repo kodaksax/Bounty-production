@@ -462,7 +462,16 @@ function messageFromRow(msg: any): Message {
   };
 }
 
-export async function fetchMessages(conversationId: string): Promise<Message[]> {
+/**
+ * A conversation's messages. A failed read returns the cached copy, unless
+ * `throwOnError` is set: then it throws, for a caller that must tell "no
+ * messages yet" from "couldn't read them" (hooks/useMessages, which falls
+ * back to getCachedMessages itself and says the copy may be out of date).
+ */
+export async function fetchMessages(
+  conversationId: string,
+  options: { throwOnError?: boolean } = {}
+): Promise<Message[]> {
   // Guard: local/fake conv IDs (e.g. "conv-*") are not valid Supabase UUIDs
   if (!conversationId || !UUID_RE.test(conversationId)) {
     return [];
@@ -484,9 +493,15 @@ export async function fetchMessages(conversationId: string): Promise<Message[]> 
     return formattedMessages;
   } catch (error) {
     console.error('Error fetching messages:', error);
+    if (options.throwOnError) throw error;
     // Return cached data on error
     return await loadCachedMessages(conversationId);
   }
+}
+
+/** The copy of a conversation's messages saved by the last successful read. */
+export async function getCachedMessages(conversationId: string): Promise<Message[]> {
+  return loadCachedMessages(conversationId);
 }
 
 /**
@@ -896,7 +911,8 @@ export async function softDeleteConversation(
 }
 
 /**
- * Mark conversation as read for the current user
+ * Mark conversation as read for the current user. Throws on failure so a
+ * caller that cleared the unread badge optimistically can put it back.
  */
 export async function markAsRead(conversationId: string, userId: string): Promise<void> {
   try {
@@ -909,6 +925,7 @@ export async function markAsRead(conversationId: string, userId: string): Promis
     if (error) throw error;
   } catch (error) {
     console.error('Error marking conversation as read:', error);
+    throw error;
   }
 }
 
