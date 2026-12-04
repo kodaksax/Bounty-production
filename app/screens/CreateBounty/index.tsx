@@ -36,8 +36,8 @@ import { markDraftAbandoned } from 'lib/storage/abandoned-draft';
 import { useStripe } from 'lib/stripe-context';
 import { useAppThemeContext } from 'lib/themes/AppThemeContext';
 import { validateContactInfo, validateDescription } from 'lib/utils/bounty-validation';
-import { getBountyPublishError } from 'lib/utils/bounty-publish-error';
-import { getUserFriendlyError } from 'lib/utils/error-messages';
+import { describePublishError } from 'app/services/bountyPublishErrors';
+import { describeBountyUpdateError } from 'lib/services/bounty-update-error';
 import { createForegroundTimer, getMonotonicNow } from 'lib/utils/foreground-timer';
 import { useWallet } from 'lib/wallet-context';
 import { useEffect, useRef, useState } from 'react';
@@ -549,10 +549,11 @@ export function CreateBountyFlow({
       setDetailDraft(null);
       setStepDirection(-1);
     } catch (error) {
-      const userError = getUserFriendlyError(error);
+      // describeBountyUpdateError keeps the plain reason the update threw
+      // (BountyUpdateError) and turns anything raw into a sentence.
       // Alert is shimmed on web (stubs/react-native-web-alert.web.js), so no
       // platform guard — the old one made a failed save silent there.
-      Alert.alert(userError.title, `${userError.message}\n\nYour bounty is still posted.`, [
+      Alert.alert("Couldn't save", `${describeBountyUpdateError(error)}\n\nYour bounty is still posted.`, [
         { text: 'OK' },
       ]);
     } finally {
@@ -1059,10 +1060,12 @@ export function CreateBountyFlow({
           />
         )}
 
-        {submitError && (
+        {/* Web only: native shows the failure as a dialog (useBountyPublish
+            onError), and showing both put it up twice. */}
+        {submitError && Platform.OS === 'web' && (
           <View className="px-4 pb-4">
             <ErrorBanner
-              error={getBountyPublishError(submitError)}
+              error={describePublishError(submitError)}
               onDismiss={resetSubmitError}
               onAction={submitError ? () => retry(draft) : undefined}
             />
