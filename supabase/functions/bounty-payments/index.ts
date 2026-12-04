@@ -1859,6 +1859,24 @@ Deno.serve(async (req: Request) => {
                 cancelErrType: cancelErr?.type,
                 cancelErrCode: cancelErr?.code,
               });
+              // Page the admins so the copy below is true: reconciliation does
+              // not sweep bounty_payments, so nothing else would notice.
+              try {
+                const { error: alertErr } = await supabaseAdmin.rpc('fn_notify_admins', {
+                  p_type: 'payment_cancel_unconfirmed',
+                  p_severity: 'critical',
+                  p_title: 'Bounty payment cancel unconfirmed',
+                  p_body:
+                    'Stripe did not confirm a cancel and the payment intent could not be read. Check the intent in Stripe and settle the bounty payment by hand.',
+                  p_data: { bountyPaymentId: bp.id, requestId, liveStatus },
+                  p_bounty_id: bountyId,
+                });
+                if (alertErr) {
+                  console.error('[bounty-payments] cancel: admin alert failed', { bountyId, requestId, alertErr });
+                }
+              } catch (alertErr) {
+                console.error('[bounty-payments] cancel: admin alert failed', { bountyId, requestId, alertErr });
+              }
               return reply(
                 {
                   error:
