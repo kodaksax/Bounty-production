@@ -21,6 +21,7 @@ import { getAccountStatusErrorMessage } from '../utils/account-status-errors';
 import { uniqueRealtimeTopic } from '../utils/realtime-topic';
 import { EventEmitter } from '../utils/event-emitter';
 import { mediaPreviewLabel } from '../utils/message-media';
+import { newClientMessageId } from '../utils/client-message-id';
 import { logClientError } from './monitoring';
 
 // Storage keys for local cache. Conversation list cache is scoped per user so
@@ -513,21 +514,51 @@ export async function fetchMessagesForConversations(conversationIds: string[]): 
 }
 
 /**
- * Send a message in a conversation
+ * A send whose earlier attempt already created the row: the insert hit the
+ * primary key with the id this client chose. Reads that row back (RLS lets a
+ * participant read their own conversation's messages) so the retry resolves
+ * to the message that was actually stored. Null when it isn't that case.
+ */
+async function findAlreadySentMessage(
+  error: unknown,
+  clientMessageId: string,
+  senderId: string
+): Promise<any | null> {
+  const code = String((error as { code?: unknown } | null)?.code ?? '');
+  if (code !== '23505') return null;
+  const { data, error: readError } = await supabase
+    .from('messages')
+    .select('*')
+    .eq('id', clientMessageId)
+    .maybeSingle();
+  if (readError || !data || data.sender_id !== senderId) return null;
+  return data;
+}
+
+/**
+ * Send a message in a conversation.
+ *
+ * Every insert carries a client-chosen id (`options.clientMessageId`, or a
+ * new one). Pass the same id when retrying a send whose outcome is unknown:
+ * if the first attempt reached the server, the retry returns that stored
+ * message instead of inserting a duplicate.
  */
 export async function sendMessage(
   conversationId: string,
   text: string,
   senderId: string,
   mediaUrl?: string | null,
-  replyTo?: string | null
+  replyTo?: string | null,
+  options: { clientMessageId?: string } = {}
 ): Promise<Message> {
+  const clientMessageId = options.clientMessageId ?? newClientMessageId();
   try {
     // First, try the canonical column name 'text'
     // Include media_url when provided. Try several candidate field names for text and media.
     // `reply_to` links a quoted reply to the message it answers (see
     // 20251002_messaging_schema.sql); it is nullable, so only set it when given.
     const base = {
+      id: clientMessageId,
       conversation_id: conversationId,
       sender_id: senderId,
       ...(replyTo ? { reply_to: replyTo } : {}),
@@ -553,6 +584,13 @@ export async function sendMessage(
         break;
       } catch (err) {
         lastError = err;
+        const alreadySent = await findAlreadySentMessage(err, clientMessageId, senderId).catch(
+          () => null
+        );
+        if (alreadySent) {
+          inserted = alreadySent;
+          break;
+        }
         // If error indicates missing column for the attempted field, continue to next
         const msg = String((err && (err as any).message) || err);
         if (

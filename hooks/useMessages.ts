@@ -1,9 +1,10 @@
 import * as Clipboard from 'expo-clipboard';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { analyticsService } from '../lib/services/analytics-service';
 import { messageService } from '../lib/services/message-service';
 import * as supabaseMessaging from '../lib/services/supabase-messaging';
 import type { Message } from '../lib/types';
+import { newClientMessageId } from '../lib/utils/client-message-id';
 import { getCurrentUserId } from '../lib/utils/data-utils';
 
 // Module-level counter so concurrent sendMessage calls always get unique IDs,
@@ -30,6 +31,8 @@ export function useMessages(conversationId: string): UseMessagesResult {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [pinnedMessage, setPinnedMessage] = useState<Message | null>(null);
+  // Optimistic (temp-*) message id → the id its insert carries.
+  const clientIdsRef = useRef(new Map<string, string>());
   const currentUserId = getCurrentUserId();
 
   const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -62,10 +65,11 @@ export function useMessages(conversationId: string): UseMessagesResult {
   // (MessageBubble); an unstable function here silently busts that memo on
   // every render, forcing every visible message bubble to re-render (e.g. on
   // every keystroke in the composer).
-  const sendMessage = useCallback(async (
+  const send = useCallback(async (
     text: string,
     mediaUrl?: string | null,
-    replyTo?: string | null
+    replyTo?: string | null,
+    clientMessageId: string = newClientMessageId()
   ) => {
     let tempMessage: Message | undefined;
     try {
@@ -82,6 +86,9 @@ export function useMessages(conversationId: string): UseMessagesResult {
         createdAt: new Date().toISOString(),
         status: 'sending',
       };
+      // Kept until the server confirms, so "Try again" on a failed bubble
+      // resends with the same id and can't store the message twice.
+      clientIdsRef.current.set(tempMessage.id, clientMessageId);
 
       setMessages(prev => [...prev, tempMessage!]);
 
@@ -108,6 +115,7 @@ export function useMessages(conversationId: string): UseMessagesResult {
           // but also some call sites may return the Message directly; handle both.
           const sentMessage: Message =
             result && (result as any).message ? (result as any).message : (result as any);
+          clientIdsRef.current.delete(tempMessage.id);
           setMessages(prev => prev.map(m => (m.id === tempMessage!.id ? sentMessage : m)));
           return true;
         } catch (err) {
@@ -131,11 +139,18 @@ export function useMessages(conversationId: string): UseMessagesResult {
         text,
         currentUserId,
         mediaUrl ?? null,
-        replyTo ?? null
+        replyTo ?? null,
+        { clientMessageId }
       );
+      clientIdsRef.current.delete(tempMessage.id);
 
-      // Replace temp message with real one
-      setMessages(prev => prev.map(m => (m.id === tempMessage!.id ? message : m)));
+      // Replace temp message with real one (dropping a copy a refetch may
+      // already have added).
+      setMessages(prev =>
+        prev
+          .filter(m => m.id !== message.id)
+          .map(m => (m.id === tempMessage!.id ? message : m))
+      );
 
       // This call bypasses lib/services/message-service.ts (the only other
       // place `message_sent` was emitted), so without this the vast majority
@@ -165,6 +180,12 @@ export function useMessages(conversationId: string): UseMessagesResult {
     }
   }, [conversationId, currentUserId]);
 
+  const sendMessage = useCallback(
+    (text: string, mediaUrl?: string | null, replyTo?: string | null) =>
+      send(text, mediaUrl, replyTo),
+    [send]
+  );
+
   const retryMessage = useCallback(async (messageId: string) => {
     // Actually resend the failed message's original content, rather than
     // merely refetching (which cannot recover text that never reached the
@@ -179,13 +200,16 @@ export function useMessages(conversationId: string): UseMessagesResult {
       }
       return;
     }
+    const clientMessageId = clientIdsRef.current.get(messageId);
+    clientIdsRef.current.delete(messageId);
     setMessages(prev => prev.filter(m => m.id !== messageId));
-    await sendMessage(
+    await send(
       failedMessage.text,
       failedMessage.mediaUrl ?? null,
-      failedMessage.replyTo ?? null
+      failedMessage.replyTo ?? null,
+      clientMessageId
     );
-  }, [messages, fetchMessages, sendMessage]);
+  }, [messages, fetchMessages, send]);
 
   const pinMessage = useCallback(async (messageId: string) => {
     // Pin/unpin is not implemented in Supabase service yet

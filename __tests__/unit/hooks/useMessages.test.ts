@@ -3,6 +3,9 @@ import { act, renderHook, waitFor } from '@testing-library/react-native';
 import * as messageService from '../../../lib/services/message-service';
 import * as dataUtils from '../../../lib/utils/data-utils';
 jest.mock('expo-clipboard', () => ({ setStringAsync: jest.fn() }));
+jest.mock('../../../lib/services/analytics-service', () => ({
+  analyticsService: { trackEvent: jest.fn().mockResolvedValue(undefined) },
+}));
 jest.mock('../../../lib/services/message-service', () => ({
   messageService: {
     sendMessage: jest.fn(),
@@ -229,5 +232,84 @@ describe('useMessages (local conversation)', () => {
     expect(result.current.messages).toHaveLength(1);
     expect(result.current.messages[0].status).toBe('failed');
     expect(result.current.messages[0].text).toBe('hi');
+  });
+});
+
+describe('useMessages (Supabase conversation)', () => {
+  const CONV = '11111111-2222-4333-8444-555555555555';
+  const supabaseMessaging = require('../../../lib/services/supabase-messaging');
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    (dataUtils.getCurrentUserId as jest.Mock).mockReturnValue('user-1');
+    supabaseMessaging.fetchMessages.mockResolvedValue([]);
+    supabaseMessaging.subscribeToMessages.mockReturnValue(() => {});
+  });
+
+  it('retries a failed send with the same client message id, so it cannot be stored twice', async () => {
+    // First attempt: the response is lost (it may or may not have landed).
+    supabaseMessaging.sendMessage
+      .mockRejectedValueOnce(new Error('Network request failed'))
+      .mockImplementationOnce(
+        async (_c: string, text: string, sender: string, _m: unknown, _r: unknown, opts: any) => ({
+          id: opts.clientMessageId,
+          conversationId: CONV,
+          senderId: sender,
+          text,
+          createdAt: new Date().toISOString(),
+          status: 'sent',
+        })
+      );
+
+    const { useMessages } = require('../../../hooks/useMessages');
+    const { result } = renderHook(() => useMessages(CONV));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    await act(async () => {
+      await result.current.sendMessage('hello');
+    });
+    const failed = result.current.messages.find((m: any) => m.status === 'failed');
+    expect(failed).toBeTruthy();
+    const firstId = supabaseMessaging.sendMessage.mock.calls[0][5].clientMessageId;
+    expect(firstId).toMatch(/^[0-9a-f-]{36}$/);
+
+    await act(async () => {
+      await result.current.retryMessage(failed.id);
+    });
+
+    expect(supabaseMessaging.sendMessage).toHaveBeenCalledTimes(2);
+    expect(supabaseMessaging.sendMessage.mock.calls[1][5].clientMessageId).toBe(firstId);
+    expect(result.current.messages).toHaveLength(1);
+    expect(result.current.messages[0]).toEqual(
+      expect.objectContaining({ id: firstId, status: 'sent', text: 'hello' })
+    );
+  });
+
+  it('gives every new message its own client id', async () => {
+    supabaseMessaging.sendMessage.mockImplementation(
+      async (_c: string, text: string, sender: string, _m: unknown, _r: unknown, opts: any) => ({
+        id: opts.clientMessageId,
+        conversationId: CONV,
+        senderId: sender,
+        text,
+        createdAt: new Date().toISOString(),
+        status: 'sent',
+      })
+    );
+
+    const { useMessages } = require('../../../hooks/useMessages');
+    const { result } = renderHook(() => useMessages(CONV));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    await act(async () => {
+      await result.current.sendMessage('ok');
+    });
+    await act(async () => {
+      await result.current.sendMessage('ok');
+    });
+
+    const [a, b] = supabaseMessaging.sendMessage.mock.calls.map((c: any[]) => c[5].clientMessageId);
+    expect(a).not.toBe(b);
+    expect(result.current.messages).toHaveLength(2);
   });
 });

@@ -28,6 +28,7 @@ jest.mock('../../../lib/services/supabase-messaging', () => ({
   fetchMessagesForConversations: jest.fn(),
   getOrCreateConversation: jest.fn(),
   createConversation: jest.fn(),
+  sendMessage: jest.fn(),
 }));
 
 jest.mock('../../../lib/services/monitoring', () => ({
@@ -228,10 +229,14 @@ describe('Misc Message Service behaviors', () => {
         senderId: 'current-user-id',
         tempId: expect.stringMatching(/^temp-/),
         text: expect.any(String),
+        // The id the queued insert will carry, so a replay can't duplicate it.
+        clientMessageId: expect.stringMatching(/^[0-9a-f-]{36}$/),
       })
     );
 
     expect(res.message.status).toBe('sending');
+    // Queued, not sent: callers must not report it as delivered.
+    expect(res.queued).toBe(true);
   });
 
   it('returns error when sanitizeMessage throws', async () => {
@@ -534,6 +539,68 @@ describe('Message Service - E2E Encryption', () => {
   });
 
   describe('processQueuedMessage', () => {
+    const SUPABASE_CONV_ID = '11111111-2222-4333-8444-555555555555';
+
+    it('sends a queued message for a real conversation to Supabase, not the device store', async () => {
+      // Before, a message queued offline was "sent" into the on-device store
+      // on reconnect: it looked delivered and the other person never got it.
+      const stored = {
+        id: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+        conversationId: SUPABASE_CONV_ID,
+        senderId: 'current-user-id',
+        text: 'sent while offline',
+        createdAt: '2026-12-04T10:00:00Z',
+        status: 'sent' as const,
+      };
+      mockSupabaseMessaging.sendMessage.mockResolvedValue(stored as any);
+
+      const result = await messageService.processQueuedMessage(
+        SUPABASE_CONV_ID,
+        'sent while offline',
+        'current-user-id',
+        null,
+        null,
+        stored.id
+      );
+
+      expect(mockSupabaseMessaging.sendMessage).toHaveBeenCalledWith(
+        SUPABASE_CONV_ID,
+        'sent while offline',
+        'current-user-id',
+        null,
+        null,
+        { clientMessageId: stored.id }
+      );
+      expect(mockLocalMessaging.sendMessage).not.toHaveBeenCalled();
+      // The client id makes the insert idempotent; no text-matching guess.
+      expect(supabase.from).not.toHaveBeenCalled();
+      expect(result.id).toBe(stored.id);
+    });
+
+    it('rethrows a failed Supabase send so the queue keeps the message', async () => {
+      mockSupabaseMessaging.sendMessage.mockRejectedValue(new Error('Network request failed'));
+
+      await expect(
+        messageService.processQueuedMessage(SUPABASE_CONV_ID, 'hi', 'current-user-id', null, null, 'id-1')
+      ).rejects.toThrow('Network request failed');
+      expect(mockLocalMessaging.sendMessage).not.toHaveBeenCalled();
+    });
+
+    it('keeps device-only conversations in the local store', async () => {
+      mockLocalMessaging.sendMessage.mockResolvedValue({ id: 'local-1' } as any);
+
+      await messageService.processQueuedMessage('conv-local', 'hi', 'current-user-id');
+
+      expect(mockLocalMessaging.sendMessage).toHaveBeenCalledWith(
+        'conv-local',
+        'hi',
+        'current-user-id',
+        undefined,
+        undefined
+      );
+      expect(mockSupabaseMessaging.sendMessage).not.toHaveBeenCalled();
+    });
+
     it('does not dedupe replies to different originals', async () => {
       const limit = jest.fn().mockResolvedValue({
         data: [
@@ -565,8 +632,10 @@ describe('Message Service - E2E Encryption', () => {
         createdAt: '2026-09-18T00:01:00Z',
         status: 'sent' as const,
       };
-      mockLocalMessaging.sendMessage.mockResolvedValue(sent as any);
+      mockSupabaseMessaging.sendMessage.mockResolvedValue(sent as any);
 
+      // A legacy queue item (no client id) still goes through the
+      // recent-identical-message guard first.
       const result = await messageService.processQueuedMessage(
         '11111111-2222-4333-8444-555555555555',
         'same text',
@@ -575,13 +644,15 @@ describe('Message Service - E2E Encryption', () => {
         'orig-2'
       );
 
-      expect(mockLocalMessaging.sendMessage).toHaveBeenCalledWith(
+      expect(mockSupabaseMessaging.sendMessage).toHaveBeenCalledWith(
         '11111111-2222-4333-8444-555555555555',
         'same text',
         'current-user-id',
         'https://cdn.example.com/a.jpg',
-        'orig-2'
+        'orig-2',
+        { clientMessageId: undefined }
       );
+      expect(mockLocalMessaging.sendMessage).not.toHaveBeenCalled();
       expect(result.replyTo).toBe('orig-2');
     });
 
