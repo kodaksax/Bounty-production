@@ -634,6 +634,11 @@ export const messageService = {
     }
   },
 
+  /**
+   * Every 1:1 conversation the viewer shares with `otherUserId`, merged.
+   * Null only when the read succeeded and they share none; a failed read
+   * throws.
+   */
   async getFullConversationWithUser(otherUserId: string): Promise<FullConversation | null> {
     const currentUserId = getCurrentUserId();
     if (!currentUserId || !otherUserId || currentUserId === otherUserId) return null;
@@ -700,8 +705,11 @@ export const messageService = {
 
       return fullConversation;
     } catch (err) {
+      // Never null on a failed read: null means "they share no conversation",
+      // and the route answers that by opening the pair-only thread, which
+      // can point the next message at another job's thread.
       console.error('getFullConversationWithUser failed:', err);
-      return null;
+      throw err;
     }
   },
 };

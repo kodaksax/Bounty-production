@@ -536,6 +536,32 @@ describe('Message Service - E2E Encryption', () => {
       expect(result).toBeNull();
       expect(mockSupabaseMessaging.fetchMessagesForConversations).not.toHaveBeenCalled();
     });
+
+    it('throws when the shared-conversation read fails, instead of reporting "none"', async () => {
+      // null sends the route to the pair-only thread, which isn't tied to a
+      // job; a failed read must not look like "no conversation yet".
+      const eq2 = jest.fn().mockResolvedValue({ data: null, error: { message: 'timeout', code: '57014' } });
+      const is = jest.fn().mockReturnValue({ eq: eq2 });
+      const eq1 = jest.fn().mockReturnValue({ is });
+      (supabase.from as jest.Mock).mockReturnValue({ select: jest.fn().mockReturnValue({ eq: eq1 }) });
+      jest.spyOn(console, 'error').mockImplementationOnce(() => {});
+
+      await expect(messageService.getFullConversationWithUser('other-user-id')).rejects.toEqual(
+        expect.objectContaining({ code: '57014' })
+      );
+    });
+
+    it('throws when the messages read fails', async () => {
+      mockSharedConversations([
+        { conversation_id: CONV_OLD, conversations: { id: CONV_OLD, is_group: false, updated_at: '2026-01-01T00:00:00Z', created_at: null, bounty_id: null } },
+      ]);
+      mockSupabaseMessaging.fetchMessagesForConversations.mockRejectedValueOnce(new Error('Network request failed'));
+      jest.spyOn(console, 'error').mockImplementationOnce(() => {});
+
+      await expect(messageService.getFullConversationWithUser('other-user-id')).rejects.toThrow(
+        'Network request failed'
+      );
+    });
   });
 
   describe('processQueuedMessage', () => {

@@ -1,7 +1,8 @@
 'use client';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Text, View } from 'react-native';
+import { View } from 'react-native';
+import { ErrorState } from '../../../../components/ui/error-state';
 import { ScreenLoader } from '../../../../components/ui/screen-loader';
 
 import FullChatDetailScreen from 'app/tabs/full-chat-detail-screen';
@@ -18,6 +19,26 @@ import {
 import type { FullConversation } from '../../../../lib/types';
 import { getCurrentUserId } from '../../../../lib/utils/data-utils';
 import { useAppThemeContext } from '../../../../lib/themes/AppThemeContext';
+import { ROUTES } from '../../../../lib/routes';
+import { reportError } from '../../../../lib/services/monitoring';
+import { normalizeError, type AppError } from '../../../../lib/utils/app-error';
+
+function conversationLoadError(err: unknown): AppError {
+  return normalizeError(err, {
+    operation: 'conversation.load_with_user',
+    workflow: 'messaging',
+    kind: 'read',
+    category: 'messaging',
+    userMessage: "We couldn't load this conversation. Check your connection and try again.",
+  });
+}
+
+function conversationNotFound(): AppError {
+  return normalizeError(
+    { status: 404, message: 'Conversation not found' },
+    { operation: 'conversation.load_with_user', workflow: 'messaging', category: 'messaging' }
+  );
+}
 
 interface LoadedConversation {
   conversation: FullConversation;
@@ -33,7 +54,9 @@ function UserConversationRoute() {
   const router = useRouter();
 
   const [loaded, setLoaded] = useState<LoadedConversation | null>(null);
-  const [error, setError] = useState(false);
+  const [loadError, setLoadError] = useState<AppError | null>(null);
+  // Bumped by "Try again" to rerun the first load.
+  const [attempt, setAttempt] = useState(0);
 
   /**
    * The conversations AND the jobs behind them. Which thread a message goes
@@ -62,13 +85,15 @@ function UserConversationRoute() {
       return null;
     }
 
-    // Try to fetch a merged/full conversation (may be null if no messages exist)
+    // Every conversation they share. A failed read throws (it is not "none"):
+    // treating it as none opened the pair-only thread below, which isn't tied
+    // to a job, so the next message could land in the wrong job's thread.
     const conv = await messageService.getFullConversationWithUser(userId);
     if (conv) {
       return withJobs(conv);
     }
 
-    // No existing full conversation with messages — create or get a realtime conversation
+    // Confirmed: no conversation with them yet — create or get one.
     const created = await messageService.getOrCreateConversation([userId], '', undefined);
     if (!created || !created.id) {
       return null;
@@ -100,7 +125,7 @@ function UserConversationRoute() {
     let mounted = true;
 
     if (!userId) {
-      setError(true);
+      setLoadError(conversationNotFound());
       return;
     }
 
@@ -108,20 +133,23 @@ function UserConversationRoute() {
       .then(next => {
         if (!mounted) return;
         if (!next) {
-          setError(true);
+          setLoadError(conversationLoadError(new Error('Conversation could not be opened')));
           return;
         }
         setLoaded(next);
-        setError(false);
+        setLoadError(null);
       })
-      .catch(() => {
-        if (mounted) setError(true);
+      .catch(err => {
+        if (!mounted) return;
+        const appError = conversationLoadError(err);
+        reportError(appError, { screen: 'messenger/user', recovery: 'retry_offered' });
+        setLoadError(appError);
       });
 
     return () => {
       mounted = false;
     };
-  }, [loadConversation, userId]);
+  }, [loadConversation, userId, attempt]);
 
   const conversation = loaded?.conversation ?? null;
   const backingConversationIds = useMemo(() => {
@@ -149,7 +177,15 @@ function UserConversationRoute() {
     let active = true;
 
     const refreshConversation = async () => {
-      const refreshed = await loadConversation().catch(() => null);
+      // A failed refresh keeps what is on screen: replacing it with a
+      // fallback is how a reply could go to the wrong job's thread.
+      const refreshed = await loadConversation().catch(err => {
+        reportError(
+          { ...conversationLoadError(err), severity: 'warning' },
+          { screen: 'messenger/user', recovery: 'none' }
+        );
+        return null;
+      });
       if (active && refreshed) {
         setLoaded(refreshed);
       }
@@ -170,10 +206,21 @@ function UserConversationRoute() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the id list, not its identity
   }, [backingKey, loadConversation, userId]);
 
-  if (error) {
+  if (loadError && !loaded) {
     return (
-      <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
-        <Text style={{ color: theme.primaryLight }}>Unable to load conversation.</Text>
+      <View style={{ flex: 1, justifyContent: 'center', backgroundColor: theme.background }}>
+        <ErrorState
+          error={loadError}
+          title={loadError.category === 'unavailable' ? 'Conversation not found' : 'Unable to load conversation'}
+          onRetry={() => {
+            setLoadError(null);
+            setAttempt(n => n + 1);
+          }}
+          secondaryActionLabel="Back to messages"
+          onSecondaryAction={() =>
+            router.canGoBack?.() === false ? router.replace(ROUTES.TABS.MESSENGER as any) : router.back()
+          }
+        />
       </View>
     );
   }
