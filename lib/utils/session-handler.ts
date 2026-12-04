@@ -4,6 +4,7 @@
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { isAuthNetworkError } from '../auth/auth-network-error';
 import { supabase } from '../supabase';
 import { logger } from './error-logger';
 import {
@@ -31,10 +32,15 @@ export interface SessionState {
 let sessionExpirationCallback: (() => void) | null = null;
 
 /**
- * Flag to indicate if the current sign-out is intentional (user-initiated).
+ * When the current sign-out was marked intentional (user-initiated), or null.
  * This prevents showing "Session Expired" alert when user explicitly logs out.
+ *
+ * The mark only holds for INTENTIONAL_SIGN_OUT_WINDOW_MS: a sign-out that never
+ * produced SIGNED_OUT (or whose SIGNED_OUT arrived after the listener was
+ * gone) must not silence the alert for a real expiry later in the session.
  */
-let isIntentionalSignOut = false;
+let intentionalSignOutAt: number | null = null;
+const INTENTIONAL_SIGN_OUT_WINDOW_MS = 60_000;
 
 /**
  * Mark the upcoming sign-out as intentional (user-initiated).
@@ -42,7 +48,7 @@ let isIntentionalSignOut = false;
  * The flag is automatically cleared after the SIGNED_OUT event is processed.
  */
 export function markIntentionalSignOut(): void {
-  isIntentionalSignOut = true;
+  intentionalSignOutAt = Date.now();
   logger.info('Marked sign-out as intentional');
 }
 
@@ -50,14 +56,17 @@ export function markIntentionalSignOut(): void {
  * Clear the intentional sign-out flag.
  */
 export function clearIntentionalSignOut(): void {
-  isIntentionalSignOut = false;
+  intentionalSignOutAt = null;
 }
 
 /**
  * Check if the current sign-out is intentional.
  */
 export function isSignOutIntentional(): boolean {
-  return isIntentionalSignOut;
+  return (
+    intentionalSignOutAt !== null &&
+    Date.now() - intentionalSignOutAt < INTENTIONAL_SIGN_OUT_WINDOW_MS
+  );
 }
 
 /**
@@ -132,11 +141,9 @@ export async function refreshSession(): Promise<RefreshSessionResult> {
     if (error) {
       logger.error('Error refreshing session', { error });
 
-      const isNetworkError =
-        error.message?.includes('network') ||
-        error.message?.includes('fetch') ||
-        (error as { status?: number }).status === 503 ||
-        (error as { status?: number }).status === 504;
+      // auth-js reports offline/timeouts/gateway errors as
+      // AuthRetryableFetchError; message text varies by platform.
+      const isNetworkError = isAuthNetworkError(error);
 
       return { refreshed: false, isNetworkError };
     }
@@ -267,7 +274,7 @@ export function setupAuthStateListener(): () => void {
     if (event === 'SIGNED_OUT') {
       // Only trigger session expiration callback if this was NOT an intentional sign-out
       // Intentional sign-outs (user clicking "Log Out") handle their own notification
-      if (!isIntentionalSignOut && sessionExpirationCallback) {
+      if (!isSignOutIntentional() && sessionExpirationCallback) {
         sessionExpirationCallback();
       }
       // Clear the flag after processing
