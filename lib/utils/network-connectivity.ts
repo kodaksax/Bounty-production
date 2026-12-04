@@ -6,6 +6,7 @@
  */
 
 import NetInfo from '@react-native-community/netinfo';
+import { sanitizeErrorMessage } from './error-messages';
 
 export interface NetworkState {
   isConnected: boolean;
@@ -97,6 +98,8 @@ export function getNetworkErrorMessage(error: any): string {
   if (message.includes('Failed to fetch') || message.includes('Load failed')) {
     return 'Connection failed. Please check your internet and try again.';
   }
-  
-  return message;
+
+  // Anything else passes through only when it reads as copy, never as an
+  // SDK or server string ("Edge Function returned a non-2xx status code").
+  return sanitizeErrorMessage(error);
 }

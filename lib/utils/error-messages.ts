@@ -148,6 +148,21 @@ const TECHNICAL_ERROR_PATTERNS = [
   // Developer hints some services append (API hosts, env var names).
   /Hint:/,
   /EXPO_PUBLIC_/,
+  // Transport and SDK wrappers that reached users verbatim (2026-12-04
+  // audit): invokePayments' "Request failed (500): …", supabase-js
+  // FunctionsHttpError, GoTrue AuthApiError, JSON parse failures on HTML
+  // error pages, and bare HTTP status strings.
+  /Request failed \(\d{3}\)/i,
+  /\bHTTP \d{3}\b/,
+  /non-2xx/i,
+  /Edge Function/i,
+  /FunctionsHttpError|FunctionsFetchError|FunctionsRelayError/,
+  /AuthApiError|AuthRetryableFetchError|AuthSessionMissingError/,
+  /JSON Parse error|Unexpected token|is not valid JSON/i,
+  /\bTypeError\b|\bReferenceError\b|\bSyntaxError\b/,
+  /\bAbortError\b|^Aborted$/i,
+  /\bERR_[A-Z_]+\b/,
+  /\b[a-z]+(_[a-z]+){2,}\b/, // snake_case server codes like submission_review_transition_not_allowed
 ];
 
 /**
@@ -156,6 +171,134 @@ const TECHNICAL_ERROR_PATTERNS = [
 function containsTechnicalDetails(message: string): boolean {
   if (!message || typeof message !== 'string') return false;
   return TECHNICAL_ERROR_PATTERNS.some(pattern => pattern.test(message));
+}
+
+/**
+ * Strings, numeric codes and non-string messages all reach this module from
+ * catch blocks; `code.startsWith` on a number used to throw inside the
+ * classifier itself. Error instances keep their identity when nothing needs
+ * coercing (spreading one would drop its non-enumerable message).
+ */
+function coerceErrorInput(input: any): any {
+  if (typeof input === 'string') return { message: input };
+  if (!input || typeof input !== 'object') return input;
+  const badMessage = input.message !== undefined && input.message !== null && typeof input.message !== 'string';
+  const badCode = input.code !== undefined && input.code !== null && typeof input.code !== 'string';
+  if (!badMessage && !badCode) return input;
+  return {
+    ...input,
+    name: input.name,
+    message: badMessage ? String(input.message) : input.message,
+    code: badCode ? String(input.code) : input.code,
+  };
+}
+
+/**
+ * The server's own sentence from an invokePayments-style message
+ * ("Request failed (409): This bounty was already accepted"), when it is safe
+ * to show. Undefined for anything technical.
+ */
+function serverMessageOf(error: any): string | undefined {
+  const raw = typeof error?.message === 'string' ? error.message : '';
+  const stripped = raw.replace(/^Request failed \(\d{3}\):\s*/i, '').trim();
+  if (!stripped || /^HTTP \d{3}$/.test(stripped) || containsTechnicalDetails(stripped)) return undefined;
+  return stripped;
+}
+
+function hasStripeDeclineDetail(error: any): boolean {
+  const code = String(error?.code ?? '');
+  return (
+    error?.type === 'card_error' ||
+    error?.decline_code !== undefined ||
+    error?.declineCode !== undefined ||
+    code in PAYMENT_ERROR_MESSAGES
+  );
+}
+
+function userFriendlyErrorForStatus(status: number, error: any): UserFriendlyError | undefined {
+  const server = serverMessageOf(error);
+  if (status === 401) {
+    return {
+      type: 'authentication',
+      title: 'Session Expired',
+      message: 'Your session has expired. Please sign in again to continue.',
+      action: 'Sign In',
+      retryable: false,
+    };
+  }
+  if (status === 403) {
+    return {
+      type: 'authorization',
+      title: 'Access Denied',
+      message: server ?? "You don't have permission to perform this action.",
+      action: 'Go Back',
+      retryable: false,
+    };
+  }
+  if (status === 404 || status === 410) {
+    return {
+      type: 'not_found',
+      title: 'Not Found',
+      message: server ?? 'This is no longer available. It may have been removed.',
+      action: 'Go Back',
+      retryable: false,
+    };
+  }
+  if (status === 408) {
+    return {
+      type: 'network',
+      title: 'Request Timeout',
+      message: 'The request is taking too long. Please check your connection and try again.',
+      action: 'Retry',
+      retryable: true,
+    };
+  }
+  if (status === 409) {
+    return {
+      type: 'state_conflict',
+      title: 'Already Changed',
+      message: server ?? 'This was already changed. Refresh to see the latest.',
+      action: 'Refresh',
+      retryable: false,
+    };
+  }
+  if (status === 413) {
+    return {
+      type: 'validation',
+      title: 'Too Large',
+      message: 'That file is too large. Choose a smaller one and try again.',
+      action: 'Fix Input',
+      retryable: false,
+    };
+  }
+  if (status === 400 || status === 422) {
+    return {
+      type: 'validation',
+      title: 'Check Your Details',
+      message: server ?? 'Please check your input and try again.',
+      action: 'Fix Input',
+      retryable: false,
+    };
+  }
+  if (status === 429) {
+    return {
+      type: 'rate_limit',
+      title: 'Please Slow Down',
+      message: "You've made too many requests. Wait a minute and try again.",
+      action: 'Wait & Retry',
+      retryable: true,
+    };
+  }
+  if (status >= 500) {
+    return {
+      type: 'server',
+      title: 'Server Error',
+      message: 'Something went wrong on our end. Please try again in a few moments.',
+      action: 'Try Later',
+      retryable: true,
+    };
+  }
+  return undefined;
 }
 
 /**
@@ -176,7 +319,8 @@ export function sanitizeErrorMessage(error: any): string {
 /**
  * Convert technical error to user-friendly error message
  */
-export function getUserFriendlyError(error: any): UserFriendlyError {
+export function getUserFriendlyError(input: any): UserFriendlyError {
+  const error = coerceErrorInput(input);
   const errorMessage = error?.message || '';
   const errorCode = error?.code || '';
 
@@ -189,6 +333,17 @@ export function getUserFriendlyError(error: any): UserFriendlyError {
       action: 'Refresh',
       retryable: false,
     };
+  }
+
+  // Edge-function responses (invokePayments, raw fetch wrappers) carry an
+  // HTTP status and type 'api_error', which the Stripe check below would
+  // otherwise claim: a 401 read as "payment service temporarily
+  // unavailable". The status is the better signal unless Stripe itself
+  // declined something.
+  const httpStatus = typeof error?.status === 'number' ? error.status : undefined;
+  if (httpStatus !== undefined && httpStatus >= 400 && !hasStripeDeclineDetail(error)) {
+    const fromStatus = userFriendlyErrorForStatus(httpStatus, error);
+    if (fromStatus) return fromStatus;
   }
 
   // Navigation context errors (React Navigation)
@@ -379,15 +534,16 @@ export function classifyError(error: any): AppErrorClassification {
 function isSupabaseError(error: any): boolean {
   if (!error) return false;
   const message = error?.message || '';
-  const code = error?.code || '';
+  const code = String(error?.code ?? '');
+  // Five-character SQLSTATEs only: a bare '422' or '429' (HTTP status
+  // stringified as a code by invokePayments) is not a Postgres error.
+  const sqlState = /^(22|23|42)[0-9A-Z]{3}$/.test(code);
 
   return (
     message.toLowerCase().includes('supabase') ||
     message.includes('PGRST') ||
     code.startsWith('PGRST') ||
-    code.startsWith('22') || // PostgreSQL error codes
-    code.startsWith('23') ||
-    code.startsWith('42') ||
+    sqlState ||
     error?.hint !== undefined ||
     error?.details !== undefined ||
     message.includes('row-level security') ||
@@ -516,8 +672,15 @@ function getStripeUserFriendlyError(error: any): UserFriendlyError {
   const code = error?.code || error?.decline_code || '';
   const type = error?.type || '';
 
-  // Card errors
-  if (type === 'card_error' || type.includes('card')) {
+  // Card errors. A decline relayed by our backend arrives as type
+  // 'api_error' with the decline in `decline_code`/`code`; it is still the
+  // payer's card, not an outage.
+  if (
+    type === 'card_error' ||
+    type.includes('card') ||
+    error?.decline_code !== undefined ||
+    (code in PAYMENT_ERROR_MESSAGES && code !== 'authentication_required')
+  ) {
     return getPaymentUserFriendlyError(error);
   }
 
