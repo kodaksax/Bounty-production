@@ -29,6 +29,11 @@ export interface ApplicationPitchModalProps {
   /** Gross amount held in escrow for a paid bounty; ignored for honor bounties. */
   grossAmount: number;
   isSubmitting: boolean;
+  /**
+   * Why the last send didn't work, shown above the send button. The caller
+   * keeps the sheet open (and so the pitch) when sending again could work.
+   */
+  errorMessage?: string | null;
   onCancel: () => void;
   /** Called with the trimmed pitch text (or null if left blank). */
   onSubmit: (pitch: string | null) => void;
@@ -58,6 +63,7 @@ export function ApplicationPitchModal({
   netEarnings,
   grossAmount,
   isSubmitting,
+  errorMessage,
   onCancel,
   onSubmit,
   onPitchStarted,
@@ -213,6 +219,16 @@ export function ApplicationPitchModal({
 
         {/* Pinned under the scroll area so "Send offer" is always on screen. */}
         <View style={styles.focusActions}>
+          {!!errorMessage && !isSubmitting && (
+            <Text
+              style={styles.sendError}
+              accessibilityRole="alert"
+              accessibilityLiveRegion="assertive"
+              testID="offer-send-error"
+            >
+              {errorMessage}
+            </Text>
+          )}
           <PosterButton
             label={primaryLabel}
             onPress={handleSubmit}
@@ -245,6 +261,7 @@ function SheetCard({ style, children }: { style: object; children: React.ReactNo
 function makeStyles(theme: AppTheme) {
   return StyleSheet.create({
     focusActions: { paddingTop: 12 },
+    sendError: { fontSize: 14, lineHeight: 20, color: theme.error, marginBottom: 8 },
     scroll: { flexShrink: 1 },
     card: {
       width: '100%',

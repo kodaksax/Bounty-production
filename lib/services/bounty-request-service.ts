@@ -5,9 +5,12 @@ import type { Bounty, BountyRequest, Profile } from 'lib/services/database.types
 import { HUNTER_CAPABILITIES_ENABLED } from '../feature-flags';
 import { isSupabaseConfigured, supabase } from 'lib/supabase';
 import { getAccountStatusErrorMessage } from 'lib/utils/account-status-errors';
+import { APPLICATION_CLOSED_CODE } from 'lib/utils/apply-failure';
+import { normalizeError } from 'lib/utils/app-error';
 import { sortApplicantsLocalFirst } from 'lib/utils/applicant-distance';
 import { getApiBase } from 'lib/utils/dev-host';
 import { logger } from 'lib/utils/error-logger';
+import { reportError } from 'lib/services/monitoring';
 
 export type BountyRequestWithDetails = BountyRequest & {
   bounty: Bounty;
@@ -615,7 +618,12 @@ export const bountyRequestService = {
    */
   async create(
     request: Omit<BountyRequest, 'id' | 'created_at'>
-  ): Promise<{ success: true; request: BountyRequest } | { success: false; error: string }> {
+  ): Promise<
+    | { success: true; request: BountyRequest }
+    // `code` is set only for failures a caller should handle specially
+    // (APPLICATION_CLOSED_CODE: an earlier offer was turned down).
+    | { success: false; error: string; code?: string }
+  > {
     try {
       // Normalize payload: ensure the canonical column `hunter_id` is present.
       // The DB table uses `hunter_id` (and poster_id), so don't add a `user_id`
@@ -782,10 +790,25 @@ export const bountyRequestService = {
                   }
                 }
 
-                // Return the most-recent row so callers can continue treating this
-                // as a successful application while the corruption is investigated.
+                // A repeat of a pending or accepted offer (a double tap, or a
+                // retry after a dropped connection) is the same offer: return
+                // it so the caller treats this as sent. An offer that was
+                // turned down is not resent by this insert, so saying "sent"
+                // would be false.
                 const existing = rows[0] as unknown as BountyRequest;
-                return { success: true, request: existing };
+                if (existing?.status === 'pending' || existing?.status === 'accepted') {
+                  return { success: true, request: existing };
+                }
+                logger.warning('Re-apply blocked by an earlier offer that is no longer open', {
+                  bountyId: normalizedRequest.bounty_id,
+                  hunterId: normalizedRequest.hunter_id,
+                  status: existing?.status,
+                });
+                return {
+                  success: false,
+                  error: "You already sent an offer for this job and it wasn't chosen, so you can't send another.",
+                  code: APPLICATION_CLOSED_CODE,
+                };
               }
             } catch (fetchErr) {
               logger.error(
@@ -1128,14 +1151,19 @@ export const bountyRequestService = {
             throw err;
           }
           // accept_in_progress: a second tap while the first is still charging.
-          if (
-            msg.includes('request_not_pending') ||
-            msg.includes('bounty_not_open') ||
-            msg.includes('accept_in_progress')
-          ) {
-            const err = new Error('Bounty or request is no longer in the expected state');
+          const conflictReason = ['request_not_pending', 'bounty_not_open', 'accept_in_progress'].find(
+            (reason) => msg.includes(reason)
+          );
+          if (conflictReason) {
+            // The reason stays in the message: classifyAcceptFundingError
+            // reads the message, and without it a bounty that was already
+            // hired or closed read as "hasn't been funded yet, try again".
+            const err = new Error(
+              `Bounty or request is no longer in the expected state (${conflictReason})`
+            );
             (err as any).status = 409;
             (err as any).code = (rpcError as any)?.code;
+            (err as any).reason = conflictReason;
             (err as any).rpc = rpcError;
             throw err;
           }
@@ -1229,6 +1257,34 @@ export const bountyRequestService = {
           }
         );
 
+        // supabase-js reports a failed update as { error } rather than throwing,
+        // so every rollback checks it. A request left 'accepted' on an 'open'
+        // bounty needs repairing by hand, and the log has to say so.
+        const rollBackToPending = async (context: string) => {
+          try {
+            const { error: rollbackError } = await supabase
+              .from('bounty_requests')
+              .update({ status: 'pending', updated_at: new Date().toISOString() })
+              .eq('id', String(requestId))
+              .eq('status', 'accepted');
+            if (rollbackError) throw rollbackError;
+          } catch (rollbackErr) {
+            logger.error('Fallback: rollback of request status failed', {
+              requestId,
+              context,
+              error: rollbackErr,
+            });
+            reportError(
+              normalizeError(rollbackErr, {
+                operation: 'accept_request.fallback_rollback',
+                workflow: 'bounty',
+                kind: 'write',
+                metadata: { context },
+              })
+            );
+          }
+        };
+
         result = await this.updateStatus(requestId, 'accepted');
 
         if (result) {
@@ -1258,39 +1314,30 @@ export const bountyRequestService = {
                 bountyId: result.bounty_id,
                 error: bountyUpdateError,
               });
-              try {
-                await supabase
-                  .from('bounty_requests')
-                  .update({ status: 'pending', updated_at: new Date().toISOString() })
-                  .eq('id', String(requestId))
-                  .eq('status', 'accepted');
-              } catch (rollbackErr) {
-                logger.error('Fallback: rollback of request status also failed', {
-                  requestId,
-                  error: rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr),
-                });
-              }
+              await rollBackToPending('bounty_update_error');
               return null;
             } else if (!updatedRows || updatedRows.length === 0) {
               logger.error('Fallback: bounty already accepted or no longer open', {
                 requestId,
                 bountyId: result.bounty_id,
               });
-              await supabase
-                .from('bounty_requests')
-                .update({ status: 'pending', updated_at: new Date().toISOString() })
-                .eq('id', String(requestId))
-                .eq('status', 'accepted');
+              await rollBackToPending('bounty_not_open');
               return null;
             } else {
               // Bounty transitioned successfully — reject competing requests.
               try {
-                await supabase
+                const { error: rejectError } = await supabase
                   .from('bounty_requests')
                   .update({ status: 'rejected', updated_at: new Date().toISOString() })
                   .eq('bounty_id', String(result.bounty_id))
                   .neq('id', String(requestId))
                   .eq('status', 'pending');
+                if (rejectError) {
+                  logger.error('Fallback: error rejecting competing requests', {
+                    requestId,
+                    error: rejectError,
+                  });
+                }
               } catch (rejectErr) {
                 logger.error('Fallback: error rejecting competing requests', {
                   requestId,
@@ -1306,18 +1353,7 @@ export const bountyRequestService = {
               requestId,
               error: statusErr instanceof Error ? statusErr.message : String(statusErr),
             });
-            try {
-              await supabase
-                .from('bounty_requests')
-                .update({ status: 'pending', updated_at: new Date().toISOString() })
-                .eq('id', String(requestId))
-                .eq('status', 'accepted');
-            } catch (rollbackErr2) {
-              logger.error('Fallback: rollback after exception also failed', {
-                requestId,
-                error: rollbackErr2 instanceof Error ? rollbackErr2.message : String(rollbackErr2),
-              });
-            }
+            await rollBackToPending('bounty_update_threw');
             return null;
           }
         }

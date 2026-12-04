@@ -39,6 +39,9 @@ import { AttachmentViewerModal } from './attachment-viewer-modal'
 import { BountyTrustSignals } from './bounty-trust-signals'
 import { ReportModal } from "./ReportModal"
 import { ZipLocationModal } from './zip-location-modal'
+import { IdRequirementModal } from './id-requirement-modal'
+import { markTrustContentSurface } from '../lib/analytics/trust-content'
+import { classifyApplyFailure } from '../lib/utils/apply-failure'
 import { useApplyLocationGate } from '../hooks/useApplyLocationGate'
 import { AppModal, type ModalOrigin } from './ui/app-modal'
 import { useKeyboardInset } from './ui/keyboard-avoiding'
@@ -140,6 +143,9 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
   const [hasApplied, setHasApplied] = useState(false)
   const [requestStatus, setRequestStatus] = useState<string | null>(null)
   const [showReportModal, setShowReportModal] = useState(false)
+  // The poster requires ID verification and the server said this hunter
+  // isn't verified: offer the fix rather than a dead-end alert.
+  const [showIdRequirementModal, setShowIdRequirementModal] = useState(false)
   const [applicationMessage, setApplicationMessage] = useState('')
   // SBA-02: ZIP before applying to in-person work with no saved location.
   const applyLocationGate = useApplyLocationGate(currentUserId)
@@ -491,9 +497,12 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
       if (!currentUserId || !bounty.id) return
 
       try {
+        // throwOnError: a failed lookup leaves the last known state alone
+        // instead of reading as "hasn't applied".
         const requests = await bountyRequestService.getAll({
           bountyId: bounty.id,
           userId: currentUserId,
+          throwOnError: true,
         })
         setHasApplied(requests.length > 0)
         setRequestStatus(requests[0]?.status ?? null)
@@ -642,93 +651,114 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
 
       // If we reach here, the create returned a failure result or null
       setIsApplying(false)
-      const errorMsg = (result && (result as any).error) || 'Failed to submit application. Please try again.'
-      claimFailed(/banned|suspended/i.test(errorMsg) ? 'not_eligible' : 'validation')
-
-      // Show network-style message offering to check if the request exists
-      Alert.alert(
-        OFFER_COPY.networkTitle,
-        OFFER_COPY.networkBody,
-        [
-          {
-            text: OFFER_COPY.check,
-            onPress: async () => {
-              try {
-                setIsApplying(true)
-                const requests = await bountyRequestService.getAll({ bountyId: bounty.id, userId: currentUserId })
-                setIsApplying(false)
-                if (requests.length > 0) {
-                  setHasApplied(true)
-                  setRequestStatus(requests[0].status)
-                  const latestBounty = await bountyService.getById(bounty.id)
-                  if (latestBounty) setDetailBounty({ ...bounty, ...latestBounty } as any)
-                  Alert.alert(OFFER_COPY.foundTitle, getApplicationSafetyMessage({
-                    bounty: latestBounty ?? bounty,
-                    viewerId: currentUserId,
-                    requestStatus: requests[0].status,
-                  }), [
-                    { text: OFFER_COPY.ok, onPress: () => { router.push(`/in-progress/${bounty.id}/hunter`); setTimeout(() => handleClose(), 50) } }
-                  ])
-                } else {
-                  Alert.alert(OFFER_COPY.notFoundTitle, OFFER_COPY.notFoundBody, [
-                    { text: OFFER_COPY.retry, onPress: () => handleApplyForBounty() },
-                    { text: OFFER_COPY.cancel },
-                  ])
-                }
-              } catch (checkErr) {
-                setIsApplying(false)
-                console.error('Error checking application existence:', checkErr)
-                Alert.alert(OFFER_COPY.checkFailTitle, OFFER_COPY.checkFailBody)
-              }
-            }
-          },
-          { text: OFFER_COPY.retry, onPress: () => handleApplyForBounty() },
-          { text: OFFER_COPY.ok, style: 'cancel' }
-        ],
-        { cancelable: true }
+      handleApplyFailure(
+        (result && (result as any).error) || 'Failed to submit application. Please try again.',
+        (result as any)?.code
       )
     } catch (error) {
       console.error('Error applying for bounty:', error)
       setIsApplying(false)
-      claimFailed('network')
-      Alert.alert(
-        OFFER_COPY.networkTitle,
-        OFFER_COPY.networkBody,
-        [
-          { text: OFFER_COPY.check, onPress: async () => {
-            try {
-              setIsApplying(true)
-              const requests = await bountyRequestService.getAll({ bountyId: bounty.id, userId: currentUserId })
-              setIsApplying(false)
-              if (requests.length > 0) {
-                setHasApplied(true)
-                setRequestStatus(requests[0].status)
-                const latestBounty = await bountyService.getById(bounty.id)
-                if (latestBounty) setDetailBounty({ ...bounty, ...latestBounty } as any)
-                Alert.alert(OFFER_COPY.foundTitle, getApplicationSafetyMessage({
-                  bounty: latestBounty ?? bounty,
-                  viewerId: currentUserId,
-                  requestStatus: requests[0].status,
-                }), [
-                  { text: OFFER_COPY.ok, onPress: () => { router.push(`/in-progress/${bounty.id}/hunter`); setTimeout(() => handleClose(), 50) } }
-                ])
-              } else {
-                Alert.alert(OFFER_COPY.notFoundTitle, OFFER_COPY.notFoundBody, [
-                  { text: OFFER_COPY.retry, onPress: () => handleApplyForBounty() },
-                  { text: OFFER_COPY.cancel },
-                ])
-              }
-            } catch (checkErr) {
-              setIsApplying(false)
-              console.error('Error checking application existence:', checkErr)
-              Alert.alert(OFFER_COPY.checkFailTitle, OFFER_COPY.checkFailBody)
-            }
-          } },
-          { text: OFFER_COPY.retry, onPress: () => handleApplyForBounty() },
-          { text: OFFER_COPY.ok, style: 'cancel' }
-        ],
-        { cancelable: true }
+      handleApplyFailure(error)
+    }
+
+    /**
+     * A refused offer gets the server's reason; only a dropped connection,
+     * where the offer may or may not have been saved, asks the hunter to
+     * check. Telling someone whose offer was refused that it "may have gone
+     * through" sent them round Check, "didn't go through", Retry, forever.
+     */
+    function handleApplyFailure(error: unknown, code?: string | null) {
+      const failure = classifyApplyFailure(error, code)
+      const text = typeof error === 'string' ? error : (error as { message?: string } | null)?.message ?? ''
+      claimFailed(
+        failure.kind === 'unconfirmed'
+          ? 'network'
+          : failure.kind === 'id_required' || /banned|suspended/i.test(text)
+            ? 'not_eligible'
+            : 'validation'
       )
+      if (failure.kind === 'id_required') {
+        setShowIdRequirementModal(true)
+        return
+      }
+      if (failure.kind === 'unconfirmed') {
+        Alert.alert(
+          OFFER_COPY.networkTitle,
+          OFFER_COPY.networkBody,
+          [
+            { text: OFFER_COPY.check, onPress: () => void checkForOffer() },
+            { text: OFFER_COPY.retry, onPress: () => handleApplyForBounty() },
+            { text: OFFER_COPY.ok, style: 'cancel' }
+          ],
+          { cancelable: true }
+        )
+        return
+      }
+      Alert.alert(failure.title, failure.message)
+      // The bounty closed under the hunter (or their earlier offer was turned
+      // down): reload it, so the button reflects what can still be done.
+      if (failure.kind === 'closed') void reloadAfterConflict()
+    }
+
+    /** "Check" after an unconfirmed send: was the offer saved? */
+    async function checkForOffer() {
+      if (!currentUserId) return
+      try {
+        setIsApplying(true)
+        // throwOnError: a check that couldn't run must not report "it didn't
+        // go through" and invite a second send.
+        const requests = await bountyRequestService.getAll({
+          bountyId: bounty.id,
+          userId: currentUserId,
+          throwOnError: true,
+        })
+        setIsApplying(false)
+        // Only a live offer is the one just sent; an earlier one that was
+        // turned down is not.
+        const offer = requests.find((r) => r.status === 'pending' || r.status === 'accepted')
+        if (offer) {
+          setHasApplied(true)
+          setRequestStatus(offer.status)
+          const latestBounty = await bountyService.getById(bounty.id)
+          if (latestBounty) setDetailBounty({ ...bounty, ...latestBounty } as any)
+          Alert.alert(OFFER_COPY.foundTitle, getApplicationSafetyMessage({
+            bounty: latestBounty ?? bounty,
+            viewerId: currentUserId,
+            requestStatus: offer.status,
+          }), [
+            { text: OFFER_COPY.ok, onPress: () => { router.push(`/in-progress/${bounty.id}/hunter`); setTimeout(() => handleClose(), 50) } }
+          ])
+        } else {
+          Alert.alert(OFFER_COPY.notFoundTitle, OFFER_COPY.notFoundBody, [
+            { text: OFFER_COPY.retry, onPress: () => handleApplyForBounty() },
+            { text: OFFER_COPY.cancel },
+          ])
+        }
+      } catch (checkErr) {
+        setIsApplying(false)
+        console.error('Error checking application existence:', checkErr)
+        Alert.alert(OFFER_COPY.checkFailTitle, OFFER_COPY.checkFailBody)
+      }
+    }
+
+    async function reloadAfterConflict() {
+      try {
+        const [latestBounty, requests] = await Promise.all([
+          bountyService.getById(bounty.id, { throwOnError: true }),
+          currentUserId
+            ? bountyRequestService.getAll({ bountyId: bounty.id, userId: currentUserId, throwOnError: true })
+            : Promise.resolve([]),
+        ])
+        if (!isMountedRef.current) return
+        if (latestBounty) setDetailBounty({ ...bounty, ...latestBounty } as any)
+        if (requests.length > 0) {
+          setHasApplied(true)
+          setRequestStatus(requests[0].status ?? null)
+        }
+      } catch (reloadErr) {
+        // The alert already said what happened; the button stays as it was.
+        console.error('Failed to reload bounty after an offer conflict:', reloadErr)
+      }
     }
   })
 
@@ -1120,6 +1150,22 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
           onSaved={applyLocationGate.onSaved}
         />
       )}
+
+      <IdRequirementModal
+        visible={showIdRequirementModal}
+        onCancel={() => setShowIdRequirementModal(false)}
+        onVerify={() => {
+          analyticsService.trackEvent('verification_started_from_requirement', {
+            trustTier: (bounty as { trust_tier?: string }).trust_tier || 'standard',
+            requiresIdVerified: true,
+            bountyId: String(bounty.id),
+          })
+          setShowIdRequirementModal(false)
+          markTrustContentSurface('bounty_detail')
+          router.push('/verification/onboarding-explainer')
+          setTimeout(() => handleClose(), 50)
+        }}
+      />
       </>
     </AppModal>
   )

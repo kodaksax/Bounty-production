@@ -40,7 +40,10 @@ import { trustSafetyStrings } from '../../../lib/strings/trust-safety';
 import { TrustSafetyNotice } from '../../../components/ui/trust-safety-notice';
 import { calculateHunterEarnings } from '../../../lib/constants/fees';
 import { ROUTES } from '../../../lib/routes';
-import { getUserFriendlyError } from '../../../lib/utils/error-messages';
+import { classifyApplyFailure } from '../../../lib/utils/apply-failure';
+import { normalizeReadError } from '../../../lib/utils/read-error';
+import { reportError } from '../../../lib/services/monitoring';
+import { showToast } from '../../../lib/toast';
 import { ApplicationPitchModal } from '../../../components/application-pitch-modal';
 import { IdRequirementModal } from '../../../components/id-requirement-modal';
 import { ZipLocationModal } from '../../../components/zip-location-modal';
@@ -73,13 +76,26 @@ export default function PublicBountyDetail() {
 
   const [bounty, setBounty] = useState<Bounty | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  // A failed read and a bounty that isn't there are different screens: the
+  // first offers "Try again", the second can't.
   const [error, setError] = useState<string | null>(null);
+  const [notFound, setNotFound] = useState(false);
+  // The bounty on screen, for loadBounty: the focus refresh holds an older
+  // copy of it, whose `bounty` is whatever was loaded when it was created.
+  const bountyRef = useRef<Bounty | null>(null);
+  bountyRef.current = bounty;
 
   const [hasApplied, setHasApplied] = useState(false);
   const [requestStatus, setRequestStatus] = useState<string | null>(null);
   const requestExpiryPolicy = useRequestExpiryPolicy();
   const [isApplying, setIsApplying] = useState(false);
+  // `isApplying` disables Send a render late; this stops a double tap
+  // sending the offer twice.
+  const applyInFlightRef = useRef(false);
   const [showPitchModal, setShowPitchModal] = useState(false);
+  // Shown inside the offer sheet, which stays open (with the pitch) when
+  // sending again could work.
+  const [applyError, setApplyError] = useState<string | null>(null);
   const [showIdRequirementModal, setShowIdRequirementModal] = useState(false);
   // SBA-02: ZIP before applying to in-person work with no saved location.
   const applyLocationGate = useApplyLocationGate(currentUserId);
@@ -99,7 +115,7 @@ export default function PublicBountyDetail() {
 
   useEffect(() => {
     if (!routeBountyId) {
-      setError('Invalid bounty id');
+      setNotFound(true);
       setIsLoading(false);
       return;
     }
@@ -119,12 +135,16 @@ export default function PublicBountyDetail() {
     try {
       if (!silent) setIsLoading(true);
       setError(null);
-      const data = await bountyService.getById(bountyId);
+      // throwOnError: only a read that worked and found no row is "not
+      // available"; a dropped connection goes to the catch and its retry.
+      const data = await bountyService.getById(bountyId, { throwOnError: true });
 
       if (!data) {
-        throw new Error('Bounty not found');
+        setNotFound(true);
+        return;
       }
 
+      setNotFound(false);
       setBounty(data);
 
       if (viewFiredForIdRef.current !== bountyId) {
@@ -149,21 +169,33 @@ export default function PublicBountyDetail() {
       }
 
       if (currentUserId && currentUserId !== data.user_id && currentUserId !== data.poster_id) {
+        // throwOnError: a failed lookup is not "hasn't applied", which would
+        // offer Apply on a job they already sent an offer for.
         const requests = await bountyRequestService.getAll({
           bountyId,
           userId: currentUserId,
+          throwOnError: true,
         });
         setHasApplied(requests.length > 0);
         setRequestStatus(requests[0]?.status ?? null);
       }
     } catch (err) {
-      console.error('Error loading bounty:', err);
+      const appError = normalizeReadError(err, { operation: 'bounty.detail.load', workflow: 'bounty' });
+      reportError(appError, { screen: 'bounty_public', recovery: silent ? 'none' : 'retry_offered' });
       // A silent background re-read must not replace a perfectly readable
       // screen with an error state; the content on screen is still the last
-      // thing the server confirmed.
-      if (!silent) {
-        setError(err instanceof Error ? err.message : 'Failed to load bounty');
+      // thing the server confirmed. A reload the reader asked for says it
+      // failed without taking the bounty away.
+      if (silent) return;
+      if (bountyRef.current) {
+        showToast({
+          message: appError.message,
+          tone: 'error',
+          action: { label: 'Try again', onPress: () => void loadBounty(bountyId) },
+        });
+        return;
       }
+      setError(appError.message);
     } finally {
       if (!silent) setIsLoading(false);
     }
@@ -354,9 +386,47 @@ export default function PublicBountyDetail() {
     );
   };
 
+  /**
+   * A refused or unconfirmed offer. Only the outcomes the hunter can't fix
+   * by sending again close the sheet; the rest keep it open with the pitch
+   * they wrote and say why inline (an Alert is invisible on web, and a
+   * closed sheet loses the pitch).
+   */
+  const handleApplyFailure = (error: unknown, code?: string | null) => {
+    const failure = classifyApplyFailure(error, code);
+    const text = typeof error === 'string' ? error : (error as { message?: string } | null)?.message ?? '';
+    claimFailed(
+      failure.kind === 'unconfirmed'
+        ? 'network'
+        : failure.kind === 'id_required' || /banned|suspended/i.test(text)
+          ? 'not_eligible'
+          : 'validation'
+    );
+    if (failure.kind === 'id_required') {
+      setShowPitchModal(false);
+      setShowIdRequirementModal(true);
+      return;
+    }
+    if (failure.retryable) {
+      setApplyError(failure.message);
+      return;
+    }
+    setShowPitchModal(false);
+    Alert.alert(failure.title, failure.message);
+    // A bounty that closed under the visitor (or an offer already turned
+    // down) makes the CTA stale: reload so the screen stops offering an
+    // action that cannot work.
+    if (failure.kind === 'closed' && routeBountyId) {
+      void loadBounty(routeBountyId);
+    }
+  };
+
   const submitApplication = async (pitch: string | null) => {
     if (!bounty || !currentUserId) return;
+    if (applyInFlightRef.current) return;
+    applyInFlightRef.current = true;
     setIsApplying(true);
+    setApplyError(null);
     try {
       const result = await bountyRequestService.create({
         bounty_id: bounty.id,
@@ -410,29 +480,16 @@ export default function PublicBountyDetail() {
           ]
         );
       } else {
-        const errorMsg = (result && (result as any).error) || 'Failed to apply.';
-        claimFailed(/banned|suspended/i.test(errorMsg) ? 'not_eligible' : 'validation');
-        // getUserFriendlyError keeps genuinely user-actionable copy
-        // (e.g. "no longer accepting applications") and replaces the
-        // rest, so a PostgREST string is never shown.
-        const friendly = getUserFriendlyError(
-          typeof errorMsg === 'string' ? new Error(errorMsg) : errorMsg
-        );
-        setShowPitchModal(false);
-        Alert.alert(friendly.title, friendly.message);
-        // A bounty that closed under the visitor makes the CTA stale —
-        // reload so the screen stops offering an action that cannot work.
-        if (friendly.type === 'state_conflict' && routeBountyId) {
-          void loadBounty(routeBountyId);
-        }
+        // classifyApplyFailure keeps genuinely user-actionable copy (e.g.
+        // "no longer accepting applications") and replaces the rest, so a
+        // PostgREST string is never shown.
+        handleApplyFailure((result && (result as any).error) || 'Failed to apply.', (result as any)?.code);
       }
     } catch (err) {
       console.error('Error applying:', err);
-      claimFailed('network');
-      const friendly = getUserFriendlyError(err);
-      setShowPitchModal(false);
-      Alert.alert(friendly.title, friendly.message);
+      handleApplyFailure(err);
     } finally {
+      applyInFlightRef.current = false;
       setIsApplying(false);
     }
   };
@@ -443,10 +500,12 @@ export default function PublicBountyDetail() {
     return <ScreenLoader label="Loading the job…" />;
   }
 
-  if (error || !bounty) {
+  if (notFound || error || !bounty) {
     // Says what happened and what to do about it, rather than surfacing the
-    // raw service message with a single backwards exit.
-    const isMissing = /not found/i.test(error ?? '') || !bounty;
+    // raw service message with a single backwards exit. "Not available" only
+    // when the server said there is no such bounty; a failed read offers a
+    // retry.
+    const isMissing = notFound;
     return (
       <SafeAreaView style={s.errorContainer}>
         <MaterialIcons name={isMissing ? 'search-off' : 'cloud-off'} size={48} color={theme.errorText} />
@@ -770,7 +829,11 @@ export default function PublicBountyDetail() {
           posterName={(bounty as any).username ?? null}
           releasesToWallet={releasesToBountyWallet(bounty as any)}
           isSubmitting={isApplying}
-          onCancel={() => setShowPitchModal(false)}
+          errorMessage={applyError}
+          onCancel={() => {
+            setApplyError(null);
+            setShowPitchModal(false);
+          }}
           onSubmit={submitApplication}
           onPitchStarted={() =>
             analyticsService.trackEvent('pitch_started', {
