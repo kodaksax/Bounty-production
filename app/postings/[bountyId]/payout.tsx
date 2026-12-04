@@ -28,6 +28,8 @@ import { bountyService } from '../../../lib/services/bounty-service';
 import { describeBountyUpdateError } from '../../../lib/services/bounty-update-error';
 import type { Bounty } from '../../../lib/services/database.types';
 import { getCurrentUserId } from '../../../lib/utils/data-utils';
+import { isTransportFailure } from '../../../lib/utils/app-error';
+import { getUserFriendlyError } from '../../../lib/utils/error-messages';
 import { isBountyPoster } from '../../../lib/utils/poster-bounty-dashboard';
 import {
   bountyHoldsUnreleasedEscrow,
@@ -41,6 +43,10 @@ import type { AppTheme } from '../../../lib/themes/types';
 import { withAlpha } from '../../../lib/utils';
 import { useMemo } from 'react';
 import { useSingleFlightCallback } from 'hooks/useSingleFlight';
+
+/** A release whose result we couldn't read: it may have gone through. */
+const PAYOUT_NOT_CONFIRMED =
+  "We couldn't confirm the payout went through. Check your wallet before trying again.";
 
 export default function PayoutScreen() {
   const { theme } = useAppThemeContext();
@@ -115,6 +121,9 @@ export default function PayoutScreen() {
       return;
     }
 
+    // Set once money has moved. From then on a failure is bookkeeping only and
+    // must not read as "payout not finalized".
+    let paymentReleased = false;
     try {
       setIsProcessing(true);
 
@@ -144,6 +153,7 @@ export default function PayoutScreen() {
               'Transfer requested. Waiting for Stripe to confirm settlement before completing this bounty.'
             );
           }
+          paymentReleased = true;
           try {
             await analyticsService.trackEvent('escrow_released', {
               bountyId: String(bounty.id),
@@ -168,25 +178,30 @@ export default function PayoutScreen() {
           } catch {
             /* analytics is best-effort */
           }
+          // No answer from the server: the transfer may have been made. Say
+          // so rather than "failed". Otherwise a plain reason, never raw text.
           const message =
-            releaseErr instanceof BountyPaymentError
-              ? releaseErr.message
-              : releaseErr instanceof Error
-                ? releaseErr.message
-                : 'Failed to release the payout. Please try again.';
+            isTransportFailure(releaseErr) ||
+            (releaseErr instanceof BountyPaymentError && releaseErr.code === 'network_error')
+              ? PAYOUT_NOT_CONFIRMED
+              : getUserFriendlyError(releaseErr).message;
           throw new Error(message);
         }
       } else {
-        // Release escrowed funds (this updates escrow transaction and logs release)
+        // Release escrowed funds (this updates escrow transaction and logs release).
+        // Bounty ids are UUID strings: Number() made this NaN, so it always failed.
         const released = await releaseFunds(
-          Number(bounty.id),
+          String(bounty.id),
           bounty.accepted_by || 'hunter', // In production, get actual hunter ID
           bounty.title
         );
 
+        // releaseFunds answers false for a refusal and for a lost response
+        // alike, so this can't say the payout failed.
         if (!released) {
-          throw new Error('Failed to release escrowed funds - no active escrow found');
+          throw new Error(PAYOUT_NOT_CONFIRMED);
         }
+        paymentReleased = true;
         try {
           await analyticsService.trackEvent('escrow_released', {
             bountyId: String(bounty.id),
@@ -254,6 +269,15 @@ export default function PayoutScreen() {
       }, 2000);
     } catch (err) {
       console.error('Error releasing payout:', err);
+      if (paymentReleased) {
+        // The money already moved; only marking the bounty complete failed.
+        Alert.alert(
+          'Payment sent',
+          "The payout went through, but we couldn't mark this bounty complete yet. We've refreshed it. Check back shortly."
+        );
+        void loadBounty();
+        return;
+      }
       Alert.alert(
         'Payout Not Finalized',
         err instanceof Error ? err.message : 'Failed to release payout. Please try again.'
@@ -377,7 +401,7 @@ export default function PayoutScreen() {
               setIsProcessing(true);
 
               // Update bounty status to deleted
-              const updated = await bountyService.update(Number(bountyId), {
+              const updated = await bountyService.update(bounty.id, {
                 status: 'deleted',
               });
 
@@ -424,7 +448,7 @@ export default function PayoutScreen() {
             try {
               setIsProcessing(true);
 
-              const updated = await bountyService.update(Number(bountyId), {
+              const updated = await bountyService.update(bounty.id, {
                 status: 'archived',
               });
 
