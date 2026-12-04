@@ -25,10 +25,12 @@ import {
     type CompletionSubmission,
 } from '../../../lib/services/completion-service';
 import type { Bounty, Profile } from '../../../lib/services/database.types';
-import { profileService } from '../../../lib/services/profile-service';
+import { authProfileService } from '../../../lib/services/auth-profile-service';
 import { ratingsService } from '../../../lib/services/ratings';
 import type { Attachment } from '../../../lib/types';
+import { isTransportFailure } from '../../../lib/utils/app-error';
 import { getCurrentUserId } from '../../../lib/utils/data-utils';
+import { getUserFriendlyError } from '../../../lib/utils/error-messages';
 import { isPhase2Bounty, isV3Bounty } from '../../../lib/utils/payment-architecture';
 import { isBountyPoster } from '../../../lib/utils/poster-bounty-dashboard';
 import { getReviewDeadlineStatus } from '../../../lib/utils/review-deadline';
@@ -62,6 +64,9 @@ export default function ReviewAndVerifyScreen() {
 
   const [bounty, setBounty] = useState<Bounty | null>(null);
   const [hunterProfile, setHunterProfile] = useState<Profile | null>(null);
+  // The accepted hunter whose submission is under review. Approval keys on
+  // this, not on the display profile, which may fail to load.
+  const [reviewHunterId, setReviewHunterId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [rating, setRating] = useState(0);
@@ -184,6 +189,7 @@ export default function ReviewAndVerifyScreen() {
         String(bounty.id),
         hunterId
       );
+      setReviewHunterId(hunterId);
       setReviewSubmission(submission);
       setProofItems((submission?.proof_items ?? []) as ProofItem[]);
     } catch (loadError) {
@@ -200,16 +206,23 @@ export default function ReviewAndVerifyScreen() {
     }
   };
 
+  // Display only. Reads public_profiles (the cross-user view); the legacy
+  // profileService REST route doesn't exist, so it always came back null.
   const loadHunterProfile = async () => {
     try {
       const hunterId = await getAcceptedHunterId();
 
       if (hunterId) {
-        const profile = await profileService.getById(hunterId);
-        if (!profile) {
+        const publicProfile = await authProfileService.getProfileById(hunterId);
+        if (!publicProfile) {
           setHunterProfile(null);
           return;
         }
+        const profile = {
+          id: publicProfile.id,
+          username: publicProfile.username,
+          avatar_url: publicProfile.avatar,
+        } as Profile;
 
         try {
           const stats = await ratingsService.getAggregatedStats(hunterId);
@@ -286,10 +299,8 @@ export default function ReviewAndVerifyScreen() {
               );
             } catch (err) {
               console.error('Error requesting revision:', err);
-              Alert.alert(
-                "Something went wrong",
-                err instanceof Error ? err.message : 'Failed to request revision. Please try again.'
-              );
+              // Our own sentences pass through; raw server text never does.
+              Alert.alert("Something went wrong", getUserFriendlyError(err).message);
             } finally {
               setIsRequestingRevision(false);
             }
@@ -311,7 +322,7 @@ export default function ReviewAndVerifyScreen() {
     // rate the hunter (see fn_remind_pending_hunter_ratings).
     if (
       !bounty ||
-      !hunterProfile ||
+      !reviewHunterId ||
       !reviewSubmission?.id ||
       reviewSubmission.status !== 'pending'
     ) {
@@ -321,7 +332,7 @@ export default function ReviewAndVerifyScreen() {
       );
       return false;
     }
-    if (String(reviewSubmission.hunter_id) !== String(hunterProfile.id)) {
+    if (String(reviewSubmission.hunter_id) !== String(reviewHunterId)) {
       Alert.alert(
         'Submission Mismatch',
         'The completion submission does not belong to the accepted hunter.'
@@ -335,7 +346,7 @@ export default function ReviewAndVerifyScreen() {
       // For consistency: release funds first, then approve submission, then submit rating
       const ok = await approveAndRelease({
         bountyId: String(bounty.id),
-        hunterId: hunterProfile.id,
+        hunterId: reviewHunterId,
         title: bounty.title || `Bounty ${bounty.id}`,
         isForHonor: Boolean(bounty.is_for_honor),
         amount: Number(bounty.amount ?? 0),
@@ -353,14 +364,19 @@ export default function ReviewAndVerifyScreen() {
         // so the insert was rejected and the failure logged to console.
       });
 
+      // false: the release wasn't confirmed (refused, or its answer was lost),
+      // and the work was left unapproved. Not a confirmed failure either.
       if (!ok) {
-        Alert.alert("Something went wrong", 'Failed to release funds or approve work. Please contact support.');
+        Alert.alert(
+          'Payment not confirmed',
+          "We couldn't confirm the payment went through. Check the job's payment status before trying again."
+        );
         return false;
       }
 
       // Rating is optional and submitted only after approval/payout already
       // succeeded above -- never a precondition for either.
-      const targetHunterId = hunterProfile?.id || bounty.accepted_by;
+      const targetHunterId = reviewHunterId || bounty.accepted_by;
       const trimmedComment = ratingComment.trim();
       if (rating === 0) {
         void analyticsService
@@ -411,10 +427,17 @@ export default function ReviewAndVerifyScreen() {
       return true;
     } catch (err) {
       console.error('Error approving completion:', err);
-      Alert.alert(
-        "Something went wrong",
-        err instanceof Error ? err.message : 'Failed to approve work. Please try again.'
-      );
+      if ((err as { name?: unknown } | null)?.name === 'ApprovalNotRecordedError') {
+        // The money moved; only recording the approval failed
+        // (completion-approval's ApprovalNotRecordedError).
+        Alert.alert('Payment sent', (err as Error).message);
+      } else if (isTransportFailure(err)) {
+        Alert.alert('Not confirmed', "We couldn't confirm this went through. Check the job before trying again.");
+      } else {
+        // A plain reason (no payout account, session expired) or a sentence
+        // for anything raw: never Postgres text.
+        Alert.alert('Something went wrong', getUserFriendlyError(err).message);
+      }
       return false;
     } finally {
       setIsRequestingRevision(false);
