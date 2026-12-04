@@ -23,6 +23,7 @@ import { EventEmitter } from '../utils/event-emitter';
 import { mediaPreviewLabel } from '../utils/message-media';
 import { newClientMessageId } from '../utils/client-message-id';
 import { logClientError } from './monitoring';
+import { realtimeStatusHandler } from './realtime-health';
 
 // Storage keys for local cache. Conversation list cache is scoped per user so
 // that when accounts are switched (without a cold app restart) the previous
@@ -971,7 +972,8 @@ export function subscribeToConversations(userId: string, onUpdate: () => void): 
         },
         notify
       )
-      .subscribe();
+      // Back after a drop: refetch what was missed (lib/services/realtime-health).
+      .subscribe(realtimeStatusHandler('conversations', notify));
 
     entry = { channel, listeners };
     subscriptions.set(channelName, entry);
@@ -1040,7 +1042,9 @@ export function subscribeToMessages(
           listeners.forEach(fn => fn());
         }
       )
-      .subscribe();
+      // Back after a drop: a call with no message makes each listener
+      // refetch, picking up what arrived while the channel was down.
+      .subscribe(realtimeStatusHandler('messages', () => listeners.forEach(fn => fn())));
 
     entry = { channel, listeners: listeners as Set<(...args: any[]) => void> };
     subscriptions.set(channelName, entry);

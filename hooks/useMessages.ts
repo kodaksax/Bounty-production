@@ -360,11 +360,14 @@ export function useMessages(conversationId: string): UseMessagesResult {
 
   useEffect(() => {
     let unsubscribe: (() => void) | null = null;
+    let cancelled = false;
 
     const init = async () => {
       // Initial fetch
       await fetchMessages();
-
+      // Left before the first load finished: subscribing now would leave a
+      // listener behind that nothing removes.
+      if (cancelled) return;
       // Subscribe to Realtime updates. The returned function is scoped to
       // this listener alone — it won't tear down the shared channel out from
       // under another mounted screen subscribed to the same conversation.
@@ -390,6 +393,7 @@ export function useMessages(conversationId: string): UseMessagesResult {
     init();
 
     return () => {
+      cancelled = true;
       unsubscribe?.();
     };
   }, [conversationId, currentUserId, fetchMessages]);
