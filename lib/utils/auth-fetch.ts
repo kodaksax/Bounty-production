@@ -100,6 +100,14 @@ export function authFetchWithTimeout(
   });
 
   const callerSignal: AbortSignal | undefined = init?.signal as AbortSignal | undefined;
+  // Only requests that are safe to send twice are retried after a timeout:
+  // reads, and the refresh grant (GoTrue's refresh-token reuse window makes a
+  // replay return the same session). A timed-out POST to /otp, /signup,
+  // /verify, /recover or a password grant may already have been handled, and
+  // resending it invalidates the first code, re-sends mail, or fails a verify
+  // that succeeded.
+  const method = String(init?.method ?? (input as Request)?.method ?? 'GET').toUpperCase();
+  const safeToRetry = method === 'GET' || method === 'HEAD' || isRefreshGrant;
 
   const attemptFetch = async (attempt: number): Promise<Response> => {
     const controller = new AbortController();
@@ -139,7 +147,7 @@ export function authFetchWithTimeout(
         caller_aborted: callerSignal?.aborted ?? false,
         error_name: err?.name,
       });
-      if (timedOut && !callerSignal?.aborted && attempt < AUTH_FETCH_MAX_ATTEMPTS) {
+      if (safeToRetry && timedOut && !callerSignal?.aborted && attempt < AUTH_FETCH_MAX_ATTEMPTS) {
         return attemptFetch(attempt + 1);
       }
       throw err;

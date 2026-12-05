@@ -1,5 +1,6 @@
 import * as SecureStore from 'expo-secure-store';
 import { clearAllSessionData } from '../auth-session-storage';
+import { dropSessionOnThisDevice } from '../auth/sign-out';
 import { PROJECT_STORAGE_KEY, supabase } from '../supabase';
 import { markIntentionalSignOut } from '../utils/session-handler';
 import { authProfileService } from './auth-profile-service';
@@ -66,25 +67,20 @@ export async function performLogout(deps: LogoutDeps = {}) {
   // one phone invalidated the session on a different phone that was mid
   // bounty-submission), surfacing there as an unrelated-looking
   // "Failed to mark Ready" error. See lib/services/completion-service.ts.
-  // Track whether sign-out ultimately failed so we only retry in background when needed
-  let signOutFailed = false;
   try {
-    await Promise.race([
+    const result: any = await Promise.race([
       sup.auth.signOut({ scope: 'local' } as any),
       new Promise((_, reject) => setTimeout(() => reject(new Error('signOut timeout')), 3000)),
     ]);
-    signOutFailed = false;
+    // auth-js reports a revocation that couldn't reach the server (offline,
+    // 5xx) as `{ error }`, not a throw, and keeps the session when it does.
+    if (result?.error) throw result.error;
   } catch (err) {
-    signOutFailed = true;
-    // retry once more, still local-scoped, for immediate UI update
-    try {
-      await sup.auth.signOut({ scope: 'local' } as any);
-      // fallback succeeded, no need for further background retry
-      signOutFailed = false;
-    } catch (e) {
-      // swallow; we still proceed with UI navigation
-      console.warn('[LogoutService] fallback local signOut failed', e);
-    }
+    // Log out of this device anyway: drop the stored session, then sign out
+    // again with nothing stored, which needs no network and emits SIGNED_OUT
+    // so AuthProvider's cleanup and the analytics/Sentry reset still run.
+    console.warn('[LogoutService] server sign-out failed; signing out on this device only');
+    await dropSessionOnThisDevice(sup);
   }
 
   // Ensure profile/session caches are cleared synchronously so subscribers update quickly
@@ -109,7 +105,9 @@ export async function performLogout(deps: LogoutDeps = {}) {
     console.error('[LogoutService] Router navigation failed', e);
   }
 
-  // Fire-and-forget background cleanup. Only attempt a redundant signOut when prior attempts failed.
+  // Fire-and-forget background cleanup. No further signOut() here: by now the
+  // session is gone from this device either way, and another call would emit
+  // a second SIGNED_OUT.
   const backgroundTasks: Promise<unknown>[] = [
     // Wipe the project-scoped session key (and the legacy shared key) from
     // SecureStore and the in-memory cache so no stale token can survive logout.
@@ -119,10 +117,6 @@ export async function performLogout(deps: LogoutDeps = {}) {
       Secure.deleteItemAsync('sb-refresh-token').catch(() => undefined),
     ]),
   ];
-
-  if (signOutFailed) {
-    backgroundTasks.push(sup.auth.signOut({ scope: 'local' } as any).catch(() => undefined));
-  }
 
   void Promise.all(backgroundTasks).catch(() => undefined);
 }

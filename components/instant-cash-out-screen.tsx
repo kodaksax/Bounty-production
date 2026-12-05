@@ -22,6 +22,7 @@ import type { AppTheme } from '../lib/themes/types';
 import { useWallet } from '../lib/wallet-context';
 import { WithdrawalConfirmSheet } from './ui/withdrawal-confirm-sheet';
 import { WithdrawalResultScreen, type WithdrawalResultStatus } from './ui/withdrawal-result-screen';
+import { WithdrawalVerifyingScreen } from './ui/withdrawal-verifying-screen';
 import { KeyboardAwareScrollView, KeyboardAvoidingScreen } from './ui/keyboard-avoiding';
 
 // Mirrors the server-side defaults (INSTANT_PAYOUT_FEE_PERCENT /
@@ -77,7 +78,8 @@ export function InstantCashOutScreen({
   const [isOpeningDashboard, setIsOpeningDashboard] = useState(false);
   const [showConfirmSheet, setShowConfirmSheet] = useState(false);
   const [cashOutResult, setCashOutResult] = useState<{
-    status: WithdrawalResultStatus;
+    /** 'verifying': sent, but the answer never arrived; it may have gone through. */
+    status: WithdrawalResultStatus | 'verifying';
     payoutId?: string | null;
     fellBackToStandard?: boolean;
     errorCode?: string | null;
@@ -91,7 +93,11 @@ export function InstantCashOutScreen({
   const insets = useSafeAreaInsets();
 
   const balance = propBalance ?? walletBalance;
-  const idempotencyKeyRef = useRef(`instant_${session?.user?.id ?? 'u'}_${Date.now()}`);
+  // One idempotency key per cash out, tied to its amount and card and kept
+  // until the server answers definitely, so a retry after a timeout replays
+  // the original instead of paying out twice. Dropped after a success or a
+  // definite failure.
+  const cashOutAttemptRef = useRef<{ key: string; amount: number; cardId: string } | null>(null);
 
   const authHeaders = useCallback(
     () => ({
@@ -160,6 +166,13 @@ export function InstantCashOutScreen({
     try {
       if (!session?.access_token) throw new Error('Not authenticated. Please sign in again.');
 
+      const previous = cashOutAttemptRef.current;
+      const attempt =
+        previous && previous.amount === parsedAmount && previous.cardId === selectedCardId
+          ? previous
+          : { key: `instant_${session?.user?.id ?? 'u'}_${Date.now()}`, amount: parsedAmount, cardId: selectedCardId };
+      cashOutAttemptRef.current = attempt;
+
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 20000);
       let response: Response;
@@ -170,7 +183,7 @@ export function InstantCashOutScreen({
           body: JSON.stringify({
             amount: parsedAmount,
             currency: 'usd',
-            idempotencyKey: idempotencyKeyRef.current,
+            idempotencyKey: attempt.key,
             debitCardId: selectedCardId,
           }),
           signal: controller.signal,
@@ -179,15 +192,39 @@ export function InstantCashOutScreen({
         clearTimeout(timeoutId);
       }
 
-      const data = await response.json().catch(() => ({}));
+      const data = await response.json().catch(() => null);
       if (!response.ok) {
-        const err = new Error(data?.error ?? 'Instant Cash Out failed. Please try again.') as Error & { code?: string };
-        err.code = data?.code;
+        const code = typeof data?.code === 'string' ? data.code : undefined;
+        // The server's sentence only with its code; anything else is a
+        // gateway or provider error, not copy written for people.
+        const err = new Error(
+          code && typeof data?.error === 'string' ? data.error : 'Instant Cash Out failed. Please try again.'
+        ) as Error & { code?: string; definitive?: boolean; outcomeUnknown?: boolean };
+        err.code = code;
+        // 4xx: refused, nothing moved. A 5xx with no code may have been handled.
+        err.definitive = response.status < 500;
+        err.outcomeUnknown = response.status >= 500 && !code;
         throw err;
       }
+      if (!data) {
+        // A 2xx whose body could not be read: it most likely went through.
+        throw Object.assign(new Error('Cash out response could not be read'), { outcomeUnknown: true });
+      }
+      const payoutStatus = typeof data.status === 'string' ? data.status.toLowerCase() : null;
+      if (payoutStatus && ['failed', 'canceled', 'cancelled'].includes(payoutStatus)) {
+        // A 200 carrying a failed payout is not a success. A replay of an
+        // already-failed one is final (a new key may try again); a fresh one
+        // may still be settling, so it is checked again with the same key.
+        throw Object.assign(new Error('This cash out did not go through. Check your payout details and try again.'), {
+          code: 'payout_declined',
+          definitive: data.duplicate === true,
+          outcomeUnknown: data.duplicate !== true,
+        });
+      }
 
-      await refreshFromApi(session.access_token);
-      idempotencyKeyRef.current = `instant_${session?.user?.id ?? 'u'}_${Date.now()}`;
+      cashOutAttemptRef.current = null;
+      // A failed refresh does not undo the cash out, so it must not show as one.
+      await refreshFromApi(session.access_token).catch(() => {});
 
       setCashOutResult({
         status: 'success',
@@ -195,6 +232,13 @@ export function InstantCashOutScreen({
         fellBackToStandard: !!data.fellBackToStandard,
       });
     } catch (error: any) {
+      if (error?.definitive === true) cashOutAttemptRef.current = null;
+      if (error?.name === 'AbortError' || error instanceof TypeError || error?.outcomeUnknown === true) {
+        // Sent, but no answer: it may have gone through. The key is kept so
+        // checking can't send it twice.
+        setCashOutResult({ status: 'verifying' });
+        return;
+      }
       setCashOutResult({
         status: 'failure',
         errorCode: error?.code,
@@ -222,6 +266,18 @@ export function InstantCashOutScreen({
       setIsOpeningDashboard(false);
     }
   };
+
+  if (cashOutResult?.status === 'verifying') {
+    return (
+      <WithdrawalVerifyingScreen
+        method="instant"
+        amount={parsedAmount || 0}
+        destinationLabel={destinationLabel}
+        onCheckStatus={() => performCashOut()}
+        onDismiss={() => setCashOutResult(null)}
+      />
+    );
+  }
 
   if (cashOutResult) {
     return (

@@ -38,10 +38,13 @@ jest.mock('../../lib/services/bounty-request-service', () => ({
 }));
 jest.mock('../../lib/services/message-service', () => ({
   messageService: {
-    getConversations: async () => [{ id: 'c1', bountyId: 'b1' }],
+    getConversations: async () => [{ id: 'local-c', bountyId: 'b1' }],
     sendMessage: (...args: unknown[]) => mockSend(...args),
   },
 }));
+// Sends go to this job's server thread (useJobConversation's c1), never the
+// on-device conversation list, so nothing here should open a new one.
+jest.mock('../../lib/services/supabase-messaging', () => ({ getOrCreateJobThread: jest.fn() }));
 jest.mock('../../lib/services/dispute-service', () => ({ disputeService: {} }));
 jest.mock('../../components/workflow-dispute-modal', () => ({ WorkflowDisputeModal: () => null }));
 
@@ -63,7 +66,7 @@ jest.mock('../../hooks/useBountyLifecycle', () => {
 jest.mock('../../hooks/use-auth-context', () => ({ useAuthContext: () => ({ session: { user: { id: 'hunter' } } }) }));
 jest.mock('../../hooks/useJobStory', () => ({ useJobStory: () => ({ rows: [], status: 'failed', reload: jest.fn() }) }));
 jest.mock('../../hooks/useJobWorkspaceData', () => ({
-  useJobConversation: () => ({ conversationId: null, lastFromOther: null, messages: [], messagesKnown: true, loaded: true, reload: mockReload }),
+  useJobConversation: () => ({ conversationId: 'c1', lastFromOther: null, messages: [], messagesKnown: true, loaded: true, reload: mockReload }),
   useJobProblemRecords: () => ({ cancellation: null, dispute: null }),
 }));
 jest.mock('../../lib/my-jobs/side-labels-store', () => ({ useWorksBothSides: () => false }));
@@ -87,7 +90,7 @@ async function renderWork() {
 
 describe('hunter free-text send protection', () => {
   beforeEach(() => {
-    mockSend.mockReset().mockResolvedValue(undefined);
+    mockSend.mockReset().mockResolvedValue({ message: { id: 'm1', status: 'sent' } });
     mockConfirm.mockReset().mockResolvedValue(true);
     mockReload.mockReset();
     jest.spyOn(Alert, 'alert').mockImplementation(() => {});

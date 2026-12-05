@@ -90,6 +90,12 @@ export async function searchBountiesNearby(params: {
    * the in-person rows (SBA-02). Needs 20261019210000 on the server.
    */
   includeOnline?: boolean;
+  /**
+   * Rethrow a failed search instead of resolving `[]`. Without it a dropped
+   * connection reads as "no bounties near you"; the feed and the map pass it
+   * so they can show a retryable error and keep what was already on screen.
+   */
+  throwOnError?: boolean;
 }): Promise<NearbyBounty[]> {
   try {
     const args: Record<string, unknown> = {
@@ -113,10 +119,14 @@ export async function searchBountiesNearby(params: {
     }
     if (error) {
       logger.error('search_bounties_nearby rpc error', { error, params });
+      if (params.throwOnError) throw error;
       return [];
     }
     return Array.isArray(data) ? (data as NearbyBounty[]) : [];
   } catch (error) {
+    // A throwOnError caller reports the failure itself (an rpc error was
+    // already logged above).
+    if (params.throwOnError) throw error;
     logger.error('search_bounties_nearby threw', { error, params });
     return [];
   }

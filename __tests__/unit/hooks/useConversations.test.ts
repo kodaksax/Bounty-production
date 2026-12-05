@@ -1,4 +1,4 @@
-import { renderHook, waitFor } from '@testing-library/react-native';
+import { act, renderHook, waitFor } from '@testing-library/react-native';
 import { useConversations } from '../../../hooks/useConversations';
 import { CACHE_KEYS } from '../../../lib/services/cached-data-service';
 import * as supabaseMessaging from '../../../lib/services/supabase-messaging';
@@ -50,7 +50,10 @@ describe('useConversations', () => {
 
     // Conversations should be populated
     expect(result.current.conversations).toEqual(mockConversations);
-    expect(supabaseMessaging.fetchConversations).toHaveBeenCalledWith(mockUserId);
+    // A failed read must throw, not come back as an empty inbox.
+    expect(supabaseMessaging.fetchConversations).toHaveBeenCalledWith(mockUserId, {
+      throwOnError: true,
+    });
   });
 
   it('should handle fetch errors gracefully', async () => {
@@ -68,8 +71,37 @@ describe('useConversations', () => {
       expect(result.current.loading).toBe(false);
     });
 
-    // Error should be set to the rejected error's message
-    expect(result.current.error).toBe('Failed to fetch');
+    // Plain-language copy, not the raw error text
+    await waitFor(() => expect(result.current.error).toBeTruthy());
+    expect(result.current.error).toBe(
+      "We couldn't load your messages. Check your connection and try again."
+    );
+  });
+
+  it('puts the unread badge back when marking a conversation read fails', async () => {
+    const mockUserId = 'mark-read-user';
+    const unread = [{ id: 'c-1', name: 'Chat', unread: 3, updatedAt: new Date().toISOString() }];
+
+    (dataUtils.getCurrentUserId as jest.Mock).mockReturnValue(mockUserId);
+    // A fresh array per read, as the server returns.
+    (supabaseMessaging.fetchConversations as jest.Mock).mockImplementation(async () =>
+      unread.map(c => ({ ...c }))
+    );
+    (supabaseMessaging.subscribeToConversations as jest.Mock).mockReturnValue(() => {});
+    (supabaseMessaging.markAsRead as jest.Mock).mockRejectedValue(new Error('offline'));
+
+    const { result } = renderHook(() => useConversations());
+    await waitFor(() => expect(result.current.totalUnreadCount).toBe(3));
+    const callsBefore = (supabaseMessaging.fetchConversations as jest.Mock).mock.calls.length;
+
+    await act(async () => {
+      await result.current.markAsRead('c-1');
+    });
+
+    expect((supabaseMessaging.fetchConversations as jest.Mock).mock.calls.length).toBeGreaterThan(
+      callsBefore
+    );
+    await waitFor(() => expect(result.current.totalUnreadCount).toBe(3));
   });
 
   it('uses a per-user cache key so conversations cannot leak across accounts', () => {

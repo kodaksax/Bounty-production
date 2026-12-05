@@ -38,7 +38,11 @@ import { ReplayMask } from '../../components/replay-mask'
 import { API_TIMEOUTS } from '../../lib/config/network'
 import { authProfileService } from '../../lib/services/auth-profile-service'
 import { navigationIntent } from '../../lib/services/navigation-intent'
-import { getOnboardingCompleteKey } from '../../lib/storage/onboarding'
+import {
+  clearPendingOnboardingProfile,
+  getOnboardingCompleteKey,
+  readPendingOnboardingProfile,
+} from '../../lib/storage/onboarding'
 import { markLaunchReady } from '../../lib/launch/launch-state'
 import { saveLastScreen } from '../../lib/storage/last-screen'
 import { parseBountyAppTabParams, parseBountyAppTabUrl } from '../../lib/navigation/bounty-app-tab'
@@ -170,24 +174,37 @@ function BountyAppInner() {
   // Background repair: when the local flag says onboarding is done but the Supabase
   // profile still has onboarding_completed !== true (e.g. the write failed due to a
   // bad network), silently update the profile so future restarts work correctly.
+  // The answers from onboarding whose write wasn't confirmed (kept by
+  // useCompleteOnboarding) are written with it, then dropped from the device.
   useEffect(() => {
     if (
-      !repairAttemptedRef.current &&
-      storageOnboardingDone === true &&
-      currentUserId &&
-      profile != null &&
-      profile.onboarding_completed !== true
+      repairAttemptedRef.current ||
+      storageOnboardingDone !== true ||
+      !currentUserId ||
+      profile == null
     ) {
-      // Mark that a repair attempt is in-flight to avoid duplicate updates.
-      repairAttemptedRef.current = true
-      authProfileService
-        .updateProfile({ onboarding_completed: true })
-        .catch(() => {
-          // Non-critical: the local flag is still the fallback on next restart.
-          // Reset so a future render/foreground event can retry the repair.
-          repairAttemptedRef.current = false
-        })
+      return
     }
+    // Mark that a repair attempt is in-flight to avoid duplicate updates.
+    repairAttemptedRef.current = true
+    const userId = currentUserId
+    void (async () => {
+      const pending = await readPendingOnboardingProfile(userId)
+      if (!pending && profile.onboarding_completed === true) return
+      const updated = await authProfileService.updateProfile({
+        ...(pending ?? {}),
+        onboarding_completed: true,
+      } as any)
+      if (updated) {
+        if (pending) await clearPendingOnboardingProfile(userId)
+        return
+      }
+      // updateProfile reports failure as null, not a throw. The local flag is
+      // still the fallback; let a later profile refresh retry the repair.
+      repairAttemptedRef.current = false
+    })().catch(() => {
+      repairAttemptedRef.current = false
+    })
   }, [storageOnboardingDone, currentUserId, profile])
 
   // Admin tab is only shown if user has admin permissions AND has enabled the toggle

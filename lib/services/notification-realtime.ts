@@ -1,6 +1,7 @@
 import { RealtimeChannel } from '@supabase/supabase-js';
 import { supabase } from '../supabase';
 import { uniqueRealtimeTopic } from '../utils/realtime-topic';
+import { realtimeStatusHandler } from './realtime-health';
 
 /**
  * Reference-counted realtime subscription for a user's notifications feed,
@@ -42,7 +43,8 @@ export function subscribeToNotifications(userId: string, onInsertOrUpdate: () =>
         { event: 'UPDATE', schema: 'public', table: 'notifications', filter: `user_id=eq.${userId}` },
         notify
       )
-      .subscribe();
+      // Back after a drop: refetch what was missed (lib/services/realtime-health).
+      .subscribe(realtimeStatusHandler('notifications', notify));
 
     entry = { channel, listeners };
     subscriptions.set(channelName, entry);

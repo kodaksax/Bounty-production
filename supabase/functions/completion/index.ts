@@ -199,9 +199,11 @@ Deno.serve(async (req: Request) => {
 
     return jsonResponse({ error: 'Not found' }, 404)
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Internal server error'
+    // Only this function's own 'Invalid UUID' is passed on; any other
+    // exception text (database, runtime) stays in the log.
+    const message = error instanceof Error ? error.message : ''
     console.error('[completion edge fn] Error:', error)
-    const status = message === 'Invalid UUID' ? 400 : 500
-    return jsonResponse({ error: message }, status)
+    if (message === 'Invalid UUID') return jsonResponse({ error: 'Invalid UUID' }, 400)
+    return jsonResponse({ error: 'Internal server error' }, 500)
   }
 })

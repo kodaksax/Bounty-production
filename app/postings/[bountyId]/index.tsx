@@ -81,6 +81,7 @@ import { bountyAppTabPath } from '../../../lib/navigation/bounty-app-tab';
 import type { BountyRequestWithDetails } from '../../../lib/services/bounty-request-service';
 import { bountyRequestService } from '../../../lib/services/bounty-request-service';
 import { bountyService } from '../../../lib/services/bounty-service';
+import { BountyUpdateError } from '../../../lib/services/bounty-update-error';
 import {
   BountyRefundFailedError,
   canPosterCancelBounty,
@@ -567,18 +568,27 @@ export default function BountyDashboard() {
         await refresh();
         return;
       }
-      if (!bounty) return;
+      if (!bounty) throw new Error('No posting selected');
       // A hunter applying mid-edit must not have the terms changed underneath
       // them — re-checked against the live request rows, not a stale count.
+      // Both refusals throw, so the edit modal shows why inline and stays
+      // open with the edits; returning here closed it as if it had saved.
+      let pending: unknown[] | null = null;
       try {
-        const pending = await bountyRequestService.getAll({ bountyId: String(bounty.id), status: 'pending' });
-        if (pending && pending.length > 0) {
-          Alert.alert("Can't edit now", 'A hunter applied while you were editing, so the terms are locked. Review the applications instead.');
-          return;
-        }
-      } catch {
-        Alert.alert("Can't edit right now", "We couldn't check for new applications. Check your connection and try again.");
-        return;
+        pending = await bountyRequestService.getAll({ bountyId: String(bounty.id), status: 'pending' });
+      } catch (checkErr) {
+        throw new BountyUpdateError(
+          "Your changes weren't saved. We couldn't check for new applications. Check your connection and try again.",
+          'offer_check_failed',
+          String((checkErr as Error)?.message ?? checkErr)
+        );
+      }
+      if (pending && pending.length > 0) {
+        throw new BountyUpdateError(
+          "A hunter applied while you were editing, so the terms are locked. Your changes weren't saved. Review the applications instead.",
+          'terms_locked',
+          'pending offer exists'
+        );
       }
       // A refusal throws a BountyUpdateError whose message says why in plain
       // words; letting it reach the edit modal shows it inline (SBA-10).

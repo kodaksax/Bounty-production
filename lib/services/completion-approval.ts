@@ -39,6 +39,22 @@ export interface ApproveAndReleaseOptions {
 // failure it would report, from being made at all.
 const approveFlights = createKeyedSingleFlight();
 
+/**
+ * The payment was released, then recording the approval failed. Money has
+ * moved, so callers must not say the payment failed or wasn't confirmed.
+ * Approving again is safe: the release is idempotent server-side.
+ */
+export class ApprovalNotRecordedError extends Error {
+  readonly released = true;
+
+  constructor() {
+    super(
+      "The payment was released, but we couldn't mark the work approved. Refresh the job to check before trying again."
+    );
+    this.name = 'ApprovalNotRecordedError';
+  }
+}
+
 export function approveAndRelease(opts: ApproveAndReleaseOptions): Promise<boolean> {
   return approveFlights.run(`approve:${String(opts.bountyId)}`, () => approveAndReleaseOnce(opts));
 }
@@ -148,9 +164,15 @@ async function approveAndReleaseOnce(opts: ApproveAndReleaseOptions): Promise<bo
     return true;
   } catch (err) {
     logClientError('approveAndRelease unexpected error', { error: err, bountyId, hunterId });
+    // The release went through and only the approval failed: say that, in
+    // our own words, rather than pass the approval's raw (database) error on
+    // as if the payment had not happened.
+    if (released) {
+      throw new ApprovalNotRecordedError();
+    }
     // Re-throw errors that carry a user-visible message (e.g. "no payout account",
     // "session expired") so the calling UI can display the specific reason rather than
-    // the generic "contact support" fallback.
+    // the generic "contact support" fallback. Callers sanitize it for display.
     if (err instanceof Error && err.message) {
       throw err;
     }

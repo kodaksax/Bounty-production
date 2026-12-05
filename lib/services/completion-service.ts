@@ -4,6 +4,7 @@ import { CURRENT_USER_ID, getCurrentUserId } from 'lib/utils/data-utils';
 import getApiBaseFallback from 'lib/utils/dev-host';
 import { logger } from 'lib/utils/error-logger';
 import { getReachableApiBaseUrl } from 'lib/utils/network';
+import { isSubmissionAlreadyPending, PROOF_NOT_UPLOADED, proofItemsNotUploaded } from 'lib/utils/work-submission';
 
 import { API_BASE_URL } from 'lib/config/api';
 import { analyticsService } from './analytics-service';
@@ -196,24 +197,36 @@ export const completionService = {
     submission: Omit<CompletionSubmission, 'id' | 'submitted_at' | 'status'>
   ): Promise<CompletionSubmission | null> {
     try {
+      // Proof the poster couldn't open (an on-device cache key or file path
+      // from a failed upload) is never sent as if it were uploaded.
+      const notUploaded = proofItemsNotUploaded(submission.proof_items);
+      if (notUploaded.length > 0) {
+        throw Object.assign(
+          new Error(`${PROOF_NOT_UPLOADED}: ${notUploaded.length} proof item(s) have no http(s) URL`),
+          { code: PROOF_NOT_UPLOADED }
+        );
+      }
+
       if (isSupabaseConfigured) {
         // Prevent duplicate pending submissions for the same bounty + hunter
-        const { data: existing, error: fetchErr } = await supabase
-          .from('completion_submissions')
-          .select('*')
-          .eq('bounty_id', submission.bounty_id)
-          .eq('hunter_id', submission.hunter_id)
-          .eq('status', 'pending')
-          .order('submitted_at', { ascending: false })
-          .limit(1)
-          .maybeSingle();
+        const readPending = () =>
+          supabase
+            .from('completion_submissions')
+            .select('*')
+            .eq('bounty_id', submission.bounty_id)
+            .eq('hunter_id', submission.hunter_id)
+            .eq('status', 'pending')
+            .order('submitted_at', { ascending: false })
+            .limit(1)
+            .maybeSingle();
+        const { data: existing, error: fetchErr } = await readPending();
 
         if (fetchErr) throw fetchErr;
         if (existing) {
           // Return the existing pending submission instead of creating a duplicate
           return {
             ...existing,
-            proof_items: JSON.parse(existing.proof_items || '[]'),
+            proof_items: parseProofItems(existing.proof_items),
           } as CompletionSubmission;
         }
 
@@ -228,7 +241,24 @@ export const completionService = {
           .select('*')
           .single();
 
-        if (error) throw new Error(error?.message ?? JSON.stringify(error));
+        if (error) {
+          // A double submit (two taps, or a retry after a dropped response):
+          // the server already holds this helper's pending work for the job,
+          // which is the outcome they asked for.
+          if (isSubmissionAlreadyPending(error)) {
+            const { data: pending } = await readPending();
+            return (
+              pending
+                ? { ...pending, proof_items: parseProofItems(pending.proof_items) }
+                : { ...submission, status: 'pending' }
+            ) as CompletionSubmission;
+          }
+          // Keep the server's code (and the guard's reason in the message) so
+          // the screen can say why it was refused.
+          throw Object.assign(new Error(error?.message ?? JSON.stringify(error)), {
+            code: (error as { code?: string })?.code,
+          });
+        }
 
         // Canonical `completion_submitted` — the hunter submitted completed
         // work for the poster's review. Only fires for a genuinely NEW
@@ -256,9 +286,11 @@ export const completionService = {
         // nothing. The trigger runs SECURITY DEFINER, so it is not subject to
         // that restriction and cannot be bypassed by a caller that forgets it.
 
+        // A successful insert must not read as a failure because its proof
+        // list came back in another shape.
         return {
           ...data,
-          proof_items: JSON.parse(data.proof_items || '[]'),
+          proof_items: parseProofItems(data.proof_items),
         } as CompletionSubmission;
       }
 
@@ -278,7 +310,12 @@ export const completionService = {
 
       return await response.json();
     } catch (err) {
-      const error = err instanceof Error ? err : new Error('Unknown error');
+      // supabase-js errors are plain objects: keep their message and code
+      // (a dropped connection must still read as one) instead of "Unknown error".
+      const error =
+        err instanceof Error
+          ? err
+          : Object.assign(normalizeCaughtError(err), { code: (err as { code?: string } | null)?.code });
       logger.error('Error submitting completion', { submission, error });
       throw error;
     }

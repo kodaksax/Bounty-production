@@ -184,3 +184,52 @@ describe('startSessionMonitoring immediate check', () => {
     expect(supabase.auth.signOut).not.toHaveBeenCalled();
   });
 });
+
+describe('refreshSession with errors as auth-js returns them', () => {
+  const { AuthApiError, AuthRetryableFetchError } = jest.requireActual('@supabase/supabase-js');
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('treats React Native\'s "Network request failed" as a network error', async () => {
+    (supabase.auth.refreshSession as jest.Mock).mockResolvedValue({
+      data: { session: null },
+      error: new AuthRetryableFetchError('Network request failed', 0),
+    });
+
+    expect(await refreshSession()).toEqual({ refreshed: false, isNetworkError: true });
+  });
+
+  it('treats a rejected refresh token as definitive', async () => {
+    (supabase.auth.refreshSession as jest.Mock).mockResolvedValue({
+      data: { session: null },
+      error: new AuthApiError('Invalid Refresh Token: Refresh Token Not Found', 400, 'refresh_token_not_found'),
+    });
+
+    expect(await refreshSession()).toEqual({ refreshed: false, isNetworkError: false });
+  });
+});
+
+describe('intentional sign-out mark', () => {
+  const {
+    clearIntentionalSignOut,
+    isSignOutIntentional,
+    markIntentionalSignOut,
+  } = require('../../../lib/utils/session-handler');
+
+  afterEach(() => {
+    jest.useRealTimers();
+    clearIntentionalSignOut();
+  });
+
+  it('expires, so a sign-out that never completed cannot hide a later real expiry', () => {
+    jest.useFakeTimers();
+    markIntentionalSignOut();
+    expect(isSignOutIntentional()).toBe(true);
+
+    jest.advanceTimersByTime(61_000);
+
+    expect(isSignOutIntentional()).toBe(false);
+  });
+});

@@ -276,6 +276,35 @@ describe('QA pass 2: accessibility and failure states (2026-11-15)', () => {
     expect(message).toContain('Your session expired. Sign in again.');
   });
 
+  it('a raw database error is never shown as the reason (POS-15)', async () => {
+    mockApproveAndRelease.mockRejectedValue(
+      Object.assign(new Error('new row violates row-level security policy for table "completion_submissions"'), {
+        code: '42501',
+      })
+    );
+    renderModal();
+    await openPayoutStep();
+    await approveAndPay();
+    await waitFor(() => expect(Alert.alert).toHaveBeenCalled());
+    const [, message] = lastAlertCall();
+    expect(message).not.toMatch(/row-level security|completion_submissions/);
+  });
+
+  it('release went through but approval did not record: says the payment was sent', async () => {
+    const err = new Error(
+      "The payment was released, but we couldn't mark the work approved. Refresh the job to check before trying again."
+    );
+    err.name = 'ApprovalNotRecordedError';
+    mockApproveAndRelease.mockRejectedValue(err);
+    renderModal();
+    await openPayoutStep();
+    await approveAndPay();
+    await waitFor(() => expect(Alert.alert).toHaveBeenCalled());
+    const [title, message] = lastAlertCall();
+    expect(title).toBe('Payment sent');
+    expect(message).not.toMatch(/not confirmed/i);
+  });
+
   it('closing the sheet after an approval tells the caller to refresh', async () => {
     mockApproveAndRelease.mockResolvedValue(true);
     const onClose = jest.fn();

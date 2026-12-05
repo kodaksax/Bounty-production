@@ -314,6 +314,10 @@ const SENSITIVE_VALUE_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
   // Stripe API keys (live and test)
   [/\bsk_(?:live|test)_[A-Za-z0-9]+/gi, 'sk_[REDACTED]'],
   [/\bpk_(?:live|test)_[A-Za-z0-9]+/gi, 'pk_[REDACTED]'],
+  // Stripe client secrets (the intent id plus its secret)
+  [/\b(?:pi|seti|pm|cs)_[A-Za-z0-9]+_secret_[A-Za-z0-9]+/g, '[CLIENT_SECRET_REDACTED]'],
+  // Email addresses
+  [/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[EMAIL_REDACTED]'],
 ];
 
 function safeToString(value: unknown): string {

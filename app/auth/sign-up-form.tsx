@@ -47,6 +47,7 @@ import { isSupabaseConfigured, supabase } from '../../lib/supabase';
 import { useSocialAuth } from '../../hooks/useSocialAuth';
 import { GoogleLogo } from '../../components/ui/google-logo';
 import { generateCorrelationId, parseAuthError } from '../../lib/utils/auth-errors';
+import { sanitizeErrorMessage } from '../../lib/utils/error-messages';
 import { suggestEmailCorrection, validateEmail } from '../../lib/utils/auth-validation';
 import {
     checkPasswordRequirements,
@@ -81,6 +82,9 @@ const PASSWORD_CHECKLIST_LABELS: Record<string, string> = {
  * `auth_signup_failed` is groupable in analytics. Mirrors the user-facing
  * branches in `handleSubmit` below — keep the two in sync.
  */
+/** How long sign-up waits for /auth/register before saying the outcome is unknown. */
+const REGISTER_TIMEOUT_MS = 20_000;
+
 function classifyRegisterFailure(status: number, backendMessage: string): string {
   const msg = backendMessage.toLowerCase();
   if (status === 409) {
@@ -408,14 +412,35 @@ export function SignUpForm() {
       const anonKey = config.supabase.anonKey;
       const registerEndpoint = `${API_BASE_URL}/auth/register`;
       console.log('[sign-up] POST', registerEndpoint, { correlationId });
-      const registerRes = await fetch(registerEndpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(anonKey ? { apikey: anonKey, Authorization: `Bearer ${anonKey}` } : {}),
-        },
-        body: JSON.stringify({ email: normalizedEmail, password, username: normalizedUsername }),
-      });
+      // Bounded, and never resent automatically: a timed-out register may
+      // have created the account, and sending it again would only answer
+      // "already registered". The person is told it may exist instead; trying
+      // again then lands on the existing-account path below.
+      const registerAbort = new AbortController();
+      const registerTimer = setTimeout(() => registerAbort.abort(), REGISTER_TIMEOUT_MS);
+      let registerRes: Response;
+      try {
+        registerRes = await fetch(registerEndpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(anonKey ? { apikey: anonKey, Authorization: `Bearer ${anonKey}` } : {}),
+          },
+          body: JSON.stringify({ email: normalizedEmail, password, username: normalizedUsername }),
+          signal: registerAbort.signal,
+        });
+      } catch (fetchErr: any) {
+        if (registerAbort.signal.aborted || fetchErr?.name === 'AbortError') {
+          analyticsService.trackEvent('auth_signup_failed', { method: 'email', reason: 'timeout' });
+          setAuthError(
+            "We couldn't confirm whether your account was created. Check your connection and tap Sign up again — if it was created, we'll take you to sign in."
+          );
+          return;
+        }
+        throw fetchErr;
+      } finally {
+        clearTimeout(registerTimer);
+      }
 
       if (!registerRes.ok) {
         // Attempt to parse structured error body for clearer messaging
@@ -424,12 +449,20 @@ export function SignUpForm() {
         try {
           parsed = text ? JSON.parse(text) : null;
         } catch {}
+        // For classification and logs. What is shown goes through
+        // sanitizeErrorMessage below: never the raw body or statusText.
         const backendMessage =
           parsed?.error ||
           parsed?.message ||
           text ||
           registerRes.statusText ||
           'Failed to create account';
+        const serverSentence: string | null =
+          typeof parsed?.error === 'string'
+            ? parsed.error
+            : typeof parsed?.message === 'string'
+              ? parsed.message
+              : null;
 
         // Always log the full response details for debugging — visible in Expo metro logs
         console.error('[sign-up] Registration request failed', {
@@ -524,7 +557,11 @@ export function SignUpForm() {
           return;
         }
 
-        setAuthError(backendMessage);
+        setAuthError(
+          serverSentence
+            ? sanitizeErrorMessage(serverSentence)
+            : "We couldn't create your account. Please try again."
+        );
         return;
       }
 

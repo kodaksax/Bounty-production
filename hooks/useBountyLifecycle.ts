@@ -25,6 +25,14 @@
  * that one flag rather than blanking the whole screen. `error` is set only when
  * the bounty itself could not be loaded on the first read, because that is the
  * only failure that leaves nothing to render.
+ *
+ * A failed read is never a "not found": the job row is read with
+ * `throwOnError`, so a dropped connection keeps the last good snapshot (or,
+ * on a first read, sets `error` for the screen's "Try again") instead of
+ * publishing "This bounty is gone". The two reads that decide what the screen
+ * IS (the viewer's own application, which decides hunter vs visitor, and the
+ * poster's offer count) fail the whole read the same way, since a guessed
+ * answer there would show the wrong stage or actions.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { bountyRequestService } from '../lib/services/bounty-request-service';
@@ -41,6 +49,8 @@ import { deriveCoarseVerificationStatus } from '../lib/utils/normalize-profile';
 import { bountyHoldsUnreleasedEscrow } from '../lib/utils/payment-architecture';
 import type { BountyLifecycleState, BountyRole } from '../lib/utils/bounty-lifecycle';
 import { isPayingState, resolveBountyLifecycle } from '../lib/utils/bounty-lifecycle';
+import { normalizeReadError } from '../lib/utils/read-error';
+import { reportError } from '../lib/services/monitoring';
 import { uniqueRealtimeTopic } from '../lib/utils/realtime-topic';
 import { checkStageMove, PAYING_POLL_MS, PAYING_POLL_STOP_MS, type StageFacts } from '../lib/utils/stage-progress';
 import { useRequestExpiryPolicy } from './useRequestExpiryPolicy';
@@ -139,6 +149,9 @@ function factsOf(s: Snapshot): StageFacts {
  * job that is already on screen backward without a real server change.
  */
 export function acceptSnapshot<T extends Snapshot>(prev: T | null, next: T): T {
+  // A snapshot with no bounty that isn't a confirmed "not found" is a failed
+  // read: it never replaces a job already on screen.
+  if (prev && prev.key === next.key && prev.bounty && !next.bounty && !next.notFound) return prev;
   if (!prev || prev.key !== next.key || !prev.bounty || !next.bounty) return next;
   const verdict = checkStageMove(factsOf(prev), factsOf(next));
   if (verdict.allowed) return next;
@@ -156,7 +169,9 @@ export function acceptSnapshot<T extends Snapshot>(prev: T | null, next: T): T {
 
 async function readSnapshot(id: string, viewerId: string | null | undefined): Promise<Snapshot> {
   const key = snapshotKey(id, viewerId);
-  const loaded = await bountyService.getById(id);
+  // throwOnError: a failed read must reach load()'s catch (keep the last good
+  // snapshot), not resolve null and publish "not found".
+  const loaded = await bountyService.getById(id, { throwOnError: true });
   const empty: Snapshot = {
     key,
     bounty: null,
@@ -185,7 +200,7 @@ async function readSnapshot(id: string, viewerId: string | null | undefined): Pr
     (async () => {
       if (viewerIsPoster || !viewerId) return null;
       try {
-        const reqs = await bountyRequestService.getAll({ bountyId: id, userId: String(viewerId) });
+        const reqs = await bountyRequestService.getAll({ bountyId: id, userId: String(viewerId), throwOnError: true });
         if (!Array.isArray(reqs) || reqs.length === 0) return null;
         return {
           status: reqs[0].status ?? null,
@@ -193,12 +208,14 @@ async function readSnapshot(id: string, viewerId: string | null | undefined): Pr
           posterInteracted: !!(reqs[0] as { poster_interacted_at?: string | null }).poster_interacted_at,
           id: reqs[0].id != null ? String(reqs[0].id) : null,
         };
-      } catch {
+      } catch (err) {
         // A failed lookup must not demote a real hunter to a visitor with an
-        // "Apply" button, so fall back to the bounty's accepted hunter.
-        return String(loaded.accepted_by ?? '') === String(viewerId)
-          ? { status: 'accepted', rejectionSource: null, posterInteracted: null, id: null }
-          : null;
+        // "Apply" button: the bounty's accepted hunter is known from the row;
+        // anyone else fails the read, which keeps the last good snapshot.
+        if (String(loaded.accepted_by ?? '') === String(viewerId)) {
+          return { status: 'accepted', rejectionSource: null, posterInteracted: null, id: null };
+        }
+        throw err;
       }
     })(),
     (async () => {
@@ -217,12 +234,9 @@ async function readSnapshot(id: string, viewerId: string | null | undefined): Pr
     // still take applications.
     (async () => {
       if (!viewerIsPoster || loaded.status !== 'open') return 0;
-      try {
-        const pending = await bountyRequestService.getAll({ bountyId: id, status: 'pending' });
-        return Array.isArray(pending) ? pending.length : 0;
-      } catch {
-        return 0;
-      }
+      // A failed count is not "no one has offered yet": it fails the read.
+      const pending = await bountyRequestService.getAll({ bountyId: id, status: 'pending', throwOnError: true });
+      return Array.isArray(pending) ? pending.length : 0;
     })(),
     (async () => {
       try {
@@ -307,7 +321,9 @@ export function useBountyLifecycle(
       next = await readSnapshot(id, viewerId);
     } catch (err) {
       if (isStale()) return;
-      const message = err instanceof Error ? err.message : 'Failed to load bounty';
+      const appError = normalizeReadError(err, { operation: 'bounty.lifecycle.load', workflow: 'bounty' });
+      reportError(appError);
+      const message = appError.message;
       // A failed refetch keeps the last good read on screen; only a job that
       // never loaded shows the error.
       setSnapshot((prev) =>

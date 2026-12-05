@@ -123,6 +123,10 @@ Deno.serve(async (req: Request) => {
         .update({
           stripe_identity_session_id: session.id,
           stripe_identity_status: 'requires_input',
+          // A new attempt starts clean. A reason left from a rejected earlier
+          // session would make the app read this one, before anything is
+          // submitted, as rejected again (app/verification/pending.tsx).
+          id_verification_rejection_reason: null,
         })
         .eq('id', user.id)
 

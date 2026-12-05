@@ -1,4 +1,4 @@
-import { render, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import React from 'react';
 import { Text } from 'react-native';
 
@@ -123,7 +123,76 @@ describe('UserConversationRoute', () => {
     });
     mockFetchPairJobs.mockRejectedValue(new Error('offline'));
     const ui = render(<UserConversationRoute />);
-    await waitFor(() => expect(ui.getByText('Unable to load conversation.')).toBeTruthy());
+    await waitFor(() => expect(ui.getByText('Unable to load conversation')).toBeTruthy());
+    expect(ui.getByText('Back to messages')).toBeTruthy();
     expect(mockScreenProps).toBeNull();
+  });
+
+  it('a failed read of their conversations is an error with Try again, never a new pair-only thread', async () => {
+    // Treating the failure as "no conversation yet" opened the pair-only
+    // thread, which isn't tied to a job: the next message could go to the
+    // wrong job's thread.
+    mockGetFullConversationWithUser.mockRejectedValueOnce(new Error('Network request failed'));
+    const ui = render(<UserConversationRoute />);
+
+    await waitFor(() => expect(ui.getByText('Unable to load conversation')).toBeTruthy());
+    expect(mockGetOrCreateConversation).not.toHaveBeenCalled();
+    expect(mockScreenProps).toBeNull();
+
+    mockGetFullConversationWithUser.mockResolvedValueOnce({
+      id: 'full',
+      realConversationId: 'conv-new',
+      backingConversationIds: ['conv-new'],
+      isGroup: false,
+      name: 'Conversation',
+      participantIds: ['current-user-id', 'other-user-id'],
+      messages: [],
+    });
+    fireEvent.press(ui.getByText('Try again'));
+
+    await waitFor(() => expect(mockScreenProps).not.toBeNull());
+    expect(mockScreenProps.conversation.realConversationId).toBe('conv-new');
+    expect(mockGetOrCreateConversation).not.toHaveBeenCalled();
+  });
+
+  it('opens a new conversation only when the read confirms they share none', async () => {
+    mockGetFullConversationWithUser.mockResolvedValue(null);
+    mockGetOrCreateConversation.mockResolvedValue({
+      id: 'conv-created',
+      isGroup: false,
+      name: 'Conversation',
+      participantIds: ['current-user-id', 'other-user-id'],
+    });
+    mockGetMessages.mockResolvedValue([]);
+
+    render(<UserConversationRoute />);
+
+    await waitFor(() => expect(mockScreenProps).not.toBeNull());
+    expect(mockGetOrCreateConversation).toHaveBeenCalledTimes(1);
+    expect(mockScreenProps.conversation.realConversationId).toBe('conv-created');
+  });
+
+  it('keeps the loaded conversation when a realtime refresh fails', async () => {
+    const loaded = {
+      id: 'full',
+      realConversationId: 'job-thread',
+      backingConversationIds: ['job-thread'],
+      isGroup: false,
+      name: 'Conversation',
+      participantIds: ['current-user-id', 'other-user-id'],
+      messages: [],
+    };
+    mockGetFullConversationWithUser.mockResolvedValueOnce(loaded);
+    render(<UserConversationRoute />);
+    await waitFor(() => expect(mockScreenProps).not.toBeNull());
+
+    mockGetFullConversationWithUser.mockRejectedValueOnce(new Error('Network request failed'));
+    const onMessage = (mockSubscribeToMessages.mock.calls[0] as any[])[1] as () => void;
+    await act(async () => {
+      onMessage();
+    });
+
+    expect(mockGetOrCreateConversation).not.toHaveBeenCalled();
+    expect(mockScreenProps.conversation.realConversationId).toBe('job-thread');
   });
 });
