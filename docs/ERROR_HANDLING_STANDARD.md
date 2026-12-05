@@ -160,6 +160,34 @@ property) and the edge function logs (`x-request-id` / `requestId`).
 - Never wrap a Stripe confirm in a retry loop: read the PaymentIntent back
   instead.
 - Every money-moving request has a timeout; a timeout is an `unknown` outcome.
+- `fetchWithTimeout` resends a POST/PUT/PATCH/DELETE only when the caller
+  passes `retries`; GETs keep the default retries.
+
+### The offline queue
+
+`lib/services/offline-queue-service.ts` holds posts, messages and
+notification actions taken offline. Each item records the user who queued it.
+The queue sends only the signed-in user's items (AuthProvider reports who that
+is), sends nothing until it knows, drops items another account left on the
+device, and is cleared at sign-out. An item it stops retrying is reported with
+`recovery: 'gave_up'`.
+
+## Reads: "couldn't load" is not "not found"
+
+Several readers answer `null` for a failed read as well as for a missing row.
+Where `null` would be shown as "not found" or "no longer available", pass the
+reader's `throwOnError` option (`bountyService.getById(id, { throwOnError: true })`,
+`refreshFromApi(token, { throwOnError: true })` for a refresh the person asked
+for) and show `normalizeReadError(err).message` with Try again. Keep the cached
+content on screen when a refresh fails.
+
+## Notifications
+
+`process-notification` records channel failures on the outbox row's
+`delivery_errors`: push per recipient, a failed bell insert (`channel: 'in_app'`,
+retried on a later pass of a failed row), and email fan-out that failed or had
+no provider. A failed bell insert or email does not mark the row failed, because
+a retry would resend push to people who already got it.
 
 ## Checklist for a new screen or service
 
@@ -171,3 +199,7 @@ property) and the edge function logs (`x-request-id` / `requestId`).
 - [ ] money/hire/withdrawal timeouts are `unknown`, with "Check status"
 - [ ] errors go through `handleError` / `presentError` / `reportError`
 - [ ] no raw `error.message` in `Alert.alert` or `setError`
+- [ ] a check that refuses a save throws (so the form stays open with the
+      input), never shows an alert and returns
+- [ ] an edge function returns fixed copy or a machine code, never a
+      database, Stripe or exception message
