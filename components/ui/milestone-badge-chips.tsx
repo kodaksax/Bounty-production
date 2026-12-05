@@ -4,6 +4,7 @@ import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext';
 import type { AppTheme } from '../../lib/themes/types';
+import { statusToneColors, type StatusTone } from './status-pill';
 import {
   type MilestoneBadge,
   type MilestoneBadgeInput,
@@ -18,10 +19,12 @@ const BADGE_ICONS: Record<string, MaterialIconName> = {
   top_rated: 'star',
 };
 
-const BADGE_COLORS: Record<string, string> = {
-  first_bounty_posted: '#008E2A', // emerald-600
-  bounties_completed_5: '#d97706', // amber-600
-  top_rated: '#eab308', // yellow-500
+// Semantic tones instead of stock Tailwind hues: progress milestones are
+// success, the rating star is the one warm accent.
+const BADGE_TONES: Record<string, StatusTone> = {
+  first_bounty_posted: 'success',
+  bounties_completed_5: 'success',
+  top_rated: 'warning',
 };
 
 interface MilestoneBadgeChipsProps {
@@ -65,13 +68,13 @@ export function MilestoneBadgeChips({ input, isOwnProfile = true }: MilestoneBad
 function BadgeChip({ badge }: { badge: MilestoneBadge }) {
   const { theme } = useAppThemeContext();
   const styles = makeStyles(theme);
-  const color = BADGE_COLORS[badge.id] ?? '#929497';
+  const { fg: color, bg } = statusToneColors(theme, BADGE_TONES[badge.id] ?? 'success');
   const iconName: MaterialIconName = BADGE_ICONS[badge.id] ?? 'help-outline';
 
   if (badge.earned) {
     return (
       <View
-        style={[styles.chip, { backgroundColor: `${color}22`, borderColor: color }]}
+        style={[styles.chip, { backgroundColor: bg }]}
         accessible={true}
         accessibilityRole="text"
         accessibilityLabel={`${badge.label} earned`}
@@ -117,18 +120,18 @@ function makeStyles(theme: AppTheme) {
       flexWrap: 'wrap',
       gap: 8,
     },
+    // Fills, no outlines. Earned badges take a semantic tone; locked ones
+    // sit on the neutral tint so the earned ones carry the colour.
     chip: {
       flexDirection: 'row',
       alignItems: 'center',
       paddingHorizontal: 10,
       paddingVertical: 5,
-      borderRadius: 12,
-      borderWidth: 1,
+      borderRadius: 999,
       gap: 5,
     },
     chipUnearned: {
-      backgroundColor: 'rgba(107, 114, 128, 0.1)',
-      borderColor: theme.border,
+      backgroundColor: theme.neutralTint,
     },
     chipLabel: {
       fontSize: 12,

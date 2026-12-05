@@ -4,6 +4,7 @@ import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext';
 import type { AppTheme } from '../../lib/themes/types';
+import { statusToneColors } from './status-pill';
 import {
   type VerificationBadge,
   type VerificationBadgeInput,
@@ -21,15 +22,9 @@ const BADGE_ICONS: Record<string, MaterialIconName> = {
   trusted: 'verified-user',
 };
 
-const BADGE_COLORS: Record<string, string> = {
-  email_confirmed: '#3b82f6',  // blue-500
-  phone_verified: '#8b5cf6',   // violet-500
-  id_verified: '#06b6d4',      // cyan-500
-  profile_complete: '#008E2A', // emerald-500
-  trusted: '#f59e0b',          // amber-500
-};
-
-const HEADER_ICON_COLOR = '#1FAE49'; // emerald-200
+// Every verification is the same kind of fact, so every earned one reads in
+// the success tone and the icons tell them apart. (They were five stock
+// Tailwind hues, several below AA as text on their own tint.)
 
 interface VerificationBadgeChipsProps {
   input: VerificationBadgeInput;
@@ -89,13 +84,13 @@ export function VerificationBadgeChips({ input, isOwnProfile = true }: Verificat
 function BadgeChip({ badge }: { badge: VerificationBadge }) {
   const { theme } = useAppThemeContext();
   const styles = makeStyles(theme);
-  const color = BADGE_COLORS[badge.id] ?? '#929497';
+  const { fg: color, bg } = statusToneColors(theme, 'success');
   const iconName: MaterialIconName = BADGE_ICONS[badge.id] ?? 'help-outline';
 
   if (badge.earned) {
     return (
       <View
-        style={[styles.chip, { backgroundColor: `${color}22`, borderColor: color }]}
+        style={[styles.chip, { backgroundColor: bg }]}
         accessible={true}
         accessibilityRole="text"
         accessibilityLabel={`${badge.label} earned`}
@@ -141,18 +136,18 @@ function makeStyles(theme: AppTheme) {
       flexWrap: 'wrap',
       gap: 8,
     },
+    // Fills, no outlines. Earned badges take a semantic tone; locked ones
+    // sit on the neutral tint so the earned ones carry the colour.
     chip: {
       flexDirection: 'row',
       alignItems: 'center',
       paddingHorizontal: 10,
       paddingVertical: 5,
-      borderRadius: 12,
-      borderWidth: 1,
+      borderRadius: 999,
       gap: 5,
     },
     chipUnearned: {
-      backgroundColor: 'rgba(107, 114, 128, 0.1)',
-      borderColor: theme.border,
+      backgroundColor: theme.neutralTint,
     },
     chipLabel: {
       fontSize: 12,

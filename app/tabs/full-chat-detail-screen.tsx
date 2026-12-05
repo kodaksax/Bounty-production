@@ -932,8 +932,8 @@ function makeStyles(t: AppTheme) {
      paddingBottom: 8,
    },
    disclaimer: {
-     fontSize: 11,
-     lineHeight: 15,
+     fontSize: 12,
+     lineHeight: 16,
      color: t.textSecondary,
      textAlign: 'center',
      paddingHorizontal: 16,

@@ -157,9 +157,9 @@ function makeStyles(theme: AppTheme) {
     },
     label: {
       marginTop: 6,
-      fontSize: 11,
+      fontSize: 12,
       textAlign: 'center',
-      lineHeight: 13,
+      lineHeight: 15,
       paddingHorizontal: 2,
     },
     labelActive: {

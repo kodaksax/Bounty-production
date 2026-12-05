@@ -19,12 +19,16 @@ const lightBase: PosterPaletteSource = {
 
   border:            palette.navy[300],   // #D7CBBD
   borderSubtle:      '#E6DCCF',           // card hairlines
-  // One even hairline. Kept per-side because 24 styles spread this token.
+  // Card edge. In light mode a white card on the cream page is already
+  // separated by its fill, and a drawn outline on every card made screens
+  // read as boxes inside boxes, so the edge is transparent (the 1px it
+  // occupies stays, so nothing shifts). Dark mode keeps a visible hairline:
+  // its surfaces are too close in tone to stand on fill alone.
   insetBorder: {
-    borderTopColor:    '#E6DCCF',
-    borderLeftColor:   '#E6DCCF',
-    borderRightColor:  '#E6DCCF',
-    borderBottomColor: '#E6DCCF',
+    borderTopColor:    'transparent',
+    borderLeftColor:   'transparent',
+    borderRightColor:  'transparent',
+    borderBottomColor: 'transparent',
   },
 
   text:              palette.ink,         // #31363F
