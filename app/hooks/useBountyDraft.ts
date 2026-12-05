@@ -166,6 +166,10 @@ export interface BountyDraft {
   // Tells an edited example ('template_edited') from typed details, see
   // app/screens/CreateBounty/quick/taskDetails.ts.
   detailExampleId?: string | null;
+  // The "When do you need it?" chip that last wrote its phrase into
+  // `description` (quick/whenChips.ts), so a second chip swaps the phrase
+  // instead of adding another. Client-only: never sent to the server.
+  whenChipId?: string | null;
   amount: number;
   isForHonor: boolean;
   location: string;
