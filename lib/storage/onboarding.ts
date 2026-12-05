@@ -45,6 +45,47 @@ export function getOnboardingCompleteKey(userId: string): string {
   return `${ONBOARDING_COMPLETED_KEY_PREFIX}${userId}`;
 }
 
+/** Prefix for the per-user copy of an onboarding profile write that wasn't confirmed. */
+export const PENDING_ONBOARDING_PROFILE_KEY_PREFIX = '@bounty_onboarding_pending_profile:';
+
+function pendingProfileKey(userId: string): string {
+  return `${PENDING_ONBOARDING_PROFILE_KEY_PREFIX}${userId}`;
+}
+
+/**
+ * Keeps the answers from onboarding when the profile write at the end of it
+ * couldn't be confirmed, so they can be written later (app/tabs/bounty-app.tsx)
+ * instead of being lost with the cleared draft. Throws if storage fails.
+ */
+export async function savePendingOnboardingProfile(
+  userId: string,
+  update: Record<string, unknown>
+): Promise<void> {
+  await AsyncStorage.setItem(pendingProfileKey(userId), JSON.stringify(update));
+}
+
+/** The unconfirmed onboarding profile write for this user, if any. */
+export async function readPendingOnboardingProfile(
+  userId: string
+): Promise<Record<string, unknown> | null> {
+  try {
+    const raw = await AsyncStorage.getItem(pendingProfileKey(userId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function clearPendingOnboardingProfile(userId: string): Promise<void> {
+  try {
+    await AsyncStorage.removeItem(pendingProfileKey(userId));
+  } catch {
+    // A leftover copy is rewritten with the same answers next time; harmless.
+  }
+}
+
 /**
  * Returns true if the per-user AsyncStorage flag indicates the user already
  * completed onboarding. Used as a fallback when the Supabase profile write
