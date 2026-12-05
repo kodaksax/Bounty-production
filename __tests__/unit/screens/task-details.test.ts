@@ -1,0 +1,92 @@
+/**
+ * Step-1 details rules for the composer-template-details flag
+ * (app/screens/CreateBounty/quick/taskDetails.ts).
+ */
+
+import {
+  detailsSourceFor,
+  isTemplateExample,
+  UNEDITED_EXAMPLE_ERROR,
+  validateTaskDetail,
+} from 'app/screens/CreateBounty/quick/taskDetails';
+import { stepTaskBlockedNotice, stepTaskHint } from 'app/screens/CreateBounty/quick/stepTaskCopy';
+import { isComposerTemplateDetailsOn } from 'lib/experiments/composer-template-details';
+
+const WALK_EXAMPLE = 'One 30-minute walk for a friendly lab, Saturday morning';
+const fromTemplate = { title: 'Walk my dog', detailExampleId: 'walk_dog' };
+
+describe('isTemplateExample', () => {
+  it('matches any template example, ignoring surrounding whitespace', () => {
+    expect(isTemplateExample(WALK_EXAMPLE)).toBe(true);
+    expect(isTemplateExample(`  ${WALK_EXAMPLE}\n`)).toBe(true);
+  });
+
+  it('does not match an edit, an empty field or the generic placeholder', () => {
+    expect(isTemplateExample(`${WALK_EXAMPLE}!`)).toBe(false);
+    expect(isTemplateExample('')).toBe(false);
+    expect(isTemplateExample('Two boxes from my car up to the 3rd floor, Sunday after 2pm')).toBe(false);
+  });
+});
+
+describe('validateTaskDetail', () => {
+  it('refuses the unedited example under any title', () => {
+    expect(validateTaskDetail({ ...fromTemplate, description: WALK_EXAMPLE })).toBe(UNEDITED_EXAMPLE_ERROR);
+    expect(validateTaskDetail({ title: 'Fix my bike chain', description: WALK_EXAMPLE })).toBe(
+      UNEDITED_EXAMPLE_ERROR
+    );
+  });
+
+  it('passes any edit of the example under a template title, even a short one', () => {
+    expect(validateTaskDetail({ ...fromTemplate, description: 'Sunday 8am' })).toBeNull();
+    expect(validateTaskDetail({ ...fromTemplate, description: 'x' })).toBeNull();
+  });
+
+  it('still requires something', () => {
+    expect(validateTaskDetail({ ...fromTemplate, description: '   ' })).not.toBeNull();
+  });
+
+  it('keeps the 20-letter minimum for typed titles and typed details', () => {
+    expect(
+      validateTaskDetail({ title: 'Fix my bike chain', description: 'Sunday 8am', detailExampleId: 'walk_dog' })
+    ).not.toBeNull();
+    expect(validateTaskDetail({ title: 'Walk my dog', description: 'Sunday 8am' })).not.toBeNull();
+    expect(validateTaskDetail({ title: 'Walk my dog', description: 'Sunday 8am, thirty min' })).toBeNull();
+  });
+});
+
+describe('detailsSourceFor', () => {
+  it.each([
+    [{ ...fromTemplate, description: WALK_EXAMPLE }, 'template_example'],
+    [{ ...fromTemplate, description: 'Sunday 8am' }, 'template_edited'],
+    [{ title: 'Walk my dog', description: 'Sunday 8am, thirty min' }, 'typed'],
+    [{ title: 'Walk my dog', description: '' }, 'typed'],
+  ])('%j is %s', (draft, expected) => {
+    expect(detailsSourceFor(draft)).toBe(expected);
+  });
+});
+
+describe('composer-template-details flag', () => {
+  it('is on unless set to false or control', () => {
+    expect(isComposerTemplateDetailsOn(undefined)).toBe(true);
+    expect(isComposerTemplateDetailsOn(true)).toBe(true);
+    expect(isComposerTemplateDetailsOn('test')).toBe(true);
+    expect(isComposerTemplateDetailsOn(false)).toBe(false);
+    expect(isComposerTemplateDetailsOn('control')).toBe(false);
+  });
+});
+
+describe('step-1 copy for the example', () => {
+  const base = { title: 'Walk my dog', missingField: 'description' as const };
+
+  it('asks for a change while the example is untouched', () => {
+    const input = { ...base, detail: WALK_EXAMPLE, uneditedExample: true };
+    expect(stepTaskHint(input)).toBe('Change the example to continue');
+    expect(stepTaskBlockedNotice(input)).toBe('Change the example to what you need, and when');
+  });
+
+  it('drops the letter count where the minimum does not apply', () => {
+    const input = { ...base, detail: '', needsMinLength: false };
+    expect(stepTaskBlockedNotice(input)).toBe('Add a few words about what and when');
+    expect(stepTaskHint({ ...input, detail: 'Sunday', missingField: null })).toBe('Location and reward come next');
+  });
+});

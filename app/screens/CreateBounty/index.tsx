@@ -21,6 +21,7 @@ import {
   incompleteFieldsForStep,
   resumeStepForDraft,
 } from 'app/screens/CreateBounty/postStepFields';
+import { detailsSourceFor } from 'app/screens/CreateBounty/quick/taskDetails';
 import { ResumeDraftBanner } from 'app/screens/CreateBounty/ResumeDraftBanner';
 import { useBountyPublish } from 'app/screens/CreateBounty/useBountyPublish';
 import { bountyService } from 'app/services/bountyService';
@@ -399,6 +400,9 @@ export function CreateBountyFlow({
         queued_offline: meta.queuedOffline,
         // No category-chip UI exists yet on this arm — always false.
         used_chip: false,
+        // The step-1 details as published: typed, or a template example the
+        // poster edited ('template_example' can't pass step 1).
+        details_source: publishedDraftRef.current ? detailsSourceFor(publishedDraftRef.current) : null,
         seconds_total: secondsTotal,
         seconds_capped: secondsCapped,
         variant: POST_FLOW_VARIANT,
@@ -807,12 +811,17 @@ export function CreateBountyFlow({
     resumeJumpRef.current = false;
     if (!isFirstEntry && currentStep > previousStep && !resumeJump) {
       const { seconds, capped } = capSeconds(stepTimerRef.current.elapsedSeconds());
+      const detailsSource = detailsSourceFor(draftRef.current);
       analyticsService.trackEvent('post_step_completed', {
         step_index: previousStep,
         composer_screen: composerScreenForStep(previousStep),
         step_name: STEP_TITLES[previousStep - 1],
         seconds_on_step: seconds,
         seconds_capped: capped,
+        details_source: detailsSource,
+        // Task step only: a template wrote its example in and the poster
+        // changed it. False for typed details.
+        ...(previousStep === 1 ? { example_edited: detailsSource === 'template_edited' } : {}),
         variant: POST_FLOW_VARIANT,
         deliberate_entry: deliberateTapRef.current,
       });
