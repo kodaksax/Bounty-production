@@ -137,6 +137,47 @@ describe('createAuthSessionStorageAdapter', () => {
       const readBack = await reader.getItem(SESSION_KEY);
       expect(readBack).toBe(bigValue);
     });
+
+    // AUTH-17: a part that can't be read is "no session for now", never a
+    // shorter string that gotrue would read as invalid and delete.
+    describe('when a chunk cannot be read', () => {
+      const chunkedStore = (parts: Record<number, Array<string | null>>) => {
+        const reads: Record<number, number> = {};
+        (SecureStore.getItemAsync as jest.Mock).mockImplementation(async (key: string) => {
+          if (key === SESSION_KEY) return '__chunked__';
+          if (key === SESSION_KEY + '__chunkCount') return '2';
+          const m = /__(\d+)$/.exec(key);
+          if (!m) return null;
+          const i = Number(m[1]);
+          const n = reads[i] ?? 0;
+          reads[i] = n + 1;
+          const seq = parts[i];
+          return seq[Math.min(n, seq.length - 1)];
+        });
+      };
+
+      it('returns null, not the parts it did read, and caches nothing', async () => {
+        chunkedStore({ 0: ['{"access_token":"a",'], 1: [null] });
+
+        const adapter = createAuthSessionStorageAdapter();
+        await expect(adapter.getItem(SESSION_KEY)).resolves.toBeNull();
+
+        // The next read, once the part is readable, gets the whole session.
+        chunkedStore({ 0: ['{"access_token":"a",'], 1: ['"user":{"id":"u"}}'] });
+        await expect(adapter.getItem(SESSION_KEY)).resolves.toBe(
+          '{"access_token":"a","user":{"id":"u"}}'
+        );
+      });
+
+      it('tries a part once more before giving up', async () => {
+        chunkedStore({ 0: ['{"access_token":"a",'], 1: [null, '"user":{"id":"u"}}'] });
+
+        const adapter = createAuthSessionStorageAdapter();
+        await expect(adapter.getItem(SESSION_KEY)).resolves.toBe(
+          '{"access_token":"a","user":{"id":"u"}}'
+        );
+      });
+    });
   });
 
   describe('removeItem', () => {
