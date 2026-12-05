@@ -1773,6 +1773,19 @@ export function SignInForm() {
                 </Text>
               </TouchableOpacity>
 
+              {/* A person who cannot get in can still reach a human: the
+                  support chat works signed out (as a guest, with an email). */}
+              <TouchableOpacity
+                onPress={() => router.push({ pathname: '/support/contact', params: { entry: 'sign_in' } } as never)}
+                accessibilityRole="button"
+                accessibilityLabel="Trouble signing in? Message support"
+                testID="sign-in-message-support"
+              >
+                <Text className="text-center mt-4" style={{ color: theme.textSecondary }}>
+                  Trouble signing in? Message support
+                </Text>
+              </TouchableOpacity>
+
               <View className="flex-row justify-center mt-4 gap-3">
                 <TouchableOpacity
                   onPress={() => router.push('/legal/terms')}

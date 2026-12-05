@@ -118,6 +118,9 @@ const TYPE_CATEGORY: Record<string, Category> = {
   offer_not_chosen: 'marketplace',
   rating_reminder: 'marketplace',
   message: 'messages',
+  // A reply from the Bounty team in the app's support chat
+  // (support-reply-webhook). Obeys the person's message switches.
+  support_reply: 'messages',
   payment: 'payments', payout_paid: 'payments', payout_failed: 'payments', payout_canceled: 'payments',
   withdrawal_reversed: 'payments', bank_disconnected: 'payments', payout_method_changed: 'payments',
   payout_setup_required: 'payments', release_waiting_on_hunter: 'payments',

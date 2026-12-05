@@ -209,7 +209,7 @@ export default function HunterFlowIndex() {
       contact_support: () =>
         router.push({
           pathname: '/support/contact',
-          params: { bountyId: routeBountyId, bountyTitle: bounty?.title ?? '' },
+          params: { entry: 'job_hunter', bountyId: routeBountyId, bountyTitle: bounty?.title ?? '' },
         } as never),
     };
   }, [routeBountyId, bounty?.title, handleDiscardApplication, router, disputeId]);

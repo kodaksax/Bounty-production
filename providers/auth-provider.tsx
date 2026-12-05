@@ -38,6 +38,7 @@ import {
     SupabaseAuthSubscription,
 } from '../lib/utils/supabase-subscription';
 import { performMarketingAttribution } from '../services/marketingAttribution';
+import { setSupportSignedIn } from '../lib/services/support-service';
 
 type AuthData = {
   session: Session | null | undefined;
@@ -100,6 +101,13 @@ export default function AuthProvider({ children }: PropsWithChildren) {
     if (__DEV__flag) console.error(context ?? '', err);
   };
   const [session, setSession] = useState<Session | undefined | null>();
+  // The support chat sends a guest session only while signed out. Who the
+  // server treats as the owner of a conversation is always decided from the
+  // access token on the server, so a stale value here can never show one
+  // account another's conversations.
+  useEffect(() => {
+    setSupportSignedIn(Boolean(session?.access_token));
+  }, [session]);
   const [profile, setProfile] = useState<any>();
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isEmailVerified, setIsEmailVerified] = useState<boolean>(false);

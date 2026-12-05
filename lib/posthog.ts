@@ -394,6 +394,21 @@ export const getAnonymousId = (): string | null => {
   }
 };
 
+/**
+ * The current PostHog session id, or null when PostHog is unavailable. Sent
+ * with a support message so the ticket links to the session (and its replay,
+ * when that session was sampled).
+ */
+export const getSessionId = (): string | null => {
+  try {
+    if (!_posthog || typeof _posthog.getSessionId !== 'function') return null;
+    const id = _posthog.getSessionId();
+    return typeof id === 'string' && id ? id : null;
+  } catch {
+    return null;
+  }
+};
+
 /** Set immutable person properties without replacing values already stored by PostHog. */
 export const setPersonPropertiesOnce = (properties: Record<string, any>): void => {
   try {

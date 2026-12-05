@@ -33,6 +33,8 @@ export const NOTIFICATION_TYPE_CATEGORY: Record<NotificationType, NotificationCa
   draft_reminder: 'marketplace',
 
   message: 'messages',
+  // Mirrors process-notification: a reply in the app's support chat.
+  support_reply: 'messages',
 
   payment: 'payments',
   payout_paid: 'payments',

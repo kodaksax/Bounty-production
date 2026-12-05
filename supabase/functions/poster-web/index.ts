@@ -52,6 +52,8 @@ declare const Deno: any
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { isUuid, webManageLink } from '../_shared/web-links.ts'
 import { capture, openSupportCase, sendServerEvent } from '../_shared/support-cases.ts'
+import { buildContextFooter } from '../_shared/posthog-support-logic.ts'
+import { getConversationsConfig, identityFor, sendMessage } from '../_shared/posthog-support.ts'
 import {
   buildWebApplicationAcceptedEvent,
   buildWebBountyCompletedEvent,
@@ -657,6 +659,21 @@ Deno.serve(async (req: Request) => {
       })
       if (!caseId) return reply({ ok: false, error: `We couldn’t send that. Please email ${SUPPORT_EMAIL}.` }, 503)
       capture(userId, 'web_support_requested', { reason: input.reason, bounty_id: bountyId, callback_requested: Boolean(input.phone) })
+      // The same request also becomes a PostHog Support ticket under the
+      // person's verified identity, so the team answers every channel from one
+      // inbox and the answer shows up in the app too. Background and
+      // best-effort: the support case above is the record.
+      const forward = openWebSupportTicket(admin, {
+        userId,
+        email: user.email ?? null,
+        reason: input.reason,
+        message: input.message,
+        callbackRequested: Boolean(input.phone),
+        caseId,
+        bountyId,
+      }).catch((e) => console.error('[poster-web] PostHog ticket failed', (e as Error)?.message))
+      const runtime = (globalThis as any).EdgeRuntime
+      if (runtime?.waitUntil) runtime.waitUntil(forward)
       return reply({
         ok: true,
         case_id: caseId,
@@ -674,6 +691,73 @@ Deno.serve(async (req: Request) => {
 })
 
 // ── helpers ───────────────────────────────────────────────────────────────
+
+const WEB_HELP_REASON_LABEL: Record<string, string> = {
+  general: 'Question',
+  payment: 'Payment question',
+  not_done: 'Job not done',
+  quality: 'Problem with the work',
+  no_show: 'Helper didn’t show up',
+  safety: 'Safety concern',
+  other: 'Other',
+}
+
+/**
+ * Opens a PostHog Support ticket for a website help request (POST /support).
+ * Skips silently when PostHog Support or identity verification is not set up.
+ * A call-back number stays on the support case: the ticket only says one was
+ * left, so a phone number never reaches PostHog.
+ */
+async function openWebSupportTicket(
+  admin: any,
+  r: { userId: string; email: string | null; reason: string; message: string; callbackRequested: boolean; caseId: string; bountyId: string | null }
+): Promise<void> {
+  const config = await getConversationsConfig()
+  const auth = await identityFor(r.userId)
+  if (!config.enabled || !config.token || !auth) return
+
+  let bounty = null
+  if (r.bountyId) {
+    const { data: b } = await admin.from('bounties').select('id, title, status').eq('id', r.bountyId).maybeSingle()
+    if (b) bounty = { id: b.id as string, title: (b.title as string | null) ?? null, status: (b.status as string | null) ?? null, relation: 'poster' as const, disputeOpen: false }
+  }
+  const { data: profile } = await admin.from('profiles').select('username, display_name, full_name').eq('id', r.userId).maybeSingle()
+  const name = ((profile?.display_name || profile?.full_name || profile?.username || '') as string).slice(0, 100) || null
+
+  const label = WEB_HELP_REASON_LABEL[r.reason] ?? 'Question'
+  const lines = [`${label} (sent from bountyfinder.net)`, '', r.message || '(No message.)']
+  if (r.callbackRequested) lines.push('', `They asked for a call back. The number is on support case ${r.caseId}.`)
+  const message = lines.join('\n') + buildContextFooter({ entryPoint: 'web_help', role: 'poster', platform: 'web', appVersion: null, environment: null, bounty })
+
+  const sent = await sendMessage(config.token, auth, {
+    message,
+    ticketId: null,
+    traits: { name, email: r.email },
+    currentUrl: 'https://bountyfinder.net/manage/?view=help',
+  })
+  await admin.from('support_tickets').upsert(
+    {
+      posthog_ticket_id: sent.ticketId,
+      user_id: r.userId,
+      channel: 'web',
+      entry_point: 'web_help',
+      bounty_id: bounty?.id ?? null,
+      bounty_status_at_open: bounty?.status ?? null,
+      bounty_relation: bounty ? 'poster' : null,
+      user_role: 'poster',
+      app_platform: 'web',
+      status: sent.status,
+      last_customer_message_at: new Date().toISOString(),
+    },
+    { onConflict: 'posthog_ticket_id', ignoreDuplicates: true }
+  )
+  // Cross-reference both ways: the case names the ticket.
+  const { data: kase } = await admin.from('support_cases').select('metadata').eq('id', r.caseId).maybeSingle()
+  await admin
+    .from('support_cases')
+    .update({ metadata: { ...((kase?.metadata as Record<string, unknown>) ?? {}), posthog_ticket_id: sent.ticketId } })
+    .eq('id', r.caseId)
+}
 
 // The proof SQL functions raise P0002 for "not yours / not found" and 22023
 // for a request they refuse; their messages are written for the poster.

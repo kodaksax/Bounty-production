@@ -6,7 +6,8 @@ import { useRouter } from 'expo-router';
 import { markTrustContentSurface } from 'lib/analytics/trust-content';
 import { useAppThemeContext } from 'lib/themes/AppThemeContext';
 import type { AppTheme } from 'lib/themes/types';
-import React, { useMemo } from 'react';
+import { supportService } from 'lib/services/support-service';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -27,6 +28,18 @@ export const HelpSupportScreen: React.FC<HelpSupportScreenProps> = ({
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const s = useMemo(() => makeStyles(theme), [theme]);
+  const [unread, setUnread] = useState(0);
+
+  // Replies from the team waiting to be read, for the row below.
+  useEffect(() => {
+    let alive = true;
+    supportService.status().then((st) => {
+      if (alive && st.available) setUnread(st.unread_count ?? 0);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   return (
     <View style={s.screen}>
@@ -50,8 +63,12 @@ export const HelpSupportScreen: React.FC<HelpSupportScreenProps> = ({
           />
           <SettingsRow
             icon="support-agent"
-            label="Contact Support"
-            description="Submit issues, disputes, or detailed questions directly."
+            label="Message Bounty support"
+            description={
+              unread > 0
+                ? `${unread} new ${unread === 1 ? 'reply' : 'replies'} from the Bounty team.`
+                : 'Ask about a job, a payment or your account. A real person replies.'
+            }
             onPress={onNavigateContact}
           />
           <SettingsRow

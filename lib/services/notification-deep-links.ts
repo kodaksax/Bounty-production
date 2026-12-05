@@ -54,6 +54,10 @@ export function supportsActionSheet(ctx: NotificationDeepLinkContext, notificati
   if (ctx.type === 'offer_not_chosen') {
     return false;
   }
+  // A support reply is read and answered in the support conversation itself.
+  if (ctx.type === 'support_reply') {
+    return false;
+  }
   const category = ctx.category ?? categoryForNotificationType(ctx.type);
   return category === 'marketplace' || category === 'messages' || category === 'payments';
 }
@@ -123,6 +127,10 @@ export function resolveNotificationDeepLink(ctx: NotificationDeepLinkContext): D
       return { kind: 'none' };
     }
     case 'messages': {
+      if (ctx.type === 'support_reply') {
+        const ticketId = typeof data.ticketId === 'string' ? data.ticketId : null;
+        return { kind: 'route', path: ticketId ? `/support/${ticketId}` : '/support' };
+      }
       if (data.conversationId) return { kind: 'conversation', conversationId: data.conversationId };
       return { kind: 'none' };
     }

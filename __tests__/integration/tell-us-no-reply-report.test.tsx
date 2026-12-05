@@ -61,7 +61,7 @@ jest.mock('../../lib/toast', () => ({ showToast: (...a: unknown[]) => mockShowTo
 jest.mock('expo-image-picker', () => ({}));
 jest.mock('lucide-react-native', () => {
   const Icon = () => null;
-  return { AlertCircle: Icon, ArrowLeft: Icon, HelpCircle: Icon, Mail: Icon, Phone: Icon };
+  return { AlertCircle: Icon, ArrowLeft: Icon, HelpCircle: Icon, Mail: Icon, MessageCircle: Icon, Phone: Icon };
 });
 
 import DisputeScreen from '../../app/bounty/[id]/dispute';

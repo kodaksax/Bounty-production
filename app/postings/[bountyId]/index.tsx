@@ -844,7 +844,7 @@ export default function BountyDashboard() {
       contact_support: () =>
         router.push({
           pathname: '/support/contact',
-          params: { bountyId: routeBountyId, bountyTitle: bounty?.title ?? '' },
+          params: { entry: 'job_poster', bountyId: routeBountyId, bountyTitle: bounty?.title ?? '' },
         } as never),
     }),
     [router, routeBountyId, bounty?.title]
