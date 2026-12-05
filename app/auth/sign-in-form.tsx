@@ -29,6 +29,7 @@ import { useFormSubmission } from '../../hooks/useFormSubmission';
 import {
     clearEmailCodeHandoff,
     EMAIL_CODE_PATTERN,
+    emailCodeRejectedMessage,
     emailCodeWaitMessage,
     type EmailCodeSource,
     peekEmailCodeHandoff,
@@ -946,7 +947,7 @@ export function SignInForm() {
           : '/') as Href
       );
     } catch (error) {
-      setEmailCodeError(getUserFriendlyError(error).message);
+      setEmailCodeError(emailCodeRejectedMessage(error) ?? getUserFriendlyError(error).message);
     } finally {
       setEmailCodeLoading(false);
     }

@@ -134,3 +134,32 @@ describe('email-code sign-in helpers', () => {
     expect(codes.EMAIL_CODE_PATTERN.test('12345a')).toBe(false);
   });
 });
+
+// AUTH-14: a mistyped code is not "Access Denied".
+describe('emailCodeRejectedMessage', () => {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const { emailCodeRejectedMessage } = require('../../../lib/auth/email-code-sign-in');
+  const { getUserFriendlyError } = require('../../../lib/utils/error-messages');
+
+  it("says the code didn't work for GoTrue's 403 otp_expired", () => {
+    const err = Object.assign(new Error('Token has expired or is invalid'), {
+      status: 403,
+      code: 'otp_expired',
+      name: 'AuthApiError',
+    });
+    const message = emailCodeRejectedMessage(err);
+    expect(message).toBe("That code didn't work. Check it and try again, or ask for a new code.");
+    expect(getUserFriendlyError(err).message).not.toBe(message);
+  });
+
+  it('explains a code that returned no session', () => {
+    expect(emailCodeRejectedMessage({ code: 'session_missing_after_otp', message: 'x' })).toMatch(
+      /Ask for a new code/
+    );
+  });
+
+  it('leaves other errors to the general mapper', () => {
+    expect(emailCodeRejectedMessage(new TypeError('Network request failed'))).toBeNull();
+    expect(emailCodeRejectedMessage({ status: 429, message: 'rate limit' })).toBeNull();
+  });
+});
