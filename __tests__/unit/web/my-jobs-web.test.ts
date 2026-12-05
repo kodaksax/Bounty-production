@@ -108,10 +108,11 @@ describe('assembleWebMyJobs', () => {
 
   it('groups the offers you sent, with one website action each', () => {
     const theirs = bounty({ id: 'b-theirs', poster_id: 'p1', username: 'Sofia Lee' } as any);
-    const web = assembleWebMyJobs(rows({ hunterRequests: [request({ bounty: theirs })] }));
+    // Names come from public profiles, never bounties.username (as in the app).
+    const web = assembleWebMyJobs(rows({ hunterRequests: [request({ bounty: theirs })], publicNames: { p1: 'Sofia Lee' } }));
     expect(web.offers.waiting).toHaveLength(1);
     expect(web.offers.waiting[0]).toMatchObject({
-      status_text: "Sofia hasn't chosen yet",
+      status_text: 'Your offer is with Sofia',
       action: { key: 'withdraw' },
       href: '/bounty?id=b-theirs',
     });
@@ -147,6 +148,21 @@ describe('webHref', () => {
 describe('describeWebThread', () => {
   const hired = { id: 'b1', status: 'in_progress', amount: 80, accepted_by: 'h1', created_at: '2026-11-20T10:00:00Z' };
 
+  it('says "held by Bounty" only when the server knows the money is held', () => {
+    const unknown = describeWebThread({ role: 'poster', viewerId: ME, bounty: hired, counterpart: { id: 'h1', name: 'Jordan K' } });
+    expect(unknown.strip.text).toBe('You posted this');
+    const notHeld = describeWebThread({ role: 'poster', viewerId: ME, bounty: hired, counterpart: { id: 'h1', name: 'Jordan K' }, moneyHeld: false });
+    expect(notHeld.strip.text).toBe('You posted this');
+  });
+
+  it('uses the public name for the poster, never bounties.username', () => {
+    const theirs = bounty({ id: 'b-theirs', poster_id: 'p1', username: '@user_unknown' } as any);
+    const web = assembleWebMyJobs(rows({ hunterRequests: [request({ bounty: theirs })], publicNames: { p1: 'Sofia Lee' } }));
+    expect(web.offers.waiting[0].status_text).toBe('Your offer is with Sofia');
+    const unnamed = assembleWebMyJobs(rows({ hunterRequests: [request({ bounty: theirs })] }));
+    expect(unnamed.offers.waiting[0].status_text).not.toContain('@user_unknown');
+  });
+
   it('poster with work to review: the strip and a pinned step the website can take', () => {
     const v = describeWebThread({
       role: 'poster',
@@ -154,6 +170,8 @@ describe('describeWebThread', () => {
       bounty: hired,
       submission: { status: 'pending', hunter_id: 'h1', submitted_at: '2026-11-21T09:00:00Z' },
       counterpart: { id: 'h1', name: 'Jordan K' },
+      // The server read the payout stage: Bounty holds the money.
+      moneyHeld: true,
     });
     expect(v.strip.text).toBe('You posted this · $80 held by Bounty');
     expect(v.pinned).toMatchObject({

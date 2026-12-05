@@ -22,7 +22,7 @@ import { jobStage, type HunterJobStage, type PosterJobStage } from '../utils/job
 import type { StageKey } from '../utils/stage-copy-types';
 import { sortJobs } from './featured-job';
 import { firstName, formatJobAmount, formatJobDay, getBountyCategoryIcon, getBountyCoverUri } from './format';
-import { usableName } from '../services/public-names';
+import { usableName } from '../utils/placeholder-name';
 import { FOCUS_POLICY } from '../constants/focus-policy';
 import { resolveHiredPhase, type HiredPhaseResult } from '../utils/hired-phase';
 import type { IconName, JobRank, JobSide, JobStatusLine, JobTarget, MyJob, MyJobsModel, MyOffer } from './types';

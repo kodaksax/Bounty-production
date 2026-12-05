@@ -31,6 +31,13 @@ export interface WebThreadInput {
   counterpart: { id: string | null; name: string | null } | null;
   /** Whether the money for a completed job has reached the hunter. */
   paymentState?: 'released' | 'pending' | 'unknown' | null;
+  /**
+   * Whether the server knows Bounty holds this job's money right now (its
+   * payout stage). The strip says "held by Bounty" only when this is true,
+   * the same rule as the app, which reads it from the job stage (moneyKind).
+   * Unknown (null) never says held.
+   */
+  moneyHeld?: boolean | null;
 }
 
 /**
@@ -70,6 +77,7 @@ export function describeWebThread(input: WebThreadInput): WebThreadView {
     bounty,
     counterpartName: firstName(counterpartName) ?? counterpartName,
     paymentState: input.paymentState ?? null,
+    moneyKind: input.moneyHeld == null ? null : input.moneyHeld ? 'held' : 'none',
   });
 
   const events = buildBountyThreadEvents({

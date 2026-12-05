@@ -3,8 +3,10 @@
 // bundled for Deno. Rebuild after changing any of them: node scripts/build-web-app-rules.mjs
 // deno-lint-ignore-file
 // @ts-nocheck
+// supabase/functions/_shared/platform-fee.ts
+var PLATFORM_FEE_PERCENT = 8;
+
 // lib/constants/fees.ts
-var PLATFORM_FEE_PERCENT = 5;
 var PLATFORM_FEE_RATE = PLATFORM_FEE_PERCENT / 100;
 var PLATFORM_FEE_DISPLAY = `${Number.isInteger(PLATFORM_FEE_PERCENT) ? PLATFORM_FEE_PERCENT : PLATFORM_FEE_PERCENT.toFixed(1)}%`;
 function calculateHunterEarnings(amount, actualFee) {
@@ -16,79 +18,81 @@ function calculateHunterEarnings(amount, actualFee) {
     net: Math.max(0, Math.round((gross - fee) * 100) / 100)
   };
 }
+function effectiveFeePercent(gross, fee) {
+  if (!Number.isFinite(gross) || gross <= 0) return PLATFORM_FEE_PERCENT;
+  return Math.round(fee / gross * 1e3) / 10;
+}
 
-// lib/my-jobs/featured-job.ts
-var FINISHED_FEATURE_WINDOW_DAYS = 7;
-function time(iso, fallback) {
-  if (!iso) return fallback;
-  const t = new Date(iso).getTime();
-  return Number.isNaN(t) ? fallback : t;
-}
-function compareJobs(a, b) {
-  if (a.rank !== b.rank) return a.rank - b.rank;
-  if (a.finished && b.finished) {
-    return time(b.attentionSince, 0) - time(a.attentionSince, 0);
-  }
-  const ta = time(a.attentionSince, Infinity);
-  const tb = time(b.attentionSince, Infinity);
-  if (ta !== tb) return ta < tb ? -1 : 1;
-  return a.key.localeCompare(b.key);
-}
-function sortJobs(jobs) {
-  return [...jobs].sort(compareJobs);
-}
-function canAutoFeature(job, now = /* @__PURE__ */ new Date()) {
-  if (!job.finished) return true;
-  const finishedAt = time(job.attentionSince, NaN);
-  if (Number.isNaN(finishedAt)) return false;
-  return now.getTime() - finishedAt <= FINISHED_FEATURE_WINDOW_DAYS * 864e5;
-}
-function signature(job) {
-  return `${job.key}:${job.rank}`;
-}
-function knownRanks(pick) {
-  const ranks = /* @__PURE__ */ new Map();
-  for (const entry of pick.outranking) {
-    const at = entry.lastIndexOf(":");
-    if (at <= 0) continue;
-    const rank = Number(entry.slice(at + 1));
-    if (Number.isFinite(rank)) ranks.set(entry.slice(0, at), rank);
-  }
-  return ranks;
-}
-function takesSlotBack(job, picked, known, bestRankAtPick) {
-  if (job.key === picked.key || !job.needsYou || job.rank >= picked.rank) return false;
-  if (job.rank >= bestRankAtPick) return false;
-  const rankAtPick = known.get(job.key);
-  return rankAtPick === void 0 || job.rank < rankAtPick;
-}
-function createManualPick(jobs, key) {
-  const picked = jobs.find((j) => j.key === key);
-  if (!picked) return null;
-  const outranking = jobs.filter((j) => j.key !== key && j.rank < picked.rank);
-  return {
-    key,
-    outranking: outranking.map(signature),
-    bestRankAtPick: Math.min(picked.rank, ...outranking.map((j) => j.rank))
-  };
-}
-function pickFeaturedJob(jobs, manualPick, now = /* @__PURE__ */ new Date()) {
-  if (manualPick) {
-    const picked = jobs.find((j) => j.key === manualPick.key);
-    if (picked) {
-      const known = knownRanks(manualPick);
-      const bestRankAtPick = manualPick.bestRankAtPick ?? Math.min(picked.rank, ...known.values());
-      if (!jobs.some((j) => takesSlotBack(j, picked, known, bestRankAtPick))) return { job: picked, reason: "manual" };
-    }
-  }
-  const auto = jobs.find((j) => canAutoFeature(j, now));
-  return auto ? { job: auto, reason: "auto" } : null;
-}
-function shouldShowSideLabels(jobs, offers = []) {
-  const posted = jobs.some((j) => j.side === "posted");
-  const working = jobs.some((j) => j.side === "doing") || offers.length > 0;
-  return posted && working;
-}
+// lib/constants/focus-policy.ts
+var FOCUS_POLICY = {
+  /** Design-review switch for the handoff's {placeholder} copy. Off in the app. */
+  showPlaceholders: false,
+  /** Q-PAY-1: where money goes if a dispute returns it to the poster. */
+  disputeRefundDestination: null,
+  /** Q-PAY-3: how long that takes. */
+  disputeTimeframe: null,
+  /** Q-OPS-2: how quickly support replies. */
+  supportReplyTime: null,
+  /**
+   * Q-PRD-2: hours of silence before "You haven't heard from {helper}" (E.2).
+   * Decided 2026-11-25: 48. Silence counts from the later of the hire and the
+   * helper's last message they sent themselves (lib/utils/hired-phase.ts);
+   * system cards and the poster's own messages never reset it. null turns
+   * E.2 off. The handoff reuses the E.2 id for the quick confirm (4b), which
+   * is a different screen: see quickConfirmSeconds.
+   * TODO(E): featuring the job on My Jobs when it goes quiet needs the sender
+   * of the last message on the conversation list.
+   */
+  silenceThresholdHours: 48,
+  /**
+   * Q-ENG-1: whether the people not chosen are told when someone is chosen.
+   * Until that notification exists (prompt 7), the hired stage says only that
+   * their offers are closed; true adds "and they've been told".
+   */
+  othersToldOnHire: true,
+  /**
+   * When the not-chosen notice started (ISO time 20261128200000 was applied to
+   * production). The hired stage says "and they've been told" only for hires
+   * at or after it: the Hired stage lasts until the helper writes, so a job
+   * hired before the notice existed would otherwise claim it too. Null (not
+   * yet applied, or unknown): never says it. Set it in the same change that
+   * records the production apply.
+   */
+  othersToldSince: null,
+  /**
+   * 4b: seconds before the quick confirm hires, and charges the balance or
+   * saved card, by itself. Built at the product owner's direction (2026-11-23);
+   * the handoff marks auto-confirming a payment as needing policy sign-off.
+   *
+   * null (decided 2026-11-29, fix/no-auto-hire, E2E audit "7s auto-hire"):
+   * money moves only when the poster taps. 4b is off and every hire, from
+   * every entry point, uses screen E ("Choose Ana" / "Not yet"). With null,
+   * QuickConfirm never counts down and the gate drops any 'timeout' confirm,
+   * so nothing can hire or charge on a timer (accept-funding-gate.test.tsx,
+   * "no auto-hire").
+   */
+  quickConfirmSeconds: null,
+  /**
+   * E2E-17 / trust-spine T6: hours the poster has to check work the helper
+   * sent before a person at Bounty takes it over. When set, both job pages
+   * show the deadline (H on the poster side, H.9 on the helper's); null hides
+   * it there and everywhere else REVIEW_WINDOW_ENABLED gates (that flag is
+   * derived from this value).
+   *
+   * Must equal completion_review_policy.window_hours (72 on staging since
+   * 2026-10-20). What the server does, and so all the copy may say:
+   * fn_process_completion_review_window (cron every 15 min, migration
+   * 20261002120100) reminds the poster at +24h and +48h; at the deadline it
+   * opens a trust_review_queue item, pages Bounty's admins and tells both
+   * people support is reviewing. It never approves, releases or refunds
+   * anything, and the poster can still approve or ask for a change.
+   * Set it once the same cron is confirmed live on production.
+   */
+  reviewWindow: null
+};
+var J2_MONEY_PLACEHOLDER = "If money comes back to you: {refund destination}, within {timeframe}.";
+var REPLY_TIME_PLACEHOLDER = "We'll reply by email within {reply time}.";
+var NUDGE_AFTER_HOURS = 48;
 
 // lib/my-jobs/types.ts
 var JOB_RANK = {
@@ -166,9 +170,6 @@ function firstName(name) {
   if (!trimmed) return null;
   return trimmed.split(/\s+/)[0] ?? trimmed;
 }
-function peopleWant(count) {
-  return count === 1 ? "1 person wants" : `${count} people want`;
-}
 function getFeaturedFlag(job) {
   if (job.finished) return { kind: "done", text: "Finished", icon: "check-circle" };
   if (job.lifecycle?.waitingOn === "support") return { kind: "help", text: "Bounty is on it", icon: "support-agent" };
@@ -180,1518 +181,6 @@ function getFeaturedFlag(job) {
     };
   }
   return { kind: "ok", text: "Nothing to do yet", icon: "hourglass-empty" };
-}
-
-// lib/messaging/hire-welcome.ts
-var PREFIX = "Welcome! You've been selected for: ";
-function isHireWelcomeMessage(text) {
-  return !!text && text.trim().startsWith(PREFIX);
-}
-
-// lib/my-jobs/build-my-jobs.ts
-var PAST_STATUSES = /* @__PURE__ */ new Set(["completed", "cancelled", "archived", "deleted"]);
-function pairConversations(conversations, viewerId, counterpartId) {
-  if (!counterpartId) return [];
-  return conversations.filter((c) => {
-    if (c.isGroup) return false;
-    const parts = (c.participantIds || []).map(String);
-    return parts.includes(String(viewerId)) && parts.includes(String(counterpartId));
-  });
-}
-function conversationName(conv) {
-  const name = conv?.name?.trim();
-  return name && name !== "Unknown" ? name : null;
-}
-function findCounterpart(conversations, viewerId, counterpartId, bountyId) {
-  const pair = pairConversations(conversations, viewerId, counterpartId);
-  const thread = pair.find((c) => String(c.bountyId) === bountyId) ?? null;
-  return { thread, name: conversationName(thread) ?? pair.map((c) => conversationName(c)).find(Boolean) ?? null };
-}
-function hasCoordinated(thread) {
-  return !!thread?.lastMessage && !isHireWelcomeMessage(thread.lastMessage);
-}
-function lifecycleCta(lifecycle, workspace, thread) {
-  const action2 = lifecycle.primaryAction;
-  if (!action2) return { label: "Open the job", target: workspace };
-  return { label: action2.label, target: action2.key === "message" ? thread : workspace };
-}
-function deadlineAt(bounty) {
-  return bounty.end_date ?? bounty.deadline ?? updatedAt(bounty);
-}
-function updatedAt(bounty) {
-  const value = bounty.updated_at;
-  return value || bounty.created_at || null;
-}
-function latest(...isos) {
-  return isos.filter((v) => !!v).sort().pop() ?? null;
-}
-function earliest(...isos) {
-  return isos.filter((v) => !!v).sort()[0] ?? null;
-}
-function imageCount(submission) {
-  return (submission?.proof_items ?? []).filter((p) => p?.type === "image").length;
-}
-function sentAPhrase(submission) {
-  const photos = imageCount(submission);
-  if (photos === 0) return "sent a note";
-  return `sent a note and ${photos === 1 ? "1 photo" : `${photos} photos`}`;
-}
-function quote(text) {
-  const t = text?.trim();
-  return t ? `\u201C${t}\u201D` : null;
-}
-function join(...parts) {
-  return parts.filter(Boolean).join(" \xB7 ");
-}
-function sentence(...parts) {
-  return parts.filter(Boolean).join(" ");
-}
-function problemStatus(lifecycle) {
-  if (lifecycle.status === "cancellation_requested") {
-    return { icon: "gavel", text: lifecycle.headline, tone: "warning" };
-  }
-  if (lifecycle.waitingOn === "support") {
-    return { icon: "support-agent", text: "Bounty is looking into it", tone: "warning" };
-  }
-  return null;
-}
-function withUnread(draft, conv, name, side, bountyId, withId) {
-  if (!conv || (conv.unread ?? 0) <= 0 || draft.rank <= JOB_RANK.newMessage) return draft;
-  const who = name ?? "Someone";
-  return {
-    rank: JOB_RANK.newMessage,
-    status: { icon: "chat-bubble-outline", text: `${who} sent you a message`, tone: "action" },
-    detail: quote(conv.lastMessage) ?? draft.detail,
-    cta: { label: name ? `Reply to ${name}` : "Reply", target: { kind: "thread", side, bountyId, withId } },
-    attentionSince: conv.updatedAt ?? draft.attentionSince
-  };
-}
-function buildPostedJob(bounty, input) {
-  const now = input.now ?? /* @__PURE__ */ new Date();
-  const bountyId = String(bounty.id);
-  const lifecycle = input.getLifecycle(bounty, "owner");
-  const offers = bounty.status === "open" ? input.pendingApplicationsByBounty.get(bountyId) ?? [] : [];
-  const helperId = bounty.accepted_by ? String(bounty.accepted_by) : null;
-  const { thread: conv, name: helperFull } = findCounterpart(input.conversations, input.viewerId, helperId, bountyId);
-  const helper = firstName(helperFull);
-  const helperLabel = helper ?? "Your helper";
-  const amount = formatJobAmount(bounty.amount, bounty.is_for_honor);
-  const honor = !!bounty.is_for_honor;
-  const submission = input.getSubmission(bountyId);
-  const workspace = { kind: "workspace", side: "posted", bountyId };
-  const thread = { kind: "thread", side: "posted", bountyId, withId: helperId };
-  const finished = PAST_STATUSES.has(String(bounty.status)) || lifecycle.group === "past";
-  const heldLine = honor ? null : `Your ${amount} is with Bounty. Nobody is paid until you approve.`;
-  const fundedAtAccept = !honor && bounty.funding_mode === "at_accept";
-  const fundedAtPost = !honor && bounty.funding_mode === "at_post";
-  const payWhenChoosing = fundedAtAccept ? "You only pay when you choose." : fundedAtPost ? `Your ${amount} is already held by Bounty.` : null;
-  let draft;
-  const problem = problemStatus(lifecycle);
-  if (problem) {
-    draft = {
-      rank: JOB_RANK.problem,
-      status: problem,
-      detail: sentence(lifecycle.explanation, lifecycle.nextStep),
-      cta: lifecycleCta(lifecycle, workspace, thread),
-      attentionSince: updatedAt(bounty)
-    };
-  } else if (lifecycle.paying) {
-    draft = {
-      rank: JOB_RANK.waiting,
-      status: {
-        icon: "payments",
-        text: honor ? `You approved ${helper ? `${helper}'s` : "the"} work` : `Paying ${helper ?? "your helper"}`,
-        tone: "progress"
-      },
-      detail: honor ? "It was for honor, so no money moves." : `You approved the work. Bounty is sending your ${amount} to ${helper ?? "your helper"}.`,
-      cta: { label: "See the job", target: workspace },
-      attentionSince: updatedAt(bounty)
-    };
-  } else if (lifecycle.status === "deadline_passed") {
-    draft = {
-      rank: JOB_RANK.waitingOnYou,
-      status: { icon: "schedule", text: lifecycle.headline, tone: "warning" },
-      detail: sentence(lifecycle.explanation, lifecycle.nextStep),
-      cta: lifecycleCta(lifecycle, workspace, thread),
-      attentionSince: deadlineAt(bounty)
-    };
-  } else if (lifecycle.status === "review_needed") {
-    draft = {
-      rank: JOB_RANK.waitingOnYou,
-      status: { icon: "task-alt", text: `${helperLabel} says the job is done`, tone: "action" },
-      detail: sentence(
-        `${helper ?? "They"} ${sentAPhrase(submission)}.`,
-        "Check the work, then decide about payment."
-      ),
-      cta: { label: "Review the completed work", target: workspace },
-      attentionSince: submission?.submitted_at ?? updatedAt(bounty)
-    };
-  } else if (offers.length > 0) {
-    const count = offers.length;
-    draft = {
-      rank: JOB_RANK.newOffers,
-      status: { icon: "groups", text: `${peopleWant(count)} to help`, tone: "action" },
-      detail: sentence("See who they are, then choose one person.", payWhenChoosing),
-      cta: {
-        label: count === 1 ? "Review the offer" : `Review the ${count} people`,
-        // F.1 → C: the workspace, then one person at a time (D).
-        target: workspace
-      },
-      attentionSince: earliest(...offers.map((o) => o.created_at))
-    };
-  } else if (finished) {
-    const released = lifecycle.status === "completed" && lifecycle.tone === "positive";
-    draft = {
-      rank: JOB_RANK.finished,
-      status: lifecycle.status === "completed" ? {
-        icon: "check-circle",
-        text: released && !honor ? `Released to ${helper ?? "your helper"}` : lifecycle.headline,
-        tone: "positive"
-      } : { icon: "cancel", text: lifecycle.headline, tone: "neutral" },
-      detail: lifecycle.explanation,
-      cta: { label: "See the summary", target: workspace },
-      attentionSince: updatedAt(bounty)
-    };
-  } else if (bounty.status === "in_progress") {
-    const changeAsked = submission?.status === "revision_requested";
-    draft = {
-      rank: JOB_RANK.waiting,
-      status: changeAsked ? { icon: "edit-note", text: `You asked ${helper ?? "your helper"} for a change`, tone: "progress" } : { icon: "construction", text: `${helperLabel} is working on it`, tone: "progress" },
-      detail: sentence(
-        changeAsked ? `${helper ?? "They"} will send the work again when it's done.` : `${helper ?? "They"}'ll let you know when it's done. You don't need to do anything until then.`,
-        heldLine
-      ),
-      cta: { label: helper ? `Message ${helper}` : "Message your helper", target: thread },
-      attentionSince: updatedAt(bounty)
-    };
-  } else if (lifecycle.needsAttention) {
-    draft = {
-      rank: JOB_RANK.waitingOnYou,
-      status: { icon: "schedule", text: lifecycle.headline, tone: "warning" },
-      detail: sentence(lifecycle.explanation, lifecycle.nextStep),
-      cta: lifecycleCta(lifecycle, workspace, thread),
-      attentionSince: updatedAt(bounty)
-    };
-  } else {
-    draft = {
-      rank: JOB_RANK.waiting,
-      status: { icon: "hourglass-empty", text: "Waiting for offers", tone: "progress" },
-      detail: sentence(
-        "People nearby can see it now. We'll tell you as soon as someone offers.",
-        fundedAtAccept ? "You haven't paid anything yet." : null
-      ),
-      cta: { label: "Open the job", target: workspace },
-      attentionSince: bounty.created_at
-    };
-  }
-  if (!finished) draft = withUnread(draft, conv, helper, "posted", bountyId, helperId);
-  const posted = formatJobDay(bounty.created_at, now);
-  const newestOffer = formatJobDay(latest(...offers.map((o) => o.created_at)), now);
-  return {
-    key: `posted:${bountyId}`,
-    bountyId,
-    side: "posted",
-    bounty,
-    lifecycle,
-    rank: draft.rank,
-    needsYou: draft.rank <= JOB_RANK.newMessage && !finished,
-    finished,
-    title: bounty.title,
-    contextLine: helperId && !finished ? join(helper ? `${helper} is your helper` : "You chose a helper", amount) : join(posted ? `Posted ${posted}` : null, amount),
-    status: draft.status,
-    detail: draft.detail,
-    historyLine: offers.length > 0 && newestOffer ? join(posted && `Posted ${posted}`, `newest offer ${newestOffer}`) : null,
-    cta: draft.cta,
-    counterpartName: helperFull,
-    unread: conv?.unread ?? 0,
-    coverUri: getBountyCoverUri(bounty.attachments_json),
-    icon: getBountyCategoryIcon(bounty.category),
-    attentionSince: draft.attentionSince,
-    pendingOfferCount: offers.length
-  };
-}
-function buildDoingJob(request, input) {
-  const now = input.now ?? /* @__PURE__ */ new Date();
-  const bounty = request.bounty;
-  const bountyId = String(bounty.id);
-  const lifecycle = input.getLifecycle(bounty, "hunter");
-  const posterId = String(bounty.poster_id || bounty.user_id || "") || null;
-  const { thread: conv, name: threadName } = findCounterpart(input.conversations, input.viewerId, posterId, bountyId);
-  const posterFull = bounty.username?.trim() || threadName;
-  const poster = firstName(posterFull);
-  const posterLabel = poster ?? "The poster";
-  const honor = !!bounty.is_for_honor;
-  const amount = formatJobAmount(bounty.amount, honor);
-  const takeHome = formatJobAmount(calculateHunterEarnings(bounty.amount).net);
-  const submission = input.getSubmission(bountyId);
-  const workspace = { kind: "workspace", side: "doing", bountyId };
-  const thread = { kind: "thread", side: "doing", bountyId };
-  const finished = PAST_STATUSES.has(String(bounty.status)) || lifecycle.group === "past";
-  const possessive = poster ? `${poster}'s` : "The";
-  const approves = poster ? `${poster} approves` : "they approve";
-  const heldLine = honor ? null : `${possessive} ${amount} is held by Bounty. You get ${takeHome} after ${approves} your work.`;
-  let draft;
-  const problem = problemStatus(lifecycle);
-  if (problem) {
-    draft = {
-      rank: JOB_RANK.problem,
-      status: problem,
-      detail: sentence(lifecycle.explanation, lifecycle.nextStep),
-      cta: lifecycleCta(lifecycle, workspace, thread),
-      attentionSince: updatedAt(bounty)
-    };
-  } else if (finished) {
-    const paid = lifecycle.status === "completed" && lifecycle.tone === "positive";
-    draft = {
-      rank: JOB_RANK.finished,
-      status: lifecycle.status === "completed" ? { icon: "task-alt", text: paid && !honor ? `You earned ${takeHome}` : lifecycle.headline, tone: "positive" } : { icon: "cancel", text: lifecycle.headline, tone: "neutral" },
-      // The resolver describes the gross reward; a paid hunter's balance got
-      // the take-home, which is what the status line says too.
-      detail: paid && !honor ? `Your work was approved and ${takeHome} was added to your balance.` : lifecycle.explanation,
-      cta: { label: lifecycle.status === "completed" && !honor ? "See the payment" : "See the summary", target: workspace },
-      attentionSince: updatedAt(bounty)
-    };
-  } else if (lifecycle.paying) {
-    draft = {
-      rank: JOB_RANK.waiting,
-      status: { icon: "payments", text: `${posterLabel} approved your work`, tone: "progress" },
-      detail: honor ? "It was for honor, so no money moves." : `Your ${takeHome} is on its way.`,
-      cta: { label: "See the job", target: workspace },
-      attentionSince: updatedAt(bounty)
-    };
-  } else if (submission?.status === "revision_requested") {
-    draft = {
-      rank: JOB_RANK.waitingOnYou,
-      status: { icon: "edit-note", text: `${posterLabel} asked for a change`, tone: "action" },
-      detail: sentence(
-        quote(submission.poster_feedback) ?? "Make the change, then send the work again.",
-        honor ? null : `${amount} is still held. Nothing is paid until ${approves}.`
-      ),
-      cta: { label: "Send updated work", target: workspace },
-      attentionSince: updatedAt(bounty)
-    };
-  } else if (lifecycle.status === "deadline_passed") {
-    draft = {
-      rank: JOB_RANK.waitingOnYou,
-      status: { icon: "schedule", text: lifecycle.headline, tone: "warning" },
-      detail: sentence(lifecycle.explanation, lifecycle.nextStep),
-      cta: lifecycleCta(lifecycle, workspace, thread),
-      attentionSince: deadlineAt(bounty)
-    };
-  } else if (lifecycle.status === "submitted_for_review") {
-    draft = {
-      rank: JOB_RANK.waiting,
-      status: { icon: "hourglass-empty", text: `${posterLabel} is checking your work`, tone: "progress" },
-      detail: honor ? `${poster ?? "They"} will approve it or ask for a change.` : `Not paid yet. ${possessive} ${amount} is still held by Bounty. You get ${takeHome} when ${approves}.`,
-      cta: { label: poster ? `Message ${poster}` : "Message the poster", target: thread },
-      attentionSince: submission?.submitted_at ?? updatedAt(bounty)
-    };
-  } else if (!hasCoordinated(conv)) {
-    draft = {
-      rank: JOB_RANK.waitingOnYou,
-      status: { icon: "handshake", text: `${posterLabel} chose you`, tone: "action" },
-      detail: sentence(
-        `Agree a time with ${poster ?? "them"}.`,
-        honor ? null : `${possessive} ${amount} is already held by Bounty.`
-      ),
-      cta: { label: "Agree a time", target: thread },
-      attentionSince: request.updated_at ?? updatedAt(bounty)
-    };
-  } else {
-    draft = {
-      rank: JOB_RANK.working,
-      status: { icon: "construction", text: "You're doing this job", tone: "progress" },
-      detail: sentence(
-        `When it's done, tell ${poster ?? "them"} and send a photo or two.`,
-        heldLine
-      ),
-      cta: { label: poster ? `Tell ${poster} it's done` : "Tell them it's done", target: workspace },
-      attentionSince: request.updated_at ?? updatedAt(bounty)
-    };
-  }
-  if (!finished) draft = withUnread(draft, conv, poster, "doing", bountyId, null);
-  const offered = formatJobDay(request.created_at, now);
-  const chosen = formatJobDay(request.updated_at, now);
-  return {
-    key: `doing:${bountyId}`,
-    bountyId,
-    side: "doing",
-    bounty,
-    lifecycle,
-    rank: draft.rank,
-    needsYou: draft.rank <= JOB_RANK.newMessage && !finished,
-    finished,
-    title: bounty.title,
-    contextLine: join(posterFull, honor ? "for honor" : `you get ${takeHome}`),
-    status: draft.status,
-    detail: draft.detail,
-    historyLine: offered ? join(`You offered ${offered}`, chosen && `chosen ${chosen}`) : null,
-    cta: draft.cta,
-    counterpartName: posterFull,
-    unread: conv?.unread ?? 0,
-    coverUri: getBountyCoverUri(bounty.attachments_json),
-    icon: getBountyCategoryIcon(bounty.category),
-    attentionSince: draft.attentionSince,
-    pendingOfferCount: 0
-  };
-}
-function buildOffer(request, lifecycle, input) {
-  const now = input.now ?? /* @__PURE__ */ new Date();
-  const bounty = request.bounty;
-  const posterFull = bounty.username?.trim() || null;
-  const poster = firstName(posterFull);
-  const sent = formatJobDay(request.created_at, now);
-  const base = {
-    key: `offer:${request.id ?? bounty.id}`,
-    bountyId: String(bounty.id),
-    bounty,
-    request,
-    title: bounty.title,
-    posterName: posterFull,
-    amountLabel: formatJobAmount(bounty.amount, bounty.is_for_honor),
-    icon: getBountyCategoryIcon(bounty.category),
-    coverUri: getBountyCoverUri(bounty.attachments_json)
-  };
-  if (lifecycle.status === "applied") {
-    return {
-      ...base,
-      status: "waiting",
-      statusText: `${poster ?? "The poster"} hasn't chosen yet`,
-      statusIcon: "hourglass-empty",
-      detail: sentence("Nothing is held.", lifecycle.timingNote ?? null),
-      subtitle: join(posterFull, sent && `sent ${sent}`)
-    };
-  }
-  const expired = request.rejection_source === "system_expiry" || request.rejection_source === "system_poster_absent";
-  const someoneElseChosen = !!bounty.accepted_by && String(bounty.accepted_by) !== String(input.viewerId);
-  return {
-    ...base,
-    status: "not_going_ahead",
-    statusText: expired ? "Closed: no answer in time" : someoneElseChosen ? `${poster ?? "The poster"} chose someone else` : request.status === "rejected" && request.rejection_source === "poster" ? `${poster ?? "The poster"} didn't go ahead with your offer` : bounty.status === "cancelled" ? "This job was cancelled" : "This job closed",
-    statusIcon: expired ? "schedule" : "block",
-    detail: null,
-    subtitle: posterFull ?? ""
-  };
-}
-function chosenOffer(job) {
-  const request = { bounty: job.bounty };
-  const poster = firstName(job.counterpartName);
-  return {
-    key: `offer:chosen:${job.bountyId}`,
-    bountyId: job.bountyId,
-    bounty: job.bounty,
-    request,
-    status: "chosen",
-    title: job.title,
-    posterName: job.counterpartName,
-    amountLabel: formatJobAmount(job.bounty.amount, job.bounty.is_for_honor),
-    statusText: `${poster ?? "The poster"} chose you`,
-    statusIcon: "check-circle",
-    detail: null,
-    subtitle: job.counterpartName ?? "",
-    icon: job.icon,
-    coverUri: job.coverUri
-  };
-}
-function buildMyJobs(input) {
-  const hidden = input.hiddenBountyIds ?? /* @__PURE__ */ new Set();
-  const jobs = input.postedBounties.map((b) => buildPostedJob(b, input));
-  const offers = [];
-  const postedIds = new Set(jobs.map((j) => j.bountyId));
-  const seen = /* @__PURE__ */ new Set();
-  for (const request of input.hunterRequests) {
-    const bounty = request?.bounty;
-    if (!bounty) continue;
-    const bountyId = String(bounty.id);
-    if (seen.has(bountyId) || postedIds.has(bountyId) || hidden.has(bountyId)) continue;
-    seen.add(bountyId);
-    const isChosen = !!bounty.accepted_by && String(bounty.accepted_by) === String(input.viewerId);
-    if (isChosen && request.status === "accepted") {
-      jobs.push(buildDoingJob(request, input));
-      continue;
-    }
-    offers.push(buildOffer(request, input.getLifecycle(bounty, "hunter"), input));
-  }
-  const sorted = sortJobs(jobs);
-  const chosen = sorted.filter((j) => j.side === "doing" && !j.finished).map(chosenOffer);
-  return { jobs: sorted, offers: [...offers, ...chosen] };
-}
-function groupOffers(offers) {
-  return {
-    waiting: offers.filter((o) => o.status === "waiting"),
-    chosen: offers.filter((o) => o.status === "chosen"),
-    not_going_ahead: offers.filter((o) => o.status === "not_going_ahead")
-  };
-}
-
-// lib/utils/schedule-utils.ts
-function isBountyDeadlinePassed(bounty) {
-  return (bounty.status === "open" || bounty.status === "in_progress") && !!bounty.end_date && new Date(bounty.end_date).getTime() <= Date.now();
-}
-
-// lib/my-jobs/manage-actions.ts
-var EDIT_LOCKED_REASON = "Someone has already offered to do this job, so its details are locked. You can still take it down.";
-function getJobManageActions(job) {
-  const b = job.bounty;
-  const actions = [];
-  if (job.side === "posted") {
-    const openUnclaimed = b.status === "open" && !b.accepted_by;
-    if (openUnclaimed && !isBountyDeadlinePassed(b)) {
-      actions.push({
-        key: "edit",
-        label: "Edit job details",
-        icon: job.pendingOfferCount > 0 ? "lock-outline" : "edit",
-        tone: "neutral",
-        disabledReason: job.pendingOfferCount > 0 ? EDIT_LOCKED_REASON : void 0
-      });
-    }
-    if (b.status === "completed") {
-      actions.push({ key: "archive", label: "Archive this job", icon: "archive", tone: "neutral" });
-    }
-    if (openUnclaimed) {
-      actions.push({ key: "take_down", label: "Take this job down", icon: "delete-outline", tone: "danger" });
-    }
-    if (b.status === "cancelled") {
-      actions.push({ key: "discard_cancelled", label: "Remove from my list", icon: "delete-outline", tone: "danger" });
-    }
-    return actions;
-  }
-  if (job.finished) {
-    actions.push({ key: "hide", label: "Remove from my list", icon: "visibility-off", tone: "danger" });
-  }
-  return actions;
-}
-function getOfferAction(offer) {
-  switch (offer.status) {
-    case "waiting":
-      return { key: "withdraw", label: "Withdraw my offer", tone: "danger" };
-    case "chosen":
-      return { key: "open", label: "Open the job", tone: "primary" };
-    default:
-      return { key: "remove", label: "Remove from list", tone: "neutral" };
-  }
-}
-
-// lib/utils/applicant-distance.ts
-function formatApplicantDistance(distanceMi) {
-  if (typeof distanceMi !== "number" || !Number.isFinite(distanceMi) || distanceMi < 0) return null;
-  const miles = Math.round(distanceMi);
-  if (miles < 1) return "Under 1 mi away";
-  return `About ${miles} mi away`;
-}
-function knownDistance(r) {
-  return typeof r.distance_mi === "number" && Number.isFinite(r.distance_mi) ? r.distance_mi : null;
-}
-function createdAtMs(r) {
-  const t = r.created_at ? Date.parse(r.created_at) : NaN;
-  return Number.isNaN(t) ? 0 : t;
-}
-function sortApplicantsLocalFirst(requests) {
-  return requests.map((r, i) => ({ r, i })).sort((a, b) => {
-    const da = knownDistance(a.r);
-    const db = knownDistance(b.r);
-    if (da != null && db != null && da !== db) return da - db;
-    if (da != null && db == null) return -1;
-    if (da == null && db != null) return 1;
-    const byRecency = createdAtMs(b.r) - createdAtMs(a.r);
-    return byRecency !== 0 ? byRecency : a.i - b.i;
-  }).map((x) => x.r);
-}
-function partitionApplicantsByDistance(requests) {
-  const sorted = sortApplicantsLocalFirst(requests);
-  return {
-    nearby: sorted.filter((r) => r.is_far !== true),
-    notNearby: sorted.filter((r) => r.is_far === true)
-  };
-}
-
-// lib/utils/bounty-display-status.ts
-function getBountyDisplayStatus({
-  bounty,
-  reviewNeeded,
-  submittedForReview,
-  requestStatus
-}) {
-  if (reviewNeeded) return "review_needed";
-  if (submittedForReview) return "submitted_for_review";
-  if (isBountyDeadlinePassed(bounty)) return "deadline_passed";
-  if (bounty.status === "open" && requestStatus === "pending") return "applied";
-  if (requestStatus === "rejected") return "rejected";
-  switch (bounty.status) {
-    case "open":
-      return "open";
-    case "in_progress":
-      return "in_progress";
-    case "completed":
-      return "completed";
-    case "archived":
-      return "archived";
-    case "cancelled":
-      return "cancelled";
-    case "cancellation_requested":
-      return "cancellation_requested";
-    case "deleted":
-      return "deleted";
-    default:
-      return "open";
-  }
-}
-
-// lib/feature-flags.ts
-var REVIEW_WINDOW_ENABLED = false;
-
-// lib/utils/review-deadline.ts
-var REVIEW_WINDOW_HOURS = 72;
-var DAY_MS = 24 * 60 * 60 * 1e3;
-var WEEKDAYS2 = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-var MONTHS2 = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-function getReviewDeadline(submittedAt) {
-  if (!submittedAt) return null;
-  const start = submittedAt instanceof Date ? submittedAt : new Date(submittedAt);
-  if (Number.isNaN(start.getTime())) return null;
-  return new Date(start.getTime() + REVIEW_WINDOW_HOURS * 60 * 60 * 1e3);
-}
-function startOfDay2(d) {
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-}
-function clock(d) {
-  const h = d.getHours();
-  const m = d.getMinutes();
-  return `${h % 12 === 0 ? 12 : h % 12}:${m < 10 ? "0" : ""}${m} ${h < 12 ? "AM" : "PM"}`;
-}
-function formatReviewDeadline(deadline, now = /* @__PURE__ */ new Date()) {
-  const days = Math.round((startOfDay2(deadline) - startOfDay2(now)) / DAY_MS);
-  let day;
-  if (days === 0) day = "today";
-  else if (days === 1) day = "tomorrow";
-  else if (days === -1) day = "yesterday";
-  else if (days > 1 && days < 7) day = WEEKDAYS2[deadline.getDay()];
-  else if (days < -1 && days > -7) day = `last ${WEEKDAYS2[deadline.getDay()]}`;
-  else day = `${MONTHS2[deadline.getMonth()]} ${deadline.getDate()}`;
-  return `${day} at ${clock(deadline)}`;
-}
-function getReviewDeadlineStatus(submittedAt, viewer, now = /* @__PURE__ */ new Date()) {
-  if (!REVIEW_WINDOW_ENABLED) return null;
-  const deadline = getReviewDeadline(submittedAt);
-  if (!deadline) return null;
-  const when = formatReviewDeadline(deadline, now);
-  const overdue = now.getTime() >= deadline.getTime();
-  let message;
-  if (viewer === "hunter") {
-    message = overdue ? `The poster didn't respond by ${when}, so Bounty support is reviewing your work. We'll let you know what happens.` : `The poster has until ${when} to approve the work or raise a problem. If they don't respond, Bounty reviews it.`;
-  } else {
-    message = overdue ? `Your review window closed ${when}, so Bounty support is reviewing this. You can still approve the work or report a problem.` : `You have until ${when} to approve the work or report a problem. If you don't respond, Bounty reviews it.`;
-  }
-  return { deadline, overdue, message };
-}
-
-// lib/utils/request-expiry.ts
-var DEFAULT_REQUEST_EXPIRY_HOURS = 72;
-var DEFAULT_REQUEST_INTERACTED_EXPIRY_HOURS = 168;
-var DEFAULT_REQUEST_EXPIRY_POLICY = {
-  expiryHours: DEFAULT_REQUEST_EXPIRY_HOURS,
-  interactedExpiryHours: DEFAULT_REQUEST_INTERACTED_EXPIRY_HOURS
-};
-function parseExpiryHours(value) {
-  const n = typeof value === "number" ? value : typeof value === "string" ? Number(value) : NaN;
-  return Number.isInteger(n) && n > 0 ? n : null;
-}
-function formatExpiryWindow(hours) {
-  const h = parseExpiryHours(hours) ?? DEFAULT_REQUEST_EXPIRY_HOURS;
-  if (h % 24 === 0) {
-    const days = h / 24;
-    return `${days} ${days === 1 ? "day" : "days"}`;
-  }
-  return `${h} ${h === 1 ? "hour" : "hours"}`;
-}
-function describeApplicationWindow(posterName, policy = DEFAULT_REQUEST_EXPIRY_POLICY, posterInteracted) {
-  const name = posterName.charAt(0).toUpperCase() + posterName.slice(1);
-  const closes = "If they don't, your application closes automatically, and that doesn't count against you.";
-  if (posterInteracted) {
-    return `${name} has been in touch, so they have up to ${formatExpiryWindow(
-      policy.interactedExpiryHours
-    )} from then to decide. ${closes}`;
-  }
-  return `${name} has ${formatExpiryWindow(policy.expiryHours)} to decide. ${closes}`;
-}
-
-// lib/strings/trust-safety.ts
-var trustSafetyStrings = {
-  beforeAcceptance: "Don\u2019t start work yet. Applying is not acceptance. Only begin after the poster officially accepts you on Bounty.",
-  applicationSent: "Application sent\u2014not accepted yet. Wait for official acceptance on Bounty before starting work. Never accept payment outside the app.",
-  pendingApplication: "Your application is pending. This is not an authorized job yet\u2014don\u2019t start work.",
-  acceptedWork: "You\u2019ve been officially accepted on Bounty. Keep the agreement, updates, and any payment here. Never pay someone to receive this job.",
-  paymentRequest: "Never pay or accept payment outside Bounty. Bounty can\u2019t protect payments made elsewhere.",
-  contactRequest: "Keep this job on Bounty. Don\u2019t share contact details to move communication, agreements, or payment elsewhere.",
-  incomingRequest: "Asked to pay, get paid, or communicate outside Bounty? Don\u2019t do it. Report this message.",
-  paidCompletion: "Complete this paid bounty through Bounty\u2019s payment flow. Don\u2019t settle it elsewhere.",
-  posterHire: "Hire through Bounty before work begins. Keep the agreement and payment here\u2014an informal arrangement is not official acceptance.",
-  general: "Stay on Bounty to stay protected. Keep communication, agreements, and payments here.",
-  paymentProtection: "Bounty\u2019s payment protections apply only to payments handled through Bounty. Never pay or accept payment elsewhere.",
-  posting: "Keep this bounty on Bounty. Remove contact details or instructions to arrange payment elsewhere.",
-  profile: "Show your experience\u2014not instructions to contact or pay you elsewhere. Keep bounty agreements on Bounty.",
-  /** Pay-at-accept promise. Shown at post time and on the hire sheet; true only for at_accept bounties. */
-  payWhenYouHire: "You only pay when you hire. We hold the money until the job is done.",
-  escrowLimits: "Keep work and payment on Bounty. Refunds and releases depend on the bounty\u2019s state and any dispute review."
-};
-
-// lib/utils/bounty-lifecycle.ts
-function isPayingState(bounty, submissionStatus) {
-  return submissionStatus === "approved" && (bounty.status === "in_progress" || bounty.status === "cancellation_requested");
-}
-function getApplicationSafetyMessage({
-  bounty,
-  viewerId,
-  requestStatus,
-  submitted = false
-}) {
-  if (viewerId && bounty.accepted_by && String(bounty.accepted_by) === String(viewerId) && bounty.status === "in_progress") {
-    return bounty.is_for_honor ? `${trustSafetyStrings.acceptedWork} This is an honor bounty; no funds are held or paid.` : trustSafetyStrings.acceptedWork;
-  }
-  if (requestStatus === "pending" && bounty.status === "open" && !bounty.accepted_by) {
-    return submitted ? trustSafetyStrings.applicationSent : trustSafetyStrings.pendingApplication;
-  }
-  if (requestStatus === "rejected" || ["completed", "cancelled", "archived", "deleted"].includes(bounty.status ?? "")) {
-    return "This application is no longer awaiting acceptance. Check its status on Bounty; do not start new work.";
-  }
-  return "Check your application status on Bounty before starting work. A chat message is not official acceptance.";
-}
-var REPORT_PROBLEM = "Report a problem";
-var ACTIONS = {
-  review_applications: {
-    key: "review_applications",
-    label: "Review hunters",
-    icon: "people",
-    tone: "primary"
-  },
-  review_submission: {
-    key: "review_submission",
-    label: "Review & release payment",
-    icon: "rate-review",
-    tone: "primary"
-  },
-  submit_work: { key: "submit_work", label: "Submit for review", icon: "task-alt", tone: "primary" },
-  message: { key: "message", label: "Send a message", icon: "chat", tone: "neutral" },
-  view_bounty: { key: "view_bounty", label: "View bounty", icon: "open-in-new", tone: "neutral" },
-  view_payout: {
-    key: "view_payout",
-    label: "View payment",
-    icon: "account-balance-wallet",
-    tone: "primary"
-  },
-  leave_review: { key: "leave_review", label: "Leave a review", icon: "star", tone: "primary" },
-  apply: { key: "apply", label: "Apply for this bounty", icon: "send", tone: "primary" },
-  find_bounties: { key: "find_bounties", label: "Find bounties", icon: "search", tone: "primary" },
-  // Nothing in the app re-opens a closed bounty in place — this opens the
-  // composer for a new one, so the label says so rather than implying the old
-  // posting comes back.
-  repost: { key: "repost", label: "Post a new bounty", icon: "add-circle-outline", tone: "primary" },
-  share: { key: "share", label: "Share bounty", icon: "share", tone: "neutral" },
-  edit: { key: "edit", label: "Edit details", icon: "edit", tone: "neutral" },
-  delete: { key: "delete", label: "Delete posting", icon: "delete", tone: "danger" },
-  cancel_bounty: { key: "cancel_bounty", label: "Cancel bounty", icon: "cancel", tone: "danger" },
-  withdraw_application: {
-    key: "withdraw_application",
-    label: "Withdraw application",
-    icon: "undo",
-    tone: "danger"
-  },
-  // A rejected application can never go back to pending — "withdraw" implies
-  // that. This just clears it from the hunter's own list.
-  discard_application: {
-    key: "discard_application",
-    label: "Discard application",
-    icon: "delete-outline",
-    tone: "danger"
-  },
-  respond_cancellation: {
-    key: "respond_cancellation",
-    label: "Respond to cancellation",
-    icon: "gavel",
-    tone: "primary"
-  },
-  open_dispute: { key: "open_dispute", label: "Open a dispute", icon: "report-problem", tone: "danger" },
-  view_dispute: { key: "view_dispute", label: "View dispute", icon: "gavel", tone: "primary" },
-  contact_support: { key: "contact_support", label: "Contact support", icon: "support-agent", tone: "neutral" }
-};
-function action(key, label) {
-  const base = ACTIONS[key];
-  return label ? { ...base, label } : base;
-}
-function cancelOpenBounty(bounty) {
-  return action("delete", bounty.is_for_honor ? "Cancel bounty" : "Cancel and refund");
-}
-function partyName(name, fallback) {
-  const trimmed = (name ?? "").trim();
-  return trimmed.length > 0 ? trimmed : fallback;
-}
-function money(amount, isForHonor) {
-  if (isForHonor) return "no payment (for honor)";
-  if (typeof amount !== "number" || !Number.isFinite(amount)) return "the reward";
-  return `$${amount % 1 === 0 ? amount.toFixed(0) : amount.toFixed(2)}`;
-}
-function resolveBountyLifecycle(input) {
-  const {
-    bounty,
-    role,
-    requestStatus = null,
-    requestRejectionSource = null,
-    requestExpiryPolicy = null,
-    requestPosterInteracted = null,
-    submissionStatus = null,
-    submissionIsMine = false,
-    applicationCount = 0,
-    hasDispute = false,
-    hasCancellationRequest = false,
-    cancellationRequestedByRole = null,
-    otherPartyName = null,
-    paymentState = null,
-    submittedAt = null,
-    now
-  } = input;
-  const isPoster = role === "poster";
-  const submissionPending = submissionStatus === "pending";
-  const revisionRequested = submissionStatus === "revision_requested";
-  const review = submissionPending && role !== "visitor" ? getReviewDeadlineStatus(submittedAt, isPoster ? "poster" : "hunter", now ?? /* @__PURE__ */ new Date()) : null;
-  const status = getBountyDisplayStatus({
-    bounty,
-    reviewNeeded: isPoster && bounty.status === "in_progress" && submissionPending,
-    submittedForReview: role === "hunter" && bounty.status === "in_progress" && submissionPending && submissionIsMine,
-    requestStatus: role === "hunter" ? requestStatus : null
-  });
-  const hunter = partyName(otherPartyName, "the hunter");
-  const poster = partyName(otherPartyName, "the poster");
-  const reward = money(bounty.amount, bounty.is_for_honor);
-  if (hasDispute) {
-    return finalize({
-      status,
-      headline: "Dispute under review",
-      explanation: "Support is reviewing this bounty. Payment and the completion flow are paused until it is resolved.",
-      nextStep: "We'll notify both of you as soon as there's a decision.",
-      waitingOn: "support",
-      needsAttention: true,
-      tone: "warning",
-      stageIndex: 2,
-      primaryAction: action("view_dispute"),
-      secondaryActions: [action("message"), action("contact_support")]
-    });
-  }
-  if (hasCancellationRequest || bounty.status === "cancellation_requested") {
-    const respondingRole = cancellationRequestedByRole === "poster" ? "hunter" : cancellationRequestedByRole === "hunter" ? "poster" : null;
-    const viewerMustRespond = respondingRole !== null && role === respondingRole;
-    return finalize({
-      status: "cancellation_requested",
-      headline: "Cancellation requested",
-      explanation: isPoster ? `A request to cancel this bounty is open. ${reward} stays in escrow until it's settled.` : "A request to cancel this bounty is open. Nothing else can move until it is settled.",
-      nextStep: viewerMustRespond ? "Respond to the request, or open a dispute if you disagree." : "We'll let you know as soon as it's settled.",
-      waitingOn: viewerMustRespond ? "you" : respondingRole !== null ? "other" : "support",
-      needsAttention: viewerMustRespond,
-      tone: "warning",
-      stageIndex: 1,
-      primaryAction: viewerMustRespond ? action("respond_cancellation") : action("message"),
-      secondaryActions: viewerMustRespond ? [action("message"), action("open_dispute")] : [action("open_dispute")]
-    });
-  }
-  if (role === "visitor") {
-    return resolveVisitor(status, bounty, reward);
-  }
-  return isPoster ? resolvePoster({ status, bounty, applicationCount, hunter, reward, submissionStatus, paymentState, revisionRequested, submissionPending, review }) : resolveHunter({ status, bounty, viewerId: input.viewerId ?? null, requestStatus, requestRejectionSource, requestExpiryPolicy, requestPosterInteracted, poster, reward, revisionRequested, submissionPending, submissionIsMine, submissionStatus, paymentState, review });
-}
-function resolveVisitor(status, bounty, reward) {
-  switch (status) {
-    case "open":
-      return finalize({
-        status,
-        headline: "Open for applications",
-        explanation: `This bounty is live and paying ${reward}. Nobody has been selected yet.`,
-        nextStep: "Apply, and the poster will pick a hunter from the applications.",
-        waitingOn: "nobody",
-        needsAttention: false,
-        tone: "progress",
-        stageIndex: 0,
-        primaryAction: action("apply"),
-        secondaryActions: [action("share")]
-      });
-    case "deadline_passed":
-      return finalize({
-        status,
-        headline: "Deadline passed",
-        explanation: "This bounty is past the deadline the poster set, so it is no longer taking applications.",
-        nextStep: "Browse other bounties nearby.",
-        waitingOn: "nobody",
-        needsAttention: false,
-        tone: "neutral",
-        stageIndex: 0,
-        primaryAction: action("find_bounties"),
-        secondaryActions: []
-      });
-    case "in_progress":
-      return finalize({
-        status,
-        headline: "Already claimed",
-        explanation: "Another hunter is working on this bounty.",
-        nextStep: "Browse other bounties that are still open.",
-        waitingOn: "nobody",
-        needsAttention: false,
-        tone: "neutral",
-        stageIndex: 1,
-        primaryAction: action("find_bounties"),
-        secondaryActions: []
-      });
-    case "completed":
-      return finalize({
-        status,
-        headline: "Completed",
-        explanation: "This bounty was finished and paid out.",
-        nextStep: "Browse other bounties that are still open.",
-        waitingOn: "nobody",
-        needsAttention: false,
-        tone: "neutral",
-        stageIndex: 3,
-        primaryAction: action("find_bounties"),
-        secondaryActions: []
-      });
-    default:
-      return finalize({
-        status,
-        headline: "No longer available",
-        explanation: "This bounty is no longer open to new hunters.",
-        nextStep: "Browse other bounties that are still open.",
-        waitingOn: "nobody",
-        needsAttention: false,
-        tone: "neutral",
-        stageIndex: 0,
-        primaryAction: action("find_bounties"),
-        secondaryActions: []
-      });
-  }
-}
-function resolvePoster(args) {
-  const { status, bounty, applicationCount, hunter, reward, paymentState, revisionRequested, review } = args;
-  const hasApplicants = applicationCount > 0;
-  if (isPayingState(bounty, args.submissionStatus)) {
-    return finalize({
-      status: "in_progress",
-      headline: bounty.is_for_honor ? `Finishing up with ${hunter}` : `Paying ${hunter}`,
-      explanation: bounty.is_for_honor ? `You approved the work. This job was for honor, so no money moves.` : `You approved the work. Bounty is sending ${reward} to ${hunter}.`,
-      nextStep: "This page updates by itself when it's done.",
-      waitingOn: "nobody",
-      needsAttention: false,
-      tone: "progress",
-      stageIndex: 3,
-      primaryAction: null,
-      secondaryActions: [],
-      paying: true
-    });
-  }
-  switch (status) {
-    case "review_needed":
-      return finalize({
-        status,
-        headline: "Awaiting your approval",
-        explanation: review ? `${hunter} submitted the work for this bounty. Approving it releases ${reward}.` : `${hunter} submitted the work for this bounty.`,
-        nextStep: review ? review.message : `Approve it to release ${reward}, or request changes and send it back.`,
-        waitingOn: "you",
-        needsAttention: true,
-        tone: review?.overdue ? "warning" : "action",
-        stageIndex: 2,
-        primaryAction: action("review_submission"),
-        secondaryActions: [action("message"), action("open_dispute", REPORT_PROBLEM)],
-        reviewDeadline: review ? review.deadline.toISOString() : null
-      });
-    case "open":
-      if (hasApplicants) {
-        return finalize({
-          status,
-          headline: applicationCount === 1 ? "1 hunter applied" : `${applicationCount} hunters applied`,
-          explanation: "Applications are in and nobody has been selected yet.",
-          nextStep: bounty.is_for_honor ? "Officially accept a hunter before work starts. This bounty is for honor; no funds are held or paid." : `Pick a hunter to start the work \u2014 ${reward} is held in escrow the moment you accept. Keep the agreement and payment on Bounty.`,
-          waitingOn: "you",
-          needsAttention: true,
-          tone: "action",
-          stageIndex: 0,
-          primaryAction: action("review_applications"),
-          secondaryActions: [action("edit"), cancelOpenBounty(bounty), action("share")]
-        });
-      }
-      return finalize({
-        status,
-        headline: "Live \u2014 waiting for hunters",
-        explanation: "Your bounty is visible in the feed. No one has applied yet.",
-        nextStep: "You'll be notified the moment a hunter applies.",
-        waitingOn: "other",
-        needsAttention: false,
-        tone: "progress",
-        stageIndex: 0,
-        primaryAction: action("share", "Share to reach more hunters"),
-        secondaryActions: [action("edit"), cancelOpenBounty(bounty)]
-      });
-    case "in_progress":
-      if (revisionRequested) {
-        return finalize({
-          status,
-          headline: "Changes requested",
-          explanation: `You sent the work back to ${hunter} with feedback.`,
-          nextStep: "They'll resubmit, and you'll approve it from here.",
-          waitingOn: "other",
-          needsAttention: false,
-          tone: "progress",
-          stageIndex: 1,
-          // No cancel_bounty here: a cancellation REQUEST is the hunter's exit
-          // from work they can't finish. Once a hunter is on the clock the
-          // poster's route out is a dispute, which is the flow that can settle
-          // escrow either way. See describeHunter's in_progress case.
-          secondaryActions: [action("open_dispute", REPORT_PROBLEM)],
-          primaryAction: action("message", `Message ${hunter}`)
-        });
-      }
-      return finalize({
-        status,
-        headline: "Hunter is working on it",
-        explanation: bounty.is_for_honor ? `You selected ${hunter}, who is working on this honor bounty. No funds are held or paid.` : `You selected ${hunter}, who is working on it now. ${reward} is held in escrow.`,
-        nextStep: bounty.is_for_honor ? "When they submit the work you'll review it here. Keep the agreement on Bounty." : "When they submit the work you'll review it here and release payment through Bounty.",
-        waitingOn: "other",
-        needsAttention: false,
-        tone: "progress",
-        stageIndex: 1,
-        primaryAction: action("message", `Message ${hunter}`),
-        secondaryActions: [action("open_dispute", REPORT_PROBLEM)]
-      });
-    case "deadline_passed":
-      return finalize({
-        status,
-        headline: "Deadline passed",
-        explanation: bounty.accepted_by ? `The deadline passed and ${hunter} hasn't submitted the work.` : "The deadline you set passed without a hunter being selected.",
-        nextStep: bounty.accepted_by ? "Message the hunter, or open a dispute to get your escrow back." : "Post it again with a new deadline, or delete it and your funds return to your balance.",
-        waitingOn: "you",
-        needsAttention: true,
-        tone: "warning",
-        stageIndex: bounty.accepted_by ? 1 : 0,
-        primaryAction: bounty.accepted_by ? action("message", `Message ${hunter}`) : action("repost"),
-        secondaryActions: bounty.accepted_by ? [action("open_dispute", REPORT_PROBLEM)] : [action("edit"), cancelOpenBounty(bounty)]
-      });
-    case "completed":
-      if (paymentState === "held") {
-        return finalize({
-          status,
-          headline: "Payment processing",
-          explanation: `You approved the work. ${reward} is on its way to ${hunter}.`,
-          nextStep: "This usually settles within a few minutes.",
-          waitingOn: "nobody",
-          needsAttention: false,
-          tone: "progress",
-          stageIndex: 3,
-          primaryAction: action("view_payout"),
-          secondaryActions: [action("message")]
-        });
-      }
-      return finalize({
-        status,
-        headline: "Completed \u2014 payment released",
-        explanation: `The work was approved and ${reward} was released to ${hunter}.`,
-        nextStep: "Leave a review so other posters know what to expect.",
-        waitingOn: "nobody",
-        needsAttention: false,
-        tone: "positive",
-        stageIndex: 3,
-        primaryAction: action("leave_review"),
-        secondaryActions: [action("view_payout"), action("repost", "Post another bounty")]
-      });
-    case "cancelled":
-      return finalize({
-        status,
-        headline: "Cancelled",
-        explanation: "This bounty was cancelled. Any escrowed funds were returned to your balance.",
-        nextStep: "You can post it again as a new bounty if you still need it done.",
-        waitingOn: "nobody",
-        needsAttention: false,
-        tone: "neutral",
-        stageIndex: 0,
-        primaryAction: action("repost"),
-        secondaryActions: []
-      });
-    case "archived":
-      return finalize({
-        status,
-        headline: "Archived",
-        explanation: "This posting is archived and no longer visible to hunters.",
-        nextStep: "Post it again as a new bounty to put the job back in front of hunters.",
-        waitingOn: "nobody",
-        needsAttention: false,
-        tone: "neutral",
-        stageIndex: 0,
-        primaryAction: action("repost"),
-        secondaryActions: []
-      });
-    case "deleted":
-      return finalize({
-        status,
-        headline: "Removed",
-        explanation: "You deleted this posting.",
-        nextStep: "Post it again as a new bounty if you still need it done.",
-        waitingOn: "nobody",
-        needsAttention: false,
-        tone: "neutral",
-        stageIndex: 0,
-        primaryAction: action("repost"),
-        secondaryActions: []
-      });
-    default:
-      return finalize({
-        status,
-        headline: "Posted",
-        explanation: "This bounty is in your postings.",
-        nextStep: "",
-        waitingOn: "nobody",
-        needsAttention: false,
-        tone: "neutral",
-        stageIndex: 0,
-        primaryAction: action("view_bounty"),
-        secondaryActions: []
-      });
-  }
-}
-function resolveHunter(args) {
-  const { status, bounty, viewerId, requestStatus, requestRejectionSource, requestExpiryPolicy, requestPosterInteracted, poster, reward, revisionRequested, paymentState, review } = args;
-  const assignedToSomeoneElse = !!viewerId && !!bounty.accepted_by && String(bounty.accepted_by) !== String(viewerId);
-  const isAcceptedHunter = !!viewerId && !!bounty.accepted_by && String(bounty.accepted_by) === String(viewerId);
-  const isSelected = isAcceptedHunter || requestStatus === "accepted" && !assignedToSomeoneElse;
-  if (!isSelected && (bounty.status === "in_progress" || bounty.status === "completed")) {
-    return finalize({
-      status: "rejected",
-      headline: "Another hunter was selected",
-      explanation: `${poster} chose someone else for this bounty, so your application is closed.`,
-      nextStep: "Nothing is owed either way \u2014 there are other bounties open now.",
-      waitingOn: "nobody",
-      needsAttention: false,
-      tone: "neutral",
-      stageIndex: 0,
-      primaryAction: action("find_bounties"),
-      secondaryActions: []
-    });
-  }
-  if (isSelected && isPayingState(bounty, args.submissionStatus)) {
-    return finalize({
-      status: "in_progress",
-      headline: `${poster} approved your work`,
-      explanation: bounty.is_for_honor ? "This job was for honor, so no money moves." : `${reward} is on its way to your Bounty balance.`,
-      nextStep: "This page updates by itself when it's done.",
-      waitingOn: "nobody",
-      needsAttention: false,
-      tone: "progress",
-      stageIndex: 3,
-      primaryAction: null,
-      secondaryActions: [],
-      paying: true
-    });
-  }
-  const resolvedStatus = isSelected && status === "archived" && !!bounty.completed_at ? "completed" : status;
-  switch (resolvedStatus) {
-    case "submitted_for_review":
-      return finalize({
-        status,
-        headline: review?.overdue ? "Submitted \u2014 Bounty is reviewing" : "Submitted \u2014 awaiting approval",
-        explanation: `${poster} is reviewing the work you submitted. ${reward} is released to your balance as soon as it's approved.`,
-        nextStep: review ? review.message : `${reward} is released to your balance as soon as they approve it.`,
-        waitingOn: review?.overdue ? "support" : "other",
-        needsAttention: false,
-        tone: "progress",
-        stageIndex: 2,
-        primaryAction: action("message", `Message ${poster}`),
-        secondaryActions: [action("view_bounty"), action("open_dispute")],
-        reviewDeadline: review ? review.deadline.toISOString() : null
-      });
-    case "applied":
-      return finalize({
-        status,
-        headline: "Application sent",
-        explanation: trustSafetyStrings.pendingApplication,
-        nextStep: `Wait for ${poster} to officially accept you on Bounty. A chat message is not acceptance. Keep the agreement and any payment here.`,
-        // SBA-10: the hunter is told the poster's deadline and that a closure
-        // is not held against them (fn_expire_bounty_requests).
-        timingNote: describeApplicationWindow(
-          poster,
-          requestExpiryPolicy ?? void 0,
-          requestPosterInteracted
-        ),
-        waitingOn: "other",
-        needsAttention: false,
-        tone: "progress",
-        stageIndex: 0,
-        primaryAction: action("message", `Message ${poster}`),
-        secondaryActions: [action("view_bounty"), action("withdraw_application")]
-      });
-    case "rejected":
-      if (typeof requestRejectionSource === "string" && requestRejectionSource.startsWith("system_")) {
-        return finalize({
-          status,
-          headline: "Application closed",
-          // system_expiry also covers requests that expired days after the
-          // poster engaged (e.g. messaged), so it must not claim they never
-          // responded -- only that no decision came.
-          explanation: requestRejectionSource === "system_bounty_closed" ? "This bounty is no longer available, so your application closed automatically." : requestRejectionSource === "system_poster_absent" ? `${poster} hasn't been active on Bounty, so your application closed automatically. This wasn't a rejection.` : `${poster} didn't make a decision in time, so your application closed automatically. This wasn't a rejection.`,
-          nextStep: "There are other bounties open now.",
-          waitingOn: "nobody",
-          needsAttention: false,
-          tone: "neutral",
-          stageIndex: 0,
-          primaryAction: action("find_bounties"),
-          secondaryActions: [action("discard_application")]
-        });
-      }
-      return finalize({
-        status,
-        headline: "Not selected",
-        explanation: `${poster} went with another hunter for this one.`,
-        nextStep: "Nothing is owed either way \u2014 there are other bounties open now.",
-        waitingOn: "nobody",
-        needsAttention: false,
-        tone: "neutral",
-        stageIndex: 0,
-        primaryAction: action("find_bounties"),
-        // A rejected application otherwise lingers with nothing to do about it
-        // forever — this is the one place a hunter can clear it from their own
-        // list (see lib/services/application-withdrawal.ts#discardApplication).
-        secondaryActions: [action("discard_application")]
-      });
-    case "in_progress":
-      if (revisionRequested) {
-        return finalize({
-          status,
-          headline: "Changes requested",
-          explanation: `${poster} sent the work back with feedback before approving.`,
-          nextStep: `Make the changes and resubmit \u2014 ${reward} is released once they approve.`,
-          waitingOn: "you",
-          needsAttention: true,
-          tone: "action",
-          stageIndex: 1,
-          primaryAction: action("submit_work", "Resubmit work"),
-          secondaryActions: [
-            action("message", `Message ${poster}`),
-            action("cancel_bounty", "Request cancellation"),
-            action("open_dispute")
-          ]
-        });
-      }
-      return finalize({
-        status,
-        headline: "You're on the clock",
-        explanation: getApplicationSafetyMessage({ bounty, viewerId, requestStatus }),
-        nextStep: bounty.is_for_honor ? "Submit proof of the finished work for approval. Honor bounties have no payout." : "Submit proof of the finished work to send it for approval and get paid through Bounty.",
-        waitingOn: "you",
-        needsAttention: true,
-        tone: "action",
-        stageIndex: 1,
-        primaryAction: action("submit_work"),
-        // 'Request cancellation' is the hunter's way out of work they've taken
-        // on but can't finish. It needs the poster's (or support's) approval,
-        // and approving it returns the full escrow to the poster.
-        secondaryActions: [
-          action("message", `Message ${poster}`),
-          action("cancel_bounty", "Request cancellation"),
-          action("open_dispute")
-        ]
-      });
-    case "deadline_passed":
-      return finalize({
-        status,
-        headline: "Deadline passed",
-        explanation: requestStatus === "accepted" ? "The deadline on this bounty has passed and the work is not approved yet." : "This bounty passed its deadline before a hunter was chosen.",
-        nextStep: requestStatus === "accepted" ? "Message the poster to agree on a new time, or submit what you have." : "Nothing further is expected from you here.",
-        waitingOn: requestStatus === "accepted" ? "you" : "nobody",
-        needsAttention: requestStatus === "accepted",
-        tone: "warning",
-        stageIndex: 1,
-        primaryAction: requestStatus === "accepted" ? action("message", `Message ${poster}`) : action("find_bounties"),
-        secondaryActions: requestStatus === "accepted" ? [action("submit_work")] : []
-      });
-    case "completed":
-      if (paymentState === "held") {
-        return finalize({
-          status: resolvedStatus,
-          headline: "Approved \u2014 payment on the way",
-          explanation: `${poster} approved your work and ${reward} is being released.`,
-          nextStep: "It lands in your Bounty balance, usually within a few minutes.",
-          waitingOn: "nobody",
-          needsAttention: false,
-          tone: "progress",
-          stageIndex: 3,
-          primaryAction: action("view_payout"),
-          secondaryActions: [action("leave_review")]
-        });
-      }
-      return finalize({
-        status: resolvedStatus,
-        headline: "Paid",
-        explanation: `Your work was approved and ${reward} was added to your balance.`,
-        nextStep: "Withdraw it any time from your wallet.",
-        waitingOn: "nobody",
-        needsAttention: false,
-        tone: "positive",
-        stageIndex: 3,
-        primaryAction: action("view_payout"),
-        secondaryActions: [action("leave_review"), action("find_bounties")]
-      });
-    case "cancelled":
-      return finalize({
-        status,
-        headline: "Cancelled",
-        explanation: "The poster cancelled this bounty, so no work is expected.",
-        nextStep: "There are other bounties open right now.",
-        waitingOn: "nobody",
-        needsAttention: false,
-        tone: "neutral",
-        stageIndex: 0,
-        primaryAction: action("find_bounties"),
-        secondaryActions: []
-      });
-    case "archived":
-      return finalize({
-        status,
-        headline: "No longer available",
-        explanation: "This bounty was archived by the poster.",
-        nextStep: "There are other bounties open right now.",
-        waitingOn: "nobody",
-        needsAttention: false,
-        tone: "neutral",
-        stageIndex: 0,
-        primaryAction: action("find_bounties"),
-        secondaryActions: []
-      });
-    case "deleted":
-      return finalize({
-        status,
-        headline: "No longer available",
-        explanation: "The poster removed this bounty, so no work is expected.",
-        nextStep: "There are other bounties open right now.",
-        waitingOn: "nobody",
-        needsAttention: false,
-        tone: "neutral",
-        stageIndex: 0,
-        primaryAction: action("find_bounties"),
-        secondaryActions: []
-      });
-    case "open":
-    default:
-      return finalize({
-        status,
-        headline: "Open for applications",
-        explanation: `This bounty is still open and paying ${reward}.`,
-        nextStep: "Apply to be considered by the poster.",
-        waitingOn: "nobody",
-        needsAttention: false,
-        tone: "progress",
-        stageIndex: 0,
-        primaryAction: action("apply"),
-        secondaryActions: [action("view_bounty")]
-      });
-  }
-}
-function getBountyAttentionGroup(state) {
-  if (state.needsAttention) return "attention";
-  const terminal = ["completed", "cancelled", "archived", "rejected", "deleted"];
-  if (terminal.includes(state.status)) return "past";
-  if (state.waitingOn === "other" || state.waitingOn === "support") return "waiting";
-  return "active";
-}
-function finalize(state) {
-  return { ...state, group: getBountyAttentionGroup(state) };
-}
-
-// lib/utils/bounty-visibility.ts
-var REMOVED_BOUNTY_STATUSES = ["archived", "deleted"];
-function isBountyVisibleInManagementList(bounty) {
-  return !REMOVED_BOUNTY_STATUSES.includes(bounty?.status);
-}
-var REMOVED_BOUNTY_TTL_MS = 5 * 60 * 1e3;
-
-// lib/web/my-jobs-web.ts
-var WEB_JOB_ACTIONS = /* @__PURE__ */ new Set(["take_down"]);
-var WEB_OFFER_ACTIONS = /* @__PURE__ */ new Set(["withdraw", "open"]);
-function webHref(target) {
-  const q = new URLSearchParams({ id: target.bountyId });
-  if (target.kind === "thread" && target.withId) q.set("with", String(target.withId));
-  return `/bounty?${q.toString()}`;
-}
-function toWebApplicant(r, bountyId) {
-  const hunterId = String(r.hunter_id ?? r.user_id ?? "");
-  const profile = r.profile ?? null;
-  return {
-    request_id: String(r.id),
-    person: {
-      id: hunterId,
-      name: profile?.username ?? profile?.display_name ?? null,
-      avatar: profile?.avatar ?? null
-    },
-    message: typeof r.message === "string" && r.message.trim() ? r.message.trim().slice(0, 1e3) : null,
-    applied_at: r.created_at ?? null,
-    distance_label: formatApplicantDistance(r.distance_mi),
-    far: r.is_far === true,
-    href: webHref({ kind: "thread", side: "posted", bountyId, withId: hunterId })
-  };
-}
-function toWebJob(job, applicants) {
-  const flag = getFeaturedFlag(job);
-  const opensApplicants = job.cta.target.kind === "applicants";
-  const ordered = job.side === "posted" && job.bounty.status === "open" ? (() => {
-    const { nearby, notNearby } = partitionApplicantsByDistance(applicants);
-    return [...nearby, ...notNearby].map((r) => toWebApplicant(r, job.bountyId));
-  })() : [];
-  return {
-    key: job.key,
-    bounty_id: job.bountyId,
-    side: job.side,
-    title: job.title,
-    needs_you: job.needsYou,
-    finished: job.finished,
-    rank: job.rank,
-    flag: { kind: flag.kind, text: flag.text, icon: String(flag.icon) },
-    context_line: job.contextLine,
-    status: job.status,
-    detail: job.detail,
-    history_line: job.historyLine,
-    cta: {
-      label: job.cta.label,
-      href: opensApplicants ? null : webHref(job.cta.target),
-      opens: opensApplicants ? "applicants" : "page"
-    },
-    counterpart_name: job.counterpartName,
-    unread: job.unread,
-    cover_url: job.coverUri,
-    icon: String(job.icon),
-    pending_offer_count: job.pendingOfferCount,
-    actions: getJobManageActions(job).filter((a) => WEB_JOB_ACTIONS.has(a.key)).map((a) => ({ key: a.key, label: a.label, tone: a.tone, disabled_reason: a.disabledReason ?? null })),
-    applicants: ordered
-  };
-}
-function toWebOffer(offer) {
-  const action2 = getOfferAction(offer);
-  return {
-    key: offer.key,
-    bounty_id: offer.bountyId,
-    request_id: String(offer.request.id),
-    status: offer.status,
-    title: offer.title,
-    poster_name: offer.posterName,
-    amount_label: offer.amountLabel,
-    status_text: offer.statusText,
-    status_icon: String(offer.statusIcon),
-    detail: offer.detail,
-    subtitle: offer.subtitle,
-    icon: String(offer.icon),
-    cover_url: offer.coverUri,
-    action: WEB_OFFER_ACTIONS.has(action2.key) ? { key: action2.key, label: action2.label, tone: action2.tone } : null,
-    href: webHref({ kind: "thread", side: "doing", bountyId: offer.bountyId })
-  };
-}
-function assembleWebMyJobs(rows) {
-  const now = rows.now ?? /* @__PURE__ */ new Date();
-  const viewerId = String(rows.viewerId);
-  const posted = rows.posted.filter((b) => isBountyVisibleInManagementList(b));
-  const hunterRequests = rows.hunterRequests.filter((r) => r?.bounty && isBountyVisibleInManagementList(r.bounty));
-  const pendingByBounty = /* @__PURE__ */ new Map();
-  for (const r of rows.pendingApplications) {
-    if (r.status !== "pending") continue;
-    const key = String(r.bounty_id);
-    const list = pendingByBounty.get(key);
-    if (list) list.push(r);
-    else pendingByBounty.set(key, [r]);
-  }
-  const submissions = /* @__PURE__ */ new Map();
-  for (const s of rows.submissions) if (!submissions.has(String(s.bounty_id))) submissions.set(String(s.bounty_id), s);
-  const disputed = new Set(rows.disputedBountyIds.map(String));
-  const cancellations = new Map(rows.cancellations.map((c) => [String(c.bounty_id), c.requester_type ?? null]));
-  const requestStatus = /* @__PURE__ */ new Map();
-  const rejection = /* @__PURE__ */ new Map();
-  for (const r of hunterRequests) {
-    const id = String(r.bounty.id);
-    if (!requestStatus.has(id)) {
-      requestStatus.set(id, r.status);
-      rejection.set(id, r.rejection_source ?? null);
-    }
-  }
-  const getLifecycle = (b, variant) => {
-    const id = String(b.id);
-    const submission = submissions.get(id);
-    const requestedBy = cancellations.has(id) ? cancellations.get(id) ?? null : void 0;
-    return resolveBountyLifecycle({
-      bounty: b,
-      role: variant === "owner" ? "poster" : "hunter",
-      viewerId,
-      requestStatus: variant === "hunter" ? requestStatus.get(id) ?? null : null,
-      requestRejectionSource: variant === "hunter" ? rejection.get(id) ?? null : null,
-      submissionStatus: submission?.status ?? null,
-      submissionIsMine: !!submission && String(submission.hunter_id) === viewerId,
-      submittedAt: submission?.submitted_at ?? null,
-      applicationCount: variant === "owner" ? pendingByBounty.get(id)?.length ?? 0 : 0,
-      hasDispute: disputed.has(id),
-      hasCancellationRequest: requestedBy !== void 0,
-      cancellationRequestedByRole: requestedBy ?? null,
-      paymentState: rows.holdsEscrow[id] ? "held" : "released",
-      now
-    });
-  };
-  const model = buildMyJobs({
-    viewerId,
-    postedBounties: posted,
-    hunterRequests,
-    pendingApplicationsByBounty: pendingByBounty,
-    conversations: rows.conversations,
-    getLifecycle,
-    getSubmission: (id) => submissions.get(id),
-    now
-  });
-  const pick = rows.pickKey ? createManualPick(model.jobs, rows.pickKey) : rows.pick ?? null;
-  const featured = pickFeaturedJob(model.jobs, pick, now);
-  const keptPick = featured?.reason === "manual" ? pick : null;
-  const grouped = groupOffers(model.offers);
-  return {
-    jobs: model.jobs.map((j) => toWebJob(j, pendingByBounty.get(j.bountyId) ?? [])),
-    offers: {
-      waiting: grouped.waiting.map(toWebOffer),
-      chosen: grouped.chosen.map(toWebOffer),
-      not_going_ahead: grouped.not_going_ahead.map(toWebOffer)
-    },
-    featured_key: featured?.job.key ?? null,
-    featured_reason: featured?.reason ?? null,
-    pick: keptPick,
-    show_side_labels: shouldShowSideLabels(model.jobs, model.offers),
-    needs_you_count: model.jobs.filter((j) => j.needsYou).length,
-    total_unread: rows.conversations.reduce((n, c) => n + (c.unread ?? 0), 0)
-  };
-}
-
-// lib/my-jobs/job-strip.ts
-function describeJobStrip({ role, viewerId, counterpartId, bounty, counterpartName, paymentState }) {
-  const honor = !!bounty.is_for_honor;
-  const amount = honor ? null : formatJobAmount(bounty.amount);
-  const status = String(bounty.status ?? "");
-  const working = status === "in_progress" || status === "cancellation_requested";
-  const hired = !!bounty.accepted_by;
-  const completed = status === "completed" || status === "archived" && !!bounty.completed_at;
-  if (role === "poster") {
-    if (hired && working) return { side: "posted", icon: "assignment-ind", text: amount ? `You posted this \xB7 ${amount} held by Bounty` : "You posted this" };
-    if (hired && completed) {
-      const helper = counterpartId && String(counterpartId) === String(bounty.accepted_by) && counterpartName.trim() ? counterpartName.trim() : "your helper";
-      return {
-        side: "posted",
-        icon: "assignment-ind",
-        text: honor ? "You posted this" : paymentState === "released" ? `You posted this \xB7 Released to ${helper}` : `You posted this \xB7 Release status unconfirmed for ${helper}`
-      };
-    }
-    return { side: "posted", icon: "assignment-ind", text: amount ? `You posted this \xB7 ${amount}` : "You posted this" };
-  }
-  const chosen = hired && !!viewerId && String(bounty.accepted_by) === String(viewerId);
-  if (chosen && working) return { side: "doing", icon: "construction", text: amount ? `You're doing this \xB7 ${amount} held by Bounty` : "You're doing this" };
-  if (chosen && completed) {
-    const net = formatJobAmount(calculateHunterEarnings(bounty.amount).net);
-    return {
-      side: "did",
-      icon: "task-alt",
-      text: honor ? "You did this" : paymentState === "released" ? `You did this \xB7 ${net} released to your wallet` : `You did this \xB7 ${net} release status unconfirmed`
-    };
-  }
-  return { side: "offered", icon: "send", text: amount ? `You offered \xB7 ${amount}` : "You offered" };
 }
 
 // lib/utils/bounty-thread-events.ts
@@ -1820,7 +309,8 @@ function buildBountyThreadEvents(input) {
         kind: "cancellation_resolved",
         at: at(cancellation.updated_at),
         actor: requester === "hunter" ? "poster" : "hunter",
-        action: null,
+        // The card says nothing about money; the poster's job page does.
+        action: role === "poster" && cancellation.status === "accepted" ? "see_job_money" : null,
         live: false,
         note: cancellation.response_message ?? null,
         meta: { outcome: cancellation.status }
@@ -1949,6 +439,2446 @@ function describePinnedCard(pinned, role, otherName, money2) {
   }
 }
 
+// lib/utils/hired-phase.ts
+var MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+var WEEKDAYS2 = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+function sinceDay(iso, now = /* @__PURE__ */ new Date()) {
+  const at = ms(iso);
+  if (Number.isNaN(at)) return null;
+  const d = new Date(at);
+  const startOf = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const days = Math.round((startOf(now) - startOf(d)) / 864e5);
+  if (days <= 0) return "today";
+  if (days === 1) return "yesterday";
+  if (days <= 6) return WEEKDAYS2[d.getDay()];
+  return `${d.getDate()} ${MONTHS_SHORT[d.getMonth()]}`;
+}
+function ms(iso) {
+  if (!iso) return NaN;
+  return parseServerTimestamp(String(iso));
+}
+function resolveHiredPhase(input) {
+  const hired = ms(input.hiredAt);
+  if (Number.isNaN(hired)) return null;
+  const last = ms(input.helperLastMessageAt);
+  const from = Number.isNaN(last) ? hired : Math.max(hired, last);
+  const silentSince = new Date(from).toISOString();
+  if (input.thresholdHours !== null) {
+    const hours = (input.now.getTime() - from) / 36e5;
+    if (hours >= input.thresholdHours) return { phase: "silent", silentSince };
+  }
+  const spokeSinceHire = !Number.isNaN(last) && last >= hired;
+  return { phase: spokeSinceHire ? "working" : "hired", silentSince };
+}
+function othersClosedLine(names, told) {
+  const firsts = names.map((n) => firstName(n)).filter((n) => !!n);
+  if (firsts.length === 0) return null;
+  const tail = told ? " and they've been told" : "";
+  if (firsts.length === 1) return `${firsts[0]}'s offer is closed${tail}`;
+  if (firsts.length > 3) return `The other ${firsts.length} offers are closed${tail}`;
+  const owned = firsts.map((n) => `${n}'s`);
+  return `${owned.slice(0, -1).join(", ")} and ${owned[owned.length - 1]} offers are closed${tail}`;
+}
+
+// lib/utils/job-steps.ts
+var JOB_STEP = { posted: 1, choosing: 2, working: 3, reviewing: 4, finished: 5 };
+var STEP_NAMES = {
+  1: "Posted",
+  2: "Choosing help",
+  3: "Work underway",
+  4: "Reviewing the work",
+  5: "Finished"
+};
+function stepLine(step, side = "posted") {
+  return stepDetail(step, step === JOB_STEP.working && side === "doing" ? "Doing the work" : STEP_NAMES[step]);
+}
+function stepDetail(step, detail) {
+  return `Step ${step} of 5 \xB7 ${detail}`;
+}
+
+// lib/utils/request-expiry.ts
+var DEFAULT_REQUEST_EXPIRY_HOURS = 72;
+var DEFAULT_REQUEST_INTERACTED_EXPIRY_HOURS = 168;
+var DEFAULT_REQUEST_EXPIRY_POLICY = {
+  expiryHours: DEFAULT_REQUEST_EXPIRY_HOURS,
+  interactedExpiryHours: DEFAULT_REQUEST_INTERACTED_EXPIRY_HOURS
+};
+function parseExpiryHours(value) {
+  const n = typeof value === "number" ? value : typeof value === "string" ? Number(value) : NaN;
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
+function formatExpiryWindow(hours) {
+  const h = parseExpiryHours(hours) ?? DEFAULT_REQUEST_EXPIRY_HOURS;
+  if (h % 24 === 0) {
+    const days = h / 24;
+    return `${days} ${days === 1 ? "day" : "days"}`;
+  }
+  return `${h} ${h === 1 ? "hour" : "hours"}`;
+}
+function describeApplicationWindow(posterName, policy = DEFAULT_REQUEST_EXPIRY_POLICY, posterInteracted) {
+  const name = posterName.charAt(0).toUpperCase() + posterName.slice(1);
+  const closes = "If they don't, your application closes automatically, and that doesn't count against you.";
+  if (posterInteracted) {
+    return `${name} has been in touch, so they have up to ${formatExpiryWindow(
+      policy.interactedExpiryHours
+    )} from then to decide. ${closes}`;
+  }
+  return `${name} has ${formatExpiryWindow(policy.expiryHours)} to decide. ${closes}`;
+}
+
+// lib/feature-flags.ts
+var REVIEW_WINDOW_ENABLED = FOCUS_POLICY.reviewWindow !== null;
+
+// lib/utils/review-deadline.ts
+var REVIEW_WINDOW_HOURS = 72;
+var DAY_MS = 24 * 60 * 60 * 1e3;
+var WEEKDAYS3 = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+var MONTHS2 = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+function getReviewDeadline(submittedAt) {
+  if (!submittedAt) return null;
+  const start = submittedAt instanceof Date ? submittedAt : new Date(submittedAt);
+  if (Number.isNaN(start.getTime())) return null;
+  const hours = FOCUS_POLICY.reviewWindow ?? REVIEW_WINDOW_HOURS;
+  return new Date(start.getTime() + hours * 60 * 60 * 1e3);
+}
+function startOfDay2(d) {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+}
+function clock(d) {
+  const h = d.getHours();
+  const m = d.getMinutes();
+  return `${h % 12 === 0 ? 12 : h % 12}:${m < 10 ? "0" : ""}${m} ${h < 12 ? "am" : "pm"}`;
+}
+function reviewDeadlineDay(deadline, now = /* @__PURE__ */ new Date()) {
+  const days = Math.round((startOfDay2(deadline) - startOfDay2(now)) / DAY_MS);
+  if (days === 0) return "today";
+  if (days === 1) return "tomorrow";
+  if (days === -1) return "yesterday";
+  if (days > 1 && days < 7) return WEEKDAYS3[deadline.getDay()];
+  if (days < -1 && days > -7) return `last ${WEEKDAYS3[deadline.getDay()]}`;
+  return `${MONTHS2[deadline.getMonth()]} ${deadline.getDate()}`;
+}
+function formatReviewDeadline(deadline, now = /* @__PURE__ */ new Date()) {
+  return `${reviewDeadlineDay(deadline, now)} at ${clock(deadline)}`;
+}
+function reviewDeadlineSentence(args) {
+  const now = args.now ?? /* @__PURE__ */ new Date();
+  const when = formatReviewDeadline(args.deadline, now);
+  const first = firstName(args.otherName);
+  const overdue = now.getTime() >= args.deadline.getTime();
+  if (args.viewer === "poster") {
+    const helpers = first ? `${first}'s` : "your helper's";
+    if (!overdue) {
+      return `You have until ${when} to check ${helpers} work. If you don't answer by then, a person at Bounty will look at it.`;
+    }
+    const person2 = args.escalated ? "a person at Bounty is looking at it" : "a person at Bounty will look at it soon";
+    return `You didn't answer by ${when}, so ${person2}. You can still approve the work or ask for a change.`;
+  }
+  const Poster = first ?? "The poster";
+  const poster = first ?? "the poster";
+  if (!overdue) {
+    return `${Poster} has until ${when} to check your work. If ${poster} doesn't answer by then, a person at Bounty will look at it.`;
+  }
+  const person = args.escalated ? "a person at Bounty is looking at your work" : "a person at Bounty will look at your work soon";
+  return `${Poster} didn't answer by ${when}, so ${person}. ${Poster} can still approve it.`;
+}
+function getReviewDeadlineStatus(submittedAt, viewer, now = /* @__PURE__ */ new Date(), opts = {}) {
+  if (!REVIEW_WINDOW_ENABLED) return null;
+  const deadline = getReviewDeadline(submittedAt);
+  if (!deadline) return null;
+  const overdue = now.getTime() >= deadline.getTime();
+  const message = reviewDeadlineSentence({
+    viewer,
+    otherName: opts.otherName,
+    deadline,
+    escalated: !!opts.escalatedAt,
+    now
+  });
+  return { deadline, overdue, message };
+}
+
+// lib/utils/shared-job-copy.ts
+var SHARED_THREAD_CARD = {
+  postedLabel: "Job posted",
+  offerLabel: "Offer",
+  /** An offer that closed without a decision (expired, the job closed). */
+  offerClosed: "This offer closed",
+  /** Matches the job page's "Step 3 of 5 · Hired"; sentences say "chose". */
+  hiredLabel: "Hired",
+  /** Over a second (or later) "it's done" card. Matches the helper's button. */
+  resubmittedLabel: "Sent updated work",
+  /** Released only once the server confirms it; before that, as the job page's "Paying Ana…". */
+  releasedLabel: "Released",
+  payingLabel: "Approved, paying",
+  honorLabel: "Finished",
+  honorTitle: "Finished, for honor",
+  cancelLabel: "Cancellation",
+  cancelRespond: "Answer the request",
+  cancelViewRequest: "See the request",
+  /** No refund sentence: where the money goes is the job page's to say. */
+  cancelApprovedTitle: "The job was cancelled",
+  cancelDeclinedTitle: "The job carries on",
+  cancelDeclinedSubtitle: "The request to cancel was turned down",
+  disputeLabel: "Problem reported",
+  disputeMine: "You reported a problem",
+  disputeTheirs: (name) => `${name} reported a problem`,
+  disputeLive: "Paused while Bounty looks into it",
+  disputeClosed: "Closed",
+  disputeCta: "See the report",
+  update: "Update"
+};
+
+// lib/utils/poster-stage-copy.ts
+var POSTER_UNPAID = "You haven't paid anything yet. You only pay when you choose someone.";
+function posterHeldLine(amount) {
+  return `Your ${amount} is with Bounty. Nobody is paid until you approve.`;
+}
+function capitalize(s) {
+  return s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
+}
+function onDay(iso, now = /* @__PURE__ */ new Date()) {
+  const day = formatJobDay(iso, now);
+  if (!day) return null;
+  return day === "today" || day === "yesterday" ? day : `on ${day}`;
+}
+function formatClock(iso) {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  const h = d.getHours();
+  const m = String(d.getMinutes()).padStart(2, "0");
+  return `${h % 12 === 0 ? 12 : h % 12}:${m} ${h < 12 ? "am" : "pm"}`;
+}
+function posterReviewDeadlineLine(helperFirstName, deadline, now = /* @__PURE__ */ new Date(), escalated = false) {
+  return reviewDeadlineSentence({ viewer: "poster", otherName: helperFirstName, deadline, escalated, now });
+}
+function imageCount(proofItems) {
+  return (proofItems ?? []).filter((p) => p?.type === "image").length;
+}
+function photos(n) {
+  return n === 1 ? "1 photo" : `${n} photos`;
+}
+function hoursSince(iso, now) {
+  if (!iso) return 0;
+  const t = new Date(iso).getTime();
+  return Number.isNaN(t) ? 0 : Math.max(0, (now.getTime() - t) / 36e5);
+}
+var POSTER_MORE = [];
+function action(key, label, kind, icon) {
+  return icon ? { key, label, kind, icon } : { key, label, kind };
+}
+function openJobMoney(input, amount) {
+  if (input.bounty.is_for_honor) return { money: null, checkAgain: false };
+  switch (input.openJobCharge) {
+    case "not_charged":
+      return { money: { kind: "none", text: POSTER_UNPAID }, checkAgain: false };
+    case "held":
+      return { money: { kind: "held", text: posterHeldLine(amount) }, checkAgain: false };
+    case "checking":
+      return { money: { kind: "none", text: "Checking your payment\u2026" }, checkAgain: false };
+    case "unknown":
+      return {
+        money: { kind: "warn", text: "We couldn't check your payment just now. Tap Check again, or pull down to refresh." },
+        checkAgain: true
+      };
+    default:
+      return {
+        money: input.bounty.funding_mode === "at_post" ? { kind: "held", text: posterHeldLine(amount) } : input.bounty.funding_mode === "at_accept" ? { kind: "none", text: POSTER_UNPAID } : null,
+        checkAgain: false
+      };
+  }
+}
+function othersWereTold(hiredAt) {
+  if (!FOCUS_POLICY.othersToldOnHire || !FOCUS_POLICY.othersToldSince || !hiredAt) return false;
+  const hired = Date.parse(hiredAt);
+  const since = Date.parse(FOCUS_POLICY.othersToldSince);
+  return Number.isFinite(hired) && Number.isFinite(since) && hired >= since;
+}
+var NO_BLOCKS = {
+  peopleStrip: false,
+  offersCloseNote: null,
+  lastMessage: false,
+  story: false,
+  proofPhotos: false,
+  rating: false,
+  checkPaymentAgain: false,
+  helperIdLine: false,
+  deadline: null
+};
+function reviewDeadlineFor(input, helperFirstName, now) {
+  if (FOCUS_POLICY.reviewWindow === null) return null;
+  if (input.submission?.status && input.submission.status !== "pending") return null;
+  const deadline = getReviewDeadline(input.submission?.submitted_at);
+  return deadline ? posterReviewDeadlineLine(helperFirstName, deadline, now, !!input.submission?.review_escalated_at) : null;
+}
+function describePosterStage(input) {
+  const now = input.now ?? /* @__PURE__ */ new Date();
+  const { bounty, lifecycle } = input;
+  const honor = !!bounty.is_for_honor;
+  const amount = formatJobAmount(bounty.amount, honor);
+  const helperFull = input.helperName?.trim() || null;
+  const helper = firstName(helperFull) ?? "your helper";
+  const Helper = helperFull ? helper : capitalize(helper);
+  const held = honor ? null : { kind: "held", text: posterHeldLine(amount) };
+  const base = { secondary: [], more: POSTER_MORE, moreOpen: false };
+  if (input.hasDispute) {
+    const placeholders = FOCUS_POLICY.showPlaceholders;
+    const means = input.disputeOpenedByViewer === true ? `You reported a problem. A person at Bounty is reviewing it and may contact ${helper}.` : input.disputeOpenedByViewer === false ? `${Helper} reported a problem. A person at Bounty is reviewing it and may contact you.` : "A problem was reported with this job. A person at Bounty is reviewing it.";
+    return {
+      ...base,
+      screenId: "J.2",
+      stageKey: "paused",
+      step: 4,
+      stage: "Paused \xB7 Bounty is reviewing",
+      now: "Bounty is looking into it.",
+      means,
+      money: honor ? null : placeholders ? { kind: "ph", text: `Nobody is paid while Bounty looks into it. ${J2_MONEY_PLACEHOLDER}` } : { kind: "held", text: "Nobody is paid while Bounty looks into it." },
+      after: placeholders ? REPLY_TIME_PLACEHOLDER : null,
+      primary: action("see_report", "See your report", "quiet"),
+      show: NO_BLOCKS
+    };
+  }
+  if (input.cancellation && input.cancellation.requesterType === "hunter") {
+    const refund = typeof input.cancellation.refundAmount === "number" && Number.isFinite(input.cancellation.refundAmount) ? input.cancellation.refundAmount : null;
+    const full = refund !== null && Number(bounty.amount) > 0 && refund >= Number(bounty.amount);
+    const refundText = refund === null ? null : full ? `all ${amount}` : formatJobAmount(refund);
+    const reason = input.cancellation.reason?.trim();
+    const offer = refundText ? `${Helper} offers to return ${refundText} to your Bounty balance. If you accept, the job ends.` : "If you accept, the job ends.";
+    return {
+      ...base,
+      screenId: "J.3",
+      stageKey: "cancel_requested",
+      step: JOB_STEP.working,
+      stage: stepDetail(JOB_STEP.working, `${Helper} asked to cancel`),
+      now: `${Helper} asked to cancel.`,
+      means: reason ? `\u201C${reason}\u201D ${offer}` : offer,
+      money: honor || refund === null ? held : { kind: "held", text: `If you accept: ${formatJobAmount(refund)} back to your Bounty balance.` },
+      after: "You can post the job again.",
+      primary: action("respond_cancellation", `Respond to ${helper}'s request`, "primary"),
+      show: NO_BLOCKS
+    };
+  }
+  if (input.cancellation?.requesterType === "poster" || !input.cancellation && lifecycle.status === "cancellation_requested") {
+    const mine = input.cancellation?.requesterType === "poster";
+    return {
+      ...base,
+      screenId: "J.3",
+      stageKey: "cancel_requested",
+      step: JOB_STEP.working,
+      stage: stepDetail(JOB_STEP.working, mine ? "You asked to cancel" : "Asked to cancel"),
+      now: mine ? "You asked to cancel." : "A request to cancel is open.",
+      means: mine ? `${Helper} will answer your request. Until then the job carries on as it is.` : "Nothing changes until the request is answered.",
+      money: held,
+      after: null,
+      primary: action("message", `Message ${helper}`, "quiet", "chat-bubble-outline"),
+      show: NO_BLOCKS
+    };
+  }
+  if (lifecycle.paying) {
+    return {
+      ...base,
+      screenId: "I.2",
+      stageKey: "paying",
+      step: JOB_STEP.finished,
+      stage: stepDetail(JOB_STEP.finished, honor ? "Finishing up" : `Paying ${helper}`),
+      now: input.payingSlow ? "We're confirming the payment." : honor ? `You approved ${helper}'s work.` : `Paying ${helper}\u2026`,
+      means: input.payingSlow ? "You approved the work. It's taking a little longer than usual to show here. You don't need to do anything." : honor ? "It was for honor, so no money moves. This page updates by itself in a moment." : `You approved the work. Bounty is sending your ${amount} to ${helper}. This page updates by itself.`,
+      money: honor ? null : { kind: "held", text: `Bounty is releasing your ${amount} to ${helper}.` },
+      after: null,
+      primary: action("back_to_jobs", "Back to My Jobs", "quiet"),
+      show: NO_BLOCKS
+    };
+  }
+  switch (lifecycle.status) {
+    case "review_needed": {
+      const n = imageCount(input.submission?.proof_items);
+      return {
+        ...base,
+        screenId: "H",
+        stageKey: "reviewing",
+        step: JOB_STEP.reviewing,
+        stage: stepLine(JOB_STEP.reviewing),
+        now: `${Helper} says the job is done.`,
+        means: n > 0 ? `${Helper} sent a note and ${photos(n)}. Look at them, and check the work yourself if you can.` : `${Helper} sent a note. Read it, and check the work yourself if you can.`,
+        money: held,
+        after: honor ? "You decide whether to approve it." : "You decide whether to approve and pay.",
+        primary: action("review_work", "Review the completed work", "primary"),
+        show: { ...NO_BLOCKS, proofPhotos: n > 0, deadline: reviewDeadlineFor(input, firstName(helperFull), now) }
+      };
+    }
+    case "in_progress":
+    case "cancellation_requested": {
+      if (input.submission?.status === "revision_requested") {
+        return {
+          ...base,
+          screenId: "G",
+          stageKey: "change_requested",
+          step: JOB_STEP.working,
+          stage: stepLine(JOB_STEP.working),
+          now: `You asked ${helper} for a change.`,
+          means: `${Helper} will send the work again when it's done. You don't need to do anything until then.`,
+          money: held,
+          after: "You review the work again and decide about payment.",
+          primary: action("message", `Message ${helper}`, "quiet", "chat-bubble-outline"),
+          show: { ...NO_BLOCKS, lastMessage: true, story: true, helperIdLine: true }
+        };
+      }
+      if (input.hired?.phase === "silent") {
+        const day = sinceDay(input.hired.silentSince, now);
+        const extra = [
+          FOCUS_POLICY.supportReplyTime ? `If you tell us, we'll reply within ${FOCUS_POLICY.supportReplyTime}.` : null,
+          FOCUS_POLICY.disputeRefundDestination && !honor ? `If ${helper} can't do the job, your ${amount} goes back to ${FOCUS_POLICY.disputeRefundDestination}.` : null
+        ].filter(Boolean);
+        return {
+          ...base,
+          screenId: "E.2",
+          stageKey: "silent",
+          step: JOB_STEP.working,
+          stage: stepDetail(JOB_STEP.working, `Waiting to hear from ${helper}`),
+          now: day ? `You haven't heard from ${helper} since ${day}.` : `You haven't heard from ${helper}.`,
+          means: [`People are sometimes just busy. Message ${helper}, or tell us and we'll help.`, ...extra].join(" "),
+          money: held,
+          after: null,
+          primary: action("message", `Message ${helper}`, "primary", "chat-bubble-outline"),
+          secondary: [
+            // A bordered, full-width button tied to the silence, not a text
+            // link: 2 of 2 posters missed the link (Whole-Job Test rerun).
+            action("report_no_reply", `Tell us ${helper} hasn't replied`, "secondary", "person-off")
+          ],
+          show: { ...NO_BLOCKS, lastMessage: true }
+        };
+      }
+      if (input.hired?.phase === "hired") {
+        const day = onDay(input.hired.hiredAt, now);
+        const time2 = formatClock(input.hired.hiredAt);
+        const chose = day ? `You chose ${helper} ${day}${time2 ? ` at ${time2}` : ""}.` : null;
+        const closed = othersClosedLine(input.hired.othersClosed ?? [], othersWereTold(input.hired.hiredAt));
+        return {
+          ...base,
+          screenId: "G.0",
+          stageKey: "hired",
+          step: JOB_STEP.working,
+          stage: stepDetail(JOB_STEP.working, "Hired"),
+          // Without a name, "Your helper is your helper." said nothing.
+          now: helperFull ? `${Helper} is your helper.` : "You chose a helper.",
+          means: [chose, closed ? `${closed}.` : null].filter(Boolean).join(" ") || `You chose ${helper}.`,
+          money: held,
+          after: `Agree a day and time with ${helper}.`,
+          primary: action("message", `Message ${helper}`, "primary", "chat-bubble-outline"),
+          show: { ...NO_BLOCKS, story: true, helperIdLine: true }
+        };
+      }
+      return {
+        ...base,
+        screenId: "G",
+        stageKey: "working",
+        step: JOB_STEP.working,
+        stage: stepLine(JOB_STEP.working),
+        now: `${Helper} is working on your job.`,
+        means: `${Helper} will let you know here when it's done. You don't need to do anything until then.`,
+        money: held,
+        after: "You review the work and decide about payment.",
+        primary: action("message", `Message ${helper}`, "quiet", "chat-bubble-outline"),
+        show: { ...NO_BLOCKS, lastMessage: true, story: true, helperIdLine: true }
+      };
+    }
+    case "open": {
+      if (input.paymentConfirmingFor) {
+        const first = firstName(input.paymentConfirmingFor) ?? input.paymentConfirmingFor;
+        const pending = pendingPaymentCopy(first);
+        return {
+          ...base,
+          screenId: "E.3",
+          stageKey: "payment_confirming",
+          step: JOB_STEP.choosing,
+          stage: stepLine(JOB_STEP.choosing),
+          now: pending.now,
+          means: pending.means,
+          money: { kind: "warn", text: pending.money },
+          after: null,
+          primary: action("back_to_jobs", "Back to My Jobs", "quiet"),
+          show: NO_BLOCKS
+        };
+      }
+      const { money: money2, checkAgain } = openJobMoney(input, amount);
+      const more = [];
+      if (input.applicantCount > 0) {
+        const n = input.applicantCount;
+        const window = formatExpiryWindow(input.expiryHours ?? DEFAULT_REQUEST_EXPIRY_HOURS);
+        return {
+          ...base,
+          more,
+          screenId: "C",
+          stageKey: "choosing",
+          step: JOB_STEP.choosing,
+          stage: stepLine(JOB_STEP.choosing),
+          now: n === 1 ? "1 person wants to help." : `${n} people want to help.`,
+          means: honor ? n === 1 ? "They read your job and offered to do it for honor. Look at them, then decide." : "Each one read your job and offered to do it for honor. Look at each person, then choose one." : n === 1 ? `They read your job and offered to do it for ${amount}. Look at them, then decide.` : `Each one read your job and offered to do it for ${amount}. Look at each person, then choose one.`,
+          money: money2,
+          after: "The person you choose starts the work.",
+          primary: action("see_people", n === 1 ? "See this person" : "See each person", "primary"),
+          show: { ...NO_BLOCKS, peopleStrip: true, offersCloseNote: `Offers close after ${window} if you don't answer.`, checkPaymentAgain: checkAgain }
+        };
+      }
+      const waited = hoursSince(bounty.created_at, now);
+      if (input.justPosted || waited < NUDGE_AFTER_HOURS) {
+        return {
+          ...base,
+          more,
+          screenId: "A",
+          stageKey: "posted",
+          step: JOB_STEP.posted,
+          stage: stepLine(JOB_STEP.posted),
+          now: "Your job is live.",
+          means: "People nearby can see it now. When someone offers to help, we'll send you a notification and show them here.",
+          money: money2,
+          after: "You choose one person to help.",
+          primary: action("done", "Done", "primary"),
+          show: { ...NO_BLOCKS, checkPaymentAgain: checkAgain }
+        };
+      }
+      const days = Math.max(2, Math.floor(waited / 24));
+      return {
+        ...base,
+        more,
+        moreOpen: true,
+        screenId: "B",
+        stageKey: "posted",
+        step: JOB_STEP.posted,
+        stage: stepLine(JOB_STEP.posted),
+        now: "No one has offered yet.",
+        means: `It's been ${days} days. A clear photo and a few details can help people decide.`,
+        money: money2,
+        after: "We'll tell you as soon as someone offers.",
+        primary: action("add_details", "Add a photo or details", "primary"),
+        secondary: [action("keep_waiting", "Keep waiting", "text")],
+        show: { ...NO_BLOCKS, checkPaymentAgain: checkAgain }
+      };
+    }
+    case "completed": {
+      if (lifecycle.tone === "progress") {
+        return {
+          ...base,
+          screenId: "I.3",
+          stageKey: "releasing",
+          step: JOB_STEP.finished,
+          stage: stepLine(JOB_STEP.finished),
+          now: "You approved the work.",
+          means: lifecycle.explanation,
+          money: honor ? null : { kind: "held", text: `Bounty is releasing your ${amount} to ${helper}.` },
+          after: lifecycle.nextStep || null,
+          primary: action("back_to_jobs", "Back to My Jobs", "quiet"),
+          show: NO_BLOCKS
+        };
+      }
+      const when = onDay(bounty.completed_at ?? bounty.updated_at, now);
+      const canRate = input.canRate !== false;
+      return {
+        ...base,
+        screenId: "I.3",
+        stageKey: "finished",
+        step: JOB_STEP.finished,
+        stage: stepLine(JOB_STEP.finished),
+        now: honor ? `Done. ${Helper} finished the job.` : `Done. Released to ${helper}.`,
+        means: honor ? "It was for honor, so no money moved. Your job is finished." : `${Helper} received your ${amount} in Bounty. Your job is finished.`,
+        money: honor ? null : { kind: "released", text: `Released to ${helper}${when ? ` ${when}` : ""}. No fees for you.` },
+        after: null,
+        primary: canRate ? action("send_rating", "Send rating", "primary") : action("back_to_jobs", "Back to My Jobs", "quiet"),
+        secondary: canRate ? [action("skip_rating", "Skip and go to My Jobs", "text")] : [],
+        show: { ...NO_BLOCKS, rating: canRate }
+      };
+    }
+    default: {
+      const hired = !!bounty.accepted_by && lifecycle.status === "deadline_passed";
+      return {
+        ...base,
+        screenId: "past",
+        stageKey: lifecycle.status === "deadline_passed" ? "deadline_passed" : "closed",
+        step: hired ? JOB_STEP.working : JOB_STEP.posted,
+        stage: stepDetail(hired ? JOB_STEP.working : JOB_STEP.posted, lifecycle.headline),
+        now: `${lifecycle.headline}.`,
+        means: lifecycle.explanation,
+        money: hired ? held : null,
+        after: lifecycle.nextStep || null,
+        primary: hired ? action("message", `Message ${helper}`, "quiet", "chat-bubble-outline") : action("repost", "Post a new bounty", "primary"),
+        show: NO_BLOCKS
+      };
+    }
+  }
+}
+function pendingPaymentCopy(first) {
+  const known = first !== "this hunter";
+  return {
+    now: "We're still confirming your payment.",
+    means: `Please don't pay again. ${known ? `${first} isn't` : "The person you chose isn't"} your helper until it's confirmed.`,
+    money: "Your card payment is being confirmed. We check before any other charge."
+  };
+}
+
+// lib/utils/hunter-stage-copy.ts
+function hunterMoney(amount, actualFee) {
+  const split = calculateHunterEarnings(amount, actualFee);
+  return {
+    split,
+    gross: formatJobAmount(split.gross),
+    fee: formatJobAmount(split.fee),
+    net: formatJobAmount(split.net),
+    percent: `${effectiveFeePercent(split.gross, split.fee)}%`
+  };
+}
+function action2(key, label, kind, icon) {
+  return icon ? { key, label, kind, icon } : { key, label, kind };
+}
+function photos2(n) {
+  return n === 1 ? "1 photo" : `${n} photos`;
+}
+var NO_BLOCKS2 = {
+  yourNote: false,
+  askedFor: false,
+  lastMessage: false,
+  story: false,
+  receipt: false,
+  rating: false,
+  deadline: null,
+  changeRequested: null
+};
+function reviewDeadlineLine(posterFirstName, deadline, now = /* @__PURE__ */ new Date(), escalated = false) {
+  return reviewDeadlineSentence({ viewer: "hunter", otherName: posterFirstName, deadline, escalated, now });
+}
+function describeHunterStage(input, now = /* @__PURE__ */ new Date()) {
+  const honor = !!input.bounty.is_for_honor;
+  const amount = formatJobAmount(input.bounty.amount, honor);
+  const m = hunterMoney(input.bounty.amount, input.actualFee);
+  const posterFull = input.posterName?.trim() || null;
+  const Poster = firstName(posterFull) ?? "The poster";
+  const poster = firstName(posterFull) ?? "the poster";
+  const PosterS = firstName(posterFull) ? `${Poster}'s` : "The poster's";
+  const posterS = firstName(posterFull) ? `${Poster}'s` : "the poster's";
+  const held = honor ? null : { kind: "held", text: `${PosterS} ${amount} is held by Bounty. You get ${m.net} after ${poster} approves your work.` };
+  const base = { secondary: [], more: [], moreOpen: false };
+  const { lifecycle } = input;
+  if (input.hasDispute) {
+    const means = input.disputeOpenedByViewer === false ? `${Poster} reported a problem with the work. A person at Bounty will look at the photos and messages, and may contact you.` : input.disputeOpenedByViewer === true ? `You reported a problem. A person at Bounty will look at the photos and messages, and may contact ${poster}.` : "A problem was reported with this job. A person at Bounty will look at the photos and messages.";
+    return {
+      ...base,
+      screenId: "X.4",
+      stageKey: "paused",
+      side: "doing",
+      step: 4,
+      stage: "Paused \xB7 Bounty is reviewing",
+      now: "Bounty is looking into it.",
+      means,
+      // Outcome, timing and reply time are undecided (Q-PAY-1, Q-PAY-3,
+      // Q-OPS-1, Q-OPS-2) and are left out rather than invented.
+      money: honor ? null : { kind: "held", text: "Nobody is paid while Bounty looks into it." },
+      after: FOCUS_POLICY.showPlaceholders ? REPLY_TIME_PLACEHOLDER : null,
+      primary: action2("see_report", "See the report", "quiet"),
+      secondary: [action2("add_info", "Add information", "text")],
+      show: NO_BLOCKS2
+    };
+  }
+  const chosen = input.requestStatus === "accepted" || input.requestStatus == null;
+  if (chosen && (input.cancellation || lifecycle.status === "cancellation_requested")) {
+    const by = input.cancellation?.requesterType ?? null;
+    return {
+      ...base,
+      screenId: "X.3",
+      stageKey: "cancel_requested",
+      side: "doing",
+      step: JOB_STEP.working,
+      stage: stepDetail(
+        JOB_STEP.working,
+        by === "hunter" ? "You asked to cancel" : by === "poster" ? `${Poster} asked to cancel` : "Asked to cancel"
+      ),
+      now: by === "hunter" ? "You asked to cancel." : by === "poster" ? `${Poster} asked to cancel.` : "A request to cancel is open.",
+      means: by === "hunter" ? `${Poster} will answer your request. Until then the job carries on as it is.` : by === "poster" ? `Look at ${posterS} request and answer it.` : "Nothing changes until the request is answered.",
+      money: held,
+      after: null,
+      primary: by === "poster" ? action2("respond_cancellation", SHARED_THREAD_CARD.cancelRespond, "primary") : action2("message", `Message ${poster}`, "quiet", "chat-bubble-outline"),
+      show: NO_BLOCKS2
+    };
+  }
+  if (lifecycle.paying) {
+    return {
+      ...base,
+      screenId: "H.10",
+      stageKey: "paying",
+      side: "did",
+      step: 5,
+      stage: stepDetail(JOB_STEP.finished, honor ? "Approved" : "Payment on its way"),
+      now: input.payingSlow ? "We're confirming the payment." : `${Poster} approved your work.`,
+      means: honor ? "It was for honor, so no money moves." : input.payingSlow ? `${Poster} approved your work. It's taking a little longer than usual to show here. You don't need to do anything.` : `Your ${m.net} is on its way.`,
+      money: honor ? null : { kind: "held", text: `Bounty is releasing ${m.net} to your Bounty wallet.` },
+      after: null,
+      primary: action2("back_to_jobs", "Back to My Jobs", "quiet"),
+      show: NO_BLOCKS2
+    };
+  }
+  switch (lifecycle.status) {
+    case "applied":
+      return {
+        ...base,
+        more: [action2("withdraw", "Withdraw my offer", "danger", "undo")],
+        moreOpen: true,
+        screenId: "H.3",
+        stageKey: "choosing",
+        side: "offered",
+        step: JOB_STEP.choosing,
+        stage: stepLine(JOB_STEP.choosing),
+        now: `Your offer is with ${poster}.`,
+        means: `${Poster} will look at everyone who offered and choose one person.`,
+        money: honor ? null : {
+          kind: "none",
+          text: `Nothing is held yet. If ${poster} chooses you, ${posterS} ${amount} is held by Bounty before you start.`
+        },
+        after: `If ${poster} chooses you, you start the work.`,
+        primary: action2("back_to_jobs", "Back to My Jobs", "quiet"),
+        show: { ...NO_BLOCKS2, yourNote: true }
+      };
+    case "rejected": {
+      const timedOut = input.requestRejectionSource === "system_expiry" || input.requestRejectionSource === "system_poster_absent";
+      const someoneElseChosen = !timedOut && (!!input.bounty.accepted_by || input.bounty.status === "in_progress" || input.bounty.status === "completed");
+      if (someoneElseChosen) {
+        return {
+          ...base,
+          screenId: "X.1",
+          stageKey: "not_chosen",
+          side: "offered",
+          step: JOB_STEP.choosing,
+          stage: "Not going ahead",
+          now: `${Poster} chose someone else.`,
+          means: "Your offer is closed.",
+          // Verified: offering never charges a helper. The only charge at a
+          // hire is the poster's card (accept-bounty-request, posterId).
+          money: { kind: "none", text: "Nothing was charged to you." },
+          after: null,
+          primary: action2("find_work", "Find more work", "primary"),
+          secondary: [action2("remove", "Remove from my list", "text")],
+          show: NO_BLOCKS2
+        };
+      }
+      if (!timedOut && input.bounty.status === "cancelled") {
+        return {
+          ...base,
+          screenId: "X.1",
+          stageKey: "not_chosen",
+          side: "offered",
+          step: JOB_STEP.choosing,
+          stage: "Not going ahead",
+          now: `${Poster} cancelled this job.`,
+          means: "Your offer is closed.",
+          money: { kind: "none", text: "Nothing was charged to you." },
+          after: null,
+          primary: action2("find_work", "Find more work", "primary"),
+          secondary: [action2("remove", "Remove from my list", "text")],
+          show: NO_BLOCKS2
+        };
+      }
+      const systemClosed = typeof input.requestRejectionSource === "string" && input.requestRejectionSource.startsWith("system_");
+      return {
+        ...base,
+        screenId: "X.1",
+        stageKey: "not_chosen",
+        side: "offered",
+        step: JOB_STEP.choosing,
+        stage: "Not going ahead",
+        now: timedOut ? "Your offer closed." : systemClosed ? "This job closed." : `${Poster} didn't go ahead with your offer.`,
+        means: timedOut ? `${Poster} didn't answer in time, so it closed by itself.` : systemClosed ? "Your offer is closed." : "Thanks for offering. This job isn't taking offers any more.",
+        money: { kind: "none", text: "Nothing was held, so nothing changes in your wallet." },
+        after: null,
+        primary: action2("find_work", "Find more work", "primary"),
+        secondary: [action2("remove", "Remove from my list", "text")],
+        show: NO_BLOCKS2
+      };
+    }
+    case "submitted_for_review": {
+      const n = (input.submission?.proof_items ?? []).filter((p) => p?.type === "image").length;
+      const day = formatJobDay(input.submission?.submitted_at, now);
+      const time2 = formatClock(input.submission?.submitted_at);
+      const when = day ? ` ${day === "today" || day === "yesterday" ? day : `on ${day}`}${time2 ? ` at ${time2}` : ""}` : "";
+      return {
+        ...base,
+        screenId: "H.9",
+        stageKey: "reviewing",
+        side: "doing",
+        step: 4,
+        stage: stepLine(JOB_STEP.reviewing),
+        now: `${Poster} is checking your work.`,
+        means: `You sent a note${n > 0 ? ` and ${photos2(n)}` : ""}${when}. ${Poster} will approve it or ask for a change.`,
+        money: honor ? null : { kind: "held", text: `Not paid yet. ${PosterS} ${amount} is still held by Bounty. You get ${m.net} when ${poster} approves.` },
+        // Verified: trg_completion_review_notification notifies on both outcomes.
+        after: "You'll get a notification either way.",
+        primary: action2("message", `Message ${poster}`, "quiet", "chat-bubble-outline"),
+        show: {
+          ...NO_BLOCKS2,
+          deadline: input.reviewDeadline ? reviewDeadlineLine(firstName(posterFull), input.reviewDeadline, now, !!input.reviewEscalated) : null
+        }
+      };
+    }
+    case "in_progress": {
+      if (input.submission?.status === "revision_requested") {
+        const feedback = input.submission.poster_feedback?.trim() || null;
+        return {
+          ...base,
+          more: [action2("cant_do", "I can't do this job any more", "danger", "event-busy")],
+          screenId: "M.3",
+          stageKey: "change_requested",
+          side: "doing",
+          step: 3,
+          stage: stepLine(JOB_STEP.working, "doing"),
+          now: `${Poster} asked for a change.`,
+          means: "Make the change, then send the work again.",
+          money: honor ? null : { kind: "held", text: `${amount} is still held. Nothing is paid until ${poster} approves.` },
+          after: null,
+          primary: action2("tell_done", "Send updated work", "primary"),
+          secondary: [action2("message", `Message ${poster}`, "secondary", "chat-bubble-outline")],
+          show: { ...NO_BLOCKS2, changeRequested: feedback, askedFor: true, story: true }
+        };
+      }
+      if (input.hired?.phase === "silent") {
+        const day = sinceDay(input.hired.silentSince, now);
+        return {
+          ...base,
+          more: [action2("cant_do", "I can't do this job any more", "danger", "event-busy")],
+          screenId: "H.7",
+          stageKey: "silent",
+          side: "doing",
+          step: 3,
+          stage: stepDetail(JOB_STEP.working, `${Poster} is waiting to hear from you`),
+          now: day ? `${Poster} hasn't heard from you since ${day}.` : `${Poster} hasn't heard from you.`,
+          means: `Send ${poster} a message to say how the job is going.`,
+          money: held,
+          after: `When it's done, take a photo or two and tell ${poster} it's done.`,
+          primary: action2("message", `Message ${poster}`, "primary", "chat-bubble-outline"),
+          secondary: [action2("tell_done", `Tell ${poster} it's done`, "secondary")],
+          show: { ...NO_BLOCKS2, askedFor: true, lastMessage: true, story: true }
+        };
+      }
+      if (input.hired?.phase === "hired") {
+        return {
+          ...base,
+          more: [action2("cant_do", "I can't do this job any more", "danger", "event-busy")],
+          screenId: "H.7",
+          stageKey: "hired",
+          side: "doing",
+          step: 3,
+          stage: stepDetail(JOB_STEP.working, "Hired"),
+          now: firstName(posterFull) ? `${Poster} chose you for this job.` : "You were chosen for this job.",
+          means: `Message ${poster} to agree a day and time.`,
+          money: held,
+          after: `When it's done, take a photo or two and tell ${poster} it's done.`,
+          primary: action2("message", `Message ${poster}`, "primary", "chat-bubble-outline"),
+          secondary: [action2("tell_done", `Tell ${poster} it's done`, "secondary")],
+          show: { ...NO_BLOCKS2, askedFor: true, story: true }
+        };
+      }
+      return {
+        ...base,
+        more: [action2("cant_do", "I can't do this job any more", "danger", "event-busy")],
+        screenId: "H.7",
+        stageKey: "working",
+        side: "doing",
+        step: 3,
+        stage: stepLine(JOB_STEP.working, "doing"),
+        now: firstName(posterFull) ? `You're doing ${posterS} job.` : "You're doing this job.",
+        means: `When it's done, take a photo or two and tell ${poster} it's done.`,
+        money: held,
+        after: `${Poster} checks the work and approves it.`,
+        primary: action2("tell_done", `Tell ${poster} it's done`, "primary"),
+        secondary: [action2("message", `Message ${poster}`, "secondary", "chat-bubble-outline")],
+        show: { ...NO_BLOCKS2, askedFor: true, lastMessage: true, story: true }
+      };
+    }
+    case "completed": {
+      if (lifecycle.tone === "progress") {
+        return {
+          ...base,
+          screenId: "H.10",
+          stageKey: "releasing",
+          side: "did",
+          step: 5,
+          stage: stepLine(JOB_STEP.finished),
+          now: `${Poster} approved your work.`,
+          means: lifecycle.explanation,
+          money: honor ? null : { kind: "held", text: `Bounty is releasing ${m.net} to your Bounty wallet.` },
+          after: null,
+          primary: action2("see_wallet", "See my wallet", "quiet"),
+          show: NO_BLOCKS2
+        };
+      }
+      const canRate = input.canRate !== false;
+      return {
+        ...base,
+        screenId: "H.10",
+        stageKey: "finished",
+        side: "did",
+        step: 5,
+        stage: stepLine(JOB_STEP.finished),
+        now: honor ? `${Poster} approved your work.` : `${Poster} approved. You earned ${m.net}.`,
+        means: honor ? `${Poster} said the job is done. It was for honor, so no money moved.` : `${Poster} said the job is done, and Bounty released the payment to you.`,
+        money: honor ? null : { kind: "released", text: `${m.net} is in your Bounty wallet. Wallet shows when you can move it to your bank.` },
+        after: null,
+        // DESIGN-GAP: the optional "How was {Poster}?" rating is RateCounterpartyCard,
+        // which carries its own stars and Send button (it decides whether
+        // this hunter can still rate), so the pinned step is the wallet.
+        primary: honor ? action2("find_work", "Find more work", "primary") : action2("see_wallet", "See my wallet", "quiet"),
+        show: { ...NO_BLOCKS2, receipt: !honor, rating: canRate }
+      };
+    }
+    default:
+      return {
+        ...base,
+        screenId: "past",
+        stageKey: lifecycle.status === "deadline_passed" ? "deadline_passed" : "closed",
+        side: input.requestStatus === "accepted" ? "doing" : "offered",
+        step: input.requestStatus === "accepted" ? JOB_STEP.working : JOB_STEP.posted,
+        stage: lifecycle.headline,
+        now: `${lifecycle.headline}.`,
+        means: lifecycle.explanation,
+        money: null,
+        after: lifecycle.nextStep || null,
+        primary: lifecycle.status === "deadline_passed" && input.requestStatus === "accepted" ? action2("message", `Message ${poster}`, "quiet", "chat-bubble-outline") : action2("find_work", "Find more work", "primary"),
+        show: NO_BLOCKS2
+      };
+  }
+}
+
+// lib/utils/job-stage.ts
+function withKnownOrHiredPhase(input) {
+  if (input.hired) return input;
+  const hiredWorking = !!input.bounty.accepted_by && input.bounty.status === "in_progress";
+  if (!hiredWorking || input.submission?.status === "revision_requested") return input;
+  return { ...input, hired: { phase: "hired", hiredAt: input.hiredAt ?? null, silentSince: null, othersClosed: [] } };
+}
+function withKnownOrHiredHunterPhase(input) {
+  if (input.hired) return input;
+  const chosen = input.requestStatus === "accepted" || input.requestStatus == null;
+  if (!chosen || input.bounty.status !== "in_progress" || !input.bounty.accepted_by) return input;
+  if (input.submission?.status === "revision_requested") return input;
+  return { ...input, hired: { phase: "hired", silentSince: null } };
+}
+function pick(view) {
+  return {
+    step: view.step,
+    stageKey: view.stageKey,
+    headline: view.now,
+    nextAction: view.primary,
+    moneyLine: view.money,
+    view
+  };
+}
+function jobStage(viewerRole, inputs) {
+  if (viewerRole === "poster") {
+    return pick(describePosterStage(withKnownOrHiredPhase(inputs)));
+  }
+  const hunter = inputs;
+  return pick(describeHunterStage(withKnownOrHiredHunterPhase(hunter), hunter.now ?? /* @__PURE__ */ new Date()));
+}
+
+// lib/my-jobs/featured-job.ts
+var FINISHED_FEATURE_WINDOW_DAYS = 7;
+function time(iso, fallback) {
+  if (!iso) return fallback;
+  const t = new Date(iso).getTime();
+  return Number.isNaN(t) ? fallback : t;
+}
+function compareJobs(a, b) {
+  if (a.rank !== b.rank) return a.rank - b.rank;
+  if (a.finished && b.finished) {
+    return time(b.attentionSince, 0) - time(a.attentionSince, 0);
+  }
+  const ta = time(a.attentionSince, Infinity);
+  const tb = time(b.attentionSince, Infinity);
+  if (ta !== tb) return ta < tb ? -1 : 1;
+  return a.key.localeCompare(b.key);
+}
+function sortJobs(jobs) {
+  return [...jobs].sort(compareJobs);
+}
+function canAutoFeature(job, now = /* @__PURE__ */ new Date()) {
+  if (!job.finished) return true;
+  const finishedAt = time(job.attentionSince, NaN);
+  if (Number.isNaN(finishedAt)) return false;
+  return now.getTime() - finishedAt <= FINISHED_FEATURE_WINDOW_DAYS * 864e5;
+}
+function signature(job) {
+  return `${job.key}:${job.rank}`;
+}
+function knownRanks(pick2) {
+  const ranks = /* @__PURE__ */ new Map();
+  for (const entry of pick2.outranking) {
+    const at = entry.lastIndexOf(":");
+    if (at <= 0) continue;
+    const rank = Number(entry.slice(at + 1));
+    if (Number.isFinite(rank)) ranks.set(entry.slice(0, at), rank);
+  }
+  return ranks;
+}
+function takesSlotBack(job, picked, known, bestRankAtPick) {
+  if (job.key === picked.key || !job.needsYou || job.rank >= picked.rank) return false;
+  if (job.rank >= bestRankAtPick) return false;
+  const rankAtPick = known.get(job.key);
+  return rankAtPick === void 0 || job.rank < rankAtPick;
+}
+function createManualPick(jobs, key) {
+  const picked = jobs.find((j) => j.key === key);
+  if (!picked) return null;
+  const outranking = jobs.filter((j) => j.key !== key && j.rank < picked.rank);
+  return {
+    key,
+    outranking: outranking.map(signature),
+    bestRankAtPick: Math.min(picked.rank, ...outranking.map((j) => j.rank))
+  };
+}
+function pickFeaturedJob(jobs, manualPick, now = /* @__PURE__ */ new Date()) {
+  if (manualPick) {
+    const picked = jobs.find((j) => j.key === manualPick.key);
+    if (picked) {
+      const known = knownRanks(manualPick);
+      const bestRankAtPick = manualPick.bestRankAtPick ?? Math.min(picked.rank, ...known.values());
+      if (!jobs.some((j) => takesSlotBack(j, picked, known, bestRankAtPick))) return { job: picked, reason: "manual" };
+    }
+  }
+  const auto = jobs.find((j) => canAutoFeature(j, now));
+  return auto ? { job: auto, reason: "auto" } : null;
+}
+function shouldShowSideLabels(jobs, offers = []) {
+  const posted = jobs.some((j) => j.side === "posted");
+  const working = jobs.some((j) => j.side === "doing") || offers.length > 0;
+  return posted && working;
+}
+
+// lib/utils/placeholder-name.ts
+function isPlaceholderName(name) {
+  const n = name?.trim().toLowerCase() ?? "";
+  return n === "" || n === "unknown" || n === "user_unknown" || n.startsWith("@user_");
+}
+function usableName(name) {
+  return isPlaceholderName(name) ? null : name.trim();
+}
+
+// lib/messaging/pair-job-threads.ts
+var CLOSED_JOB_STATUSES = /* @__PURE__ */ new Set(["completed", "cancelled", "archived", "deleted"]);
+function isOpenJob(job) {
+  return !!job.status && !CLOSED_JOB_STATUSES.has(String(job.status));
+}
+function isLiveJob(job, pair) {
+  if (!job.acceptedBy || !isOpenJob(job)) return false;
+  return pair ? pair.map(String).includes(String(job.acceptedBy)) : true;
+}
+function isUntaggedThread(thread) {
+  const id = thread.bountyId;
+  return id === null || id === void 0 || String(id).trim() === "" || String(id) === "undefined";
+}
+function threadsThatCountForJob(pairThreads, bountyId, liveJobCount) {
+  const tagged = pairThreads.filter((t) => !isUntaggedThread(t) && String(t.bountyId) === String(bountyId));
+  const untagged = liveJobCount === 1 ? pairThreads.filter(isUntaggedThread) : [];
+  return { tagged, untagged };
+}
+
+// lib/my-jobs/build-my-jobs.ts
+function acceptedAtOf(request) {
+  return request.accepted_at ?? null;
+}
+function hiredPhaseFromThread(threads, helperIs, hiredAt, now) {
+  if (threads.length === 0 || !hiredAt) return null;
+  const values = threads.map((t) => helperIs === "other" ? t.otherLastMessageAt : t.myLastMessageAt);
+  if (values.every((v) => v === void 0)) return null;
+  return resolveHiredPhase({
+    hiredAt,
+    helperLastMessageAt: latest(...values),
+    thresholdHours: FOCUS_POLICY.silenceThresholdHours,
+    now
+  });
+}
+function liveJobCountWith(input, personId) {
+  if (!personId) return 0;
+  const ids = /* @__PURE__ */ new Set();
+  const pair = [String(input.viewerId), String(personId)];
+  for (const b of input.postedBounties) {
+    if (String(b.accepted_by ?? "") !== String(personId)) continue;
+    if (isLiveJob({ status: b.status != null ? String(b.status) : null, acceptedBy: String(b.accepted_by) }, pair)) ids.add(String(b.id));
+  }
+  for (const r of input.hunterRequests) {
+    const b = r.bounty;
+    if (!b || String(b.poster_id || b.user_id || "") !== String(personId)) continue;
+    if (String(b.accepted_by ?? "") !== String(input.viewerId)) continue;
+    if (isLiveJob({ status: b.status != null ? String(b.status) : null, acceptedBy: String(b.accepted_by) }, pair)) ids.add(String(b.id));
+  }
+  return ids.size;
+}
+function threadsForStage(pair, bountyId, input, personId) {
+  const { tagged, untagged } = threadsThatCountForJob(pair, bountyId, liveJobCountWith(input, personId));
+  return [...tagged, ...untagged];
+}
+function pairConversations(conversations, viewerId, counterpartId) {
+  if (!counterpartId) return [];
+  return conversations.filter((c) => {
+    if (c.isGroup) return false;
+    const parts = (c.participantIds || []).map(String);
+    return parts.includes(String(viewerId)) && parts.includes(String(counterpartId));
+  });
+}
+function conversationName(conv) {
+  return usableName(conv?.name);
+}
+function findCounterpart(conversations, viewerId, counterpartId, bountyId, publicNames) {
+  const pair = pairConversations(conversations, viewerId, counterpartId);
+  const thread = pair.find((c) => String(c.bountyId) === bountyId) ?? null;
+  const publicName = counterpartId ? usableName(publicNames?.get(String(counterpartId))) : null;
+  return {
+    thread,
+    pair,
+    name: publicName ?? conversationName(thread) ?? pair.map((c) => conversationName(c)).find(Boolean) ?? null
+  };
+}
+function deadlineAt(bounty) {
+  return bounty.end_date ?? bounty.deadline ?? updatedAt(bounty);
+}
+function updatedAt(bounty) {
+  const value = bounty.updated_at;
+  return value || bounty.created_at || null;
+}
+function latest(...isos) {
+  return isos.filter((v) => !!v).sort().pop() ?? null;
+}
+function earliest(...isos) {
+  return isos.filter((v) => !!v).sort()[0] ?? null;
+}
+function quote(text) {
+  const t = text?.trim();
+  return t ? `\u201C${t}\u201D` : null;
+}
+function join(...parts) {
+  return parts.filter(Boolean).join(" \xB7 ");
+}
+function sentence(...parts) {
+  return parts.filter(Boolean).join(" ");
+}
+function statusText(headline) {
+  return headline.replace(/\.$/, "");
+}
+var POSTED_LOOK = {
+  posted: { icon: "hourglass-empty", tone: "progress", rank: JOB_RANK.waiting },
+  choosing: { icon: "groups", tone: "action", rank: JOB_RANK.newOffers },
+  payment_confirming: { icon: "payments", tone: "warning", rank: JOB_RANK.waiting },
+  not_chosen: { icon: "block", tone: "neutral", rank: JOB_RANK.finished },
+  hired: { icon: "handshake", tone: "progress", rank: JOB_RANK.waiting },
+  working: { icon: "construction", tone: "progress", rank: JOB_RANK.waiting },
+  silent: { icon: "hourglass-empty", tone: "warning", rank: JOB_RANK.waitingOnYou },
+  change_requested: { icon: "edit-note", tone: "progress", rank: JOB_RANK.waiting },
+  reviewing: { icon: "task-alt", tone: "action", rank: JOB_RANK.waitingOnYou },
+  paying: { icon: "payments", tone: "progress", rank: JOB_RANK.waiting },
+  releasing: { icon: "check-circle", tone: "positive", rank: JOB_RANK.finished },
+  finished: { icon: "check-circle", tone: "positive", rank: JOB_RANK.finished },
+  paused: { icon: "support-agent", tone: "warning", rank: JOB_RANK.problem },
+  cancel_requested: { icon: "gavel", tone: "warning", rank: JOB_RANK.problem },
+  deadline_passed: { icon: "schedule", tone: "warning", rank: JOB_RANK.waitingOnYou },
+  closed: { icon: "cancel", tone: "neutral", rank: JOB_RANK.finished }
+};
+var DOING_LOOK = {
+  ...POSTED_LOOK,
+  choosing: { icon: "hourglass-empty", tone: "progress", rank: JOB_RANK.waiting },
+  hired: { icon: "handshake", tone: "action", rank: JOB_RANK.waitingOnYou },
+  working: { icon: "construction", tone: "progress", rank: JOB_RANK.working },
+  change_requested: { icon: "edit-note", tone: "action", rank: JOB_RANK.waitingOnYou },
+  reviewing: { icon: "hourglass-empty", tone: "progress", rank: JOB_RANK.waiting },
+  releasing: { icon: "task-alt", tone: "positive", rank: JOB_RANK.finished },
+  finished: { icon: "task-alt", tone: "positive", rank: JOB_RANK.finished }
+};
+var OVER = /* @__PURE__ */ new Set(["releasing", "finished", "closed", "not_chosen"]);
+var CARD_ACTIONS = /* @__PURE__ */ new Set([
+  "message",
+  "see_people",
+  "review_work",
+  "respond_cancellation",
+  "see_report",
+  "add_details",
+  "tell_done"
+]);
+function cardCta(stage, workspace, thread, over) {
+  if (OVER.has(stage.stageKey)) return { label: over.label, target: workspace };
+  const next = stage.nextAction;
+  if (!next || !CARD_ACTIONS.has(next.key)) return { label: "Open the job", target: workspace };
+  return { label: next.label, target: next.key === "message" ? thread : workspace };
+}
+function cardDetail(stage) {
+  const money2 = stage.stageKey === "paying" || stage.stageKey === "releasing" ? null : stage.moneyLine?.text;
+  const asked = stage.view.show?.changeRequested;
+  return sentence(quote(asked) ?? stage.view.means, money2);
+}
+function cancellationFrom(overlay) {
+  const by = overlay.cancellationRequestedByRole ?? null;
+  return by ? { requesterType: by } : null;
+}
+function withUnread(draft, conv, name, side, bountyId, withId, lastPersonMessages) {
+  if (!conv || (conv.unread ?? 0) <= 0 || draft.rank <= JOB_RANK.newMessage) return draft;
+  const who = name ?? "Someone";
+  return {
+    rank: JOB_RANK.newMessage,
+    status: { icon: "chat-bubble-outline", text: `${who} sent you a message`, tone: "action" },
+    // Only what a person wrote (E2E-12): the conversation's raw last message
+    // can be the server's "Applied to this bounty." in the helper's name.
+    detail: quote(lastPersonMessages?.get(conv.id) ?? null) ?? draft.detail,
+    cta: { label: name ? `Reply to ${name}` : "Reply", target: { kind: "thread", side, bountyId, withId } },
+    attentionSince: conv.updatedAt ?? draft.attentionSince
+  };
+}
+function postedStageAndPhase(bounty, input) {
+  const now = input.now ?? /* @__PURE__ */ new Date();
+  const bountyId = String(bounty.id);
+  const lifecycle = input.getLifecycle(bounty, "owner");
+  const overlay = input.getOverlay?.(bounty) ?? {};
+  const offers = bounty.status === "open" ? input.pendingApplicationsByBounty.get(bountyId) ?? [] : [];
+  const helperId = bounty.accepted_by ? String(bounty.accepted_by) : null;
+  const { pair, name: helperFull } = findCounterpart(input.conversations, input.viewerId, helperId, bountyId, input.publicNames);
+  const submission = input.getSubmission(bountyId);
+  const hiredAt = input.getHireTime?.(bountyId) ?? null;
+  const phase = bounty.status === "in_progress" && submission?.status !== "revision_requested" ? hiredPhaseFromThread(threadsForStage(pair, bountyId, input, helperId), "other", hiredAt, now) : null;
+  const stage = jobStage("poster", {
+    bounty,
+    lifecycle,
+    helperName: helperFull,
+    applicantCount: offers.length,
+    submission,
+    hasDispute: !!overlay.hasDispute,
+    cancellation: cancellationFrom(overlay),
+    openJobCharge: null,
+    hired: phase ? { ...phase, hiredAt, othersClosed: [] } : null,
+    hiredAt,
+    now
+  });
+  return { stage, phase };
+}
+function buildPostedJob(bounty, input) {
+  const now = input.now ?? /* @__PURE__ */ new Date();
+  const bountyId = String(bounty.id);
+  const lifecycle = input.getLifecycle(bounty, "owner");
+  const offers = bounty.status === "open" ? input.pendingApplicationsByBounty.get(bountyId) ?? [] : [];
+  const helperId = bounty.accepted_by ? String(bounty.accepted_by) : null;
+  const { thread: conv, name: helperFull } = findCounterpart(input.conversations, input.viewerId, helperId, bountyId, input.publicNames);
+  const helper = firstName(helperFull);
+  const amount = formatJobAmount(bounty.amount, bounty.is_for_honor);
+  const submission = input.getSubmission(bountyId);
+  const workspace = { kind: "workspace", side: "posted", bountyId };
+  const thread = { kind: "thread", side: "posted", bountyId, withId: helperId };
+  const { stage, phase } = postedStageAndPhase(bounty, input);
+  const look = POSTED_LOOK[stage.stageKey];
+  const finished = OVER.has(stage.stageKey);
+  const attentionSince = stage.stageKey === "reviewing" ? submission?.submitted_at ?? updatedAt(bounty) : stage.stageKey === "choosing" ? earliest(...offers.map((o) => o.created_at)) : stage.stageKey === "silent" ? phase?.silentSince ?? updatedAt(bounty) : stage.stageKey === "deadline_passed" ? deadlineAt(bounty) : stage.stageKey === "posted" ? bounty.created_at : updatedAt(bounty);
+  let draft = {
+    rank: look.rank,
+    status: { icon: look.icon, text: statusText(stage.headline), tone: look.tone },
+    detail: cardDetail(stage),
+    cta: cardCta(stage, workspace, thread, { label: "See the summary" }),
+    attentionSince
+  };
+  if (!finished) draft = withUnread(draft, conv, helper, "posted", bountyId, helperId, input.lastPersonMessages);
+  const posted = formatJobDay(bounty.created_at, now);
+  const newestOffer = formatJobDay(latest(...offers.map((o) => o.created_at)), now);
+  return {
+    key: `posted:${bountyId}`,
+    bountyId,
+    side: "posted",
+    bounty,
+    lifecycle,
+    stageKey: stage.stageKey,
+    step: stage.step,
+    rank: draft.rank,
+    needsYou: draft.rank <= JOB_RANK.newMessage && !finished,
+    finished,
+    title: bounty.title,
+    contextLine: helperId && !finished ? join(helper ? `${helper} is your helper` : "You chose a helper", amount) : join(posted ? `Posted ${posted}` : null, amount),
+    status: draft.status,
+    detail: draft.detail,
+    historyLine: offers.length > 0 && newestOffer ? join(posted && `Posted ${posted}`, `newest offer ${newestOffer}`) : null,
+    cta: draft.cta,
+    counterpartName: helperFull,
+    unread: conv?.unread ?? 0,
+    coverUri: getBountyCoverUri(bounty.attachments_json),
+    icon: getBountyCategoryIcon(bounty.category),
+    attentionSince: draft.attentionSince,
+    pendingOfferCount: offers.length
+  };
+}
+function doingStageAndPhase(request, input) {
+  const now = input.now ?? /* @__PURE__ */ new Date();
+  const bounty = request.bounty;
+  const bountyId = String(bounty.id);
+  const lifecycle = input.getLifecycle(bounty, "hunter");
+  const overlay = input.getOverlay?.(bounty) ?? {};
+  const posterId = String(bounty.poster_id || bounty.user_id || "") || null;
+  const { pair, name: posterFull } = findCounterpart(input.conversations, input.viewerId, posterId, bountyId, input.publicNames);
+  const phase = bounty.status === "in_progress" ? hiredPhaseFromThread(threadsForStage(pair, bountyId, input, posterId), "me", acceptedAtOf(request), now) : null;
+  const stage = jobStage("hunter", {
+    bounty,
+    lifecycle,
+    posterName: posterFull,
+    requestStatus: request.status,
+    requestRejectionSource: request.rejection_source ?? null,
+    submission: input.getSubmission(bountyId),
+    hasDispute: !!overlay.hasDispute,
+    cancellation: cancellationFrom(overlay),
+    hired: phase ? { phase: phase.phase, silentSince: phase.silentSince } : null,
+    now
+  });
+  return { stage, phase };
+}
+function buildDoingJob(request, input) {
+  const now = input.now ?? /* @__PURE__ */ new Date();
+  const bounty = request.bounty;
+  const bountyId = String(bounty.id);
+  const lifecycle = input.getLifecycle(bounty, "hunter");
+  const posterId = String(bounty.poster_id || bounty.user_id || "") || null;
+  const { thread: conv, name: posterFull } = findCounterpart(input.conversations, input.viewerId, posterId, bountyId, input.publicNames);
+  const poster = firstName(posterFull);
+  const honor = !!bounty.is_for_honor;
+  const takeHome = formatJobAmount(calculateHunterEarnings(bounty.amount).net);
+  const submission = input.getSubmission(bountyId);
+  const workspace = { kind: "workspace", side: "doing", bountyId };
+  const thread = { kind: "thread", side: "doing", bountyId };
+  const { stage, phase } = doingStageAndPhase(request, input);
+  const look = DOING_LOOK[stage.stageKey];
+  const finished = OVER.has(stage.stageKey);
+  const attentionSince = stage.stageKey === "reviewing" ? submission?.submitted_at ?? updatedAt(bounty) : stage.stageKey === "deadline_passed" ? deadlineAt(bounty) : stage.stageKey === "silent" ? phase?.silentSince ?? request.updated_at ?? updatedAt(bounty) : stage.stageKey === "paused" || stage.stageKey === "cancel_requested" || stage.stageKey === "change_requested" || stage.stageKey === "paying" || finished ? updatedAt(bounty) : request.updated_at ?? updatedAt(bounty);
+  let draft = {
+    rank: look.rank,
+    status: { icon: look.icon, text: statusText(stage.headline), tone: look.tone },
+    detail: cardDetail(stage),
+    cta: cardCta(stage, workspace, thread, {
+      label: stage.stageKey !== "closed" && !honor ? "See the payment" : "See the summary"
+    }),
+    attentionSince
+  };
+  if (!finished) draft = withUnread(draft, conv, poster, "doing", bountyId, null, input.lastPersonMessages);
+  const offered = formatJobDay(request.created_at, now);
+  const chosen = formatJobDay(request.updated_at, now);
+  return {
+    key: `doing:${bountyId}`,
+    bountyId,
+    side: "doing",
+    bounty,
+    lifecycle,
+    stageKey: stage.stageKey,
+    step: stage.step,
+    rank: draft.rank,
+    needsYou: draft.rank <= JOB_RANK.newMessage && !finished,
+    finished,
+    title: bounty.title,
+    contextLine: join(posterFull, honor ? "for honor" : `you get ${takeHome}`),
+    status: draft.status,
+    detail: draft.detail,
+    historyLine: offered ? join(`You offered ${offered}`, chosen && `chosen ${chosen}`) : null,
+    cta: draft.cta,
+    counterpartName: posterFull,
+    unread: conv?.unread ?? 0,
+    coverUri: getBountyCoverUri(bounty.attachments_json),
+    icon: getBountyCategoryIcon(bounty.category),
+    attentionSince: draft.attentionSince,
+    pendingOfferCount: 0
+  };
+}
+function offerStage(request, lifecycle, input) {
+  const bounty = request.bounty;
+  const posterId = String(bounty.poster_id || bounty.user_id || "");
+  const posterFull = (posterId ? usableName(input.publicNames?.get(posterId)) : null) ?? null;
+  return jobStage("hunter", {
+    bounty,
+    lifecycle,
+    posterName: posterFull,
+    requestStatus: request.status,
+    requestRejectionSource: request.rejection_source ?? null,
+    submission: null,
+    hasDispute: false,
+    now: input.now
+  });
+}
+function buildOffer(request, lifecycle, input) {
+  const now = input.now ?? /* @__PURE__ */ new Date();
+  const bounty = request.bounty;
+  const posterId = String(bounty.poster_id || bounty.user_id || "");
+  const posterFull = (posterId ? usableName(input.publicNames?.get(posterId)) : null) ?? null;
+  const sent = formatJobDay(request.created_at, now);
+  const stage = offerStage(request, lifecycle, input);
+  const base = {
+    key: `offer:${request.id ?? bounty.id}`,
+    bountyId: String(bounty.id),
+    bounty,
+    request,
+    title: bounty.title,
+    posterName: posterFull,
+    amountLabel: formatJobAmount(bounty.amount, bounty.is_for_honor),
+    icon: getBountyCategoryIcon(bounty.category),
+    coverUri: getBountyCoverUri(bounty.attachments_json),
+    stageKey: stage.stageKey,
+    step: stage.step,
+    statusText: statusText(stage.headline)
+  };
+  if (stage.stageKey === "choosing") {
+    return {
+      ...base,
+      status: "waiting",
+      statusIcon: "hourglass-empty",
+      detail: sentence(stage.moneyLine?.text, lifecycle.timingNote ?? null),
+      subtitle: join(posterFull, sent && `sent ${sent}`)
+    };
+  }
+  const expired = request.rejection_source === "system_expiry" || request.rejection_source === "system_poster_absent";
+  return {
+    ...base,
+    status: "not_going_ahead",
+    statusIcon: expired ? "schedule" : "block",
+    detail: null,
+    subtitle: posterFull ?? ""
+  };
+}
+function chosenOffer(job) {
+  const request = { bounty: job.bounty };
+  const poster = firstName(job.counterpartName);
+  return {
+    key: `offer:chosen:${job.bountyId}`,
+    bountyId: job.bountyId,
+    bounty: job.bounty,
+    request,
+    status: "chosen",
+    // The live job's own stage: "chose you" is the group, the stage is the job's.
+    stageKey: job.stageKey,
+    step: job.step,
+    title: job.title,
+    posterName: job.counterpartName,
+    amountLabel: formatJobAmount(job.bounty.amount, job.bounty.is_for_honor),
+    statusText: `${poster ?? "The poster"} chose you`,
+    statusIcon: "check-circle",
+    detail: null,
+    subtitle: job.counterpartName ?? "",
+    icon: job.icon,
+    coverUri: job.coverUri
+  };
+}
+function buildMyJobs(input) {
+  const hidden = input.hiddenBountyIds ?? /* @__PURE__ */ new Set();
+  const jobs = input.postedBounties.map((b) => buildPostedJob(b, input));
+  const offers = [];
+  const postedIds = new Set(jobs.map((j) => j.bountyId));
+  const seen = /* @__PURE__ */ new Set();
+  for (const request of input.hunterRequests) {
+    const bounty = request?.bounty;
+    if (!bounty) continue;
+    const bountyId = String(bounty.id);
+    if (seen.has(bountyId) || postedIds.has(bountyId) || hidden.has(bountyId)) continue;
+    seen.add(bountyId);
+    const isChosen = !!bounty.accepted_by && String(bounty.accepted_by) === String(input.viewerId);
+    if (isChosen && request.status === "accepted") {
+      jobs.push(buildDoingJob(request, input));
+      continue;
+    }
+    offers.push(buildOffer(request, input.getLifecycle(bounty, "hunter"), input));
+  }
+  const sorted = sortJobs(jobs);
+  const chosen = sorted.filter((j) => j.side === "doing" && !j.finished).map(chosenOffer);
+  return { jobs: sorted, offers: [...offers, ...chosen] };
+}
+function groupOffers(offers) {
+  return {
+    waiting: offers.filter((o) => o.status === "waiting"),
+    chosen: offers.filter((o) => o.status === "chosen"),
+    not_going_ahead: offers.filter((o) => o.status === "not_going_ahead")
+  };
+}
+
+// lib/utils/schedule-utils.ts
+function isBountyDeadlinePassed(bounty) {
+  return (bounty.status === "open" || bounty.status === "in_progress") && !!bounty.end_date && new Date(bounty.end_date).getTime() <= Date.now();
+}
+
+// lib/my-jobs/manage-actions.ts
+function getJobManageActions(job) {
+  const b = job.bounty;
+  const actions = [];
+  if (job.side === "posted") {
+    const openUnclaimed = b.status === "open" && !b.accepted_by;
+    if (openUnclaimed && !isBountyDeadlinePassed(b)) {
+      actions.push(
+        job.pendingOfferCount > 0 ? { key: "add_details", label: "Add details", icon: "post-add", tone: "neutral" } : { key: "edit", label: "Edit job details", icon: "edit", tone: "neutral" }
+      );
+    }
+    if (b.status === "completed") {
+      actions.push({ key: "archive", label: "Archive this job", icon: "archive", tone: "neutral" });
+    }
+    if (openUnclaimed) {
+      actions.push({ key: "take_down", label: "Take this job down", icon: "delete-outline", tone: "danger" });
+    }
+    if (b.status === "cancelled") {
+      actions.push({ key: "discard_cancelled", label: "Remove from my list", icon: "delete-outline", tone: "danger" });
+    }
+    return actions;
+  }
+  if (job.finished) {
+    actions.push({ key: "hide", label: "Remove from my list", icon: "visibility-off", tone: "danger" });
+  }
+  return actions;
+}
+function getOfferAction(offer) {
+  switch (offer.status) {
+    case "waiting":
+      return { key: "withdraw", label: "Withdraw my offer", tone: "danger" };
+    case "chosen":
+      return { key: "open", label: "Open the job", tone: "primary" };
+    default:
+      return { key: "remove", label: "Remove from list", tone: "neutral" };
+  }
+}
+
+// lib/utils/applicant-distance.ts
+function formatApplicantDistance(distanceMi) {
+  if (typeof distanceMi !== "number" || !Number.isFinite(distanceMi) || distanceMi < 0) return null;
+  const miles = Math.round(distanceMi);
+  if (miles < 1) return "Under 1 mi away";
+  return `About ${miles} mi away`;
+}
+function knownDistance(r) {
+  return typeof r.distance_mi === "number" && Number.isFinite(r.distance_mi) ? r.distance_mi : null;
+}
+function createdAtMs(r) {
+  const t = r.created_at ? Date.parse(r.created_at) : NaN;
+  return Number.isNaN(t) ? 0 : t;
+}
+function sortApplicantsLocalFirst(requests) {
+  return requests.map((r, i) => ({ r, i })).sort((a, b) => {
+    const da = knownDistance(a.r);
+    const db = knownDistance(b.r);
+    if (da != null && db != null && da !== db) return da - db;
+    if (da != null && db == null) return -1;
+    if (da == null && db != null) return 1;
+    const byRecency = createdAtMs(b.r) - createdAtMs(a.r);
+    return byRecency !== 0 ? byRecency : a.i - b.i;
+  }).map((x) => x.r);
+}
+function partitionApplicantsByDistance(requests) {
+  const sorted = sortApplicantsLocalFirst(requests);
+  return {
+    nearby: sorted.filter((r) => r.is_far !== true),
+    notNearby: sorted.filter((r) => r.is_far === true)
+  };
+}
+
+// lib/utils/bounty-display-status.ts
+function getBountyDisplayStatus({
+  bounty,
+  reviewNeeded,
+  submittedForReview,
+  requestStatus
+}) {
+  if (reviewNeeded) return "review_needed";
+  if (submittedForReview) return "submitted_for_review";
+  if (isBountyDeadlinePassed(bounty)) return "deadline_passed";
+  if (bounty.status === "open" && requestStatus === "pending") return "applied";
+  if (requestStatus === "rejected") return "rejected";
+  switch (bounty.status) {
+    case "open":
+      return "open";
+    case "in_progress":
+      return "in_progress";
+    case "completed":
+      return "completed";
+    case "archived":
+      return "archived";
+    case "cancelled":
+      return "cancelled";
+    case "cancellation_requested":
+      return "cancellation_requested";
+    case "deleted":
+      return "deleted";
+    default:
+      return "open";
+  }
+}
+
+// lib/strings/trust-safety.ts
+var trustSafetyStrings = {
+  beforeAcceptance: "Don\u2019t start work yet. Sending an offer doesn\u2019t mean you\u2019re chosen. Only begin after the poster chooses you on Bounty.",
+  applicationSent: "Offer sent\u2014you haven\u2019t been chosen yet. Wait until the poster chooses you on Bounty before starting work. Never accept payment outside the app.",
+  pendingApplication: "Your offer is waiting for the poster. You haven\u2019t been chosen yet\u2014don\u2019t start work.",
+  acceptedWork: "You\u2019ve been officially accepted on Bounty. Keep the agreement, updates, and any payment here. Never pay someone to receive this job.",
+  paymentRequest: "Never pay or accept payment outside Bounty. Bounty can\u2019t protect payments made elsewhere.",
+  contactRequest: "Keep this job on Bounty. Don\u2019t share contact details to move communication, agreements, or payment elsewhere.",
+  incomingRequest: "Asked to pay, get paid, or communicate outside Bounty? Don\u2019t do it. Report this message.",
+  paidCompletion: "Complete this paid bounty through Bounty\u2019s payment flow. Don\u2019t settle it elsewhere.",
+  posterHire: "Hire through Bounty before work begins. Keep the agreement and payment here\u2014an informal arrangement is not official acceptance.",
+  general: "Stay on Bounty to stay protected. Keep communication, agreements, and payments here.",
+  paymentProtection: "Bounty\u2019s payment protections cover only payments made through Bounty. Never pay or take payment anywhere else.",
+  posting: "Keep this bounty on Bounty. Remove contact details or instructions to arrange payment elsewhere.",
+  profile: "Show your experience\u2014not instructions to contact or pay you elsewhere. Keep job agreements on Bounty.",
+  /** Pay-at-accept promise. Shown at post time and on the hire sheet; true only for at_accept bounties. */
+  payWhenYouHire: "You only pay when you hire. We hold the money until the job is done.",
+  escrowLimits: "Keep work and payment on Bounty. Refunds and releases depend on the bounty\u2019s state and any dispute review."
+};
+
+// lib/utils/bounty-lifecycle.ts
+function isPayingState(bounty, submissionStatus) {
+  return submissionStatus === "approved" && (bounty.status === "in_progress" || bounty.status === "cancellation_requested");
+}
+function getApplicationSafetyMessage({
+  bounty,
+  viewerId,
+  requestStatus,
+  submitted = false
+}) {
+  if (viewerId && bounty.accepted_by && String(bounty.accepted_by) === String(viewerId) && bounty.status === "in_progress") {
+    return bounty.is_for_honor ? `${trustSafetyStrings.acceptedWork} This job is for honor, so no money is held or paid.` : trustSafetyStrings.acceptedWork;
+  }
+  if (requestStatus === "pending" && bounty.status === "open" && !bounty.accepted_by) {
+    return submitted ? trustSafetyStrings.applicationSent : trustSafetyStrings.pendingApplication;
+  }
+  if (requestStatus === "rejected" || ["completed", "cancelled", "archived", "deleted"].includes(bounty.status ?? "")) {
+    return "This offer is no longer waiting for the poster. Check the job on Bounty; don\u2019t start new work.";
+  }
+  return "Check your offer on Bounty before starting work. A chat message doesn\u2019t mean you\u2019ve been chosen.";
+}
+var REPORT_PROBLEM = "Report a problem";
+var ACTIONS = {
+  review_applications: {
+    key: "review_applications",
+    label: "Review hunters",
+    icon: "people",
+    tone: "primary"
+  },
+  review_submission: {
+    key: "review_submission",
+    label: "Review & release payment",
+    icon: "rate-review",
+    tone: "primary"
+  },
+  submit_work: { key: "submit_work", label: "Submit for review", icon: "task-alt", tone: "primary" },
+  message: { key: "message", label: "Send a message", icon: "chat", tone: "neutral" },
+  view_bounty: { key: "view_bounty", label: "View bounty", icon: "open-in-new", tone: "neutral" },
+  view_payout: {
+    key: "view_payout",
+    label: "View payment",
+    icon: "account-balance-wallet",
+    tone: "primary"
+  },
+  leave_review: { key: "leave_review", label: "Leave a review", icon: "star", tone: "primary" },
+  apply: { key: "apply", label: "Apply for this bounty", icon: "send", tone: "primary" },
+  find_bounties: { key: "find_bounties", label: "Find bounties", icon: "search", tone: "primary" },
+  // Nothing in the app re-opens a closed bounty in place — this opens the
+  // composer for a new one, so the label says so rather than implying the old
+  // posting comes back.
+  repost: { key: "repost", label: "Post a new bounty", icon: "add-circle-outline", tone: "primary" },
+  share: { key: "share", label: "Share bounty", icon: "share", tone: "neutral" },
+  edit: { key: "edit", label: "Edit details", icon: "edit", tone: "neutral" },
+  delete: { key: "delete", label: "Delete posting", icon: "delete", tone: "danger" },
+  cancel_bounty: { key: "cancel_bounty", label: "Cancel bounty", icon: "cancel", tone: "danger" },
+  withdraw_application: {
+    key: "withdraw_application",
+    label: "Withdraw application",
+    icon: "undo",
+    tone: "danger"
+  },
+  // A rejected application can never go back to pending — "withdraw" implies
+  // that. This just clears it from the hunter's own list.
+  discard_application: {
+    key: "discard_application",
+    label: "Discard application",
+    icon: "delete-outline",
+    tone: "danger"
+  },
+  respond_cancellation: {
+    key: "respond_cancellation",
+    label: "Respond to cancellation",
+    icon: "gavel",
+    tone: "primary"
+  },
+  open_dispute: { key: "open_dispute", label: "Open a dispute", icon: "report-problem", tone: "danger" },
+  view_dispute: { key: "view_dispute", label: "View dispute", icon: "gavel", tone: "primary" },
+  contact_support: { key: "contact_support", label: "Contact support", icon: "support-agent", tone: "neutral" }
+};
+function action3(key, label) {
+  const base = ACTIONS[key];
+  return label ? { ...base, label } : base;
+}
+function cancelOpenBounty(bounty) {
+  return action3("delete", bounty.is_for_honor ? "Cancel bounty" : "Cancel and refund");
+}
+function partyName(name, fallback) {
+  const trimmed = (name ?? "").trim();
+  return trimmed.length > 0 ? trimmed : fallback;
+}
+function money(amount, isForHonor) {
+  if (isForHonor) return "no payment (for honor)";
+  if (typeof amount !== "number" || !Number.isFinite(amount)) return "the reward";
+  return `$${amount % 1 === 0 ? amount.toFixed(0) : amount.toFixed(2)}`;
+}
+function resolveBountyLifecycle(input) {
+  const {
+    bounty,
+    role,
+    requestStatus = null,
+    requestRejectionSource = null,
+    requestExpiryPolicy = null,
+    requestPosterInteracted = null,
+    submissionStatus = null,
+    submissionIsMine = false,
+    applicationCount = 0,
+    hasDispute = false,
+    hasCancellationRequest = false,
+    cancellationRequestedByRole = null,
+    otherPartyName = null,
+    paymentState = null,
+    submittedAt = null,
+    reviewEscalatedAt = null,
+    now
+  } = input;
+  const isPoster = role === "poster";
+  const submissionPending = submissionStatus === "pending";
+  const revisionRequested = submissionStatus === "revision_requested";
+  const review = submissionPending && role !== "visitor" ? getReviewDeadlineStatus(submittedAt, isPoster ? "poster" : "hunter", now ?? /* @__PURE__ */ new Date(), {
+    otherName: otherPartyName,
+    escalatedAt: reviewEscalatedAt
+  }) : null;
+  const status = getBountyDisplayStatus({
+    bounty,
+    reviewNeeded: isPoster && bounty.status === "in_progress" && submissionPending,
+    submittedForReview: role === "hunter" && bounty.status === "in_progress" && submissionPending && submissionIsMine,
+    requestStatus: role === "hunter" ? requestStatus : null
+  });
+  const hunter = partyName(otherPartyName, "the hunter");
+  const poster = partyName(otherPartyName, "the poster");
+  const reward = money(bounty.amount, bounty.is_for_honor);
+  if (hasDispute) {
+    return finalize({
+      status,
+      headline: "Dispute under review",
+      explanation: "Support is reviewing this bounty. Payment and the completion flow are paused until it is resolved.",
+      nextStep: "We'll notify both of you as soon as there's a decision.",
+      waitingOn: "support",
+      needsAttention: true,
+      tone: "warning",
+      stageIndex: 2,
+      primaryAction: action3("view_dispute"),
+      secondaryActions: [action3("message"), action3("contact_support")]
+    });
+  }
+  if (hasCancellationRequest || bounty.status === "cancellation_requested") {
+    const respondingRole = cancellationRequestedByRole === "poster" ? "hunter" : cancellationRequestedByRole === "hunter" ? "poster" : null;
+    const viewerMustRespond = respondingRole !== null && role === respondingRole;
+    return finalize({
+      status: "cancellation_requested",
+      headline: "Cancellation requested",
+      explanation: isPoster ? `A request to cancel this bounty is open. ${reward} stays in escrow until it's settled.` : "A request to cancel this bounty is open. Nothing else can move until it is settled.",
+      nextStep: viewerMustRespond ? "Respond to the request, or open a dispute if you disagree." : "We'll let you know as soon as it's settled.",
+      waitingOn: viewerMustRespond ? "you" : respondingRole !== null ? "other" : "support",
+      needsAttention: viewerMustRespond,
+      tone: "warning",
+      stageIndex: 1,
+      primaryAction: viewerMustRespond ? action3("respond_cancellation") : action3("message"),
+      secondaryActions: viewerMustRespond ? [action3("message"), action3("open_dispute")] : [action3("open_dispute")]
+    });
+  }
+  if (role === "visitor") {
+    return resolveVisitor(status, bounty, reward);
+  }
+  return isPoster ? resolvePoster({ status, bounty, applicationCount, hunter, reward, submissionStatus, paymentState, revisionRequested, submissionPending, review }) : resolveHunter({ status, bounty, viewerId: input.viewerId ?? null, requestStatus, requestRejectionSource, requestExpiryPolicy, requestPosterInteracted, poster, reward, revisionRequested, submissionPending, submissionIsMine, submissionStatus, paymentState, review });
+}
+function resolveVisitor(status, bounty, reward) {
+  switch (status) {
+    case "open":
+      return finalize({
+        status,
+        headline: "Open for applications",
+        explanation: `This bounty is live and paying ${reward}. Nobody has been selected yet.`,
+        nextStep: "Apply, and the poster will pick a hunter from the applications.",
+        waitingOn: "nobody",
+        needsAttention: false,
+        tone: "progress",
+        stageIndex: 0,
+        primaryAction: action3("apply"),
+        secondaryActions: [action3("share")]
+      });
+    case "deadline_passed":
+      return finalize({
+        status,
+        headline: "Deadline passed",
+        explanation: "This bounty is past the deadline the poster set, so it is no longer taking applications.",
+        nextStep: "Browse other bounties nearby.",
+        waitingOn: "nobody",
+        needsAttention: false,
+        tone: "neutral",
+        stageIndex: 0,
+        primaryAction: action3("find_bounties"),
+        secondaryActions: []
+      });
+    case "in_progress":
+      return finalize({
+        status,
+        headline: "Already claimed",
+        explanation: "Another hunter is working on this bounty.",
+        nextStep: "Browse other bounties that are still open.",
+        waitingOn: "nobody",
+        needsAttention: false,
+        tone: "neutral",
+        stageIndex: 1,
+        primaryAction: action3("find_bounties"),
+        secondaryActions: []
+      });
+    case "completed":
+      return finalize({
+        status,
+        headline: "Completed",
+        explanation: "This bounty was finished and paid out.",
+        nextStep: "Browse other bounties that are still open.",
+        waitingOn: "nobody",
+        needsAttention: false,
+        tone: "neutral",
+        stageIndex: 3,
+        primaryAction: action3("find_bounties"),
+        secondaryActions: []
+      });
+    default:
+      return finalize({
+        status,
+        headline: "No longer available",
+        explanation: "This bounty is no longer open to new hunters.",
+        nextStep: "Browse other bounties that are still open.",
+        waitingOn: "nobody",
+        needsAttention: false,
+        tone: "neutral",
+        stageIndex: 0,
+        primaryAction: action3("find_bounties"),
+        secondaryActions: []
+      });
+  }
+}
+function resolvePoster(args) {
+  const { status, bounty, applicationCount, hunter, reward, paymentState, revisionRequested, review } = args;
+  const hasApplicants = applicationCount > 0;
+  if (isPayingState(bounty, args.submissionStatus)) {
+    return finalize({
+      status: "in_progress",
+      headline: bounty.is_for_honor ? `Finishing up with ${hunter}` : `Paying ${hunter}`,
+      explanation: bounty.is_for_honor ? `You approved the work. This job was for honor, so no money moves.` : `You approved the work. Bounty is sending ${reward} to ${hunter}.`,
+      nextStep: "This page updates by itself when it's done.",
+      waitingOn: "nobody",
+      needsAttention: false,
+      tone: "progress",
+      stageIndex: 3,
+      primaryAction: null,
+      secondaryActions: [],
+      paying: true
+    });
+  }
+  switch (status) {
+    case "review_needed":
+      return finalize({
+        status,
+        headline: "Awaiting your approval",
+        explanation: review ? `${hunter} submitted the work for this bounty. Approving it releases ${reward}.` : `${hunter} submitted the work for this bounty.`,
+        nextStep: review ? review.message : `Approve it to release ${reward}, or request changes and send it back.`,
+        waitingOn: "you",
+        needsAttention: true,
+        tone: review?.overdue ? "warning" : "action",
+        stageIndex: 2,
+        primaryAction: action3("review_submission"),
+        secondaryActions: [action3("message"), action3("open_dispute", REPORT_PROBLEM)],
+        reviewDeadline: review ? review.deadline.toISOString() : null
+      });
+    case "open":
+      if (hasApplicants) {
+        return finalize({
+          status,
+          headline: applicationCount === 1 ? "1 hunter applied" : `${applicationCount} hunters applied`,
+          explanation: "Applications are in and nobody has been selected yet.",
+          nextStep: bounty.is_for_honor ? "Officially accept a hunter before work starts. This bounty is for honor; no funds are held or paid." : `Pick a hunter to start the work \u2014 ${reward} is held in escrow the moment you accept. Keep the agreement and payment on Bounty.`,
+          waitingOn: "you",
+          needsAttention: true,
+          tone: "action",
+          stageIndex: 0,
+          primaryAction: action3("review_applications"),
+          secondaryActions: [action3("edit"), cancelOpenBounty(bounty), action3("share")]
+        });
+      }
+      return finalize({
+        status,
+        headline: "Live \u2014 waiting for hunters",
+        explanation: "Your bounty is visible in the feed. No one has applied yet.",
+        nextStep: "You'll be notified the moment a hunter applies.",
+        waitingOn: "other",
+        needsAttention: false,
+        tone: "progress",
+        stageIndex: 0,
+        primaryAction: action3("share", "Share to reach more hunters"),
+        secondaryActions: [action3("edit"), cancelOpenBounty(bounty)]
+      });
+    case "in_progress":
+      if (revisionRequested) {
+        return finalize({
+          status,
+          headline: "Changes requested",
+          explanation: `You sent the work back to ${hunter} with feedback.`,
+          nextStep: "They'll resubmit, and you'll approve it from here.",
+          waitingOn: "other",
+          needsAttention: false,
+          tone: "progress",
+          stageIndex: 1,
+          // No cancel_bounty here: a cancellation REQUEST is the hunter's exit
+          // from work they can't finish. Once a hunter is on the clock the
+          // poster's route out is a dispute, which is the flow that can settle
+          // escrow either way. See describeHunter's in_progress case.
+          secondaryActions: [action3("open_dispute", REPORT_PROBLEM)],
+          primaryAction: action3("message", `Message ${hunter}`)
+        });
+      }
+      return finalize({
+        status,
+        headline: "Hunter is working on it",
+        explanation: bounty.is_for_honor ? `You selected ${hunter}, who is working on this honor bounty. No funds are held or paid.` : `You selected ${hunter}, who is working on it now. ${reward} is held in escrow.`,
+        nextStep: bounty.is_for_honor ? "When they submit the work you'll review it here. Keep the agreement on Bounty." : "When they submit the work you'll review it here and release payment through Bounty.",
+        waitingOn: "other",
+        needsAttention: false,
+        tone: "progress",
+        stageIndex: 1,
+        primaryAction: action3("message", `Message ${hunter}`),
+        secondaryActions: [action3("open_dispute", REPORT_PROBLEM)]
+      });
+    case "deadline_passed":
+      return finalize({
+        status,
+        headline: "Deadline passed",
+        explanation: bounty.accepted_by ? `The deadline passed and ${hunter} hasn't submitted the work.` : "The deadline you set passed without a hunter being selected.",
+        nextStep: bounty.accepted_by ? "Message the hunter, or open a dispute to get your escrow back." : "Post it again with a new deadline, or delete it and your funds return to your balance.",
+        waitingOn: "you",
+        needsAttention: true,
+        tone: "warning",
+        stageIndex: bounty.accepted_by ? 1 : 0,
+        primaryAction: bounty.accepted_by ? action3("message", `Message ${hunter}`) : action3("repost"),
+        secondaryActions: bounty.accepted_by ? [action3("open_dispute", REPORT_PROBLEM)] : [action3("edit"), cancelOpenBounty(bounty)]
+      });
+    case "completed":
+      if (paymentState === "held") {
+        return finalize({
+          status,
+          headline: "Payment processing",
+          explanation: `You approved the work. ${reward} is on its way to ${hunter}.`,
+          nextStep: "This usually settles within a few minutes.",
+          waitingOn: "nobody",
+          needsAttention: false,
+          tone: "progress",
+          stageIndex: 3,
+          primaryAction: action3("view_payout"),
+          secondaryActions: [action3("message")]
+        });
+      }
+      return finalize({
+        status,
+        headline: "Completed \u2014 payment released",
+        explanation: `The work was approved and ${reward} was released to ${hunter}.`,
+        nextStep: "Leave a review so other posters know what to expect.",
+        waitingOn: "nobody",
+        needsAttention: false,
+        tone: "positive",
+        stageIndex: 3,
+        primaryAction: action3("leave_review"),
+        secondaryActions: [action3("view_payout"), action3("repost", "Post another bounty")]
+      });
+    case "cancelled":
+      return finalize({
+        status,
+        headline: "Cancelled",
+        explanation: "This bounty was cancelled. Any escrowed funds were returned to your balance.",
+        nextStep: "You can post it again as a new bounty if you still need it done.",
+        waitingOn: "nobody",
+        needsAttention: false,
+        tone: "neutral",
+        stageIndex: 0,
+        primaryAction: action3("repost"),
+        secondaryActions: []
+      });
+    case "archived":
+      return finalize({
+        status,
+        headline: "Archived",
+        explanation: "This posting is archived and no longer visible to hunters.",
+        nextStep: "Post it again as a new bounty to put the job back in front of hunters.",
+        waitingOn: "nobody",
+        needsAttention: false,
+        tone: "neutral",
+        stageIndex: 0,
+        primaryAction: action3("repost"),
+        secondaryActions: []
+      });
+    case "deleted":
+      return finalize({
+        status,
+        headline: "Removed",
+        explanation: "You deleted this posting.",
+        nextStep: "Post it again as a new bounty if you still need it done.",
+        waitingOn: "nobody",
+        needsAttention: false,
+        tone: "neutral",
+        stageIndex: 0,
+        primaryAction: action3("repost"),
+        secondaryActions: []
+      });
+    default:
+      return finalize({
+        status,
+        headline: "Posted",
+        explanation: "This bounty is in your postings.",
+        nextStep: "",
+        waitingOn: "nobody",
+        needsAttention: false,
+        tone: "neutral",
+        stageIndex: 0,
+        primaryAction: action3("view_bounty"),
+        secondaryActions: []
+      });
+  }
+}
+function resolveHunter(args) {
+  const { status, bounty, viewerId, requestStatus, requestRejectionSource, requestExpiryPolicy, requestPosterInteracted, poster, reward, revisionRequested, paymentState, review } = args;
+  const assignedToSomeoneElse = !!viewerId && !!bounty.accepted_by && String(bounty.accepted_by) !== String(viewerId);
+  const isAcceptedHunter = !!viewerId && !!bounty.accepted_by && String(bounty.accepted_by) === String(viewerId);
+  const isSelected = isAcceptedHunter || requestStatus === "accepted" && !assignedToSomeoneElse;
+  if (!isSelected && (bounty.status === "in_progress" || bounty.status === "completed")) {
+    return finalize({
+      status: "rejected",
+      headline: "Another hunter was selected",
+      explanation: `${poster} chose someone else for this bounty, so your application is closed.`,
+      nextStep: "Nothing is owed either way \u2014 there are other bounties open now.",
+      waitingOn: "nobody",
+      needsAttention: false,
+      tone: "neutral",
+      stageIndex: 0,
+      primaryAction: action3("find_bounties"),
+      secondaryActions: []
+    });
+  }
+  if (isSelected && isPayingState(bounty, args.submissionStatus)) {
+    return finalize({
+      status: "in_progress",
+      headline: `${poster} approved your work`,
+      explanation: bounty.is_for_honor ? "This job was for honor, so no money moves." : `${reward} is on its way to your Bounty balance.`,
+      nextStep: "This page updates by itself when it's done.",
+      waitingOn: "nobody",
+      needsAttention: false,
+      tone: "progress",
+      stageIndex: 3,
+      primaryAction: null,
+      secondaryActions: [],
+      paying: true
+    });
+  }
+  const resolvedStatus = isSelected && status === "archived" && !!bounty.completed_at ? "completed" : status;
+  switch (resolvedStatus) {
+    case "submitted_for_review":
+      return finalize({
+        status,
+        headline: review?.overdue ? "Submitted \u2014 Bounty is reviewing" : "Submitted \u2014 awaiting approval",
+        explanation: `${poster} is reviewing the work you submitted. ${reward} is released to your balance as soon as it's approved.`,
+        nextStep: review ? review.message : `${reward} is released to your balance as soon as they approve it.`,
+        waitingOn: review?.overdue ? "support" : "other",
+        needsAttention: false,
+        tone: "progress",
+        stageIndex: 2,
+        primaryAction: action3("message", `Message ${poster}`),
+        secondaryActions: [action3("view_bounty"), action3("open_dispute")],
+        reviewDeadline: review ? review.deadline.toISOString() : null
+      });
+    case "applied":
+      return finalize({
+        status,
+        headline: "Application sent",
+        explanation: trustSafetyStrings.pendingApplication,
+        nextStep: `Wait for ${poster} to officially accept you on Bounty. A chat message is not acceptance. Keep the agreement and any payment here.`,
+        // SBA-10: the hunter is told the poster's deadline and that a closure
+        // is not held against them (fn_expire_bounty_requests).
+        timingNote: describeApplicationWindow(
+          poster,
+          requestExpiryPolicy ?? void 0,
+          requestPosterInteracted
+        ),
+        waitingOn: "other",
+        needsAttention: false,
+        tone: "progress",
+        stageIndex: 0,
+        primaryAction: action3("message", `Message ${poster}`),
+        secondaryActions: [action3("view_bounty"), action3("withdraw_application")]
+      });
+    case "rejected":
+      if (typeof requestRejectionSource === "string" && requestRejectionSource.startsWith("system_")) {
+        return finalize({
+          status,
+          headline: "Application closed",
+          // system_expiry also covers requests that expired days after the
+          // poster engaged (e.g. messaged), so it must not claim they never
+          // responded -- only that no decision came.
+          explanation: requestRejectionSource === "system_bounty_closed" ? "This bounty is no longer available, so your application closed automatically." : requestRejectionSource === "system_poster_absent" ? `${poster} hasn't been active on Bounty, so your application closed automatically. This wasn't a rejection.` : `${poster} didn't make a decision in time, so your application closed automatically. This wasn't a rejection.`,
+          nextStep: "There are other bounties open now.",
+          waitingOn: "nobody",
+          needsAttention: false,
+          tone: "neutral",
+          stageIndex: 0,
+          primaryAction: action3("find_bounties"),
+          secondaryActions: [action3("discard_application")]
+        });
+      }
+      return finalize({
+        status,
+        headline: "Not selected",
+        explanation: `${poster} went with another hunter for this one.`,
+        nextStep: "Nothing is owed either way \u2014 there are other bounties open now.",
+        waitingOn: "nobody",
+        needsAttention: false,
+        tone: "neutral",
+        stageIndex: 0,
+        primaryAction: action3("find_bounties"),
+        // A rejected application otherwise lingers with nothing to do about it
+        // forever — this is the one place a hunter can clear it from their own
+        // list (see lib/services/application-withdrawal.ts#discardApplication).
+        secondaryActions: [action3("discard_application")]
+      });
+    case "in_progress":
+      if (revisionRequested) {
+        return finalize({
+          status,
+          headline: "Changes requested",
+          explanation: `${poster} sent the work back with feedback before approving.`,
+          nextStep: `Make the changes and resubmit \u2014 ${reward} is released once they approve.`,
+          waitingOn: "you",
+          needsAttention: true,
+          tone: "action",
+          stageIndex: 1,
+          primaryAction: action3("submit_work", "Resubmit work"),
+          secondaryActions: [
+            action3("message", `Message ${poster}`),
+            action3("cancel_bounty", "Request cancellation"),
+            action3("open_dispute")
+          ]
+        });
+      }
+      return finalize({
+        status,
+        headline: "You're on the clock",
+        explanation: getApplicationSafetyMessage({ bounty, viewerId, requestStatus }),
+        nextStep: bounty.is_for_honor ? "Submit proof of the finished work for approval. Honor bounties have no payout." : "Submit proof of the finished work to send it for approval and get paid through Bounty.",
+        waitingOn: "you",
+        needsAttention: true,
+        tone: "action",
+        stageIndex: 1,
+        primaryAction: action3("submit_work"),
+        // 'Request cancellation' is the hunter's way out of work they've taken
+        // on but can't finish. It needs the poster's (or support's) approval,
+        // and approving it returns the full escrow to the poster.
+        secondaryActions: [
+          action3("message", `Message ${poster}`),
+          action3("cancel_bounty", "Request cancellation"),
+          action3("open_dispute")
+        ]
+      });
+    case "deadline_passed":
+      return finalize({
+        status,
+        headline: "Deadline passed",
+        explanation: requestStatus === "accepted" ? "The deadline on this bounty has passed and the work is not approved yet." : "This bounty passed its deadline before a hunter was chosen.",
+        nextStep: requestStatus === "accepted" ? "Message the poster to agree on a new time, or submit what you have." : "Nothing further is expected from you here.",
+        waitingOn: requestStatus === "accepted" ? "you" : "nobody",
+        needsAttention: requestStatus === "accepted",
+        tone: "warning",
+        stageIndex: 1,
+        primaryAction: requestStatus === "accepted" ? action3("message", `Message ${poster}`) : action3("find_bounties"),
+        secondaryActions: requestStatus === "accepted" ? [action3("submit_work")] : []
+      });
+    case "completed":
+      if (paymentState === "held") {
+        return finalize({
+          status: resolvedStatus,
+          headline: "Approved \u2014 payment on the way",
+          explanation: `${poster} approved your work and ${reward} is being released.`,
+          nextStep: "It lands in your Bounty balance, usually within a few minutes.",
+          waitingOn: "nobody",
+          needsAttention: false,
+          tone: "progress",
+          stageIndex: 3,
+          primaryAction: action3("view_payout"),
+          secondaryActions: [action3("leave_review")]
+        });
+      }
+      return finalize({
+        status: resolvedStatus,
+        headline: "Paid",
+        explanation: `Your work was approved and ${reward} was added to your balance.`,
+        nextStep: "Withdraw it any time from your wallet.",
+        waitingOn: "nobody",
+        needsAttention: false,
+        tone: "positive",
+        stageIndex: 3,
+        primaryAction: action3("view_payout"),
+        secondaryActions: [action3("leave_review"), action3("find_bounties")]
+      });
+    case "cancelled":
+      return finalize({
+        status,
+        headline: "Cancelled",
+        explanation: "The poster cancelled this bounty, so no work is expected.",
+        nextStep: "There are other bounties open right now.",
+        waitingOn: "nobody",
+        needsAttention: false,
+        tone: "neutral",
+        stageIndex: 0,
+        primaryAction: action3("find_bounties"),
+        secondaryActions: []
+      });
+    case "archived":
+      return finalize({
+        status,
+        headline: "No longer available",
+        explanation: "This bounty was archived by the poster.",
+        nextStep: "There are other bounties open right now.",
+        waitingOn: "nobody",
+        needsAttention: false,
+        tone: "neutral",
+        stageIndex: 0,
+        primaryAction: action3("find_bounties"),
+        secondaryActions: []
+      });
+    case "deleted":
+      return finalize({
+        status,
+        headline: "No longer available",
+        explanation: "The poster removed this bounty, so no work is expected.",
+        nextStep: "There are other bounties open right now.",
+        waitingOn: "nobody",
+        needsAttention: false,
+        tone: "neutral",
+        stageIndex: 0,
+        primaryAction: action3("find_bounties"),
+        secondaryActions: []
+      });
+    case "open":
+    default:
+      return finalize({
+        status,
+        headline: "Open for applications",
+        explanation: `This bounty is still open and paying ${reward}.`,
+        nextStep: "Apply to be considered by the poster.",
+        waitingOn: "nobody",
+        needsAttention: false,
+        tone: "progress",
+        stageIndex: 0,
+        primaryAction: action3("apply"),
+        secondaryActions: [action3("view_bounty")]
+      });
+  }
+}
+function getBountyAttentionGroup(state) {
+  if (state.needsAttention) return "attention";
+  const terminal = ["completed", "cancelled", "archived", "rejected", "deleted"];
+  if (terminal.includes(state.status)) return "past";
+  if (state.waitingOn === "other" || state.waitingOn === "support") return "waiting";
+  return "active";
+}
+function finalize(state) {
+  return { ...state, group: getBountyAttentionGroup(state) };
+}
+
+// lib/utils/bounty-visibility.ts
+var REMOVED_BOUNTY_STATUSES = ["archived", "deleted"];
+function isBountyVisibleInManagementList(bounty) {
+  return !REMOVED_BOUNTY_STATUSES.includes(bounty?.status);
+}
+var REMOVED_BOUNTY_TTL_MS = 5 * 60 * 1e3;
+
+// lib/web/my-jobs-web.ts
+var WEB_JOB_ACTIONS = /* @__PURE__ */ new Set(["take_down"]);
+var WEB_OFFER_ACTIONS = /* @__PURE__ */ new Set(["withdraw", "open"]);
+function webHref(target) {
+  const q = new URLSearchParams({ id: target.bountyId });
+  if (target.kind === "thread" && target.withId) q.set("with", String(target.withId));
+  return `/bounty?${q.toString()}`;
+}
+function toWebApplicant(r, bountyId) {
+  const hunterId = String(r.hunter_id ?? r.user_id ?? "");
+  const profile = r.profile ?? null;
+  return {
+    request_id: String(r.id),
+    person: {
+      id: hunterId,
+      name: profile?.username ?? profile?.display_name ?? null,
+      avatar: profile?.avatar ?? null
+    },
+    message: typeof r.message === "string" && r.message.trim() ? r.message.trim().slice(0, 1e3) : null,
+    applied_at: r.created_at ?? null,
+    distance_label: formatApplicantDistance(r.distance_mi),
+    far: r.is_far === true,
+    href: webHref({ kind: "thread", side: "posted", bountyId, withId: hunterId })
+  };
+}
+function toWebJob(job, applicants) {
+  const flag = getFeaturedFlag(job);
+  const opensApplicants = job.cta.target.kind === "applicants";
+  const ordered = job.side === "posted" && job.bounty.status === "open" ? (() => {
+    const { nearby, notNearby } = partitionApplicantsByDistance(applicants);
+    return [...nearby, ...notNearby].map((r) => toWebApplicant(r, job.bountyId));
+  })() : [];
+  return {
+    key: job.key,
+    bounty_id: job.bountyId,
+    side: job.side,
+    title: job.title,
+    needs_you: job.needsYou,
+    finished: job.finished,
+    rank: job.rank,
+    flag: { kind: flag.kind, text: flag.text, icon: String(flag.icon) },
+    context_line: job.contextLine,
+    status: job.status,
+    detail: job.detail,
+    history_line: job.historyLine,
+    cta: {
+      label: job.cta.label,
+      href: opensApplicants ? null : webHref(job.cta.target),
+      opens: opensApplicants ? "applicants" : "page"
+    },
+    counterpart_name: job.counterpartName,
+    unread: job.unread,
+    cover_url: job.coverUri,
+    icon: String(job.icon),
+    pending_offer_count: job.pendingOfferCount,
+    actions: getJobManageActions(job).filter((a) => WEB_JOB_ACTIONS.has(a.key)).map((a) => ({ key: a.key, label: a.label, tone: a.tone, disabled_reason: a.disabledReason ?? null })),
+    applicants: ordered
+  };
+}
+function toWebOffer(offer) {
+  const action4 = getOfferAction(offer);
+  return {
+    key: offer.key,
+    bounty_id: offer.bountyId,
+    request_id: String(offer.request.id),
+    status: offer.status,
+    title: offer.title,
+    poster_name: offer.posterName,
+    amount_label: offer.amountLabel,
+    status_text: offer.statusText,
+    status_icon: String(offer.statusIcon),
+    detail: offer.detail,
+    subtitle: offer.subtitle,
+    icon: String(offer.icon),
+    cover_url: offer.coverUri,
+    action: WEB_OFFER_ACTIONS.has(action4.key) ? { key: action4.key, label: action4.label, tone: action4.tone } : null,
+    href: webHref({ kind: "thread", side: "doing", bountyId: offer.bountyId })
+  };
+}
+function assembleWebMyJobs(rows) {
+  const now = rows.now ?? /* @__PURE__ */ new Date();
+  const viewerId = String(rows.viewerId);
+  const posted = rows.posted.filter((b) => isBountyVisibleInManagementList(b));
+  const hunterRequests = rows.hunterRequests.filter((r) => r?.bounty && isBountyVisibleInManagementList(r.bounty));
+  const pendingByBounty = /* @__PURE__ */ new Map();
+  for (const r of rows.pendingApplications) {
+    if (r.status !== "pending") continue;
+    const key = String(r.bounty_id);
+    const list = pendingByBounty.get(key);
+    if (list) list.push(r);
+    else pendingByBounty.set(key, [r]);
+  }
+  const submissions = /* @__PURE__ */ new Map();
+  for (const s of rows.submissions) if (!submissions.has(String(s.bounty_id))) submissions.set(String(s.bounty_id), s);
+  const disputed = new Set(rows.disputedBountyIds.map(String));
+  const cancellations = new Map(rows.cancellations.map((c) => [String(c.bounty_id), c.requester_type ?? null]));
+  const requestStatus = /* @__PURE__ */ new Map();
+  const rejection = /* @__PURE__ */ new Map();
+  for (const r of hunterRequests) {
+    const id = String(r.bounty.id);
+    if (!requestStatus.has(id)) {
+      requestStatus.set(id, r.status);
+      rejection.set(id, r.rejection_source ?? null);
+    }
+  }
+  const getLifecycle = (b, variant) => {
+    const id = String(b.id);
+    const submission = submissions.get(id);
+    const requestedBy = cancellations.has(id) ? cancellations.get(id) ?? null : void 0;
+    return resolveBountyLifecycle({
+      bounty: b,
+      role: variant === "owner" ? "poster" : "hunter",
+      viewerId,
+      requestStatus: variant === "hunter" ? requestStatus.get(id) ?? null : null,
+      requestRejectionSource: variant === "hunter" ? rejection.get(id) ?? null : null,
+      submissionStatus: submission?.status ?? null,
+      submissionIsMine: !!submission && String(submission.hunter_id) === viewerId,
+      submittedAt: submission?.submitted_at ?? null,
+      applicationCount: variant === "owner" ? pendingByBounty.get(id)?.length ?? 0 : 0,
+      hasDispute: disputed.has(id),
+      hasCancellationRequest: requestedBy !== void 0,
+      cancellationRequestedByRole: requestedBy ?? null,
+      paymentState: rows.holdsEscrow[id] ? "held" : "released",
+      now
+    });
+  };
+  const model = buildMyJobs({
+    viewerId,
+    postedBounties: posted,
+    hunterRequests,
+    pendingApplicationsByBounty: pendingByBounty,
+    conversations: rows.conversations,
+    getLifecycle,
+    getSubmission: (id) => submissions.get(id),
+    publicNames: new Map(Object.entries(rows.publicNames ?? {})),
+    now
+  });
+  const pick2 = rows.pickKey ? createManualPick(model.jobs, rows.pickKey) : rows.pick ?? null;
+  const featured = pickFeaturedJob(model.jobs, pick2, now);
+  const keptPick = featured?.reason === "manual" ? pick2 : null;
+  const grouped = groupOffers(model.offers);
+  return {
+    jobs: model.jobs.map((j) => toWebJob(j, pendingByBounty.get(j.bountyId) ?? [])),
+    offers: {
+      waiting: grouped.waiting.map(toWebOffer),
+      chosen: grouped.chosen.map(toWebOffer),
+      not_going_ahead: grouped.not_going_ahead.map(toWebOffer)
+    },
+    featured_key: featured?.job.key ?? null,
+    featured_reason: featured?.reason ?? null,
+    pick: keptPick,
+    show_side_labels: shouldShowSideLabels(model.jobs, model.offers),
+    needs_you_count: model.jobs.filter((j) => j.needsYou).length,
+    total_unread: rows.conversations.reduce((n, c) => n + (c.unread ?? 0), 0)
+  };
+}
+
+// lib/my-jobs/job-strip.ts
+function describeJobStrip({ role, viewerId, counterpartId, bounty, counterpartName, paymentState, moneyKind }) {
+  const honor = !!bounty.is_for_honor;
+  const amount = honor ? null : formatJobAmount(bounty.amount);
+  const status = String(bounty.status ?? "");
+  const held = moneyKind === "held";
+  const working = status === "in_progress" || status === "cancellation_requested";
+  const hired = !!bounty.accepted_by;
+  const completed = status === "completed" || status === "archived" && !!bounty.completed_at;
+  if (role === "poster") {
+    if (hired && working) return { side: "posted", icon: "assignment-ind", text: amount && held ? `You posted this \xB7 ${amount} held by Bounty` : "You posted this" };
+    if (hired && completed) {
+      const helper = counterpartId && String(counterpartId) === String(bounty.accepted_by) && counterpartName.trim() ? counterpartName.trim() : "your helper";
+      return {
+        side: "posted",
+        icon: "assignment-ind",
+        text: honor ? "You posted this" : paymentState === "released" ? `You posted this \xB7 Released to ${helper}` : `You posted this \xB7 Release status unconfirmed for ${helper}`
+      };
+    }
+    return { side: "posted", icon: "assignment-ind", text: amount ? `You posted this \xB7 ${amount}` : "You posted this" };
+  }
+  const chosen = hired && !!viewerId && String(bounty.accepted_by) === String(viewerId);
+  if (chosen && working) return { side: "doing", icon: "construction", text: amount && held ? `You're doing this \xB7 ${amount} held by Bounty` : "You're doing this" };
+  if (chosen && completed) {
+    const net = formatJobAmount(calculateHunterEarnings(bounty.amount).net);
+    return {
+      side: "did",
+      icon: "task-alt",
+      text: honor ? "You did this" : paymentState === "released" ? `You did this \xB7 ${net} released to your wallet` : `You did this \xB7 ${net} release status unconfirmed`
+    };
+  }
+  return { side: "offered", icon: "send", text: amount ? `You offered \xB7 ${amount}` : "You offered" };
+}
+
 // lib/web/thread-web.ts
 var WEB_PINNED_ACTION = {
   review_and_pay: "approve_release"
@@ -1962,7 +2892,8 @@ function describeWebThread(input) {
     counterpartId: input.counterpart?.id ?? null,
     bounty,
     counterpartName: firstName(counterpartName) ?? counterpartName,
-    paymentState: input.paymentState ?? null
+    paymentState: input.paymentState ?? null,
+    moneyKind: input.moneyHeld == null ? null : input.moneyHeld ? "held" : "none"
   });
   const events = buildBountyThreadEvents({
     role,

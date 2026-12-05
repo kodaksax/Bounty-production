@@ -57,6 +57,11 @@ export interface WebMyJobsRows {
   conversations: Conversation[];
   /** Bounty id → still holding escrowed money (the server's payment rows decide). */
   holdsEscrow: Record<string, boolean>;
+  /**
+   * The other people's public names by user id, as the app passes them to
+   * buildMyJobs (lib/services/public-names.ts). Placeholders are dropped there.
+   */
+  publicNames?: Record<string, string>;
   /** The viewer's earlier pick from the switcher, as this function returned it. */
   pick?: ManualPick | null;
   /** Feature this job now (the switcher). Wins over `pick`. */
@@ -280,6 +285,7 @@ export function assembleWebMyJobs(rows: WebMyJobsRows): WebMyJobs {
     conversations: rows.conversations,
     getLifecycle,
     getSubmission: (id) => submissions.get(id),
+    publicNames: new Map(Object.entries(rows.publicNames ?? {})),
     now,
   });
 
