@@ -42,6 +42,7 @@ import { getOnboardingCompleteKey } from '../../lib/storage/onboarding'
 import { markLaunchReady } from '../../lib/launch/launch-state'
 import { saveLastScreen } from '../../lib/storage/last-screen'
 import { parseBountyAppTabParams, parseBountyAppTabUrl } from '../../lib/navigation/bounty-app-tab'
+import { composerEntryKindForLink, composerEntryKindForPath, type ComposerEntryKind } from '../../lib/analytics/composer-entry'
 import { subscribeComposerRequests } from '../../lib/navigation/composer-request'
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext'
 import { useTopInsetOverlay } from '../../lib/context/TopInsetOverlayContext'
@@ -78,7 +79,7 @@ function BountyAppInner() {
   const { theme } = useAppThemeContext()
   // `tab` picks the tab (legacy `screen` is read too, though expo-router
   // usually strips it — see lib/navigation/bounty-app-tab.ts).
-  const { tab, screen, initialTab, bountyId: linkBountyId, source } = useLocalSearchParams<{ tab?: string, screen?: string, initialTab?: string, bountyId?: string, source?: string }>()
+  const { tab, screen, initialTab, bountyId: linkBountyId, source, entry: composerEntryParam } = useLocalSearchParams<{ tab?: string, screen?: string, initialTab?: string, bountyId?: string, source?: string, entry?: string }>()
   const { isAdmin, isAdminTabEnabled } = useAdmin()
   // Get current user ID from auth context (reactive to auth state changes)
   const { session, isLoading, profile } = useAuthContext()
@@ -196,6 +197,13 @@ function BountyAppInner() {
   const paramScreen: string = linkTarget.tab ?? 'bounty'
   const paramInitialTab: string | undefined = linkTarget.initialTab
   const [activeScreen, setActiveScreenState] = useState(paramScreen)
+  // composer_opened.entry_kind for the current visit to the Post tab (see
+  // lib/analytics/composer-entry.ts). Arriving on it by link is a deep link
+  // unless the link names its kind (the founder note: post_onboarding). Set
+  // by whatever sends the poster there; reset to tab_visit on leaving.
+  const [composerEntryKind, setComposerEntryKind] = useState<ComposerEntryKind>(() =>
+    paramScreen === 'postings' ? composerEntryKindForLink(composerEntryParam) : 'tab_visit'
+  )
 
   // Reports this tab shell's visible screen for analytics. Switching tabs
   // here (via BottomNav) never changes the route, so ScreenTracker in
@@ -438,6 +446,7 @@ function BountyAppInner() {
   const { onContinue: answerResumePrompt } = resumePrompt
   const continueToComposer = useCallback(() => {
     answerResumePrompt()
+    if (activeRef.current !== 'postings') setComposerEntryKind('resume')
     setActiveScreen('postings')
   }, [answerResumePrompt, setActiveScreen])
 
@@ -459,6 +468,9 @@ function BountyAppInner() {
         // The pending path names the tab (`tab`, or legacy `screen`) and
         // the Inbox segment (`initialTab`).
         const target = parseBountyAppTabUrl(pending)
+        if (target.tab === 'postings' && activeRef.current !== 'postings') {
+          setComposerEntryKind(composerEntryKindForPath(pending))
+        }
         if (target.tab) setActiveScreen(target.tab)
         if (target.initialTab) {
           setPendingInitialTab(target.initialTab)
@@ -483,6 +495,9 @@ function BountyAppInner() {
   useEffect(() => {
     if (appliedLinkKeyRef.current === linkKey) return
     appliedLinkKeyRef.current = linkKey
+    if (linkTarget.tab === 'postings' && activeRef.current !== 'postings') {
+      setComposerEntryKind(composerEntryKindForLink(composerEntryParam))
+    }
     if (linkTarget.tab) setActiveScreen(linkTarget.tab)
     if (linkTarget.initialTab) {
       setPendingInitialTab(linkTarget.initialTab)
@@ -584,7 +599,10 @@ function BountyAppInner() {
   const [composerEntryPoint, setComposerEntryPoint] = useState<string | undefined>(undefined)
   const openComposer = useCallback((entryPoint: string) => {
     // A composer already on screen has reported its own entry point.
-    if (activeRef.current !== 'postings') setComposerEntryPoint(entryPoint)
+    if (activeRef.current !== 'postings') {
+      setComposerEntryPoint(entryPoint)
+      setComposerEntryKind('cta')
+    }
     setActiveScreen('postings')
   }, [setActiveScreen])
   // Screens pushed over the shell (Search's "Post this") send the poster to
@@ -597,6 +615,7 @@ function BountyAppInner() {
   const openComposerFromElsewhere = useCallback((entryPoint: string) => {
     if (activeRef.current === 'postings') return
     setComposerEntryPoint(entryPoint)
+    setComposerEntryKind('cta')
     mountAround('postings')
     commitScreen('postings')
     setPendingJump('postings')
@@ -606,7 +625,10 @@ function BountyAppInner() {
   )
   // Lasts for one visit: the next tap on the Post tab is just a tab tap.
   useEffect(() => {
-    if (activeScreen !== 'postings' && barScreen !== 'postings') setComposerEntryPoint(undefined)
+    if (activeScreen !== 'postings' && barScreen !== 'postings') {
+      setComposerEntryPoint(undefined)
+      setComposerEntryKind('tab_visit')
+    }
   }, [activeScreen, barScreen])
   const postPage = useMemo(
     () => (
@@ -617,9 +639,10 @@ function BountyAppInner() {
         setShowBottomNav={setShowBottomNav}
         isActive={postIsActive}
         entryPoint={composerEntryPoint}
+        entryKind={composerEntryKind}
       />
     ),
-    [setActiveScreen, refreshFeed, postIsActive, composerEntryPoint]
+    [setActiveScreen, refreshFeed, postIsActive, composerEntryPoint, composerEntryKind]
   )
   const pageFor = (key: string): React.ReactNode => {
     switch (key) {

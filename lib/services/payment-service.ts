@@ -12,6 +12,7 @@ import {
 import { PaymentMethodResponse } from '../types/payment-types';
 import { MAX_ESCROW_CENTS, MIN_ESCROW_CENTS } from '../utils/bounty-validation';
 import { logger } from '../utils/error-logger';
+import type { PaymentFlow } from '../utils/stripe-error';
 import { analyticsService } from './analytics-service';
 import { StripePaymentMethod, stripeService } from './stripe-service';
 
@@ -21,6 +22,8 @@ const MIN_ESCROW_DOLLARS = MIN_ESCROW_CENTS / 100;
 const MAX_ESCROW_DOLLARS = MAX_ESCROW_CENTS / 100;
 
 export interface CreatePaymentOptions {
+  /** Which money flow this charge pays for; payment_failed's `flow`. */
+  flow: PaymentFlow;
   amount: number;
   currency?: string;
   userId: string;
@@ -31,6 +34,8 @@ export interface CreatePaymentOptions {
 }
 
 export interface ConfirmPaymentOptions {
+  /** Which money flow this charge pays for; payment_failed's `flow`. */
+  flow: PaymentFlow;
   paymentIntentClientSecret: string;
   paymentMethodId: string;
   userId: string;
@@ -204,6 +209,7 @@ class PaymentService {
         options.currency || 'usd',
         authToken,
         {
+          flow: options.flow,
           userId: options.userId,
           purpose: options.purpose || 'payment',
           metadata: options.metadata,
@@ -304,7 +310,8 @@ class PaymentService {
           escrow.paymentIntentClientSecret,
           options.paymentMethodId,
           authToken,
-          { userId: options.userId }
+          // Legacy escrow, created when a hunter is accepted.
+          { userId: options.userId, flow: 'accept_funding' }
         );
 
         if (confirmed.status === 'requires_action') {
@@ -469,6 +476,7 @@ class PaymentService {
         options.paymentMethodId,
         authToken,
         {
+          flow: options.flow,
           userId: options.userId,
         }
       );

@@ -927,9 +927,10 @@ describe('AcceptFundingGate', () => {
       });
       const { getByText, queryByText } = render(<AcceptFundingGate gate={gate} />);
 
-      // A Radar/fraud decline is shown as an ordinary bank decline.
-      expect(getByText('Your bank declined this card.')).toBeTruthy();
-      expect(getByText('Try another card or Apple Pay.')).toBeTruthy();
+      // A Radar `fraudulent` decline: this card is out for the session, and
+      // the copy names no fraud signal.
+      expect(getByText("This card can't be used on Bounty.")).toBeTruthy();
+      expect(getByText('Try a different card.')).toBeTruthy();
       expect(getByText('Ada is still selected. Nothing has changed on this bounty.')).toBeTruthy();
       expect(queryByText(/fraud/i)).toBeNull();
       // Still on the sheet, with every way forward available.

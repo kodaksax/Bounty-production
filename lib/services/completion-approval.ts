@@ -1,4 +1,4 @@
-import { analyticsService, type AnalyticsProperties } from './analytics-service';
+import { analyticsService, type AnalyticsProperties, type PaymentFailedProperties } from './analytics-service';
 import { logClientError, logClientInfo } from './monitoring';
 import { failureEventProps } from '../utils/stripe-error';
 import { createKeyedSingleFlight } from '../interaction/single-flight';
@@ -95,7 +95,7 @@ async function approveAndReleaseOnce(opts: ApproveAndReleaseOptions): Promise<bo
         trackRelease('payment_failed', {
           ...releaseProps,
           stage: 'release',
-          ...failureEventProps(releaseErr),
+          ...failureEventProps(releaseErr, { flow: 'escrow_release' }),
         });
         throw releaseErr;
       }
@@ -107,7 +107,10 @@ async function approveAndReleaseOnce(opts: ApproveAndReleaseOptions): Promise<bo
         trackRelease('payment_failed', {
           ...releaseProps,
           stage: 'release',
-          ...failureEventProps(undefined, 'release_not_confirmed'),
+          ...failureEventProps(undefined, {
+            flow: 'escrow_release',
+            fallbackCode: 'release_not_confirmed',
+          }),
         });
         return false;
       }
@@ -159,12 +162,19 @@ async function approveAndReleaseOnce(opts: ApproveAndReleaseOptions): Promise<bo
 }
 
 // Fire-and-forget: analytics must never change whether approval succeeds.
+// Overloaded like analyticsService.trackEvent: payment_failed needs `flow`.
+function trackRelease(event: 'payment_failed', props: PaymentFailedProperties): void;
+function trackRelease(event: 'escrow_released' | 'escrow_release_pending', props: AnalyticsProperties): void;
 function trackRelease(
   event: 'escrow_released' | 'escrow_release_pending' | 'payment_failed',
   props: AnalyticsProperties
 ): void {
   try {
-    void analyticsService.trackEvent(event, props).catch(() => {});
+    const sent =
+      event === 'payment_failed'
+        ? analyticsService.trackEvent(event, props as PaymentFailedProperties)
+        : analyticsService.trackEvent(event, props);
+    void sent.catch(() => {});
   } catch {
     /* analytics is best-effort */
   }
