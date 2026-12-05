@@ -66,7 +66,7 @@ export function EmailVerificationBanner({ email, onDismiss }: EmailVerificationB
             <>
               {resendFailed && (
                 <Text style={styles.errorText} accessibilityRole="alert">
-                  We couldn't send the email. Check your connection and try again in a minute.
+                  We couldn&apos;t send the email. Check your connection and try again in a minute.
                 </Text>
               )}
               <TouchableOpacity accessibilityRole="button"

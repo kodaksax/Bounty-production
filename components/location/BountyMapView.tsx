@@ -229,7 +229,7 @@ function BountyMapViewInner({ category, height = '100%' }: BountyMapViewProps) {
         >
           <MaterialIcons name="cloud-off" size={16} color={theme.textSecondary} />
           <Text style={{ color: theme.text, fontWeight: '600', marginLeft: 6 }}>
-            Couldn't load bounties · Try again
+            Couldn&apos;t load bounties · Try again
           </Text>
         </TouchableOpacity>
       )}
