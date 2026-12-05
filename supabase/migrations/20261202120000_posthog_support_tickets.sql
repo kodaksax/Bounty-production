@@ -91,6 +91,13 @@ COMMENT ON TABLE public.support_rate_events IS
   'Counters for support-conversations rate limits (bucket = u:<user id>:msg|new, g:<guest session hash>:msg|new, ip:<ip hash>:msg|new). Service role only. Rows older than a day are pruned by the function itself.';
 
 -- ── notification type ─────────────────────────────────────────────────────
+-- The list also carries 'call_missed' and 'call_incoming' from the open
+-- masked-calls PR (#1054, 20261201120000_poster_hunter_calls.sql), which
+-- rebuilds this same constraint and lists 'support_reply' in turn. Both
+-- migrations write the same union, so whichever is applied second cannot
+-- drop the other's types (a validated ADD would otherwise fail on existing
+-- rows, or silently refuse the other feature's notifications). Allowing a
+-- type before its feature ships is harmless. Keep the two lists identical.
 
 ALTER TABLE public.notifications DROP CONSTRAINT IF EXISTS notifications_type_check;
 ALTER TABLE public.notifications ADD CONSTRAINT notifications_type_check CHECK (type = ANY (ARRAY[
@@ -108,5 +115,6 @@ ALTER TABLE public.notifications ADD CONSTRAINT notifications_type_check CHECK (
   'rating_reminder', 'application_bounty_closed', 'payout_setup_required',
   'release_waiting_on_hunter', 'bounty_location_nudge', 'application_closure_digest',
   'proof_consent_request', 'moderation_alert', 'offer_not_chosen',
-  'support_reply'
+  'support_reply',
+  'call_missed', 'call_incoming'
 ]::text[]));
