@@ -35,6 +35,8 @@ export interface RefundLike {
   created?: number;
   /** Stripe's refund reason; recorded in the v1 refund row's metadata. */
   reason?: string | null;
+  /** Set by POST /wallet/refund-to-card: { purpose, wallet_tx_id, user_id }. */
+  metadata?: Record<string, string> | null;
 }
 
 /** The subset of a Stripe Charge these decisions depend on. */

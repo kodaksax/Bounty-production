@@ -10,6 +10,7 @@ import { shouldUseStripeNativeFunding } from 'lib/utils/payment-architecture'
 import type { WalletTransactionRecord } from 'lib/wallet-context'
 import { momentsService } from 'lib/moments/momentsService'
 import { analyticsService } from 'lib/services/analytics-service'
+import { withdrawableAfterProps } from 'lib/services/wallet-balance-split'
 import { failureEventProps } from 'lib/utils/stripe-error'
 
 export interface BountyFormData {
@@ -242,7 +243,7 @@ export function useBountyForm({
               paymentResult.clientSecret,
               paymentMethodId,
               undefined,
-              { userId: currentUserId }
+              { userId: currentUserId, flow: 'bounty_publish' }
             )
             // v2 captures immediately ('succeeded'); v3 only authorizes, so a
             // successful v3 confirmation lands on 'requires_capture'. Rejecting
@@ -261,6 +262,7 @@ export function useBountyForm({
                 bountyId: String(bounty.id),
                 architecture: paymentArchitectureVersion === 3 ? 'v3' : 'v2',
                 amount: bounty.amount,
+                ...(await withdrawableAfterProps()),
               })
             } catch {
               /* analytics is best-effort */
@@ -272,7 +274,7 @@ export function useBountyForm({
                 bountyId: String(bounty.id),
                 architecture: paymentArchitectureVersion === 3 ? 'v3' : 'v2',
                 stage: 'create_or_confirm',
-                ...failureEventProps(escrowError),
+                ...failureEventProps(escrowError, { flow: 'bounty_publish' }),
               })
             } catch {
               /* analytics is best-effort */
@@ -304,6 +306,7 @@ export function useBountyForm({
                 bountyId: String(bounty.id),
                 architecture: 'v1',
                 amount: bounty.amount,
+                ...(await withdrawableAfterProps()),
               })
             } catch {
               /* analytics is best-effort */
@@ -315,7 +318,7 @@ export function useBountyForm({
                 bountyId: String(bounty.id),
                 architecture: 'v1',
                 stage: 'create_escrow',
-                ...failureEventProps(escrowError),
+                ...failureEventProps(escrowError, { flow: 'bounty_publish' }),
               })
             } catch {
               /* analytics is best-effort */

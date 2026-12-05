@@ -59,9 +59,20 @@ describe('buildPayoutCompletedEvent', () => {
         platform: 'server',
         source: 'stripe_webhook',
         failure_code: null,
+        // Not read by this test; the webhook passes the post-payout value.
+        withdrawable_balance_after: null,
       },
     });
     expect(PAYOUT_EVENT_SOURCE).toBe('stripe_webhook');
+  });
+
+  test('carries withdrawable_balance_after when the webhook read it', async () => {
+    const e = await buildPayoutCompletedEvent({ userId: HUNTER, payout, row: completedRow, withdrawableBalanceAfter: 12.5 });
+    expect(e?.properties.withdrawable_balance_after).toBe(12.5);
+    const f = await buildPayoutFailedEvent({
+      userId: HUNTER, payout, row: { ...completedRow, status: 'pending', completed_at: null }, outcome: 'failed', failedByThisCall: true, withdrawableBalanceAfter: 40,
+    });
+    expect(f?.properties.withdrawable_balance_after).toBe(40);
   });
 
   test('a redelivery builds the identical event (PostHog keeps one)', async () => {

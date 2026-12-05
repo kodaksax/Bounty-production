@@ -28,12 +28,19 @@ import { writePayoutAudit } from '../_shared/payout-audit.ts';
 import { handleDeferredBountySetup } from './deferred-bounty-setup.ts';
 import { sendServerEvent } from '../_shared/posthog-capture.ts';
 import { sendWebBountyPublished } from '../_shared/web-marketplace-events.ts';
+import { sendPaymentBlockedEvent } from '../_shared/payment-blocked-event.ts';
 import {
   buildPayoutCompletedEvent,
   buildPayoutFailedEvent,
   sendPayoutEvent,
 } from '../_shared/payout-events.ts';
 import { linkCheckoutCustomerAndCard } from './checkout-customer.ts';
+import {
+  isFraudDecline,
+  isUuid,
+  readWithdrawableBalance,
+  walletCardRefundTxId,
+} from '../_shared/wallet-balances.ts';
 import { ensureSolePaymentMethodDefault } from '../_shared/sole-payment-method-default.ts';
 import {
   bountyPaymentRefundUpdate,
@@ -756,7 +763,7 @@ async function handleUndeliveredPayout(
       // PostHog: the server-side payout outcome (source 'stripe_webhook').
       // Never throws; see _shared/payout-events.ts.
       await sendPayoutEvent(
-        () =>
+        async () =>
           buildPayoutFailedEvent({
             userId: profile.id,
             payout,
@@ -764,6 +771,7 @@ async function handleUndeliveredPayout(
             outcome,
             failedByThisCall,
             stripeEventCreated,
+            withdrawableBalanceAfter: await readWithdrawableBalance(supabase, profile.id),
           }),
         sendServerEvent
       );
@@ -981,14 +989,17 @@ async function handleTransferSetback(
       `[webhooks] Skipping duplicate refund for transfer ${transfer.id} (${outcome}) — balance already restored in a prior invocation`
     );
   } else {
-    const { error: rpcError } = await supabase.rpc('update_balance', {
+    // Earned money coming back from a failed withdrawal stays withdrawable.
+    const { error: rpcError } = await supabase.rpc('update_earned_balance', {
       p_user_id: txUserId,
       p_amount: refundAmount,
+      p_transaction_id: txRow.id,
     });
     if (rpcError) {
-      const { error: retryError } = await supabase.rpc('update_balance', {
+      const { error: retryError } = await supabase.rpc('update_earned_balance', {
         p_user_id: txUserId,
         p_amount: refundAmount,
+        p_transaction_id: txRow.id,
       });
       if (retryError) {
         console.error(
@@ -1817,6 +1828,30 @@ Deno.serve(async (req: Request) => {
 
         const amountDollars = paymentIntent.amount / 100;
 
+        // Card fingerprint for the linked-pair earnings hold (two accounts
+        // paying with the same card). Best effort: a failed lookup must not
+        // stop the deposit, so it is logged and the deposit goes on without it.
+        let cardFingerprint: string | null = null;
+        try {
+          const pmId =
+            typeof paymentIntent.payment_method === 'string'
+              ? paymentIntent.payment_method
+              : (paymentIntent.payment_method as Stripe.PaymentMethod | null)?.id ?? null;
+          if (pmId) {
+            const pm = await stripe.paymentMethods.retrieve(pmId);
+            cardFingerprint = pm.card?.fingerprint ?? null;
+          }
+        } catch (fpErr) {
+          console.warn('[webhooks] card fingerprint lookup failed — deposit recorded without it', {
+            paymentIntentId: paymentIntent.id,
+            error: (fpErr as { message?: string })?.message,
+          });
+        }
+        const depositMetadata: Record<string, unknown> = {
+          ...(paymentIntent.metadata ?? {}),
+          ...(cardFingerprint ? { card_fingerprint: cardFingerprint } : {}),
+        };
+
         // Use the atomic apply_deposit RPC which:
         //  1. Inserts the wallet_transaction (idempotent via stripe_payment_intent_id UNIQUE)
         //  2. Updates profiles.balance in the same DB transaction
@@ -1826,7 +1861,7 @@ Deno.serve(async (req: Request) => {
           p_user_id: userId,
           p_amount: amountDollars,
           p_payment_intent_id: paymentIntent.id,
-          p_metadata: paymentIntent.metadata ?? {},
+          p_metadata: depositMetadata,
         });
 
         if (applyErr) {
@@ -1857,6 +1892,29 @@ Deno.serve(async (req: Request) => {
           console.log(
             `[webhooks] apply_deposit no-op (already processed) for intent ${paymentIntent.id}`
           );
+          // The app's confirm call can record the deposit first, without the
+          // fingerprint. Add it to that row.
+          if (cardFingerprint) {
+            const { data: depRow } = await supabase
+              .from('wallet_transactions')
+              .select('id, metadata')
+              .eq('stripe_payment_intent_id', paymentIntent.id)
+              .eq('type', 'deposit')
+              .maybeSingle();
+            const md = ((depRow as { metadata?: Record<string, unknown> } | null)?.metadata ?? {}) as Record<string, unknown>;
+            if (depRow && !md.card_fingerprint) {
+              const { error: fpUpdErr } = await supabase
+                .from('wallet_transactions')
+                .update({ metadata: { ...md, card_fingerprint: cardFingerprint } })
+                .eq('id', (depRow as { id: string }).id);
+              if (fpUpdErr) {
+                console.warn('[webhooks] could not add card fingerprint to existing deposit', {
+                  paymentIntentId: paymentIntent.id,
+                  error: fpUpdErr,
+                });
+              }
+            }
+          }
         }
 
         // Enqueue a push notification regardless of whether apply_deposit was a
@@ -2117,6 +2175,37 @@ Deno.serve(async (req: Request) => {
         console.log(`[webhooks] PaymentIntent failed: ${paymentIntent.id} for user ${userId}`);
         console.log(`[webhooks] Failure reason: ${error?.code} - ${error?.message}`);
 
+        // Velocity: 2+ fraud declines or 3+ failed wallet top-ups in 24 h
+        // suspend the account and open a review row (record_payment_failure).
+        // Idempotent on the event id; an error makes Stripe redeliver.
+        if (isUuid(userId)) {
+          const { data: velRows, error: velErr } = await supabase.rpc('record_payment_failure', {
+            p_user_id: userId,
+            p_stripe_event_id: event.id,
+            p_payment_intent_id: paymentIntent.id,
+            p_purpose: paymentIntent.metadata?.purpose ?? null,
+            p_failure_code: error?.code ?? null,
+            p_decline_code: (error as { decline_code?: string } | undefined)?.decline_code ?? null,
+            p_is_fraud: isFraudDecline(error as { decline_code?: string } | undefined),
+          });
+          if (velErr) {
+            console.error('[webhooks] record_payment_failure failed — letting Stripe retry', {
+              paymentIntentId: paymentIntent.id,
+              error: velErr,
+            });
+            throw velErr;
+          }
+          const vel = Array.isArray(velRows) ? velRows[0] : velRows;
+          if (vel?.suspended) {
+            logCritical('account suspended by the payment velocity rule', {
+              userId,
+              paymentIntentId: paymentIntent.id,
+              fraudDeclines24h: vel.fraud_declines,
+              topUpFailures24h: vel.top_up_failures,
+            });
+          }
+        }
+
         // v3: the authorization itself failed (declined card, 3DS abandoned).
         // The bounty is left in place but explicitly unfunded, so it can never
         // sit in a paid-but-unusable state and the poster can re-authorize.
@@ -2172,6 +2261,15 @@ Deno.serve(async (req: Request) => {
             },
           })
           .eq('stripe_event_id', event.id);
+
+        // Radar blocks only (charge.outcome.type 'blocked'). Analytics: never
+        // throws, after the ledger work, so it cannot change the 200.
+        await sendPaymentBlockedEvent({
+          paymentIntent,
+          stripeEventCreated: event.created,
+          retrieveCharge: chargeId => stripe.charges.retrieve(chargeId),
+          send: sendServerEvent,
+        });
         break;
       }
 
@@ -2353,6 +2451,26 @@ Deno.serve(async (req: Request) => {
           //   - Stripe retries are idempotent via the stripe_refund_id unique partial index
           for (const refund of refunds) {
             const refundAmountDollars = refund.amount / 100;
+
+            // "Return unspent money to my card": the wallet already debited
+            // this when it reserved the refund, so settle that row instead of
+            // debiting again through apply_refund.
+            const cardRefundTxId = walletCardRefundTxId(refund);
+            if (cardRefundTxId) {
+              const { error: crErr } = await supabase.rpc('complete_wallet_card_refund', {
+                p_tx_id: cardRefundTxId,
+                p_stripe_refund_id: refund.id,
+                p_status: refund.status ?? 'pending',
+              });
+              if (crErr) {
+                console.error('[webhooks] complete_wallet_card_refund failed — letting Stripe retry', {
+                  refundId: refund.id,
+                  error: crErr,
+                });
+                throw crErr;
+              }
+              continue;
+            }
 
             // Use the atomic apply_refund RPC which:
             //  1. Inserts the wallet_transaction (idempotent via stripe_refund_id unique
@@ -3129,11 +3247,12 @@ Deno.serve(async (req: Request) => {
               // PostHog: the payout actually landed (source 'stripe_webhook').
               // Never throws; see _shared/payout-events.ts.
               await sendPayoutEvent(
-                () =>
+                async () =>
                   buildPayoutCompletedEvent({
                     userId: paidProfile.id,
                     payout,
                     row: completedRow,
+                    withdrawableBalanceAfter: await readWithdrawableBalance(supabase, paidProfile.id),
                   }),
                 sendServerEvent
               );
@@ -3830,6 +3949,22 @@ Deno.serve(async (req: Request) => {
         console.log(
           `[webhooks] ${event.type}: refund=${refundObj.id} status=${refundObj.status} amount=$${refundObj.amount / 100}`
         );
+        const cardRefundTx = walletCardRefundTxId(refundObj as unknown as { id: string; metadata?: Record<string, string> });
+        if (cardRefundTx) {
+          const { error: crErr } = await supabase.rpc('complete_wallet_card_refund', {
+            p_tx_id: cardRefundTx,
+            p_stripe_refund_id: refundObj.id,
+            p_status: refundObj.status ?? 'pending',
+          });
+          if (crErr) {
+            console.error('[webhooks] complete_wallet_card_refund failed — letting Stripe retry', {
+              refundId: refundObj.id,
+              error: crErr,
+            });
+            throw crErr;
+          }
+          break;
+        }
         const refundPI =
           typeof refundObj.payment_intent === 'string'
             ? refundObj.payment_intent
@@ -3853,6 +3988,32 @@ Deno.serve(async (req: Request) => {
         // anticipation (see the charge.refunded handler's fallback path),
         // revert it back to 'captured' since the funds never actually left.
         const failedRefund = event.data.object as Stripe.Refund;
+        // A card refund from the wallet that failed: the money goes back to
+        // the wallet as added money (complete_wallet_card_refund, idempotent).
+        const failedCardRefundTx = walletCardRefundTxId(failedRefund as unknown as { id: string; metadata?: Record<string, string> });
+        if (failedCardRefundTx) {
+          const { error: crErr } = await supabase.rpc('complete_wallet_card_refund', {
+            p_tx_id: failedCardRefundTx,
+            p_stripe_refund_id: failedRefund.id,
+            p_status: 'failed',
+          });
+          if (crErr) {
+            console.error('[webhooks] complete_wallet_card_refund(failed) failed — letting Stripe retry', {
+              refundId: failedRefund.id,
+              error: crErr,
+            });
+            throw crErr;
+          }
+          // Settled: the money is back in the wallet. This refund belongs to a
+          // wallet deposit, not a bounty payment, so the bounty_payments
+          // handling below does not apply (same as the charge.refunded and
+          // charge.refund.updated branches, which stop here too).
+          console.warn('[webhooks] wallet card refund failed — amount returned to the wallet', {
+            refundId: failedRefund.id,
+            transactionId: failedCardRefundTx,
+          });
+          break;
+        }
         const failedRefundPI =
           typeof failedRefund.payment_intent === 'string'
             ? failedRefund.payment_intent

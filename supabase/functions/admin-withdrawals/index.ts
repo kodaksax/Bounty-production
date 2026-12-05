@@ -498,9 +498,14 @@ async function attemptRecoverableRepair(
     if (updErr || !updatedTx) continue;
 
     const refundAmount = Math.abs(row.amount);
-    const { error: rpcErr } = await supabase.rpc('update_balance', { p_user_id: userId, p_amount: refundAmount });
+    // A failed withdrawal returns earned money: it stays withdrawable.
+    const { error: rpcErr } = await supabase.rpc('update_earned_balance', {
+      p_user_id: userId,
+      p_amount: refundAmount,
+      p_transaction_id: row.id,
+    });
     if (rpcErr) {
-      logCritical('missed-webhook replay: update_balance failed after wallet_transactions row was already marked failed', {
+      logCritical('missed-webhook replay: update_earned_balance failed after wallet_transactions row was already marked failed', {
         transactionId: row.id, userId, refundAmount, error: rpcErr,
       });
       continue;
@@ -630,6 +635,8 @@ Deno.serve(async (req: Request) => {
     confirmedNoStripePayout?: boolean;
     note?: string;
     balanceAdjustment?: number;
+    /** manual_adjustment: true = the adjustment is cash-out-able (earned). Default false. */
+    withdrawable?: boolean;
     dryRun?: boolean;
     findingId?: string;
     resolution?: string;
@@ -1145,6 +1152,8 @@ Deno.serve(async (req: Request) => {
       p_reason: reason.trim(),
       p_idempotency_key: idempotencyKey,
       p_related_transaction_id: relatedTransactionId ?? null,
+      // Spendable only unless the admin says it is earned money.
+      p_withdrawable: body.withdrawable === true,
     });
 
     if (rpcError) {
@@ -1247,9 +1256,12 @@ Deno.serve(async (req: Request) => {
 
     let newBalance: number | null = null;
     if (balanceAdjustment !== 0) {
-      const { data: adjBalance, error: adjError } = await supabase.rpc('update_balance', {
+      // Settling a withdrawal outside Stripe moves earned money, so both
+      // balances move and the withdrawal row records it.
+      const { data: adjBalance, error: adjError } = await supabase.rpc('update_earned_balance', {
         p_user_id: t.user_id,
         p_amount: balanceAdjustment,
+        p_transaction_id: transactionId,
       });
       if (adjError) {
         await logAdminAction(supabase, {

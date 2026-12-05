@@ -4,6 +4,7 @@ import { bountyService } from 'lib/services/bounty-service'
 import type { Bounty } from 'lib/services/database.types'
 import { messageService } from 'lib/services/message-service'
 import { analyticsService } from 'lib/services/analytics-service'
+import { withdrawableAfterProps } from 'lib/services/wallet-balance-split'
 import { amountBucket } from 'lib/services/bounty-funding-service'
 import { logClientError, logClientInfo } from 'lib/services/monitoring'
 import { navigationIntent } from 'lib/services/navigation-intent'
@@ -360,6 +361,7 @@ export function useAcceptRequest({
             ...deferredProps,
             architecture: 'v1',
             timing: 'at_accept',
+            ...(await withdrawableAfterProps()),
           })
         }
       } catch {

@@ -33,6 +33,13 @@ import type { AppTheme } from '../../lib/themes/types';
 import { formatCurrency, formatCurrencyCents } from '../../lib/utils';
 import { describeOnTheWay, titleFromDescription } from '../../lib/wallet/helper-wallet';
 import { useWallet, type WalletTransactionRecord } from '../../lib/wallet-context';
+import {
+  EMPTY_BALANCE_SPLIT,
+  WALLET_COPY,
+  describeRefundToCard,
+  refundUnspentToCard,
+  RefundToCardError,
+} from '../../lib/services/wallet-balance-split';
 
 
 interface WalletScreenProps {
@@ -108,7 +115,11 @@ export function WalletScreen({ onBack }: WalletScreenProps = {}) {
   const [showAddMoney, setShowAddMoney] = useState(false)
   const [showPaymentMethods, setShowPaymentMethods] = useState(false)
   const [showTransactionHistory, setShowTransactionHistory] = useState(false)
-  const { balance, transactions, refreshFromApi } = useWallet();
+  const { balance, transactions, refreshFromApi, balanceSplit } = useWallet();
+  const split = balanceSplit ?? EMPTY_BALANCE_SPLIT;
+  // "Return unspent money to my card": confirm inline (Alert is a no-op on web).
+  const [refundStep, setRefundStep] = useState<'idle' | 'confirm' | 'working'>('idle');
+  const [refundMessage, setRefundMessage] = useState<string | null>(null);
   // The one authoritative balance path — see hooks/use-wallet-balance-display.
   // Never read useWallet().balance for display; it is the legacy ledger figure
   // and does not reflect Phase 2 earnings held in the Connect account.
@@ -321,7 +332,7 @@ export function WalletScreen({ onBack }: WalletScreenProps = {}) {
               <View style={s.balanceCard}>
                 <View style={s.balanceCardHeader}>
                   <Text style={s.balanceLabel}>
-                    {balanceDisplay.source === 'connect' ? 'AVAILABLE BALANCE' : 'BALANCE'}
+                    {balanceDisplay.source === 'connect' ? 'AVAILABLE BALANCE' : WALLET_COPY.walletBalanceLabel}
                   </Text>
                   {balanceDisplay.isLoading ? (
                     <View style={s.balanceSkeleton} />
@@ -331,8 +342,22 @@ export function WalletScreen({ onBack }: WalletScreenProps = {}) {
                       numberOfLines={1}
                       adjustsFontSizeToFit
                       minimumFontScale={0.7}
+                      accessibilityLabel={
+                        balanceDisplay.source === 'ledger'
+                          ? `${WALLET_COPY.walletBalanceLabel}: ${formatCurrencyCents(balanceDisplay.amountCents, balanceDisplay.currency)}`
+                          : undefined
+                      }
                     >
                       {formatCurrencyCents(balanceDisplay.amountCents, balanceDisplay.currency)}
+                    </Text>
+                  )}
+
+                  {/* Two balances: only money earned from completed bounties
+                      can be cashed out. Ledger path only: the Connect figure
+                      above is already what can be paid out. */}
+                  {balanceDisplay.source === 'ledger' && !balanceDisplay.isLoading && (
+                    <Text style={s.cashOutLine} testID="wallet-cash-out-line">
+                      {`${WALLET_COPY.cashOutLabel}: ${formatCurrency(split.cashOutAvailable)}`}
                     </Text>
                   )}
 
@@ -412,6 +437,75 @@ export function WalletScreen({ onBack }: WalletScreenProps = {}) {
                     <Text style={s.actionButtonText}>Withdraw</Text>
                   </TouchableOpacity>
                 </View>
+
+                {/* Return unspent added money to the card it came from. Shown
+                    only when there is some; the server returns 0 for
+                    suspended and banned accounts. */}
+                {balanceDisplay.source === 'ledger' && split.refundableToCard > 0 && refundStep === 'idle' && (
+                  <TouchableOpacity
+                    style={s.refundLink}
+                    onPress={() => {
+                      triggerHaptic('light');
+                      setRefundMessage(null);
+                      setRefundStep('confirm');
+                    }}
+                    accessibilityRole="button"
+                    accessibilityHint={`Sends ${formatCurrency(split.refundableToCard)} back to the card you paid with`}
+                    testID="wallet-refund-to-card"
+                  >
+                    <Text style={s.refundLinkText}>{WALLET_COPY.refundAction}</Text>
+                  </TouchableOpacity>
+                )}
+                {refundStep !== 'idle' && (
+                  <View style={s.refundConfirm} testID="wallet-refund-confirm">
+                    <Text style={s.refundConfirmText}>
+                      Send {formatCurrency(split.refundableToCard)} back to the card you paid with?
+                    </Text>
+                    <View style={s.refundConfirmRow}>
+                      <TouchableOpacity
+                        style={[s.refundConfirmButton, s.refundConfirmSecondary]}
+                        onPress={() => setRefundStep('idle')}
+                        disabled={refundStep === 'working'}
+                        accessibilityRole="button"
+                      >
+                        <Text style={s.refundConfirmSecondaryText}>Not now</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={s.refundConfirmButton}
+                        disabled={refundStep === 'working'}
+                        accessibilityRole="button"
+                        accessibilityState={{ busy: refundStep === 'working' }}
+                        onPress={async () => {
+                          setRefundStep('working');
+                          try {
+                            const result = await refundUnspentToCard();
+                            setRefundMessage(describeRefundToCard(result));
+                          } catch (err) {
+                            setRefundMessage(
+                              err instanceof RefundToCardError
+                                ? err.message
+                                : 'Could not return the money to your card. Please try again.'
+                            );
+                          } finally {
+                            setRefundStep('idle');
+                            if (accessToken) {
+                              refreshFromApi(accessToken, { force: true }).catch(() => {});
+                            }
+                          }
+                        }}
+                      >
+                        <Text style={s.actionButtonText}>
+                          {refundStep === 'working' ? 'Sending…' : 'Yes, send it back'}
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                )}
+                {!!refundMessage && refundStep === 'idle' && (
+                  <Text style={s.refundResult} accessibilityLiveRegion="polite">
+                    {refundMessage}
+                  </Text>
+                )}
               </View>
             </View>
 
@@ -599,6 +693,59 @@ function makeStyles(t: AppTheme) { return StyleSheet.create({
     color: t.textSecondary,
     fontSize: TYPOGRAPHY.SIZE_SMALL,
     marginTop: 2,
+  },
+  cashOutLine: {
+    color: t.textSecondary,
+    fontSize: TYPOGRAPHY.SIZE_SMALL,
+    marginTop: 4,
+  },
+  refundLink: {
+    alignSelf: 'center',
+    marginTop: SPACING.ELEMENT_GAP,
+    minHeight: SIZING.MIN_TOUCH_TARGET,
+    justifyContent: 'center',
+    paddingHorizontal: SPACING.COMPACT_GAP,
+  },
+  refundLinkText: {
+    color: t.primaryLight,
+    fontSize: TYPOGRAPHY.SIZE_SMALL,
+    fontWeight: '700',
+  },
+  refundConfirm: {
+    marginTop: SPACING.ELEMENT_GAP,
+    gap: SPACING.COMPACT_GAP,
+  },
+  refundConfirmText: {
+    color: t.text,
+    fontSize: TYPOGRAPHY.SIZE_SMALL,
+    textAlign: 'center',
+  },
+  refundConfirmRow: {
+    flexDirection: 'row',
+    gap: SPACING.COMPACT_GAP,
+  },
+  refundConfirmButton: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: t.primary,
+    borderRadius: 12,
+    minHeight: SIZING.BUTTON_HEIGHT_DEFAULT,
+  },
+  refundConfirmSecondary: {
+    backgroundColor: 'transparent',
+    borderWidth: 1,
+    borderColor: t.border ?? t.textSecondary,
+  },
+  refundConfirmSecondaryText: {
+    color: t.text,
+    fontWeight: '600',
+  },
+  refundResult: {
+    color: t.textSecondary,
+    fontSize: TYPOGRAPHY.SIZE_SMALL,
+    textAlign: 'center',
+    marginTop: SPACING.COMPACT_GAP,
   },
   balanceErrorRow: {
     flexDirection: 'row',

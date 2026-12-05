@@ -5,13 +5,14 @@ import { BrandingLogo } from "components/ui/branding-logo"
 import { useMemo, useState } from "react"
 import { ActivityIndicator, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, useWindowDimensions, View } from "react-native"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
-import { buildDepositSuccessMessage, useWalletDeposit } from '../hooks/use-wallet-deposit'
+import { buildDepositSuccessMessage, isBlockedCardFailure, useWalletDeposit } from '../hooks/use-wallet-deposit'
 import { SIZING, SPACING, TYPOGRAPHY } from '../lib/constants/accessibility'
 import { getBottomNavBaseClearance } from '../lib/constants/navigation'
 import { hapticFeedback } from '../lib/haptic-feedback'
 import { useAppThemeContext } from '../lib/themes/AppThemeContext'
 import type { AppTheme } from '../lib/themes/types'
 import { getUserFriendlyError } from '../lib/utils/error-messages'
+import { WALLET_COPY } from '../lib/services/wallet-balance-split'
 import { ErrorBanner } from './error-banner'
 import { FeedbackModal } from './ui/feedback-modal'
 import { PaymentMethodsModal } from './payment-methods-modal'
@@ -78,7 +79,7 @@ export function AddMoneyScreen({ onBack, onAddMoney, initialAmount, headerLabel,
     showPaymentMethodsModal, setShowPaymentMethodsModal,
     primaryCardPaymentMethod, stripeLoading, stripeError, loadPaymentMethods,
     payWithCard, payWithApplePay,
-  } = useWalletDeposit()
+  } = useWalletDeposit({ flow: 'wallet_deposit' })
   const { theme } = useAppThemeContext()
   const insets = useSafeAreaInsets()
   const { width: windowWidth, height: windowHeight } = useWindowDimensions()
@@ -177,6 +178,11 @@ export function AddMoneyScreen({ onBack, onAddMoney, initialAmount, headerLabel,
           >
             ${amount}
           </Text>
+          {/* Two balances: added money is for posting bounties; it can go back
+              to the card, but only earned money can be cashed out. */}
+          <Text style={styles.topUpNote} testID="add-money-topup-note">
+            {WALLET_COPY.topUpNote}
+          </Text>
         </View>
 
         {/* Error Display */}
@@ -188,7 +194,9 @@ export function AddMoneyScreen({ onBack, onAddMoney, initialAmount, headerLabel,
                 setError(null)
                 if (stripeError) loadPaymentMethods().catch(() => { })
               }}
-              onAction={error?.type === 'payment' ? () => payWithCard(numericAmount) : (stripeError ? () => loadPaymentMethods() : undefined)}
+              onAction={error?.type === 'payment'
+                ? (isBlockedCardFailure(error.failure) ? undefined : () => payWithCard(numericAmount))
+                : (stripeError ? () => loadPaymentMethods() : undefined)}
             />
           </View>
         )}
@@ -489,6 +497,13 @@ function makeStyles(theme: AppTheme, metrics: ScreenMetrics) {
       fontSize: TYPOGRAPHY.SIZE_XSMALL,
       textAlign: 'center',
       marginTop: SPACING.ELEMENT_GAP,
+      paddingHorizontal: SPACING.SECTION_GAP,
+    },
+    topUpNote: {
+      color: theme.textSecondary,
+      fontSize: TYPOGRAPHY.SIZE_SMALL,
+      textAlign: 'center',
+      marginTop: SPACING.COMPACT_GAP,
       paddingHorizontal: SPACING.SECTION_GAP,
     },
   })

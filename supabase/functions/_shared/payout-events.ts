@@ -97,8 +97,10 @@ export async function buildPayoutCompletedEvent(args: {
   userId: string | null | undefined
   payout: PayoutLike
   row: WithdrawalRowLike | null | undefined
+  /** profiles.withdrawable_balance read after the ledger write; null if unread. */
+  withdrawableBalanceAfter?: number | null
 }): Promise<ServerEvent | null> {
-  const { userId, payout, row } = args
+  const { userId, payout, row, withdrawableBalanceAfter } = args
   if (!userId || !payout?.id || !row?.id || row.status !== 'completed') return null
   return {
     event: 'payout_completed',
@@ -108,6 +110,7 @@ export async function buildPayoutCompletedEvent(args: {
     properties: {
       ...baseProperties(payout, row),
       failure_code: null,
+      withdrawable_balance_after: withdrawableBalanceAfter ?? null,
     },
   }
 }
@@ -127,8 +130,10 @@ export async function buildPayoutFailedEvent(args: {
   failedByThisCall: boolean
   /** Stripe `event.created` (seconds); fixed across redeliveries. */
   stripeEventCreated?: number | null
+  /** profiles.withdrawable_balance read after the refund to the wallet; null if unread. */
+  withdrawableBalanceAfter?: number | null
 }): Promise<ServerEvent | null> {
-  const { userId, payout, row, outcome, failedByThisCall, stripeEventCreated } = args
+  const { userId, payout, row, outcome, failedByThisCall, stripeEventCreated, withdrawableBalanceAfter } = args
   if (!failedByThisCall || !userId || !payout?.id || !row?.id) return null
   return {
     event: 'payout_failed',
@@ -140,6 +145,7 @@ export async function buildPayoutFailedEvent(args: {
       outcome,
       // Stripe's own code; null for most cancellations.
       failure_code: payout.failure_code ?? null,
+      withdrawable_balance_after: withdrawableBalanceAfter ?? null,
     },
   }
 }

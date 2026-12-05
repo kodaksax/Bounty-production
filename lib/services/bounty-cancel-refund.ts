@@ -11,6 +11,7 @@
  */
 import type { Bounty } from './database.types';
 import { analyticsService } from './analytics-service';
+import { withdrawableAfterProps } from './wallet-balance-split';
 import { getBountyFundingRequirement } from './bounty-funding-service';
 import { BountyPaymentError, bountyPaymentsService } from './bounty-payments-service';
 import { bountyService } from './bounty-service';
@@ -189,6 +190,7 @@ export async function cancelAndRefundBounty(
             bountyId: String(bounty.id),
             architecture,
             amount: bounty.amount,
+            ...(await withdrawableAfterProps()),
           });
         } catch {
           /* analytics is best-effort */
@@ -201,7 +203,7 @@ export async function cancelAndRefundBounty(
           bountyId: String(bounty.id),
           architecture,
           stage: 'cancel',
-          ...failureEventProps(refundError),
+          ...failureEventProps(refundError, { flow: 'cancel_refund' }),
         });
       } catch {
         /* analytics is best-effort */

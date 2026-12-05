@@ -99,8 +99,48 @@ export type PaymentMethodTypeTag =
   | 'us_bank_account'
   | 'payment_sheet';
 
+/**
+ * Which money flow failed: `flow` on payment_failed and every other
+ * `*_failed` event built here (added 2026-12-03). The 2026-12-03 funnel
+ * report could not say which of ~15 emitters a payment_failed came from.
+ *
+ *   wallet_deposit  adding money to the wallet (card, Payment Sheet, ACH)
+ *   bounty_publish  escrowing a bounty's amount when it is published
+ *   accept_funding  the charge due when a poster hires on an unfunded bounty
+ *   escrow_release  paying the hunter when the poster approves the work
+ *                   (lib/services/completion-approval.ts)
+ *   cancel_refund   refunding the escrow when a bounty is cancelled
+ *   dispute         a dispute's settlement (release or refund)
+ *   payout          the poster's Payout screen releasing the escrow to the
+ *                   hunter (app/postings/[bountyId]/payout.tsx). The same
+ *                   money movement as escrow_release, from another screen;
+ *                   add the two for "releases". Hunter withdrawals send
+ *                   payout_failed, not payment_failed.
+ *   apple_pay       Apple Pay when the caller cannot say which flow it pays
+ *                   for (lib/services/apple-pay-service.ts called directly)
+ *
+ * The server's payment_blocked uses the same names
+ * (supabase/functions/_shared/payment-blocked-event.ts).
+ */
+export const PAYMENT_FLOWS = [
+  'wallet_deposit',
+  'bounty_publish',
+  'accept_funding',
+  'escrow_release',
+  'cancel_refund',
+  'dispute',
+  'payout',
+  'apple_pay',
+  // Return unspent wallet money to the card it came from (#1064).
+  'wallet_refund_to_card',
+] as const;
+
+export type PaymentFlow = (typeof PAYMENT_FLOWS)[number];
+
 // A type alias, not an interface, so it satisfies AnalyticsProperties' index signature.
 export type FailureEventProps = {
+  /** Which money flow failed. Always present. */
+  flow: PaymentFlow;
   /**
    * The one field to group failures by: the decline code when there is one,
    * otherwise the Stripe/backend code. When Stripe gave no code at all this
@@ -121,25 +161,41 @@ export type FailureEventProps = {
   request_id?: string;
   payment_intent_id?: string;
   charge_id?: string;
+  /**
+   * Set only on an attempt Bounty stopped before Stripe because this card was
+   * already declined as fraudulent this session (lib/services/payment-method-block.ts).
+   */
+  retry_blocked?: boolean;
 };
+
+export interface FailureEventOptions {
+  /** Which money flow failed. Required: every caller must say. */
+  flow: PaymentFlow;
+  /**
+   * The error_code when nothing better is known, for failures that arrive as
+   * a result value rather than a thrown error (e.g. a refund that returns
+   * false). Defaults to 'unknown'.
+   */
+  fallbackCode?: string;
+  paymentMethodType?: PaymentMethodTypeTag;
+}
 
 /**
  * The shared property set for every `*_failed` analytics event. Accepts
  * anything a catch block can receive — Error instances, the plain objects
  * `invokePayments` and the Stripe SDK throw, strings, or nothing — and never
- * produces "[object Object]". Pass `fallbackCode` for failures that arrive as
- * a result value rather than a thrown error (e.g. a refund that returns false).
+ * produces "[object Object]".
  */
 export function failureEventProps(
   error: unknown,
-  fallbackCode = 'unknown',
-  paymentMethodType?: PaymentMethodTypeTag
+  { flow, fallbackCode = 'unknown', paymentMethodType }: FailureEventOptions
 ): FailureEventProps {
   const method = paymentMethodType ? { payment_method_type: paymentMethodType } : {};
   if (error == null) {
     // Nothing was thrown — serializeStripeError would say 'Unknown Stripe error',
     // which misdescribes a failure the caller has already named.
     return {
+      flow,
       error_code: fallbackCode,
       error_message: `No error thrown (${fallbackCode})`,
       ...method,
@@ -149,6 +205,7 @@ export function failureEventProps(
   const sdkFallback = serialized.sdk_code ? `sdk_${serialized.sdk_code.toLowerCase()}` : undefined;
 
   return {
+    flow,
     error_code: serialized.decline_code ?? serialized.code ?? sdkFallback ?? fallbackCode,
     ...(serialized.type && { type: serialized.type, error_type: serialized.type }),
     ...(serialized.decline_code && { decline_code: serialized.decline_code }),
@@ -171,7 +228,8 @@ export function failureEventProps(
 export function failureFromLastPaymentError(
   lastPaymentError: unknown,
   paymentIntentId: string | undefined,
-  fallbackMethod: PaymentMethodTypeTag
+  fallbackMethod: PaymentMethodTypeTag,
+  flow: PaymentFlow
 ): FailureEventProps | null {
   if (!lastPaymentError || typeof lastPaymentError !== 'object') return null;
   const err = lastPaymentError as Record<string, unknown>;
@@ -186,8 +244,7 @@ export function failureFromLastPaymentError(
       declineCode: err.declineCode,
       message: err.message,
     },
-    'unknown',
-    paymentMethodTypeFromSdk(pm) ?? fallbackMethod
+    { flow, paymentMethodType: paymentMethodTypeFromSdk(pm) ?? fallbackMethod }
   );
   return paymentIntentId ? { ...props, payment_intent_id: paymentIntentId } : props;
 }

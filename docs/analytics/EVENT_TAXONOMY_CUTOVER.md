@@ -682,3 +682,126 @@ Events from `analyticsService.trackEvent` carry `user_id` and no longer
 - alerts.
 
 A caller that still passes `userId` has it folded into `user_id`.
+
+---
+
+# Wallet: two balances — 2026-12-03
+
+Migration `20261203120000_wallet_two_balances.sql` splits the wallet into
+`balance` (everything the user can spend) and `withdrawable_balance` (money
+earned from completed bounties, the only part that can be cashed out). See
+[`docs/FINANCIAL_FLOWS.md` §0](../FINANCIAL_FLOWS.md#0-two-wallet-balances-2026-12-03).
+
+No new event names. Two property changes:
+
+## `withdrawable_balance_after`
+
+The wallet owner's `profiles.withdrawable_balance`, in dollars, read after
+the change. `null` when it could not be read within 2 s (the event is still
+sent). Added to the wallet events that move the sender's own wallet:
+
+| Event | Sent by | Whose balance |
+|---|---|---|
+| `payment_completed` (wallet top-up) | `stripe-service` (card, payment sheet), `apple-pay-service` | the payer. A top-up never changes it, so it shows how much of their wallet was already earned. |
+| `escrow_funded` | `useBountyForm` (v1, v2/v3), `useAcceptRequest` (pay-at-accept) | the poster |
+| `escrow_refunded` | `bounty-cancel-refund` | the poster |
+| `payout_success`, `payout_failed`, `payout_rejected` (app) | `withdraw-with-bank-screen` | the hunter |
+| `payout_completed`, `payout_failed` (`source = 'stripe_webhook'`) | `webhooks` | the hunter, after the ledger write or the refund to the wallet |
+| `payment_completed` / `payment_failed` with `flow = 'wallet_refund_to_card'` | `lib/services/wallet-balance-split` | the user, from the server response |
+
+Not on `escrow_released` (sent by the poster's app; the money lands in the
+hunter's wallet, which the poster's app does not read), the admin dispute
+events in `dispute-service`, or `payout_initiated` (sent before anything
+moves).
+
+## `flow` on payment events: `wallet_refund_to_card`
+
+"Return unspent money to my card" (Wallet screen → `POST
+/wallet/refund-to-card`) reuses the payment events with
+`flow: 'wallet_refund_to_card'`:
+
+| Event | When | Extra properties |
+|---|---|---|
+| `payment_initiated` | the user confirmed | `amount` only when they chose one |
+| `payment_completed` | at least part was refunded or is pending at Stripe | `amount` (refunded + pending), `failed_amount`, `support_amount`, `withdrawable_balance_after` |
+| `payment_failed` | the request failed, or nothing could be refunded | `stage: 'refund_to_card'`, `error_code` (server `code`, e.g. `nothing_to_refund`, `refund_exceeds_unspent`, `card_refund_not_available`, `network_error`, `nothing_refunded`) |
+
+Top-up and bounty payment events have no `flow` property: filter refunds
+in with `flow = 'wallet_refund_to_card'` and out with `flow is not set`.
+`support_amount` is money from deposits older than 180 days that support
+returns by hand (a `support_cases` row of kind `wallet_card_refund`).
+
+Server truth for these is the ledger: `wallet_transactions` rows with
+`type = 'refund'` and `metadata->>'purpose' = 'wallet_refund_to_card'`.
+
+---
+
+# Funnel report fixes — 2026-12-03
+
+Three gaps led the 2026-12-03 funnel report to wrong conclusions. Analytics
+only: no payment or navigation behaviour changed. Verification queries:
+`docs/analytics/funnel-event-fixes-verification.sql`.
+
+## `composer_opened`: `entry_kind`, `user_role`
+
+`composer_opened` fires on every settled visit to the Post tab (the tab is
+deliberate navigation, and `need-help-screen.tsx` passes `deliberateTap`), and
+on the automatic open after onboarding. On its own it is not intent to post.
+Split on `entry_kind` (`lib/analytics/composer-entry.ts`):
+
+| `entry_kind` | How the poster got there |
+| --- | --- |
+| `tab_visit` | Post tab (tab bar or swipe), or the postings screen's "New" pill |
+| `post_onboarding` | founder note → Post tab, no tap (poster intent) |
+| `cta` | a moment, Search "Post this", a job page's "Post again", the postings empty-state CTA |
+| `resume` | the app-open "your draft is waiting" sheet |
+| `deep_link` | any other link or stored navigation intent into the Post tab (notifications, draft reminder) |
+
+`role` is always the constant `'poster'` (the composer's side; saved insights
+filter on it, so it stays). The person's own `profiles.primary_role` is
+`user_role` (`'none'` before the profile loads). Earlier events have neither.
+
+## `payment_failed`: `flow`
+
+`flow` says which money flow failed. `failureEventProps()` requires it, and
+`analyticsService.trackEvent('payment_failed', …)` will not type-check without
+it. `__tests__/unit/payment-failed-flow-contract.test.ts` pins every emitter and
+its flow.
+
+| `flow` | Emitters |
+| --- | --- |
+| `wallet_deposit` | Add money (card, Payment Sheet, Apple Pay via `use-wallet-deposit`); also `ach_*_failed`, `setup_intent_failed` |
+| `accept_funding` | the charge due at hire (`accept-funding-gate` → `use-wallet-deposit`, `useAcceptFunding`) |
+| `bounty_publish` | escrow at publish (`useBountyPublish`, `useBountyForm`) |
+| `escrow_release` | approve and release (`completion-approval`) |
+| `payout` | the poster's Payout screen releasing escrow (`app/postings/[bountyId]/payout.tsx`) — same money movement as `escrow_release` |
+| `cancel_refund` | cancellation refunds (`bounty-cancel-refund`, `cancellation-response`) |
+| `dispute` | dispute settlement, release or refund (`dispute-service`) |
+| `apple_pay` | `apple-pay-service` called without a flow. No caller does today: Apple Pay reports the flow it pays for, and `payment_method_type = apple_pay` |
+
+Hunter withdrawals are `payout_failed`, not `payment_failed`.
+
+## `payment_blocked` (server)
+
+`webhooks` `payment_intent.payment_failed` sends `payment_blocked` when Stripe
+Radar blocked the charge (`charge.outcome.type = 'blocked'`):
+`source = 'stripe_webhook'`, uuid fixed per charge (`payment_blocked:<ch_…>`),
+timestamp = Stripe `event.created`. Properties: `flow` (from
+`metadata.purpose`; `wallet_deposit` with a `request_id` is `accept_funding`;
+`unknown` for an unlisted purpose), `purpose`, `amount` (dollars), `currency`,
+`radar_rule` (rule id only), `risk_level`, `outcome_reason`,
+`payment_method_type`, `wallet`, `payment_intent_id`, `charge_id`. Never a card
+fingerprint, last4, ZIP or address
+(`supabase/functions/_shared/payment-blocked-event.ts`). Not sent when the
+intent has no `metadata.user_id`.
+
+## Person property `account_flagged`
+
+`true` when `profiles.account_status` is `suspended` or `banned`, else `false`.
+Synced like `lifetime_*` and `is_internal`, through
+`enqueue_analytics_person_snapshot()` and `process-analytics-person`
+(`20261203180000_account_flagged_person_property.sql`). The profile trigger now
+also fires on `account_status`, so a suspension, ban or reinstatement
+re-syncs the person. Exclude `account_flagged = true` from "external users"
+alongside `is_internal`. A person whose profile was deleted keeps the last
+value PostHog was sent.
