@@ -3,6 +3,7 @@
 import { MaterialIcons } from "@expo/vector-icons"
 import { format } from "date-fns"
 import { useWallet } from "lib/wallet-context"
+import { useAuthContext } from "../hooks/use-auth-context"
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { FlatList, RefreshControl, ScrollView, Text, TouchableOpacity, View, StyleSheet } from "react-native"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
@@ -68,7 +69,8 @@ export interface Transaction {
 export function TransactionHistoryScreen({ onBack }: { onBack: () => void }) {
   const insets = useSafeAreaInsets()
   // Local view of transactions (sourced from wallet context for now)
-  const { transactions: walletTransactions, refresh, isLoading: walletLoading } = useWallet()
+  const { transactions: walletTransactions, refresh, refreshFromApi, isLoading: walletLoading } = useWallet()
+  const { session } = useAuthContext()
   const [isLoading, setIsLoading] = useState(true)
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [activeFilter, setActiveFilter] = useState<"all" | "deposits" | "withdrawals" | "bounties">("all")
@@ -98,13 +100,20 @@ export function TransactionHistoryScreen({ onBack }: { onBack: () => void }) {
     setIsRefreshing(true)
     setError(null)
     try {
-      await refresh()
+      // Pull-to-refresh asks the server. refresh() only re-reads this
+      // device's stored copy, so it could never show anything new.
+      const token = session?.access_token
+      if (token) {
+        await refreshFromApi(token, { throwOnError: true })
+      } else {
+        await refresh()
+      }
     } catch (e) {
-      setError('Failed to refresh transactions.')
+      setError("Couldn't refresh your transactions. Showing what was last loaded. Pull down to try again.")
     } finally {
       setIsRefreshing(false)
     }
-  }, [refresh])
+  }, [refresh, refreshFromApi, session?.access_token])
 
   // Group transactions by date for section list rendering
   const groupedTransactions = useMemo(() => {

@@ -196,3 +196,74 @@ describe('WalletProvider.refreshFromApi coalescing', () => {
     expect(balanceCalls()).toHaveLength(2);
   });
 });
+
+// PAY-11: a refresh the person asked for can say it didn't reach the server.
+describe('WalletProvider.refreshFromApi throwOnError', () => {
+  const failingBalance = () => ({
+    ok: false,
+    status: 503,
+    headers: { get: () => null },
+    json: async () => ({ error: 'unavailable' }),
+  });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockGetSession.mockResolvedValue({ data: { session: null } });
+  });
+
+  it('rejects when the balance could not be read, and keeps the cached balance', async () => {
+    mockFetchWithTimeout.mockResolvedValue(failingBalance());
+    const { result } = await renderWallet();
+    const before = result.current.balance;
+
+    let thrown: unknown;
+    await act(async () => {
+      thrown = await result.current.refreshFromApi('token-a', { throwOnError: true }).catch(e => e);
+    });
+
+    expect(thrown).toMatchObject({ status: 503 });
+    expect(result.current.balance).toBe(before);
+  });
+
+  it('rejects when the request itself failed', async () => {
+    mockFetchWithTimeout.mockRejectedValue(new TypeError('Network request failed'));
+    const { result } = await renderWallet();
+
+    await act(async () => {
+      await expect(
+        result.current.refreshFromApi('token-a', { throwOnError: true })
+      ).rejects.toThrow('Network request failed');
+    });
+  });
+
+  it('stays silent for callers that did not ask, including one that joined the failing refresh', async () => {
+    let release!: () => void;
+    mockFetchWithTimeout.mockImplementation((url: string) =>
+      String(url).includes('/wallet/balance')
+        ? new Promise(resolve => {
+            release = () => resolve(failingBalance());
+          })
+        : Promise.resolve(jsonResponse({ transactions: [] }))
+    );
+    const { result } = await renderWallet();
+
+    let asked: unknown = 'not settled';
+    let joined: unknown = 'not settled';
+    await act(async () => {
+      const a = result.current
+        .refreshFromApi('token-a', { throwOnError: true })
+        .then(() => 'resolved', e => e);
+      const b = result.current
+        .refreshFromApi('token-a', { coalesce: true })
+        .then(() => 'resolved', e => e);
+      await Promise.resolve();
+      release();
+      [asked, joined] = await Promise.all([a, b]);
+    });
+
+    expect(asked).toMatchObject({ status: 503 });
+    expect(joined).toBe('resolved');
+    expect(balanceCalls()).toHaveLength(1);
+  });
+});
+
