@@ -19,6 +19,7 @@ import { ROUTES } from '../../../lib/routes';
 import { analyticsService } from '../../../lib/services/analytics-service';
 import { bountyRequestService } from '../../../lib/services/bounty-request-service';
 import { bountyService } from '../../../lib/services/bounty-service';
+import { normalizeReadError } from '../../../lib/utils/read-error';
 import { approveAndRelease } from '../../../lib/services/completion-approval';
 import {
     completionService,
@@ -112,10 +113,13 @@ export default function ReviewAndVerifyScreen() {
       if (!id) {
         throw new Error('Invalid bounty id');
       }
-      const data = await bountyService.getById(id);
+      // throwOnError: a failed read lands in the catch below as "couldn't
+      // load"; only a confirmed missing row says the bounty isn't there.
+      const data = await bountyService.getById(id, { throwOnError: true });
 
       if (!data) {
-        throw new Error('Bounty not found');
+        setError("This bounty isn't available any more.");
+        return;
       }
 
       // Not the poster: hand off to the bounty router, which sends them to the
@@ -130,7 +134,7 @@ export default function ReviewAndVerifyScreen() {
       setBounty(data);
     } catch (err) {
       console.error('Error loading bounty:', err);
-      setError(err instanceof Error ? err.message : 'Failed to load bounty');
+      setError(normalizeReadError(err, { operation: 'bounty.load', workflow: 'bounty' }).message);
     } finally {
       setIsLoading(false);
     }

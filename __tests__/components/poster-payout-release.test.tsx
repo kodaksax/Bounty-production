@@ -210,3 +210,27 @@ describe('archive and delete', () => {
     expect(mockUpdate).toHaveBeenCalledWith(UUID, { status: 'deleted' });
   });
 });
+
+// A failed read is "couldn't load", never "Bounty not found".
+describe('loading the bounty', () => {
+  it('asks for a thrown failure instead of a null', async () => {
+    render(<PayoutScreen />);
+    await screen.findByText('Summary');
+    expect(mockGetById).toHaveBeenCalledWith(UUID, { throwOnError: true });
+  });
+
+  it('shows the connection copy, not "not found", when the read failed', async () => {
+    mockGetById.mockRejectedValue(new TypeError('Network request failed'));
+    render(<PayoutScreen />);
+
+    await screen.findByText(/couldn't connect|check your (internet )?connection/i);
+    expect(screen.queryByText(/not found/i)).toBeNull();
+  });
+
+  it('says the bounty is gone only when it really is', async () => {
+    mockGetById.mockResolvedValue(null);
+    render(<PayoutScreen />);
+
+    await screen.findByText("This bounty isn't available any more.");
+  });
+});

@@ -27,6 +27,7 @@ import type { BountyDispute, Conversation } from 'lib/types';
 import type { BountyThreadEvent, BountyThreadRole } from 'lib/utils/bounty-thread-events';
 import { buildBountyThreadEvents } from 'lib/utils/bounty-thread-events';
 import { uniqueRealtimeTopic } from 'lib/utils/realtime-topic';
+import { normalizeReadError } from 'lib/utils/read-error';
 import { isOpenJob, isUntaggedThread, type PairJob } from 'lib/messaging/pair-job-threads';
 import { fetchPairJobs } from 'lib/services/pair-jobs';
 import { JOB_CHAT_COPY } from 'lib/utils/job-chat-copy';
@@ -143,7 +144,9 @@ export function useBountyThread({ bountyId, role, viewerId, counterpartId }: Use
     const stale = () => seq !== loadSeq.current;
     try {
       setError(null);
-      const b = await bountyService.getById(bountyId);
+      // throwOnError: a failed read is "couldn't load", never "no longer
+      // available". Only a confirmed missing row says the bounty is gone.
+      const b = await bountyService.getById(bountyId, { throwOnError: true });
       if (stale()) return;
       if (!b) {
         setError('This bounty is no longer available.');
@@ -235,7 +238,9 @@ export function useBountyThread({ bountyId, role, viewerId, counterpartId }: Use
         if (!stale()) setReadyAt(ready?.ready_at ?? null);
       }
     } catch (e) {
-      if (!stale()) setError(e instanceof Error ? e.message : 'Failed to load this bounty');
+      if (!stale()) {
+        setError(normalizeReadError(e, { operation: 'bounty_thread.load', workflow: 'bounty' }).message);
+      }
     } finally {
       if (!stale()) setLoading(false);
     }

@@ -25,6 +25,7 @@ import {
 } from '../../../lib/services/bounty-payments-service';
 import { getHoursSinceClaimed } from '../../../lib/services/bounty-request-service';
 import { bountyService } from '../../../lib/services/bounty-service';
+import { normalizeReadError } from '../../../lib/utils/read-error';
 import { describeBountyUpdateError } from '../../../lib/services/bounty-update-error';
 import type { Bounty } from '../../../lib/services/database.types';
 import { getCurrentUserId } from '../../../lib/utils/data-utils';
@@ -84,10 +85,13 @@ export default function PayoutScreen() {
       if (!id) {
         throw new Error('Invalid bounty id');
       }
-      const data = await bountyService.getById(id);
+      // throwOnError: a failed read lands in the catch below as "couldn't
+      // load"; only a confirmed missing row says the bounty isn't there.
+      const data = await bountyService.getById(id, { throwOnError: true });
 
       if (!data) {
-        throw new Error('Bounty not found');
+        setError("This bounty isn't available any more.");
+        return;
       }
 
       // Ownership via the shared helper: this compared `user_id` alone, so a
@@ -102,7 +106,7 @@ export default function PayoutScreen() {
       setBounty(data);
     } catch (err) {
       console.error('Error loading bounty:', err);
-      setError(err instanceof Error ? err.message : 'Failed to load bounty');
+      setError(normalizeReadError(err, { operation: 'bounty.load', workflow: 'bounty' }).message);
     } finally {
       setIsLoading(false);
     }

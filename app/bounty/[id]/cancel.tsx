@@ -22,6 +22,9 @@ import {
   View,
 } from 'react-native';
 import { ScreenLoader } from '../../../components/ui/screen-loader';
+import { ErrorState } from '../../../components/ui/error-state';
+import type { AppError } from '../../../lib/utils/app-error';
+import { normalizeReadError } from '../../../lib/utils/read-error';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { KeyboardAwareScrollView } from '../../../components/ui/keyboard-avoiding';
 import { withReplayMask } from '../../../components/replay-mask';
@@ -57,6 +60,9 @@ function CancellationRequestScreen() {
 
   const [bounty, setBounty] = useState<Bounty | null>(null);
   const [loading, setLoading] = useState(true);
+  // A read that failed: shown as "couldn't load" with Try again, never as
+  // "Bounty not found".
+  const [loadError, setLoadError] = useState<AppError | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [reason, setReason] = useState('');
   const [reasonCategory, setReasonCategory] = useState<CancellationReasonCategory>('other');
@@ -82,13 +88,14 @@ function CancellationRequestScreen() {
   const loadBounty = async () => {
     try {
       setLoading(true);
-      const bountyData = await bountyService.getById(id);
+      setLoadError(null);
+      const bountyData = await bountyService.getById(id, { throwOnError: true });
       if (bountyData) {
         setBounty(bountyData);
       }
     } catch (error) {
       console.error('Error loading bounty:', error);
-      Alert.alert("Couldn't load bounty details", "Please try again.");
+      setLoadError(normalizeReadError(error, { operation: 'bounty.load', workflow: 'bounty' }));
     } finally {
       setLoading(false);
     }
@@ -162,6 +169,20 @@ function CancellationRequestScreen() {
 
   if (loading) {
     return <ScreenLoader />;
+  }
+
+  if (!bounty && loadError) {
+    return (
+      <View style={[s.screen, s.centered, s.centeredPad]}>
+        <ErrorState
+          error={loadError}
+          title="We couldn't load this bounty"
+          onRetry={() => void loadBounty()}
+          secondaryActionLabel="Go back"
+          onSecondaryAction={() => router.back()}
+        />
+      </View>
+    );
   }
 
   if (!bounty) {
