@@ -122,6 +122,15 @@ export const messageService = {
     return decryptMessages(messages);
   },
 
+  /**
+   * Every message in several conversations, in one read, oldest first and
+   * decrypted. Unlike getMessages it never falls back to a cache: a failed
+   * read throws, so the caller can tell it from an empty history.
+   */
+  getMessagesForConversations: async (conversationIds: string[]): Promise<Message[]> => {
+    return decryptMessages(await supabaseMessaging.fetchMessagesForConversations(conversationIds));
+  },
+
   sendMessage: async (
     conversationId: string,
     text: string,
@@ -320,6 +329,37 @@ export const messageService = {
       ? participantIds
       : [...participantIds, userId];
     return messagingService.createConversation(allParticipants, name, isGroup, bountyId);
+  },
+
+  /**
+   * The conversation for one job with `otherUserId` (supabaseMessaging
+   * .getOrCreateJobThread: the job's own thread, never another job's). If
+   * Supabase can't be reached it falls back to the on-device store, as
+   * getOrCreateConversation does.
+   */
+  getOrCreateJobConversation: async (
+    otherUserId: string,
+    name: string,
+    bountyId?: string | null
+  ): Promise<Conversation> => {
+    const userId = getCurrentUserId();
+    try {
+      const conversation = await supabaseMessaging.getOrCreateJobThread(userId, String(otherUserId), bountyId);
+      await analyticsService.trackEvent('conversation_started', {
+        conversationId: conversation.id,
+        participantCount: 2,
+        isGroup: false,
+        hasBounty: !!bountyId,
+      });
+      return conversation;
+    } catch (supabaseErr) {
+      try {
+        logClientError('Supabase getOrCreateJobThread failed', { err: supabaseErr, bountyId });
+      } catch {
+        /* ignore */
+      }
+    }
+    return messagingService.getOrCreateConversation([userId, String(otherUserId)], name, bountyId ?? undefined);
   },
 
   getOrCreateConversation: async (
@@ -579,7 +619,7 @@ export const messageService = {
       // messages would be sent into the group by mistake.
       const { data: shared, error: sharedError } = await supabase
         .from('conversation_participants')
-        .select('conversation_id, conversations!inner(id, is_group, updated_at)')
+        .select('conversation_id, conversations!inner(id, is_group, updated_at, created_at, bounty_id)')
         .eq('user_id', otherUserId)
         .is('deleted_at', null)
         .eq('conversations.is_group', false);
@@ -590,7 +630,12 @@ export const messageService = {
       const nonGroupConvs = shared
         .map((row: any) => {
           const conv = Array.isArray(row.conversations) ? row.conversations[0] : row.conversations;
-          return { id: row.conversation_id as string, updated_at: conv?.updated_at as string | undefined };
+          return {
+            id: row.conversation_id as string,
+            updated_at: conv?.updated_at as string | undefined,
+            created_at: (conv?.created_at as string | undefined) ?? null,
+            bounty_id: conv?.bounty_id != null ? String(conv.bounty_id) : null,
+          };
         })
         .sort((a, b) => (b.updated_at ?? '').localeCompare(a.updated_at ?? ''));
 
@@ -603,7 +648,9 @@ export const messageService = {
         await supabaseMessaging.fetchMessagesForConversations(nonGroupIds)
       );
 
-      // Choose the most recently-updated non-group conversation as the real target
+      // Read live while no job is chosen. Messages are NOT sent here: each job
+      // has its own thread, and the combined view picks one
+      // (lib/messaging/job-chat-target.ts).
       const realConversationId = nonGroupConvs[0].id;
       const lastMessage = allMessages[allMessages.length - 1];
 
@@ -611,6 +658,7 @@ export const messageService = {
         id: `full-${currentUserId}-${otherUserId}`,
         realConversationId,
         backingConversationIds: nonGroupIds,
+        threads: nonGroupConvs.map(c => ({ id: c.id, bountyId: c.bounty_id, createdAt: c.created_at })),
         isGroup: false,
         name: 'Conversation',
         participantIds: [currentUserId, otherUserId],

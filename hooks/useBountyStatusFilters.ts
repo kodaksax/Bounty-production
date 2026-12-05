@@ -1,5 +1,5 @@
 /**
- * Status-filter logic shared by the Work / Posts screens (inbox-screen, and the
+ * Status-filter logic shared by the Work / Posts screens (My Jobs via useMyJobsData, and the
  * preserved postings-screen).
  *
  * A bounty's `status` column is not what its card displays: the badge also
@@ -19,7 +19,7 @@ import type { Bounty } from 'lib/services/database.types'
 import { supabase } from 'lib/supabase'
 import { uniqueRealtimeTopic } from 'lib/utils/realtime-topic'
 import type { BountyDisplayStatus } from 'lib/utils/bounty-display-status'
-import type { BountyAttentionGroup, BountyLifecycleState } from 'lib/utils/bounty-lifecycle'
+import type { BountyAttentionGroup, BountyLifecycleInput, BountyLifecycleState } from 'lib/utils/bounty-lifecycle'
 import {
   BOUNTY_ATTENTION_GROUP_LABELS,
   resolveBountyLifecycle,
@@ -102,6 +102,14 @@ interface UseBountyStatusFiltersArgs {
    * invisible from the bounty row alone.
    */
   applicationCounts?: Map<string, number>
+  /**
+   * Extra per-bounty state the list rows don't carry — an open dispute, a
+   * pending cancellation and who asked, whether escrow is still held — so the
+   * resolver tells the same story as the job's own screen
+   * (hooks/useBountyLifecycle). Optional: callers without it keep today's
+   * behaviour. Pass a stable (memoized) function; a new one rebuilds the cache.
+   */
+  getLifecycleOverlay?: (b: Bounty, variant: 'owner' | 'hunter') => Partial<BountyLifecycleInput> | null | undefined
 }
 
 /** One "Needs your attention" / "In progress" / … block in a management list. */
@@ -122,6 +130,7 @@ export function useBountyStatusFilters({
   statusFilterInProgress,
   statusFilterMyPostings,
   applicationCounts,
+  getLifecycleOverlay,
 }: UseBountyStatusFiltersArgs) {
   // Latest completion submission per in-progress bounty across both lists. The
   // badge for in-progress work depends on it ("SUBMITTED FOR REVIEW" for the
@@ -129,6 +138,9 @@ export function useBountyStatusFilters({
   const [submissionsByBounty, setSubmissionsByBounty] = useState<Map<string, CompletionSubmission>>(
     () => new Map()
   )
+  // The set of bounty ids whose submissions have been read (E2E-01): until the
+  // current set is in, a card for submitted work would read "working".
+  const [submissionsLoadedKey, setSubmissionsLoadedKey] = useState<string | null>(null)
 
   // Sorted+joined so the effect re-runs only when the actual set changes.
   const submissionBountyIdsKey = React.useMemo(() => {
@@ -142,13 +154,20 @@ export function useBountyStatusFilters({
     const ids = submissionBountyIdsKey ? submissionBountyIdsKey.split(',') : []
     if (ids.length === 0) {
       setSubmissionsByBounty((prev) => (prev.size === 0 ? prev : new Map()))
+      setSubmissionsLoadedKey(submissionBountyIdsKey)
       return
     }
 
     let cancelled = false
     const load = async () => {
-      const latest = await completionService.getLatestSubmissionsForBounties(ids)
-      if (!cancelled) setSubmissionsByBounty(latest)
+      try {
+        const latest = await completionService.getLatestSubmissionsForBounties(ids)
+        if (!cancelled) setSubmissionsByBounty(latest)
+      } catch {
+        // Keep what was there; the list still renders.
+      } finally {
+        if (!cancelled) setSubmissionsLoadedKey(submissionBountyIdsKey)
+      }
     }
     load()
 
@@ -206,9 +225,11 @@ export function useBountyStatusFilters({
   // cache is rebuilt only when an input that could change the result changes,
   // and is keyed by (variant, id) since the same bounty resolves differently
   // per role.
+  // The bounty rows are inputs too: a refetched row (say, now completed) must
+  // not be answered from a cache built for the old one.
   const lifecycleCache = React.useMemo(
     () => new Map<string, BountyLifecycleState>(),
-    [submissionsByBounty, requestStatusMap, currentUserId, applicationCounts]
+    [submissionsByBounty, requestStatusMap, currentUserId, applicationCounts, getLifecycleOverlay, myBounties, inProgressBounties]
   )
 
   /**
@@ -233,11 +254,12 @@ export function useBountyStatusFilters({
           !!currentUserId && !!submission && String(submission.hunter_id) === String(currentUserId),
         applicationCount:
           variant === 'owner' ? applicationCounts?.get(String(b.id)) ?? 0 : 0,
+        ...(getLifecycleOverlay?.(b, variant) ?? {}),
       })
       lifecycleCache.set(cacheKey, state)
       return state
     },
-    [lifecycleCache, submissionsByBounty, requestStatusMap, currentUserId, applicationCounts]
+    [lifecycleCache, submissionsByBounty, requestStatusMap, currentUserId, applicationCounts, getLifecycleOverlay]
   )
 
   /**
@@ -349,9 +371,18 @@ export function useBountyStatusFilters({
     [myBounties, getLifecycle]
   )
 
+  /** The latest completion submission on a bounty, when one has loaded. */
+  const getLatestSubmission = React.useCallback(
+    (bountyId: string): CompletionSubmission | undefined => submissionsByBounty.get(String(bountyId)),
+    [submissionsByBounty]
+  )
+
   return {
     getDisplayStatus,
     getLifecycle,
+    getLatestSubmission,
+    /** True once the submissions for the current set of in-progress bounties are in. */
+    submissionsReady: submissionsLoadedKey === submissionBountyIdsKey,
     displayedInProgress,
     displayedMyPostings,
     inProgressSections,

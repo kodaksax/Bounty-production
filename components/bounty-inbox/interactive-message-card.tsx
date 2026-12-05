@@ -28,6 +28,10 @@ import { useAppThemeContext } from '../../lib/themes/AppThemeContext';
 import type { AppTheme } from '../../lib/themes/types';
 import { MESSAGE_FONT_SIZE } from '../MessageBubble';
 import { withAlpha } from '../../lib/utils';
+import { SHARED_THREAD_DETAIL } from '../../lib/utils/shared-job-copy';
+import { POSTER_THREAD_COPY, posterThreadHelper } from '../../lib/utils/poster-stage-copy';
+import { HUNTER_THREAD_COPY } from '../../lib/utils/hunter-stage-copy';
+import { threadCardCopy, threadCardEyebrow, threadHiredNote, threadSystemNote } from '../../lib/utils/thread-card-copy';
 
 // The chat bubble colours from MessageBubble.
 const MINE_BG = '#008E2A';
@@ -40,20 +44,24 @@ interface Props {
   event: BountyThreadEvent;
   role: BountyThreadRole;
   bounty: Bounty;
-  counterpartName: string;
+  /** The other person's public name; null when it couldn't be found (the copy says "your helper" / "the poster"). */
+  counterpartName: string | null;
+  /** The release as the server reports it, so a Paid card never says "released" early. */
+  paymentState?: 'released' | 'pending' | 'unknown' | null;
   /** Fade in (a card that just arrived) rather than appearing in place. */
   animateIn?: boolean;
   /** An action from this card is in flight. */
   busy?: boolean;
   /** `choice` is only set for accept_or_decline. */
   onAction: (action: BountyThreadAction, event: BountyThreadEvent, choice?: 'accept' | 'decline') => void;
-}
-
-interface Copy {
-  label: string;
-  title: string;
-  subtitle?: string;
-  cta?: string;
+  /**
+   * The thread pins this card's action above the message box (Focus-first
+   * M.1–M.3), so the card itself shows it without a button: only one card
+   * in the thread ever carries the next step.
+   */
+  hideAction?: boolean;
+  /** A later card replaced this one (e.g. "You sent the work" after a change was asked for): drawn faded. */
+  superseded?: boolean;
 }
 
 function money(amount: number | null | undefined): string {
@@ -72,103 +80,28 @@ export function formatThreadTime(iso: string): string {
   return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
 }
 
-function copyFor(event: BountyThreadEvent, role: BountyThreadRole, bounty: Bounty, name: string): Copy {
-  const mine = event.actor === role;
-  switch (event.kind) {
-    case 'posted':
-      return { label: 'Bounty posted', title: bounty.title };
-    case 'applied':
-      return {
-        label: 'Application',
-        title: mine ? 'Application sent' : `${name} applied`,
-        subtitle: mine ? `Waiting on ${name}` : undefined,
-      };
-    case 'application_declined':
-      return {
-        label: 'Application',
-        title: event.meta?.hiredSomeoneElse
-          ? 'Someone else was hired'
-          : event.meta?.systemClosed
-            ? 'Application closed'
-            : 'Not selected this time',
-      };
-    case 'hired':
-      return {
-        label: 'Hired',
-        title: role === 'hunter' ? "You're hired" : `You hired ${name}`,
-        subtitle: bounty.is_for_honor ? undefined : `${money(bounty.amount)} held in escrow`,
-        cta: role === 'hunter' ? 'Submit work' : undefined,
-      };
-    case 'work_submitted':
-      return {
-        label: Number(event.meta?.revisionCount ?? 0) > 0 ? 'Revised work' : 'Work submitted',
-        title: mine ? 'Work submitted' : `${name} submitted work`,
-        subtitle: mine ? `Waiting on ${name}'s review` : undefined,
-        cta: role === 'poster' ? 'Review & pay' : undefined,
-      };
-    case 'revision_requested':
-      return {
-        label: 'Changes requested',
-        title: mine ? 'You asked for changes' : `${name} asked for changes`,
-        cta: role === 'hunter' ? 'Resubmit work' : undefined,
-      };
-    case 'paid':
-      return event.meta?.isForHonor
-        ? { label: 'Completed', title: 'Completed for honor' }
-        : {
-            label: 'Payment released',
-            title: money(Number(event.meta?.amount ?? 0)),
-            subtitle: role === 'hunter' ? `Paid by ${name}` : `Paid to ${name}`,
-            cta: role === 'hunter' ? 'View payout' : undefined,
-          };
-    case 'cancellation_requested':
-      return {
-        label: 'Cancellation',
-        title: mine ? 'You asked to cancel' : `${name} asked to cancel`,
-        subtitle: event.live && mine ? `Waiting on ${name}` : undefined,
-        cta:
-          event.action === 'respond_cancellation'
-            ? 'Respond'
-            : event.action === 'view_cancellation'
-              ? 'View request'
-              : undefined,
-      };
-    case 'cancellation_resolved':
-      return event.meta?.outcome === 'accepted'
-        ? { label: 'Cancellation', title: 'Cancellation approved', subtitle: 'Escrow returned to the poster' }
-        : { label: 'Cancellation', title: 'Cancellation declined', subtitle: 'The bounty continues' };
-    case 'dispute_opened':
-      return {
-        label: 'Dispute',
-        title: mine ? 'You opened a dispute' : `${name} opened a dispute`,
-        subtitle: event.live ? 'Paused while support reviews' : 'Dispute closed',
-        cta: 'View dispute',
-      };
-    default:
-      return { label: 'Update', title: 'Update' };
-  }
-}
-
-function details(event: BountyThreadEvent, bounty: Bounty, role: BountyThreadRole) {
-  const rows: { label: string; value: string }[] = [];
+function details(event: BountyThreadEvent, bounty: Bounty, role: BountyThreadRole, otherName: string | null) {
+  const D = SHARED_THREAD_DETAIL;
+  // A row with no label is a statement on its own ("Pays $45").
+  const rows: { label: string | null; value: string }[] = [];
   let note: string | null = event.note?.trim() || null;
   switch (event.kind) {
     case 'posted':
-      rows.push({ label: 'Reward', value: bounty.is_for_honor ? 'For honor' : money(bounty.amount) });
-      if (bounty.location && bounty.work_type !== 'online') rows.push({ label: 'Where', value: bounty.location });
-      if (bounty.timeline) rows.push({ label: 'When', value: bounty.timeline });
+      rows.push({ label: null, value: bounty.is_for_honor ? D.forHonor : D.pays(money(bounty.amount)) });
+      if (bounty.location && bounty.work_type !== 'online') rows.push({ label: D.where, value: bounty.location });
+      if (bounty.timeline) rows.push({ label: D.when, value: bounty.timeline });
       note = bounty.description?.trim() || null;
       break;
     case 'applied':
-      rows.push({ label: 'Reward', value: bounty.is_for_honor ? 'For honor' : money(bounty.amount) });
+      rows.push({ label: null, value: bounty.is_for_honor ? D.forHonor : D.pays(money(bounty.amount)) });
       break;
     case 'work_submitted': {
       const proofs = Number(event.meta?.proofCount ?? 0);
-      rows.push({ label: 'Proof', value: proofs === 0 ? 'None attached' : `${proofs} attachment${proofs === 1 ? '' : 's'}` });
+      rows.push({ label: D.proof, value: proofs === 0 ? D.noProof : D.attachments(proofs) });
       break;
     }
     case 'hired':
-      if (role === 'hunter' && event.live) note = 'When the work is done, submit your proof for review.';
+      if (event.live) note = threadHiredNote(role, otherName) ?? note;
       break;
     default:
       break;
@@ -200,7 +133,7 @@ function BountyContextCard({
 }: {
   bounty: Bounty;
   role: BountyThreadRole;
-  counterpartName: string;
+  counterpartName: string | null;
   label: string;
   /** The other person's message for this step, shown under the bounty. */
   quote?: string | null;
@@ -209,10 +142,10 @@ function BountyContextCard({
   const { theme } = useAppThemeContext();
   const [quoteExpanded, setQuoteExpanded] = useState(false);
   const cover = firstImageUri(bounty);
-  const reward = bounty.is_for_honor ? 'For honor' : money(bounty.amount);
-  const where = bounty.work_type === 'online' ? 'Online' : bounty.location;
+  const reward = bounty.is_for_honor ? SHARED_THREAD_DETAIL.forHonor : money(bounty.amount);
+  const where = bounty.work_type === 'online' ? SHARED_THREAD_DETAIL.online : bounty.location;
   return (
-    <View style={st.context} accessibilityLabel={`Bounty: ${bounty.title}, ${reward}`}>
+    <View style={st.context} accessibilityLabel={SHARED_THREAD_DETAIL.contextA11y(bounty.title, reward)}>
       <View style={st.cover}>
         {cover ? (
           <ExpoImage source={{ uri: cover }} style={StyleSheet.absoluteFill} contentFit="cover" recyclingKey={cover} />
@@ -231,7 +164,7 @@ function BountyContextCard({
         </View>
       </View>
       <View style={st.contextBody}>
-        <Text style={st.eyebrow}>{role === 'poster' ? 'Your bounty' : `${counterpartName}'s bounty`}</Text>
+        <Text style={st.eyebrow}>{threadCardEyebrow(role, counterpartName)}</Text>
         <Text style={st.contextTitle} numberOfLines={2}>
           {bounty.title}
         </Text>
@@ -248,7 +181,7 @@ function BountyContextCard({
             style={st.quote}
             numberOfLines={quoteExpanded ? undefined : 2}
             onPress={() => setQuoteExpanded(v => !v)}
-            accessibilityHint={quoteExpanded ? 'Collapse message' : 'Show full message'}
+            accessibilityHint={quoteExpanded ? SHARED_THREAD_DETAIL.collapseHint : SHARED_THREAD_DETAIL.expandHint}
           >
             “{quote}”
           </Text>
@@ -261,14 +194,7 @@ function BountyContextCard({
 /** Centered timeline note for system events (cancelled, dispute resolved). */
 function SystemNote({ event, onPress }: { event: BountyThreadEvent; onPress?: () => void }) {
   const { theme } = useAppThemeContext();
-  const text =
-    event.kind === 'cancelled'
-      ? 'Bounty cancelled'
-      : event.kind === 'dispute_resolved'
-        ? 'Dispute resolved'
-        : event.kind === 'application_declined'
-          ? 'Application closed'
-          : 'Update';
+  const text = threadSystemNote(event.kind);
   return (
     <TouchableOpacity
       disabled={!onPress}
@@ -276,7 +202,7 @@ function SystemNote({ event, onPress }: { event: BountyThreadEvent; onPress?: ()
       accessibilityRole={onPress ? 'button' : 'text'}
       style={{ alignSelf: 'center', marginVertical: 8 }}
     >
-      <Text style={{ color: theme.textSecondary, fontSize: 12 }}>
+      <Text style={{ color: theme.textSecondary, fontSize: 14 }}>
         {text} · {formatThreadTime(event.at)}
       </Text>
     </TouchableOpacity>
@@ -288,9 +214,12 @@ export function InteractiveMessageCard({
   role,
   bounty,
   counterpartName,
+  paymentState = null,
   animateIn = false,
   busy = false,
   onAction,
+  hideAction = false,
+  superseded = false,
 }: Props) {
   const { prefersReducedMotion } = useAccessibleAnimation();
   const { triggerHaptic } = useHapticFeedback();
@@ -314,16 +243,32 @@ export function InteractiveMessageCard({
     return <SystemNote event={event} onPress={event.action ? () => onAction(event.action!, event) : undefined} />;
   }
 
-  const copy = copyFor(event, role, bounty, counterpartName);
+  const copy = threadCardCopy(role, {
+    kind: event.kind,
+    mine: event.actor === role,
+    live: event.live,
+    action: event.action,
+    meta: event.meta ?? null,
+    otherName: counterpartName,
+    title: bounty.title,
+    amount: bounty.amount,
+    isForHonor: !!bounty.is_for_honor,
+    paymentState,
+  });
+  const helper = posterThreadHelper(counterpartName).name;
   const mine = event.actor === role;
   // The other person's action about this bounty gets the bounty card behind
   // it. 'posted' is itself the bounty, so it stays a plain bubble.
   const stacked = !mine && event.kind !== 'posted';
-  const { rows, note } = details(event, bounty, role);
+  const { rows, note } = details(event, bounty, role, counterpartName);
   const done = !event.live && event.kind !== 'posted' && event.kind !== 'paid';
   const destructive = event.action === 'withdraw' || event.action === 'dismiss';
   const singleAction =
-    event.action && event.action !== 'accept_or_decline' && !destructive && copy.cta ? event.action : null;
+    !hideAction && event.action && event.action !== 'accept_or_decline' && !destructive && copy.cta ? event.action : null;
+  // When the thread pins this card's step above the message box, the pinned
+  // card says "Your turn"; this one doesn't repeat it, so there is one next
+  // step on screen, not two.
+  const yourMove = event.yourTurn && !hideAction;
 
   const fire = (action: BountyThreadAction, choice?: 'accept' | 'decline') => {
     if (busy) return;
@@ -358,20 +303,23 @@ export function InteractiveMessageCard({
           stacked && st.bubbleStacked,
           stacked && { transform: [{ translateY: bubbleLift }] },
           done && { opacity: 0.75 },
+          superseded && { opacity: 0.62 },
         ]}
-        accessibilityLabel={[copy.label, copy.title, copy.subtitle, event.yourTurn ? 'Your move' : null]
+        accessibilityLabel={[copy.label, copy.title, copy.subtitle, yourMove ? SHARED_THREAD_DETAIL.yourMove : null]
           .filter(Boolean)
           .join('. ')}
       >
         {/* Stacked bubbles carry only the action ("Sam applied") and, when it
             is the viewer's turn, "Your move" — no step label, details or time. */}
         {stacked ? (
-          event.yourTurn && <Text style={[s.label, st.labelStacked]}>Your move</Text>
+          yourMove && <Text style={[s.label, st.labelStacked]}>{SHARED_THREAD_DETAIL.yourMove}</Text>
         ) : (
-          <Text style={s.label}>
-            {copy.label}
-            {event.yourTurn ? ' · Your move' : ''}
-          </Text>
+          // Cards whose sentence says it all ("Ana says it's done") have no label line.
+          (copy.label || yourMove) && (
+            <Text style={s.label}>
+              {[copy.label, yourMove ? SHARED_THREAD_DETAIL.yourMove : null].filter(Boolean).join(' · ')}
+            </Text>
+          )
         )}
         <Text style={[s.title, stacked && st.titleStacked]}>{copy.title}</Text>
         {!stacked && !!copy.subtitle && <Text style={s.subtitle}>{copy.subtitle}</Text>}
@@ -379,8 +327,8 @@ export function InteractiveMessageCard({
         {!stacked && rows.length > 0 && (
           <View style={s.rows}>
             {rows.map(r => (
-              <Text key={r.label} style={s.row}>
-                <Text style={s.rowLabel}>{r.label}: </Text>
+              <Text key={r.label ?? r.value} style={s.row}>
+                {r.label ? <Text style={s.rowLabel}>{r.label}: </Text> : null}
                 {r.value}
               </Text>
             ))}
@@ -399,21 +347,21 @@ export function InteractiveMessageCard({
               disabled={busy}
               style={[s.btn, stacked && st.btnStacked, s.btnOutline]}
               accessibilityRole="button"
-              accessibilityLabel={`Pass on ${counterpartName}`}
+              accessibilityLabel={POSTER_THREAD_COPY.sayNoA11y(helper)}
             >
-              <Text style={[s.btnText, { color: '#fff' }]}>Pass</Text>
+              <Text style={[s.btnText, { color: '#fff' }]}>{POSTER_THREAD_COPY.sayNoButton}</Text>
             </TouchableOpacity>
             <TouchableOpacity
               onPress={() => fire('accept_or_decline', 'accept')}
               disabled={busy}
               style={[s.btn, stacked && st.btnStacked, primaryBtn]}
               accessibilityRole="button"
-              accessibilityLabel={`Hire ${counterpartName}`}
+              accessibilityLabel={POSTER_THREAD_COPY.chooseA11y(helper)}
             >
               {busy ? (
                 <ActivityIndicator color={primaryColor} />
               ) : (
-                <Text style={[s.btnText, { color: primaryColor }]}>Hire</Text>
+                <Text style={[s.btnText, { color: primaryColor }]}>{POSTER_THREAD_COPY.chooseButton}</Text>
               )}
             </TouchableOpacity>
           </View>
@@ -442,7 +390,7 @@ export function InteractiveMessageCard({
               <ActivityIndicator color="#fff" />
             ) : (
               <Text style={[s.btnText, { color: '#fff' }]}>
-                {event.action === 'withdraw' ? 'Withdraw application' : 'Remove from list'}
+                {event.action === 'withdraw' ? HUNTER_THREAD_COPY.withdrawButton : HUNTER_THREAD_COPY.removeButton}
               </Text>
             )}
           </TouchableOpacity>
@@ -451,7 +399,7 @@ export function InteractiveMessageCard({
         {!stacked && (
           <Text style={s.time}>
             {formatThreadTime(event.at)}
-            {done && event.kind !== 'application_declined' ? ' · Done' : ''}
+            {done && event.kind !== 'application_declined' ? ` · ${SHARED_THREAD_DETAIL.done}` : ''}
           </Text>
         )}
       </Animated.View>
@@ -479,7 +427,7 @@ function makeS(theme: AppTheme) {
   bubbleTheirs: { backgroundColor: THEIRS_BG, borderBottomLeftRadius: 0 },
   label: {
     color: 'rgba(255,255,255,0.7)',
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '600',
     marginBottom: 2,
   },
@@ -541,7 +489,7 @@ function makeS(theme: AppTheme) {
   },
   time: {
     color: 'rgba(255,255,255,0.6)',
-    fontSize: 12,
+    fontSize: 14,
     marginTop: 6,
     alignSelf: 'flex-end',
   },
@@ -588,7 +536,7 @@ function makeStackStyles(t: AppTheme) {
     },
     coverChipText: {
       color: '#fff',
-      fontSize: 12,
+      fontSize: 14,
       fontWeight: '700',
       letterSpacing: 0.4,
       textTransform: 'uppercase',
@@ -600,7 +548,7 @@ function makeStackStyles(t: AppTheme) {
     },
     eyebrow: {
       color: t.textSecondary,
-      fontSize: 12,
+      fontSize: 14,
       fontWeight: '600',
     },
     contextTitle: {
@@ -622,7 +570,7 @@ function makeStackStyles(t: AppTheme) {
     meta: {
       flexShrink: 1,
       color: t.textSecondary,
-      fontSize: 13,
+      fontSize: 14,
     },
     // The action bubble rides up over the card's bottom-right edge — shorter
     // than the card, square to it (no tilt, no tail), and ringed in the
@@ -645,14 +593,14 @@ function makeStackStyles(t: AppTheme) {
       elevation: 5,
     },
     // Compact text so the overlapping bubble stays short.
-    labelStacked: { fontSize: 12, marginBottom: 0 },
+    labelStacked: { fontSize: 14, marginBottom: 0 },
     titleStacked: { fontSize: 15, lineHeight: 19 },
     // The other person's message rides on the bounty card (not the bubble)
     // so every stacked bubble is the same short height. Tap to expand.
     quote: {
       color: t.text,
-      fontSize: 13,
-      lineHeight: 18,
+      fontSize: 15,
+      lineHeight: 21,
       marginTop: 6,
     },
     btnRowStacked: { marginTop: 6 },

@@ -15,8 +15,9 @@
  * cancellation screens — so this screen changes presentation, not behaviour.
  */
 import { MaterialIcons } from '@expo/vector-icons';
+import { NavigationContext } from '@react-navigation/native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -29,42 +30,135 @@ import {
 import { ScreenLoader } from '../../../components/ui/screen-loader';
 import { AcceptFundingGate } from '../../../components/accept-funding-gate';
 import { InteractiveMessageCard } from '../../../components/bounty-inbox/interactive-message-card';
-import { StatusBadge } from '../../../components/bounty-inbox/status-badge';
+import { JobStrip, PinnedNextStep } from '../../../components/bounty-inbox/job-thread-bits';
 import { SubmitWorkSheet } from '../../../components/bounty-inbox/submit-work-sheet';
 import { PosterReviewModal } from '../../../components/poster-review-modal';
-import { WorkflowDisputeModal } from '../../../components/workflow-dispute-modal';
 import { useAuthContext } from '../../../hooks/use-auth-context';
 import { useAcceptFunding } from '../../../hooks/useAcceptFunding';
 import { useAcceptRequest } from '../../../hooks/useAcceptRequest';
 import { useApplicationDecisionVisit } from '../../../hooks/useApplicationDecisionVisit';
 import { useBountyThread } from '../../../hooks/useBountyThread';
+import { useClosedOffers, useHireTime, useJobConversation } from '../../../hooks/useJobWorkspaceData';
+import { FOCUS_POLICY } from '../../../lib/constants/focus-policy';
+import { lastPersonMessageAt, resolveHiredPhase } from '../../../lib/utils/hired-phase';
+import { HUNTER_THREAD_COPY, hunterThreadPoster } from '../../../lib/utils/hunter-stage-copy';
+import { jobStage } from '../../../lib/utils/job-stage';
+import { POSTER_THREAD_COPY, posterThreadHelper } from '../../../lib/utils/poster-stage-copy';
+import { SHARED_THREAD_SCREEN } from '../../../lib/utils/shared-job-copy';
 import { useRejectRequest } from '../../../hooks/useRejectRequest';
 import { useValidUserId } from '../../../hooks/useValidUserId';
 import { ErrorBoundary } from '../../../lib/error-boundary';
 import { discardApplication, withdrawApplication } from '../../../lib/services/application-withdrawal';
+import { bountyAppTabPath } from '../../../lib/navigation/bounty-app-tab';
 import { bountyRequestService } from '../../../lib/services/bounty-request-service';
 import * as supabaseMessaging from '../../../lib/services/supabase-messaging';
 import { useAppThemeContext } from '../../../lib/themes/AppThemeContext';
 import type { AppTheme } from '../../../lib/themes/types';
 import type { Conversation } from '../../../lib/types';
 import { resolveBountyLifecycle } from '../../../lib/utils/bounty-lifecycle';
+import { describePinnedCard, selectPinnedThreadCard } from '../../../lib/utils/bounty-thread-events';
+import { calculateHunterEarnings } from '../../../lib/constants/fees';
+import { firstName, formatJobAmount } from '../../../lib/my-jobs/format';
 import type {
   BountyThreadAction,
   BountyThreadEvent,
   BountyThreadRole,
 } from '../../../lib/utils/bounty-thread-events';
 import { hideBountyForHunter } from '../../../lib/utils/hunter-hidden-bounties';
-import { isPhase2Bounty, isV3Bounty } from '../../../lib/utils/payment-architecture';
+import { bountyHoldsUnreleasedEscrow, isPhase2Bounty, isV3Bounty } from '../../../lib/utils/payment-architecture';
 import { useWallet } from '../../../lib/wallet-context';
 import { ChatDetailScreen, type ChatTimelineItem } from '../chat-detail-screen';
 import { withAlpha } from '../../../lib/utils';
+import { JOB_CHAT_COPY } from '../../../lib/utils/job-chat-copy';
 import { showToast } from '../../../lib/toast';
+import { bountyService } from '../../../lib/services/bounty-service';
+import { inferThreadRole, parseThreadRole } from '../../../lib/utils/bounty-thread-role';
+import { jobPagePopCount, popAction } from '../../../lib/navigation/job-page-below';
+import { PosterButton } from '../../../components/poster/poster-button';
 
 export default function BountyThreadRoute() {
   return (
     <ErrorBoundary boundaryName="bounty_thread">
-      <BountyThreadScreen />
+      <ThreadRoleGate />
     </ErrorBoundary>
+  );
+}
+
+/**
+ * A link without ?role (pasted, or an old notification) used to open the
+ * helper's side for everyone (Whole-Job Test rerun 2026-11-29). The role now
+ * comes from the job and the signed-in user; if the job can't be read, the
+ * viewer picks. Links that pass a role go straight through.
+ */
+function ThreadRoleGate() {
+  const params = useLocalSearchParams<{ bountyId: string; role?: string; with?: string }>();
+  const role = parseThreadRole(params.role);
+  const bountyId = String(params.bountyId ?? '');
+  const router = useRouter();
+  const { isLoading: authLoading } = useAuthContext();
+  const viewerId = useValidUserId();
+  const { theme } = useAppThemeContext();
+  const s = useMemo(() => makeStyles(theme), [theme]);
+  const [failed, setFailed] = useState(false);
+
+  const open = useCallback(
+    (next: 'poster' | 'hunter', withId?: string | null) => {
+      const nextParams: Record<string, string> = { bountyId, role: next };
+      if (next === 'poster' && withId) nextParams.with = withId;
+      router.replace({ pathname: '/tabs/bounty-thread/[bountyId]', params: nextParams } as never);
+    },
+    [bountyId, router]
+  );
+
+  useEffect(() => {
+    if (role || authLoading || !bountyId) return;
+    let active = true;
+    (async () => {
+      try {
+        const bounty = await bountyService.getById(bountyId);
+        if (!active) return;
+        if (!bounty) throw new Error('not found');
+        const posterId = (bounty as any).poster_id ?? null;
+        const acceptedBy = bounty.accepted_by ? String(bounty.accepted_by) : null;
+        const isParty =
+          !!viewerId &&
+          [posterId, bounty.user_id, acceptedBy].some((id) => id != null && String(id) === String(viewerId));
+        const requests =
+          viewerId && !isParty ? await bountyRequestService.getAll({ bountyId, userId: viewerId }) : [];
+        if (!active) return;
+        const inferred = inferThreadRole({
+          viewerId,
+          posterId,
+          userId: bounty.user_id,
+          acceptedBy,
+          hasApplication: requests.length > 0,
+        });
+        if (inferred === 'none') {
+          // Not a party to this job: the job router decides what they see.
+          router.replace({ pathname: '/bounty/[id]', params: { id: bountyId } } as never);
+        } else {
+          open(inferred, inferred === 'poster' ? acceptedBy : null);
+        }
+      } catch {
+        if (active) setFailed(true);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [role, authLoading, bountyId, viewerId, router, open]);
+
+  if (role) return <BountyThreadScreen />;
+  if (!failed) return <ScreenLoader label="Opening the chat…" />;
+  return (
+    <View style={s.rolePicker} testID="thread-role-picker">
+      <Text style={s.rolePickerTitle} accessibilityRole="header">
+        Which side of this job are you on?
+      </Text>
+      <Text style={s.rolePickerText}>{"We couldn't tell from the link."}</Text>
+      <PosterButton label="I posted this job" kind="secondary" onPress={() => open('poster')} testID="thread-role-poster" />
+      <PosterButton label="I'm helping with this job" kind="secondary" onPress={() => open('hunter')} testID="thread-role-hunter" />
+    </View>
   );
 }
 
@@ -73,8 +167,14 @@ const noop = () => {};
 function BountyThreadScreen() {
   const params = useLocalSearchParams<{ bountyId: string; role?: string; with?: string }>();
   const bountyId = String(params.bountyId ?? '');
+  // ThreadRoleGate only renders this with a role in the link.
   const role: BountyThreadRole = params.role === 'poster' ? 'poster' : 'hunter';
   const router = useRouter();
+  // The tabs stack's navigation; its parent is the root stack, where the job
+  // page sits below this chat when the chat was opened from it.
+  const navigation = useContext(NavigationContext) as
+    | { getParent?: () => { getState?: () => unknown; dispatch: (a: unknown) => void } | undefined }
+    | undefined;
   const viewerId = useValidUserId();
   const { theme } = useAppThemeContext();
   const s = useMemo(() => makeStyles(theme), [theme]);
@@ -85,7 +185,7 @@ function BountyThreadScreen() {
     viewerId: viewerId ?? null,
     counterpartId: role === 'poster' ? params.with ?? null : null,
   });
-  const { bounty, request, submission, counterpart, events, hasActiveDispute, dispute, cancellation } = thread;
+  const { bounty, request, submission, counterpart, events, hasActiveDispute, dispute, cancellation, paymentState } = thread;
   // The bounty's real pending-offer count (the job page and Inbox count the
   // same rows), replacing a hard-coded 1. If that read failed, this thread's
   // own pending offer is the one thing known for sure, so it never says 0
@@ -100,7 +200,6 @@ function BountyThreadScreen() {
   const [busyEventId, setBusyEventId] = useState<string | null>(null);
   const [showSubmit, setShowSubmit] = useState(false);
   const [showReview, setShowReview] = useState(false);
-  const [showDispute, setShowDispute] = useState(false);
   const [startingChat, setStartingChat] = useState(false);
 
   // ---- Accept / reject (poster) — the same hooks the Requests list used ----
@@ -119,7 +218,7 @@ function BountyThreadScreen() {
   const [localError, setLocalError] = useState<string | null>(null);
   useEffect(() => {
     if (!localError) return;
-    Alert.alert('Something went wrong', localError);
+    Alert.alert(SHARED_THREAD_SCREEN.somethingWrong, localError);
     setLocalError(null);
   }, [localError]);
 
@@ -173,56 +272,36 @@ function BountyThreadScreen() {
     }
   }, [events]);
 
-  const counterpartName = counterpart?.name ?? (role === 'poster' ? 'Your hunter' : 'The poster');
+  // The other person's public name (useBountyThread reads public_profiles),
+  // null when it couldn't be found. The screen waits for the first load, so
+  // a name is never guessed while it's being looked up; a missing one reads
+  // "your helper" / "the poster", never "Your hunter" or '@user_unknown'.
+  const otherName = counterpart?.name ?? null;
+  const other = role === 'poster' ? posterThreadHelper(otherName) : hunterThreadPoster(otherName);
+  const counterpartName = other.Name;
   const isAcceptedHunter =
     role === 'hunter' && !!bounty?.accepted_by && String(bounty.accepted_by) === String(viewerId);
-  const hasHunter = !!bounty?.accepted_by && (role === 'hunter' ? isAcceptedHunter : true);
   const isWorking = bounty?.status === 'in_progress' || bounty?.status === 'cancellation_requested';
 
-  // ---- Dispute (both roles) & cancellation (hunter only) ----
-  const openDispute = useCallback(() => {
-    if (!bounty) return;
-    if (dispute && hasActiveDispute) {
-      router.push(`/dispute/${dispute.id}` as never);
-      return;
-    }
-    if (!hasHunter) {
-      Alert.alert(
-        'Nothing to dispute yet',
-        role === 'poster'
-          ? 'You can raise a dispute once you have hired a hunter for this bounty.'
-          : 'You can raise a dispute once the poster has hired you.'
-      );
-      return;
-    }
-    if (bounty.status === 'in_progress') {
-      setShowDispute(true);
-      return;
-    }
-    router.push(
-      (role === 'hunter' ? `/bounty/${bounty.id}/dispute?from=in-progress` : `/bounty/${bounty.id}/dispute`) as never
-    );
-  }, [bounty, dispute, hasActiveDispute, hasHunter, role, router]);
-
+  // ---- Cancellation (helper only) ----
+  // A problem report is no longer started from the chat: "See the job" opens
+  // the job page, whose "What's going on?" sheet has the report options.
   const requestCancellation = useCallback(() => {
     if (!bounty) return;
     if (bounty.status === 'cancellation_requested' || cancellation?.status === 'pending') {
-      showToast({ message: `Waiting on ${counterpartName} to respond to your request.` });
+      showToast({ message: HUNTER_THREAD_COPY.waitingOnReply(other.name) });
       return;
     }
     if (hasActiveDispute) {
-      Alert.alert('Dispute open', 'A dispute is open for this bounty, so it will be settled there instead.');
+      Alert.alert(HUNTER_THREAD_COPY.reportOpenTitle, HUNTER_THREAD_COPY.reportOpenBody);
       return;
     }
     if (!isAcceptedHunter || bounty.status !== 'in_progress') {
-      Alert.alert(
-        'Not available',
-        'You can request a cancellation once you have been hired and the bounty is in progress.'
-      );
+      Alert.alert(HUNTER_THREAD_COPY.cancelNotYetTitle, HUNTER_THREAD_COPY.cancelNotYetBody);
       return;
     }
     router.push({ pathname: '/bounty/[id]/cancel', params: { id: String(bounty.id) } } as never);
-  }, [bounty, cancellation?.status, counterpartName, hasActiveDispute, isAcceptedHunter, router]);
+  }, [bounty, cancellation?.status, other.name, hasActiveDispute, isAcceptedHunter, router]);
 
   // ---- Card actions ----
   const onCardAction = useCallback(
@@ -243,10 +322,10 @@ function BountyThreadScreen() {
             }
             return;
           }
-          Alert.alert('Pass on this hunter?', `${counterpartName}'s application will be declined.`, [
-            { text: 'Cancel', style: 'cancel' },
+          Alert.alert(POSTER_THREAD_COPY.sayNoTitle(other.name), POSTER_THREAD_COPY.sayNoBody(other.Name), [
+            { text: POSTER_THREAD_COPY.sayNoKeep, style: 'cancel' },
             {
-              text: 'Pass',
+              text: POSTER_THREAD_COPY.sayNoConfirm,
               style: 'destructive',
               onPress: async () => {
                 markEngaged('decline');
@@ -267,10 +346,10 @@ function BountyThreadScreen() {
           return;
         }
         case 'withdraw':
-          Alert.alert('Withdraw application', 'Are you sure you want to withdraw your application?', [
+          Alert.alert(HUNTER_THREAD_COPY.withdrawTitle, HUNTER_THREAD_COPY.withdrawBody(other.Name), [
             { text: 'Cancel', style: 'cancel' },
             {
-              text: 'Withdraw',
+              text: HUNTER_THREAD_COPY.withdrawConfirm,
               style: 'destructive',
               onPress: async () => {
                 setBusyEventId(event.id);
@@ -278,7 +357,7 @@ function BountyThreadScreen() {
                   await withdrawApplication({ bountyId: id, currentUserId: viewerId ?? undefined, surface: 'inbox' });
                   router.back();
                 } catch (err: any) {
-                  Alert.alert('Could not withdraw', err?.message || 'Please try again.');
+                  Alert.alert(HUNTER_THREAD_COPY.withdrawFailed, err?.message || HUNTER_THREAD_COPY.tryAgain);
                 } finally {
                   setBusyEventId(null);
                 }
@@ -287,10 +366,10 @@ function BountyThreadScreen() {
           ]);
           return;
         case 'dismiss':
-          Alert.alert('Remove from list', 'Remove this bounty from your list? This cannot be undone.', [
+          Alert.alert(HUNTER_THREAD_COPY.removeTitle, HUNTER_THREAD_COPY.removeBody, [
             { text: 'Cancel', style: 'cancel' },
             {
-              text: 'Remove',
+              text: HUNTER_THREAD_COPY.removeConfirm,
               style: 'destructive',
               onPress: async () => {
                 try {
@@ -301,7 +380,7 @@ function BountyThreadScreen() {
                   }
                   router.back();
                 } catch (err: any) {
-                  Alert.alert('Could not remove', err?.message || 'Please try again.');
+                  Alert.alert(HUNTER_THREAD_COPY.removeFailed, err?.message || HUNTER_THREAD_COPY.tryAgain);
                 }
               },
             },
@@ -321,15 +400,24 @@ function BountyThreadScreen() {
           router.push(`/bounty/${id}/cancellation-response` as never);
           return;
         case 'view_cancellation':
-          showToast({ message: `Waiting on ${counterpartName} to respond to your request.` });
+          showToast({ message: (role === 'poster' ? POSTER_THREAD_COPY : HUNTER_THREAD_COPY).waitingOnReply(other.name) });
           return;
         case 'view_dispute':
           if (dispute) router.push(`/dispute/${dispute.id}` as never);
           return;
+        case 'see_job_money':
+          // The job page's money box (in its first screenful) says where the money is.
+          router.push({ pathname: '/postings/[bountyId]', params: { bountyId: id } } as never);
+          return;
       }
     },
-    [bounty, request, counterpart?.id, counterpartName, dispute, handleAcceptRequest, handleRejectRequest, markEngaged, reload, router, viewerId]
+    [bounty, request, counterpart?.id, other, role, dispute, handleAcceptRequest, handleRejectRequest, markEngaged, reload, router, viewerId]
   );
+
+  // Focus-first M.1–M.3 / H.6: one card is pinned above the message box —
+  // the viewer's next step, or what they are waiting on. Only that card has
+  // a button, so it is drawn in the timeline without one.
+  const pinned = useMemo(() => selectPinnedThreadCard(events, role), [events, role]);
 
   const timelineItems: ChatTimelineItem[] = useMemo(() => {
     if (!bounty) return [];
@@ -342,44 +430,54 @@ function BountyThreadScreen() {
           event={e}
           role={role}
           bounty={bounty}
-          counterpartName={counterpartName}
+          counterpartName={otherName}
+          paymentState={paymentState}
           animateIn={popIds.has(e.id)}
           busy={busyEventId === e.id}
           onAction={onCardAction}
+          hideAction={pinned?.mode === 'your_turn' && pinned.event.id === e.id}
+          superseded={!!e.superseded}
         />
       ),
     }));
-  }, [bounty, events, role, counterpartName, popIds, busyEventId, onCardAction]);
+  }, [bounty, events, role, otherName, paymentState, popIds, busyEventId, onCardAction, pinned]);
 
-  // ---- Conversation (the DM between the pair) ----
+  // ---- Conversation (this job's thread with them) ----
   const canStartChat = !!counterpart && (role === 'poster' || isAcceptedHunter);
   const startChat = useCallback(async () => {
     if (!viewerId || !counterpart || !bounty) return;
     setStartingChat(true);
     try {
-      const conv = await supabaseMessaging.getOrCreateConversation(
+      const conv = await supabaseMessaging.getOrCreateJobThread(
         String(viewerId),
         String(counterpart.id),
         String(bounty.id)
       );
       thread.setConversation(conv);
-    } catch (err: any) {
-      Alert.alert('Message Failed', err?.message || 'We could not open a conversation. Please try again.');
+    } catch {
+      // Not the raw error: plain words and a way to try again.
+      Alert.alert(SHARED_THREAD_SCREEN.couldNotOpenChatTitle, SHARED_THREAD_SCREEN.couldNotOpenChatBody, [
+        { text: SHARED_THREAD_SCREEN.notNow, style: 'cancel' },
+        { text: SHARED_THREAD_SCREEN.tryAgain, onPress: () => void startChatRef.current?.() },
+      ]);
     } finally {
       setStartingChat(false);
     }
   }, [viewerId, counterpart, bounty, thread]);
+  // "Try again" in the failure alert calls the latest startChat.
+  const startChatRef = useRef<(() => Promise<void>) | null>(null);
+  startChatRef.current = startChat;
 
   const conversation: Conversation = useMemo(
     () =>
       thread.conversation ?? {
         id: `bounty-thread-${bountyId}`,
         isGroup: false,
-        name: counterpart?.name ?? 'Your bounty',
+        name: otherName ?? '',
         bountyId,
         participantIds: counterpart && viewerId ? [String(viewerId), counterpart.id] : viewerId ? [String(viewerId)] : [],
       },
-    [thread.conversation, bountyId, counterpart, viewerId]
+    [thread.conversation, bountyId, counterpart, otherName, viewerId]
   );
 
   const lifecycle = useMemo(() => {
@@ -396,18 +494,105 @@ function BountyThreadScreen() {
       hasDispute: hasActiveDispute,
       hasCancellationRequest: cancellation?.status === 'pending',
       cancellationRequestedByRole: cancellation?.requesterType ?? null,
-      otherPartyName: counterpart?.name ?? null,
+      otherPartyName: otherName,
       submittedAt: submission?.submitted_at ?? null,
+      reviewEscalatedAt: submission?.review_escalated_at ?? null,
+      // The same money rule as the job page and My Jobs (useBountyLifecycle,
+      // useMyJobsData): without it the chat said "Released" for a release
+      // the page still showed as settling.
+      paymentState: bountyHoldsUnreleasedEscrow(bounty as any) ? 'held' : 'released',
     });
-  }, [bounty, role, viewerId, request, submission, hasActiveDispute, cancellation, counterpart?.name, posterOfferCount]);
+  }, [bounty, role, viewerId, request, submission, hasActiveDispute, cancellation, otherName, posterOfferCount]);
+
+  // ---- The stage, in the job page's own words (E2E-13) ----
+  // The status row says what the job page says: the same mapper
+  // (describePosterStage / describeHunterStage), fed by the same reads the
+  // job pages make for a hired job: the hire time, the pair's own messages
+  // and whose offers closed, so "hired", "working" and "quiet" are never
+  // guessed. It shows a loading bar until those reads are in.
+  const helperId = bounty?.accepted_by ? String(bounty.accepted_by) : null;
+  const posterId = bounty ? String(bounty.poster_id || bounty.user_id || '') || null : null;
+  const hiredWorking = !!helperId && bounty?.status === 'in_progress' && (role === 'poster' || isAcceptedHunter);
+  const posterHire = useHireTime(role === 'poster' && hiredWorking && bounty ? String(bounty.id) : null, helperId);
+  const helperHiredAt = (request as { accepted_at?: string | null } | null)?.accepted_at ?? null;
+  const hiredAt = role === 'poster' ? posterHire.at : helperHiredAt;
+  const pairConversation = useJobConversation({
+    viewerId: viewerId ?? null,
+    otherId: role === 'poster' ? helperId : posterId,
+    bountyId: bounty ? String(bounty.id) : null,
+    enabled: hiredWorking,
+    since: hiredAt,
+  });
+  const closedOffers = useClosedOffers(bounty ? String(bounty.id) : null, role === 'poster' && hiredWorking);
+  const hiredReady =
+    !hiredWorking ||
+    (pairConversation.loaded && (role === 'poster' ? posterHire.loaded && closedOffers.ready : true));
+  const hiredPhase = useMemo(() => {
+    if (!hiredWorking || !pairConversation.loaded || !pairConversation.messagesKnown) return null;
+    return resolveHiredPhase({
+      hiredAt,
+      helperLastMessageAt: lastPersonMessageAt(pairConversation.messages, helperId),
+      thresholdHours: FOCUS_POLICY.silenceThresholdHours,
+      now: new Date(),
+    });
+  }, [hiredWorking, pairConversation.loaded, pairConversation.messagesKnown, pairConversation.messages, hiredAt, helperId]);
+  // The thread's name is the hired helper's name only when the thread is with them.
+  const hiredHelperName =
+    role === 'poster' && counterpart?.id && helperId && String(counterpart.id) === helperId ? otherName : null;
+  const disputeOpenedByViewer = dispute?.initiatorId ? String(dispute.initiatorId) === String(viewerId) : null;
+  const openCancellation = cancellation?.status === 'pending' ? cancellation : null;
+  const stageView = useMemo(() => {
+    if (!bounty || !lifecycle || thread.loading || !hiredReady) return null;
+    if (role === 'poster') {
+      return jobStage('poster', {
+        bounty: bounty as any,
+        lifecycle,
+        helperName: hiredHelperName,
+        applicantCount: posterOfferCount,
+        submission,
+        hasDispute: hasActiveDispute,
+        disputeOpenedByViewer,
+        // Only an open request: the thread also loads a declined or accepted
+        // one for its timeline cards.
+        cancellation: openCancellation
+          ? {
+              requesterType: openCancellation.requesterType,
+              reason: openCancellation.reason,
+              refundAmount: openCancellation.refundAmount ?? null,
+              refundPercentage: openCancellation.refundPercentage ?? null,
+            }
+          : null,
+        // The chat shows the stage line, not the money line, so it never asks
+        // the server whether an open job was charged.
+        openJobCharge: null,
+        // Null until the phase's reads are in: jobStage then says "hired".
+        hired: hiredPhase ? { ...hiredPhase, hiredAt, othersClosed: closedOffers.names } : null,
+        hiredAt,
+      }).view;
+    }
+    return jobStage('hunter', {
+      bounty: bounty as any,
+      lifecycle,
+      posterName: otherName,
+      requestStatus: request?.status ?? null,
+      requestRejectionSource: (request as any)?.rejection_source ?? null,
+      submission,
+      hasDispute: hasActiveDispute,
+      disputeOpenedByViewer,
+      cancellation: openCancellation ? { requesterType: openCancellation.requesterType } : null,
+      hired: hiredPhase ? { phase: hiredPhase.phase, silentSince: hiredPhase.silentSince } : null,
+    }).view;
+  }, [bounty, lifecycle, thread.loading, hiredReady, role, hiredHelperName, posterOfferCount, submission, hasActiveDispute, disputeOpenedByViewer, openCancellation, hiredPhase, hiredAt, closedOffers.names, otherName, request]);
 
   // The pay-at-accept gate takes over the screen while open, exactly as on
   // the old Requests list.
   if (acceptFundingGate.active) {
-    return <AcceptFundingGate gate={acceptFundingGate} />;
+    return <AcceptFundingGate gate={acceptFundingGate} onLeavePending={() => router.replace(bountyAppTabPath('messages', 'myPostings') as never)} />;
   }
 
-  if (thread.loading && !bounty) {
+  // The first load brings the job and the other person's name together, so
+  // nothing renders a name before it is known.
+  if (thread.loading) {
     return <ScreenLoader />;
   }
 
@@ -415,47 +600,122 @@ function BountyThreadScreen() {
     return (
       <View style={[s.center, { backgroundColor: theme.background }]}>
         <MaterialIcons name="error-outline" size={36} color={theme.textSecondary} />
-        <Text style={s.centerText}>{thread.error || 'This bounty could not be loaded.'}</Text>
+        <Text style={s.centerText}>{thread.error || SHARED_THREAD_SCREEN.notLoaded}</Text>
         <TouchableOpacity onPress={() => router.back()} style={s.centerBtn} accessibilityRole="button">
-          <Text style={s.centerBtnText}>Go back</Text>
+          <Text style={s.centerBtnText}>{SHARED_THREAD_SCREEN.goBack}</Text>
         </TouchableOpacity>
       </View>
     );
   }
 
-  const disputeLabel = hasActiveDispute ? 'View dispute' : 'Raise dispute';
   const cancelPending = bounty.status === 'cancellation_requested' || cancellation?.status === 'pending';
+  const seeJob = role === 'poster' ? POSTER_THREAD_COPY.seeJob : HUNTER_THREAD_COPY.seeJob;
+
+  const openWorkspace = () => {
+    // Back to this job's page if the chat was opened from it, rather than a
+    // second copy on top (Whole-Job Test rerun 2026-11-29).
+    const root = navigation?.getParent?.();
+    const pops = jobPagePopCount(root?.getState?.() as never, { role, bountyId: String(bounty.id) });
+    if (root && pops) {
+      root.dispatch(popAction(pops));
+      return;
+    }
+    router.push(
+      (role === 'poster'
+        ? { pathname: '/postings/[bountyId]', params: { bountyId: String(bounty.id) } }
+        : { pathname: '/in-progress/[bountyId]/hunter', params: { bountyId: String(bounty.id) } }) as never
+    );
+  };
+
+  const otherFirst = firstName(otherName) ?? other.name;
+  const describedPin = pinned
+    ? describePinnedCard(pinned, role, firstName(otherName) ?? '', {
+        amount: bounty.is_for_honor ? null : formatJobAmount(bounty.amount),
+        takeHome: bounty.is_for_honor ? null : formatJobAmount(calculateHunterEarnings(bounty.amount).net),
+      })
+    : null;
+  // Waiting on a hired helper: the job page's words, never "working on it"
+  // for a helper who hasn't said a word (E2E-04/05).
+  const pinnedCopy =
+    describedPin && pinned?.mode === 'waiting' && pinned.event.kind === 'hired' && role === 'poster' && stageView
+      ? { ...describedPin, title: stageView.now, text: stageView.money?.text ?? null }
+      : describedPin;
+  const aboveComposer =
+    pinned && pinnedCopy ? (
+      <PinnedNextStep
+        copy={pinnedCopy}
+        yourTurn={pinned.mode === 'your_turn'}
+        busy={busyEventId === pinned.event.id}
+        onPress={pinned.event.action ? () => void onCardAction(pinned.event.action!, pinned.event) : undefined}
+      />
+    ) : null;
 
   const topBanner = (
     <View style={s.banner}>
+      <JobStrip
+        input={{
+          role,
+          viewerId: viewerId ?? null,
+          counterpartId: counterpart?.id ?? null,
+          bounty,
+          counterpartName: otherFirst,
+          paymentState,
+          moneyKind: stageView?.money?.kind ?? null,
+        }}
+        onOpenJob={openWorkspace}
+      />
+      {thread.otherJobs.length > 0 && counterpart ? (
+        <View style={s.otherJobs} testID="thread-other-jobs">
+          <Text style={s.otherJobsHeading}>
+            {JOB_CHAT_COPY.otherJobsWith(otherFirst, thread.otherJobs.length)}
+          </Text>
+          {thread.otherJobs.map(job => (
+            <TouchableOpacity
+              key={job.bountyId}
+              style={s.otherJobRow}
+              accessibilityRole="link"
+              accessibilityLabel={JOB_CHAT_COPY.openOtherJob(job.title)}
+              onPress={() => {
+                const params: Record<string, string> = { bountyId: job.bountyId, role: job.role };
+                if (job.role === 'poster') params.with = counterpart.id;
+                router.push({ pathname: '/tabs/bounty-thread/[bountyId]', params } as never);
+              }}
+            >
+              <Text style={s.otherJobTitle} numberOfLines={3}>
+                {job.title}
+              </Text>
+              <MaterialIcons name="chevron-right" size={24} color={theme.primaryLight} />
+            </TouchableOpacity>
+          ))}
+        </View>
+      ) : null}
       <View style={s.bannerTop}>
-        {lifecycle && <StatusBadge status={lifecycle.status} />}
-        <Text style={s.bannerText} numberOfLines={1}>
-          {lifecycle?.headline ?? bounty.title}
-        </Text>
-        <Text style={s.bannerAmount}>{bounty.is_for_honor ? 'Honor' : `$${bounty.amount}`}</Text>
+        {stageView ? (
+          // The job page's "what's happening" sentence for this stage
+          // ("3 people want to help.", "Ana is your helper.").
+          <Text style={s.bannerText} numberOfLines={3} testID="thread-stage-line">
+            {stageView.now}
+          </Text>
+        ) : (
+          <View
+            style={s.bannerLoading}
+            accessible
+            accessibilityRole="progressbar"
+            accessibilityLabel="Loading where the job is"
+            testID="thread-stage-loading"
+          />
+        )}
+        <Text style={s.bannerAmount}>{formatJobAmount(bounty.amount, bounty.is_for_honor)}</Text>
       </View>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.toolRow}>
-        {/* The poster's way to edit or cancel: Inbox rows open this thread,
-            so the chip says where those actions live. */}
-        <ToolChip
-          icon={role === 'poster' ? 'tune' : 'visibility'}
-          label={role === 'poster' ? 'Manage bounty' : 'Bounty details'}
-          onPress={() => router.push(`/bounty/${bounty.id}` as never)}
-          theme={theme}
-        />
-        <ToolChip
-          icon={hasActiveDispute ? 'gavel' : 'report-problem'}
-          label={disputeLabel}
-          tone="danger"
-          dimmed={!hasHunter && !hasActiveDispute}
-          onPress={openDispute}
-          theme={theme}
-        />
+        {/* Editing, cancelling and reporting a problem all live on the job
+            page (its "What's going on?" sheet has the report options), so
+            the chat links there instead of repeating them. */}
+        <ToolChip icon="assignment" label={seeJob} onPress={openWorkspace} theme={theme} />
         {role === 'hunter' && (
           <ToolChip
             icon={cancelPending ? 'hourglass-empty' : 'cancel'}
-            label={cancelPending ? 'Cancellation pending' : 'Request cancellation'}
+            label={cancelPending ? HUNTER_THREAD_COPY.cancelPending : HUNTER_THREAD_COPY.requestCancel}
             tone="warning"
             dimmed={!isAcceptedHunter || !isWorking || hasActiveDispute}
             onPress={requestCancellation}
@@ -466,30 +726,30 @@ function BountyThreadScreen() {
     </View>
   );
 
+  const messageLabel =
+    role === 'poster' ? POSTER_THREAD_COPY.messageButton(other.name) : HUNTER_THREAD_COPY.messageButton(other.name);
   const composerOverride = thread.conversation ? undefined : canStartChat ? (
     <TouchableOpacity
       style={s.startChat}
       onPress={startChat}
       disabled={startingChat}
       accessibilityRole="button"
-      accessibilityLabel={`Message ${counterpartName}`}
+      accessibilityLabel={messageLabel}
     >
       {startingChat ? (
         <ActivityIndicator color="#fff" />
       ) : (
         <>
           <MaterialIcons name="chat-bubble" size={18} color="#fff" />
-          <Text style={s.startChatText}>Message {counterpartName}</Text>
+          <Text style={s.startChatText}>{messageLabel}</Text>
         </>
       )}
     </TouchableOpacity>
   ) : (
     <View style={s.lockedComposer}>
-      <MaterialIcons name="lock-outline" size={16} color={theme.textSecondary} />
+      <MaterialIcons name="lock-outline" size={18} color={theme.textSecondary} />
       <Text style={s.lockedText}>
-        {counterpart
-          ? `Chat opens once ${counterpartName} messages you or hires you.`
-          : 'Applicants will show up in your inbox as soon as they apply.'}
+        {role === 'poster' ? POSTER_THREAD_COPY.noOffersComposer : HUNTER_THREAD_COPY.lockedComposer(other.name)}
       </Text>
     </View>
   );
@@ -500,21 +760,29 @@ function BountyThreadScreen() {
         key={conversation.id}
         conversation={conversation}
         onBack={() => router.back()}
+        // The thread knows who it is with; the header never falls back to
+        // the conversation's participants (which showed the viewer's own name).
+        headerTitle={otherName ?? other.Name}
         headerSubtitle={bounty.title}
         headerRight={
           <TouchableOpacity
-            onPress={() => router.push(`/bounty/${bounty.id}` as never)}
-            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            onPress={openWorkspace}
+            style={s.headerButton}
             accessibilityRole="button"
-            accessibilityLabel={role === 'poster' ? 'Manage bounty' : 'View bounty details'}
+            accessibilityLabel={seeJob}
           >
-            <MaterialIcons name="info-outline" size={22} color={theme.text} />
+            <MaterialIcons name="info-outline" size={24} color={theme.text} />
           </TouchableOpacity>
         }
         topBanner={topBanner}
         timelineItems={timelineItems}
         composerOverride={composerOverride}
+        aboveComposer={aboveComposer}
         onMessageSent={() => markEngaged('message')}
+        // The server's own messages ("Applied to this bounty.", "Accepted the
+        // application.", "Submitted the work for review.", "Released the
+        // payment.") each repeat a timeline card built from the same row.
+        hideServerMessages
       />
 
       {role === 'hunter' && (
@@ -553,26 +821,6 @@ function BountyThreadScreen() {
           }}
         />
       )}
-
-      <WorkflowDisputeModal
-        visible={showDispute}
-        bountyId={String(bounty.id)}
-        bountyTitle={bounty.title}
-        initiatorId={String(viewerId || '')}
-        respondentId={String(
-          role === 'hunter' ? bounty.poster_id || bounty.user_id || '' : bounty.accepted_by || counterpart?.id || ''
-        )}
-        stage={bounty.status === 'in_progress' ? 'in_progress' : 'review_verify'}
-        onClose={() => setShowDispute(false)}
-        onDisputeCreated={disputeId => {
-          setShowDispute(false);
-          reload();
-          Alert.alert('Dispute Filed', 'Your dispute has been submitted.', [
-            { text: 'View', onPress: () => router.push(`/dispute/${disputeId}` as never) },
-            { text: 'OK' },
-          ]);
-        }}
-      />
     </>
   );
 }
@@ -608,8 +856,8 @@ function ToolChip({
         flexDirection: 'row',
         alignItems: 'center',
         gap: 6,
-        paddingHorizontal: 12,
-        paddingVertical: 7,
+        paddingHorizontal: 14,
+        minHeight: 48,
         borderRadius: 999,
         backgroundColor: theme.surfaceSecondary,
         borderWidth: 1,
@@ -617,14 +865,17 @@ function ToolChip({
         opacity: dimmed ? 0.5 : 1,
       }}
     >
-      <MaterialIcons name={icon} size={15} color={color} />
-      <Text style={{ color, fontSize: 13, fontWeight: '700' }}>{label}</Text>
+      <MaterialIcons name={icon} size={18} color={color} />
+      <Text style={{ color, fontSize: 15, fontWeight: '700' }}>{label}</Text>
     </TouchableOpacity>
   );
 }
 
 function makeStyles(t: AppTheme) {
   return StyleSheet.create({
+    rolePicker: { flex: 1, justifyContent: 'center', padding: 24, gap: 12, backgroundColor: t.background },
+    rolePickerTitle: { color: t.text, fontSize: 22, fontWeight: '800' },
+    rolePickerText: { color: t.textSecondary, fontSize: 16 },
     center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 12 },
     centerText: { color: t.textSecondary, fontSize: 15, textAlign: 'center' },
     centerBtn: { paddingHorizontal: 18, paddingVertical: 10, borderRadius: 999, backgroundColor: t.primary },
@@ -643,7 +894,23 @@ function makeStyles(t: AppTheme) {
       gap: 8,
       paddingHorizontal: 16,
     },
-    bannerText: { flex: 1, color: t.text, fontSize: 13, fontWeight: '600' },
+    otherJobs: { paddingHorizontal: 16, gap: 4 },
+    otherJobsHeading: { color: t.textSecondary, fontSize: 15, fontWeight: '600' },
+    otherJobRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      minHeight: 48,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      borderRadius: 12,
+      backgroundColor: t.surfaceSecondary,
+    },
+    otherJobTitle: { flex: 1, color: t.primaryLight, fontSize: 17, fontWeight: '600' },
+    bannerText: { flex: 1, color: t.text, fontSize: 15, fontWeight: '600' },
+    // Loading bar where the stage line goes, one line of text tall.
+    bannerLoading: { flex: 1, height: 16, borderRadius: 6, backgroundColor: t.surfaceSecondary },
+    headerButton: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
     bannerAmount: { color: t.primaryLight, fontSize: 16, fontWeight: '800' },
     toolRow: { gap: 8, paddingHorizontal: 16 },
     startChat: {
@@ -651,14 +918,14 @@ function makeStyles(t: AppTheme) {
       alignItems: 'center',
       justifyContent: 'center',
       gap: 8,
-      minHeight: 48,
+      minHeight: 56,
       borderRadius: t.radius.lg,
       backgroundColor: t.primary,
       borderWidth: 1,
       borderColor: withAlpha(t.primary, 0.6),
       ...t.shadows.brand,
     },
-    startChatText: { color: '#fff', fontSize: 15, fontWeight: '700' },
+    startChatText: { color: '#fff', fontSize: 17, fontWeight: '700' },
     lockedComposer: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -667,6 +934,6 @@ function makeStyles(t: AppTheme) {
       borderRadius: 16,
       backgroundColor: t.surfaceSecondary,
     },
-    lockedText: { flex: 1, color: t.textSecondary, fontSize: 13 },
+    lockedText: { flex: 1, color: t.textSecondary, fontSize: 15, lineHeight: 21 },
   });
 }

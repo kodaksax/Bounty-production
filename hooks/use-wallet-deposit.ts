@@ -11,6 +11,7 @@ import { describePaymentFailure } from '../lib/utils/payment-failure-message';
 import { failureEventProps, type FailureEventProps } from '../lib/utils/stripe-error';
 import { useWallet } from '../lib/wallet-context';
 import { useAuthContext } from './use-auth-context';
+import { useSingleFlight } from './useSingleFlight';
 
 export interface DepositSuccessInfo {
   amount: number;
@@ -34,6 +35,8 @@ export interface DepositResult {
    * 'failed'.
    */
   failure?: FailureEventProps;
+  /** The charge, when there is or may be one ('succeeded' / 'pending'). */
+  paymentIntentId?: string;
 }
 
 const failed = (code: string): DepositResult => ({
@@ -266,7 +269,7 @@ Platform.OS === 'ios'
 
       if (result.success) {
         await settleDeposit(numAmount, result.paymentIntentId, 'card');
-        return { outcome: 'succeeded' };
+        return { outcome: 'succeeded', paymentIntentId: result.paymentIntentId };
       }
       showFailure(result.failure);
       return { outcome: 'failed', failure: result.failure };
@@ -306,10 +309,10 @@ Platform.OS === 'ios'
         await settleDeposit(numAmount, result.paymentIntentId, 'paymentSheet');
         // A card saved inside the sheet becomes the one-tap card next time.
         loadPaymentMethods().catch(() => {});
-        return { outcome: 'succeeded' };
+        return { outcome: 'succeeded', paymentIntentId: result.paymentIntentId };
       }
       if (result.outcome === 'cancelled') return { outcome: 'cancelled' };
-      if (result.outcome === 'pending') return { outcome: 'pending' };
+      if (result.outcome === 'pending') return { outcome: 'pending', paymentIntentId: result.paymentIntentId };
       showFailure(result.failure);
       return { outcome: 'failed', failure: result.failure };
     } catch (err: any) {
@@ -384,7 +387,7 @@ Platform.OS === 'ios'
 
       if (result.success) {
         await settleDeposit(numAmount, result.paymentIntentId, 'applePay');
-        return { outcome: 'succeeded' };
+        return { outcome: 'succeeded', paymentIntentId: result.paymentIntentId };
       } else if (result.errorCode === 'cancelled') {
         // user cancelled - no alert
         return { outcome: 'cancelled' };
@@ -400,6 +403,14 @@ Platform.OS === 'ios'
       setIsProcessing(false);
     }
   };
+
+  // One deposit at a time, across all three payment methods. `isProcessing`
+  // is React state, so it disables the buttons a render late: a fast double
+  // tap could start a second PaymentIntent while the first was confirming
+  // (createPaymentIntentSecure's own duplicate check is released once the
+  // intent is created, before confirmation). A call made while a deposit is
+  // in flight receives that deposit's outcome instead of starting another.
+  const depositFlight = useSingleFlight();
 
   return {
     isProcessing,
@@ -419,9 +430,9 @@ Platform.OS === 'ios'
     stripeLoading,
     stripeError,
     loadPaymentMethods,
-    payWithCard,
-    payWithApplePay,
-    payWithPaymentSheet,
+    payWithCard: (numAmount: number) => depositFlight.run(() => payWithCard(numAmount)),
+    payWithApplePay: (numAmount: number) => depositFlight.run(() => payWithApplePay(numAmount)),
+    payWithPaymentSheet: (numAmount: number) => depositFlight.run(() => payWithPaymentSheet(numAmount)),
   };
 }
 

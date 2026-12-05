@@ -2,10 +2,11 @@
  * Senior-first poster audit (2026-11-14), fixes 3 and 6: the job page now
  * opens PosterReviewModal for both the completion review and "Leave a review".
  *
- *  - Review (fix 3): opening it releases nothing. "Proceed to Payout" leads
- *    to the "Complete and release payment? … cannot be undone" step. Its
- *    "Approve and pay $X" button only opens a second confirmation;
- *    approveAndRelease runs only from that confirmation's "Yes, pay $X".
+ *  - Review (fix 3): opening it releases nothing. It opens straight on the
+ *    design's review screen (I), "Is the job finished?", with the helper's
+ *    note and the irreversible consequence; the old "Review Submission" view
+ *    no longer comes first. Its "Approve and pay $X" button pays out in one
+ *    tap; approveAndRelease runs only from that button, once.
  *  - startOnRating (fix 6): opens straight on the rating step, even for a
  *    completed job with no submission row (the payout screen's toggle can
  *    complete one without it). It submits through completionService.submitRating
@@ -105,18 +106,19 @@ beforeEach(() => {
 });
 
 describe('PosterReviewModal from the job page', () => {
-  it('review: opening and "Proceed to Payout" release nothing; the irreversible-payout step comes first', async () => {
+  it('review: opens straight on "Is the job finished?" and releases nothing', async () => {
     mockGetSubmissionForReview.mockResolvedValue(PENDING);
     renderModal();
-    expect(await screen.findByText('Proceed to Payout')).toBeTruthy();
+    expect(await screen.findByText('Is the job finished?')).toBeTruthy();
     expect(mockGetSubmissionForReview).toHaveBeenCalledWith('b1', 'hunter-1');
-    expect(mockApproveAndRelease).not.toHaveBeenCalled();
-
-    fireEvent.press(screen.getByText('Proceed to Payout'));
-    expect(screen.getByText('Complete and release payment?')).toBeTruthy();
-    expect(screen.getByText('Once you continue, this action cannot be undone.')).toBeTruthy();
-    expect(screen.getByLabelText('Approve and pay $60.00')).toBeTruthy();
-    expect(screen.queryByLabelText('Yes, pay $60.00')).toBeNull();
+    // The old "Review Submission" view is gone, not shown first.
+    expect(screen.queryByText('Proceed to Payout')).toBeNull();
+    expect(screen.queryByText('Review Submission')).toBeNull();
+    expect(screen.getByTestId('review-note')).toBeTruthy();
+    expect(screen.getByText('“All cleared out.”')).toBeTruthy();
+    expect(screen.getByText("This can't be undone")).toBeTruthy();
+    expect(screen.getByLabelText('Approve and pay ana_hunts $60')).toBeTruthy();
+    expect(screen.queryByLabelText('Yes, pay ana_hunts $60')).toBeNull();
     expect(mockApproveAndRelease).not.toHaveBeenCalled();
   });
 
@@ -126,8 +128,8 @@ describe('PosterReviewModal from the job page', () => {
     renderModal({ startOnRating: true, onComplete });
     expect(await screen.findByText('Rate ana_hunts')).toBeTruthy();
     expect(screen.queryByText('No submission yet')).toBeNull();
-    expect(screen.queryByLabelText('Approve and pay $60.00')).toBeNull();
-    expect(screen.queryByLabelText('Yes, pay $60.00')).toBeNull();
+    expect(screen.queryByLabelText('Approve and pay ana_hunts $60')).toBeNull();
+    expect(screen.queryByLabelText('Yes, pay ana_hunts $60')).toBeNull();
 
     fireEvent.press(screen.getByLabelText('Give 5 stars'));
     await act(async () => {
@@ -158,19 +160,17 @@ describe('PosterReviewModal from the job page', () => {
 });
 
 /**
- * Approve and pay: the two taps (two double taps under VoiceOver/TalkBack,
- * which activate a button's onPress). Found by accessibility label, as a
- * screen reader finds them.
+ * Approve and pay: one tap (one double tap under VoiceOver/TalkBack). Found
+ * by accessibility label, as a screen reader finds it.
  */
-async function approveAndPay(amount = '$60.00') {
-  fireEvent.press(screen.getByLabelText(`Approve and pay ${amount}`));
+async function approveAndPay(amount = 'ana_hunts $60') {
   await act(async () => {
-    fireEvent.press(screen.getByLabelText(`Yes, pay ${amount}`));
+    fireEvent.press(screen.getByLabelText(`Approve and pay ${amount}`));
   });
 }
 
 async function openPayoutStep() {
-  fireEvent.press(await screen.findByText('Proceed to Payout'));
+  await screen.findByText('Is the job finished?');
 }
 
 function lastAlertCall(): [string, string, any[]] {
@@ -184,54 +184,20 @@ describe('QA pass 2: accessibility and failure states (2026-11-15)', () => {
     mockGetSubmissionForReview.mockResolvedValue(PENDING);
   });
 
-  it('moves screen-reader focus to the payment confirmation question', async () => {
-    const confirmationQuestionHostNode = {};
-    renderModal({}, {
-      createNodeMock: element =>
-        element.props.children === 'Pay ana_hunts $60.00?' ? confirmationQuestionHostNode : {},
-    });
-    await openPayoutStep();
-    fireEvent.press(screen.getByLabelText('Approve and pay $60.00'));
-
-    await waitFor(() => {
-      expect(AccessibilityInfo.sendAccessibilityEvent).toHaveBeenCalledWith(
-        confirmationQuestionHostNode,
-        'focus'
-      );
-    });
-  });
-
-  it('approve-and-pay is two labelled buttons; only "Yes, pay" releases, exactly once', async () => {
+  it('approve-and-pay is one labelled button that releases, exactly once', async () => {
     mockApproveAndRelease.mockResolvedValue(true);
     renderModal();
     await openPayoutStep();
 
-    // Step 1: a plain button. Activating it (a tap, or a screen reader's
-    // double tap) only opens the confirmation.
-    const approve = screen.getByLabelText('Approve and pay $60.00');
+    const approve = screen.getByLabelText('Approve and pay ana_hunts $60');
     expect(approve.props.accessibilityRole).toBe('button');
-    expect(approve.props.accessibilityHint).toBe('Asks you to confirm first.');
+    expect(approve.props.accessibilityHint).toBe("Pays now. This can't be undone.");
     expect(approve.props.accessibilityHint).not.toMatch(/drag|slide|swipe/i);
     expect(approve.props.accessibilityActions).toBeUndefined();
-    fireEvent.press(approve);
-    expect(mockApproveAndRelease).not.toHaveBeenCalled();
-
-    // Step 2: the confirmation states who is paid, how much, and that it's final.
-    expect(screen.getByText('Pay ana_hunts $60.00?')).toBeTruthy();
-    expect(screen.getByText("Once you approve, this can't be undone.")).toBeTruthy();
-    const yes = screen.getByLabelText('Yes, pay $60.00');
-    const notYet = screen.getByLabelText('Not yet');
-    for (const button of [yes, notYet]) {
-      expect(button.props.accessibilityRole).toBe('button');
-      expect(button.props.accessibilityState).toEqual(expect.objectContaining({ disabled: false }));
-      expect(button.props.accessibilityHint).not.toMatch(/drag|slide|swipe/i);
-    }
-    expect(yes.props.accessibilityHint).toBe("This can't be undone.");
-    expect(notYet.props.accessibilityHint).toBe('Goes back without paying anything.');
-    expect(mockApproveAndRelease).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText(/^Yes, pay/)).toBeNull();
 
     await act(async () => {
-      fireEvent.press(yes);
+      fireEvent.press(approve);
     });
     await waitFor(() => expect(mockApproveAndRelease).toHaveBeenCalledTimes(1));
     expect(mockApproveAndRelease.mock.calls[0][0]).toEqual(
@@ -239,38 +205,20 @@ describe('QA pass 2: accessibility and failure states (2026-11-15)', () => {
     );
   });
 
-  it('"Not yet" backs out without paying, and the header back steps back one level', async () => {
-    renderModal();
-    await openPayoutStep();
-    fireEvent.press(screen.getByLabelText('Approve and pay $60.00'));
-    fireEvent.press(screen.getByLabelText('Not yet'));
-    expect(screen.queryByLabelText('Yes, pay $60.00')).toBeNull();
-    expect(screen.getByLabelText('Approve and pay $60.00')).toBeTruthy();
-    expect(screen.getByText('Complete and release payment?')).toBeTruthy();
-
-    fireEvent.press(screen.getByLabelText('Approve and pay $60.00'));
-    fireEvent.press(screen.getByLabelText('Back to previous step'));
-    expect(screen.queryByLabelText('Yes, pay $60.00')).toBeNull();
-    expect(screen.getByText('Complete and release payment?')).toBeTruthy();
-    expect(mockApproveAndRelease).not.toHaveBeenCalled();
-  });
-
-  it('a double tap on "Yes, pay" releases once, and both buttons are disabled while it is in flight', async () => {
+  it('a double tap on "Approve and pay" releases once, and the button is disabled while it is in flight', async () => {
     let resolveRelease: (ok: boolean) => void = () => {};
     mockApproveAndRelease.mockReturnValue(new Promise<boolean>(r => { resolveRelease = r; }));
     renderModal();
     await openPayoutStep();
-    fireEvent.press(screen.getByLabelText('Approve and pay $60.00'));
     // Both taps inside one render, before the button re-renders as disabled.
-    const yes = screen.getByLabelText('Yes, pay $60.00');
+    const approve = screen.getByLabelText('Approve and pay ana_hunts $60');
     act(() => {
-      fireEvent.press(yes);
-      fireEvent.press(yes);
+      fireEvent.press(approve);
+      fireEvent.press(approve);
     });
     const busy = screen.getByLabelText('Sending payment');
     expect(busy.props.disabled).toBe(true);
     expect(busy.props.accessibilityState).toEqual(expect.objectContaining({ disabled: true, busy: true }));
-    expect(screen.getByLabelText('Not yet').props.disabled).toBe(true);
     fireEvent.press(busy);
     await act(async () => {
       resolveRelease(true);
@@ -307,15 +255,12 @@ describe('QA pass 2: accessibility and failure states (2026-11-15)', () => {
     expect(message).not.toMatch(/approved/i);
     expect(message).not.toMatch(/nothing was (paid|charged)/i);
     expect(message).toMatch(/check the job's Payment section/);
-    expect(screen.getByText('Complete and release payment?')).toBeTruthy();
+    expect(screen.getByText('Is the job finished?')).toBeTruthy();
     expect(screen.queryByTestId('review-approved-banner')).toBeNull();
-    // The "Yes, pay" step is not left armed: back to the single button,
-    // enabled again, so a retry is a deliberate two-step choice.
-    expect(screen.queryByLabelText('Yes, pay $60.00')).toBeNull();
-    expect(screen.getByLabelText('Approve and pay $60.00').props.disabled).toBe(false);
+    // Back to the button, enabled again, so a retry is a deliberate tap.
+    expect(screen.getByLabelText('Approve and pay ana_hunts $60').props.disabled).toBe(false);
     expect(mockApproveAndRelease).toHaveBeenCalledTimes(1);
     // Closing after a failure is a plain close, not "done".
-    fireEvent.press(screen.getByLabelText('Back to previous step'));
     fireEvent.press(screen.getByLabelText('Close'));
     expect(onComplete).not.toHaveBeenCalled();
   });
@@ -350,11 +295,11 @@ describe('QA pass 2: accessibility and failure states (2026-11-15)', () => {
     renderModal();
     expect(await screen.findByText("Couldn't load the submitted work")).toBeTruthy();
     expect(screen.queryByText('No submission yet')).toBeNull();
-    expect(screen.queryByText('Proceed to Payout')).toBeNull();
+    expect(screen.queryByText('Is the job finished?')).toBeNull();
     await act(async () => {
       fireEvent.press(screen.getByText('Try again'));
     });
-    expect(await screen.findByText('Proceed to Payout')).toBeTruthy();
+    expect(await screen.findByText('Is the job finished?')).toBeTruthy();
     expect(mockGetSubmissionForReview).toHaveBeenNthCalledWith(1, 'b1', 'hunter-1');
     expect(mockGetSubmissionForReview).toHaveBeenNthCalledWith(2, 'b1', 'hunter-1');
     expect(mockApproveAndRelease).not.toHaveBeenCalled();
@@ -388,21 +333,29 @@ describe('QA pass 2: accessibility and failure states (2026-11-15)', () => {
       buttons.find((b: any) => b.text === 'Try again').onPress();
     });
     await waitFor(() => expect(mockSubmitRating).toHaveBeenCalledTimes(2));
-    expect(lastAlertCall()[0]).toBe('Thanks for your review');
+    expect(await screen.findByText('Thanks, your rating was saved')).toBeTruthy();
   });
 
-  it('a saved review claims nothing about payment', async () => {
+  // Whole-Job Test rerun (2026-11-29): "Submit review does nothing" on web.
+  // The thanks was an Alert, which react-native-web drops; it is in the sheet now.
+  it('a saved review says so in the sheet, claims nothing about payment, and Done closes it', async () => {
     mockGetSubmissionForReview.mockResolvedValue(null);
-    renderModal({ startOnRating: true });
+    const onClose = jest.fn();
+    const onComplete = jest.fn();
+    renderModal({ startOnRating: true, onClose, onComplete });
     fireEvent.press(await screen.findByLabelText('Give 5 stars'));
     await act(async () => {
       fireEvent.press(screen.getByText('Submit review'));
     });
-    await waitFor(() => expect(Alert.alert).toHaveBeenCalled());
-    const [title, message] = lastAlertCall();
-    expect(title).toBe('Thanks for your review');
-    expect(message).toBe('You rated ana_hunts 5 stars.');
-    expect(message).not.toMatch(/payment|released/i);
+    expect(await screen.findByText('Thanks, your rating was saved')).toBeTruthy();
+    const message = screen.getByText('You gave ana_hunts 5 stars.');
+    expect(String(message.props.children)).not.toMatch(/payment|released/i);
+    expect(Alert.alert).not.toHaveBeenCalled();
+    expect(screen.queryByText('Submit review')).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.press(screen.getByTestId('rating-saved-done'));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onComplete).toHaveBeenCalledWith({ ratingOffered: true });
   });
 
   it('a double tap on "Submit review" sends one review', async () => {
@@ -431,23 +384,19 @@ describe('QA pass 2: accessibility and failure states (2026-11-15)', () => {
     expect(submit.props.accessibilityHint).toBe('Choose a star rating first');
   });
 
-  it('for-honor jobs confirm "mark complete", never "pay"', async () => {
+  it('for-honor jobs "mark complete", never "pay"', async () => {
     mockApproveAndRelease.mockResolvedValue(true);
     renderModal({ isForHonor: true, bountyAmount: 0 });
     await openPayoutStep();
     expect(screen.queryByLabelText(/pay/i)).toBeNull();
-    fireEvent.press(screen.getByLabelText('Approve and mark complete'));
-    expect(screen.getByText('Mark this job complete for ana_hunts?')).toBeTruthy();
-    expect(screen.queryByLabelText(/pay/i)).toBeNull();
-    expect(mockApproveAndRelease).not.toHaveBeenCalled();
     await act(async () => {
-      fireEvent.press(screen.getByLabelText('Yes, mark complete'));
+      fireEvent.press(screen.getByLabelText('Approve and mark complete'));
     });
     await waitFor(() => expect(mockApproveAndRelease).toHaveBeenCalledTimes(1));
     expect(mockApproveAndRelease.mock.calls[0][0]).toEqual(expect.objectContaining({ isForHonor: true }));
   });
 
-  it('Android back steps back from the confirm step instead of dropping the poster out', async () => {
+  it('Android back on the review closes the sheet without paying', async () => {
     const onClose = jest.fn();
     renderModal({ onClose });
     await openPayoutStep();
@@ -455,7 +404,96 @@ describe('QA pass 2: accessibility and failure states (2026-11-15)', () => {
     await act(async () => {
       screen.UNSAFE_getByType(Modal).props.onRequestClose();
     });
-    expect(onClose).not.toHaveBeenCalled();
-    expect(screen.getByText('Proceed to Payout')).toBeTruthy();
+    expect(mockApproveAndRelease).not.toHaveBeenCalled();
+  });
+
+  it('"Something isn\'t finished" asks for changes, and back returns to the review', async () => {
+    renderModal();
+    await openPayoutStep();
+    fireEvent.press(screen.getByTestId('approve-something-unfinished'));
+    expect(screen.getByPlaceholderText('Describe the changes needed...')).toBeTruthy();
+    expect(screen.queryByText('Is the job finished?')).toBeNull();
+    fireEvent.press(screen.getByLabelText('Back to previous step'));
+    expect(screen.getByText('Is the job finished?')).toBeTruthy();
+    expect(mockApproveAndRelease).not.toHaveBeenCalled();
+  });
+});
+
+describe('No other screen shows before the review (2026-11-23)', () => {
+  const baseProps = {
+    bountyId: 'b1',
+    hunterId: 'hunter-1',
+    hunterName: 'ana_hunts',
+    bountyAmount: 60,
+    isForHonor: false,
+    architecture: 'v1' as const,
+    onClose: jest.fn(),
+    onComplete: jest.fn(),
+  };
+
+  it('the photos and files the helper sent are on the review screen itself', async () => {
+    mockGetSubmissionForReview.mockResolvedValue({
+      ...PENDING,
+      proof_items: [
+        { id: 'p1', type: 'image', name: 'Empty garage', url: 'https://example.test/a.jpg' },
+        { id: 'f1', type: 'file', name: 'receipt.pdf', url: 'https://example.test/r.pdf', size: 2048 },
+      ],
+    });
+    renderModal();
+    expect(await screen.findByText('Is the job finished?')).toBeTruthy();
+    expect(screen.getByTestId('review-proof-photos')).toBeTruthy();
+    expect(screen.getByLabelText('Empty garage')).toBeTruthy();
+    expect(screen.getByLabelText('View attachment receipt.pdf')).toBeTruthy();
+  });
+
+  it('approved work that still needs a rating opens on the rating step, with nothing in between', async () => {
+    let resolveRated: (v: boolean) => void = () => {};
+    mockHasRated.mockReturnValue(new Promise<boolean>((r) => { resolveRated = r; }));
+    mockGetSubmissionForReview.mockResolvedValue({ ...PENDING, status: 'approved' });
+    renderModal();
+    // While the rating check is in flight, the sheet is still loading.
+    await waitFor(() => expect(mockHasRated).toHaveBeenCalledWith('poster-1', 'b1', 'hunter-1'));
+    expect(screen.getByText('Loading the submitted work…')).toBeTruthy();
+    expect(screen.queryByText('Is the job finished?')).toBeNull();
+    expect(screen.queryByText('You already approved this work')).toBeNull();
+    await act(async () => {
+      resolveRated(false);
+    });
+    expect(await screen.findByText('Rate ana_hunts')).toBeTruthy();
+    expect(screen.queryByLabelText(/Approve and pay/)).toBeNull();
+  });
+
+  it('approved and already rated: says so, and offers no payment', async () => {
+    mockHasRated.mockResolvedValue(true);
+    mockGetSubmissionForReview.mockResolvedValue({ ...PENDING, status: 'approved' });
+    renderModal();
+    expect(await screen.findByText('You already approved this work')).toBeTruthy();
+    expect(screen.queryByLabelText(/Approve and pay/)).toBeNull();
+    expect(screen.queryByText('Rate ana_hunts')).toBeNull();
+  });
+
+  it('work sent back for a change offers no payment', async () => {
+    mockGetSubmissionForReview.mockResolvedValue({ ...PENDING, status: 'revision_requested' });
+    renderModal();
+    expect(await screen.findByText('You asked ana_hunts for a change')).toBeTruthy();
+    expect(screen.queryByLabelText(/Approve and pay/)).toBeNull();
+  });
+
+  it('reopening starts on the loading state, not on the last opening', async () => {
+    mockGetSubmissionForReview.mockResolvedValue(PENDING);
+    const view = render(<PosterReviewModal visible {...baseProps} />);
+    expect(await screen.findByText('Is the job finished?')).toBeTruthy();
+    view.rerender(<PosterReviewModal visible={false} {...baseProps} />);
+
+    let resolveLoad: (v: unknown) => void = () => {};
+    mockGetSubmissionForReview.mockReturnValue(new Promise((r) => { resolveLoad = r; }));
+    view.rerender(<PosterReviewModal visible {...baseProps} />);
+    expect(screen.getByText('Loading the submitted work…')).toBeTruthy();
+    expect(screen.queryByText('No submission yet')).toBeNull();
+    expect(screen.queryByText('Is the job finished?')).toBeNull();
+    await act(async () => {
+      resolveLoad(PENDING);
+    });
+    expect(await screen.findByText('Is the job finished?')).toBeTruthy();
   });
 });

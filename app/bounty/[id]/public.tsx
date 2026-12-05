@@ -35,10 +35,9 @@ import {
   formatBountyStatusLabel,
 } from '../../../lib/utils/bounty-display-status';
 import { StatusPill } from '../../../components/ui/status-pill';
-import { getApplicationSafetyMessage, resolveBountyLifecycle } from '../../../lib/utils/bounty-lifecycle';
+import { getApplicationSafetyMessage, getOwnerJobSurface, resolveBountyLifecycle } from '../../../lib/utils/bounty-lifecycle';
 import { trustSafetyStrings } from '../../../lib/strings/trust-safety';
 import { TrustSafetyNotice } from '../../../components/ui/trust-safety-notice';
-import { HunterEarningsCard } from '../../../components/ui/hunter-earnings-card';
 import { calculateHunterEarnings } from '../../../lib/constants/fees';
 import { ROUTES } from '../../../lib/routes';
 import { getUserFriendlyError } from '../../../lib/utils/error-messages';
@@ -52,6 +51,12 @@ import { formatPostedAgo } from '../../../lib/utils/format-relative-date';
 import { BountyTrustSignals } from '../../../components/bounty-trust-signals';
 import { BountyRequirementsSummary } from '../../../components/bounty-requirements-summary';
 import { withAlpha } from '../../../lib/utils';
+import { FactsList, NoteBox } from '../../../components/poster/blocks';
+import { firstName } from '../../../lib/my-jobs/format';
+import { describeJobFacts, describeTakeHome } from '../../../lib/utils/hunter-stage-copy';
+import { releasesToBountyWallet } from '../../../lib/utils/payment-architecture';
+import { howPaymentWorks, TakeHomeBox } from '../../../components/hunter/take-home-box';
+import { formatDistanceWords } from '../../../lib/utils/poster-stage-copy';
 
 export default function PublicBountyDetail() {
   const { id, source, position } = useLocalSearchParams<{ id?: string; source?: string; position?: string }>();
@@ -62,7 +67,7 @@ export default function PublicBountyDetail() {
   const { theme } = useAppThemeContext();
   const s = useMemo(() => makeStyles(theme), [theme]);
   const { pushColor, popColor } = useBackgroundColor();
-  const { session, isEmailVerified } = useAuthContext();
+  const { session, isEmailVerified, isLoading: isAuthLoading } = useAuthContext();
   const currentUserId = session?.user?.id ?? null;
   const { profile: authProfile } = useAuthProfile();
 
@@ -199,6 +204,30 @@ export default function PublicBountyDetail() {
       String(bounty.poster_id) === String(currentUserId)
     );
   }, [bounty, currentUserId]);
+
+  // The poster and the hired helper belong on their own job page, not this
+  // public one; a direct link must not leave them here (Whole-Job Test rerun).
+  const ownerSurface = useMemo(
+    () =>
+      bounty
+        ? getOwnerJobSurface({
+            viewerId: currentUserId,
+            posterId: bounty.poster_id,
+            userId: bounty.user_id,
+            acceptedBy: bounty.accepted_by,
+          })
+        : null,
+    [bounty, currentUserId]
+  );
+  useEffect(() => {
+    if (!ownerSurface || !bounty) return;
+    const bountyId = String(bounty.id);
+    if (ownerSurface === 'poster') {
+      router.replace({ pathname: '/postings/[bountyId]', params: { bountyId } } as never);
+    } else {
+      router.replace({ pathname: '/in-progress/[bountyId]/hunter', params: { bountyId } } as never);
+    }
+  }, [ownerSurface, bounty, router]);
 
   const viewerRole = useMemo(() => {
     if (!bounty) return 'visitor' as const;
@@ -375,7 +404,7 @@ export default function PublicBountyDetail() {
           [
             {
               text: 'Track it',
-              onPress: () => router.push(`/in-progress/${bounty.id}/hunter`),
+              onPress: () => router.push(`/in-progress/${bounty.id}/hunter?sent=offer`),
             },
             { text: 'Keep browsing', style: 'cancel' },
           ]
@@ -408,8 +437,10 @@ export default function PublicBountyDetail() {
     }
   };
 
-  if (isLoading) {
-    return <ScreenLoader label="Loading bounty..." />;
+  // Wait for the session too: on a cold open it restores after the job loads,
+  // and deciding before it would show a party the public page.
+  if (isLoading || (isAuthLoading && !currentUserId) || ownerSurface) {
+    return <ScreenLoader label="Loading the job…" />;
   }
 
   if (error || !bounty) {
@@ -529,14 +560,68 @@ export default function PublicBountyDetail() {
           {/* What this state means for the person reading it. No action button
               here: the sticky Apply / View-your-application control below is
               already this screen's single primary action. */}
-          {lifecycle && (
+          {/* Focus-first H.1 / X.2: for someone deciding whether to offer, the
+              job's state in a sentence and the facts that matter. Anyone with
+              an application (or the poster) keeps the lifecycle banner. */}
+          {lifecycle && viewerRole === 'visitor' && !isOwnBounty ? (
+            <>
+              {lifecycle.status === 'open' ? (
+                <NoteBox
+                  tone="g"
+                  icon="check-circle"
+                  title="Taking offers"
+                  text={`${firstName((bounty as any).username) ?? 'The poster'} hasn't chosen anyone yet.`}
+                  testID="job-taking-offers"
+                />
+              ) : lifecycle.status === 'in_progress' ? (
+                <NoteBox
+                  tone="n"
+                  icon="lock"
+                  title="Someone's already doing this job"
+                  // DESIGN-GAP: the hire time isn't loaded here, so the handoff's "{when}" is left out.
+                  text={`${firstName((bounty as any).username) ?? 'The poster'} chose a helper, so it isn't taking offers.`}
+                  testID="job-already-taken"
+                />
+              ) : (
+                <BountyStatusPanel state={lifecycle} role={viewerRole} variant="banner" />
+              )}
+              <FactsList
+                testID="job-facts"
+                rows={describeJobFacts({
+                  posterName: (bounty as any).username ?? null,
+                  amount: bounty.amount,
+                  isForHonor: bounty.is_for_honor,
+                  online: bounty.work_type === 'online',
+                  distanceText: formatDistanceWords((bounty as any).distance_miles ?? (bounty as any).distance_mi),
+                  dueText: formatDue((bounty as any).deadline ?? (bounty as any).end_date),
+                }).map((row) => ({ ...row, icon: row.icon as never }))}
+              />
+            </>
+          ) : lifecycle ? (
             <BountyStatusPanel state={lifecycle} role={viewerRole} variant="banner" />
-          )}
+          ) : null}
+
+          {/* "What will I earn?", answered before the decision. Same rule the
+              HunterEarningsCard it replaces used: anyone but the poster, paid
+              jobs only (TakeHomeBox renders nothing for honor or $0). Its
+              "How payment works" link keeps that card's analytics tag. */}
+          {!isOwnBounty ? (
+            <TakeHomeBox
+              takeHome={describeTakeHome({
+                amount: bounty.amount,
+                isForHonor: bounty.is_for_honor,
+                posterName: (bounty as any).username ?? null,
+                releasesToWallet: releasesToBountyWallet(bounty as any),
+              })}
+              onHowItWorks={howPaymentWorks(router, 'hunter_earnings')}
+              testID="job-take-home"
+            />
+          ) : null}
 
           {/* Details Section */}
           <View style={s.detailsCard}>
             <Text style={s.sectionTitle}>Description</Text>
-            <Text style={s.description}>{bounty.description}</Text>
+            <Text style={s.description}>{bounty.description ? `“${bounty.description}”` : ''}</Text>
             <BountyRequirementsSummary value={bounty.requirements_payload} />
             
             <View style={s.infoGrid}>
@@ -585,12 +670,6 @@ export default function PublicBountyDetail() {
             ) : null}
           </View>
 
-          {/* "What will I earn?" — answered before the decision, not after.
-              Only for someone who could actually be paid for this: not the
-              poster, and not a for-honor bounty where there is no money. */}
-          {!isOwnBounty && !bounty.is_for_honor ? (
-            <HunterEarningsCard amount={bounty.amount} />
-          ) : null}
 
         </ScrollView>
 
@@ -638,11 +717,7 @@ export default function PublicBountyDetail() {
               onPress={handleApply}
               disabled={isApplying}
               accessibilityRole="button"
-              accessibilityLabel={
-                bounty.is_for_honor
-                  ? 'Apply for this bounty'
-                  : `Apply for this bounty and earn $${calculateHunterEarnings(bounty.amount).net.toFixed(2)}`
-              }
+              accessibilityLabel="Offer to do this"
               accessibilityState={{ disabled: isApplying, busy: isApplying }}
             >
               <LinearGradient
@@ -652,11 +727,7 @@ export default function PublicBountyDetail() {
               {isApplying ? (
                 <ActivityIndicator color="white" />
               ) : (
-                <Text style={s.actionButtonText}>
-                  {bounty.is_for_honor
-                    ? 'Apply for this bounty'
-                    : `Apply — earn $${calculateHunterEarnings(bounty.amount).net.toFixed(2)}`}
-                </Text>
+                <Text style={s.actionButtonText}>Offer to do this</Text>
               )}
             </TouchableOpacity>
             </>
@@ -668,20 +739,22 @@ export default function PublicBountyDetail() {
               <View style={s.closedNotice}>
                 <MaterialIcons name="lock" size={16} color={theme.textSecondary} />
                 <Text style={s.closedNoticeText}>
-                  This bounty is no longer accepting applications.
+                  {lifecycle?.status === 'in_progress'
+                    ? "Someone's already doing this job, so it isn't taking offers."
+                    : 'This bounty is no longer accepting applications.'}
                 </Text>
               </View>
               <TouchableOpacity
                 style={s.actionButton}
                 onPress={() => router.replace(`${ROUTES.TABS.BOUNTY_APP}?tab=bounty` as never)}
                 accessibilityRole="button"
-                accessibilityLabel="Browse other bounties"
+                accessibilityLabel="Find more work"
               >
                 <LinearGradient
                   colors={[theme.primary, theme.primary]}
                   style={[StyleSheet.absoluteFillObject, { borderRadius: 16 }]}
                 />
-                <Text style={s.actionButtonText}>Browse other bounties</Text>
+                <Text style={s.actionButtonText}>Find more work</Text>
               </TouchableOpacity>
             </>
           )}
@@ -693,6 +766,9 @@ export default function PublicBountyDetail() {
           bounty={{ amount: bounty.amount, is_for_honor: bounty.is_for_honor, category: bounty.category }}
           netEarnings={calculateHunterEarnings(bounty.amount).net}
           grossAmount={calculateHunterEarnings(bounty.amount).gross}
+          jobTitle={bounty.title}
+          posterName={(bounty as any).username ?? null}
+          releasesToWallet={releasesToBountyWallet(bounty as any)}
           isSubmitting={isApplying}
           onCancel={() => setShowPitchModal(false)}
           onSubmit={submitApplication}
@@ -1047,4 +1123,12 @@ function makeStyles(t: AppTheme) {
       letterSpacing: 0.5,
     },
   });
+}
+
+/** "By Saturday, Nov 29" for a due date; null when there isn't one. */
+function formatDue(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  return `By ${d.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })}`;
 }

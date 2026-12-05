@@ -24,9 +24,9 @@
  *   * sub-minimum shortfall -> charged at Stripe's $0.50 floor, not refused
  */
 
-import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor, within } from '@testing-library/react-native';
 import React from 'react';
-import { Platform } from 'react-native';
+import { AccessibilityInfo, AppState, Platform } from 'react-native';
 import { trustSafetyStrings } from '../../lib/strings/trust-safety';
 
 const mockPayWithCard = jest.fn();
@@ -83,6 +83,8 @@ jest.mock('hooks/use-wallet-deposit', () => ({
 jest.mock('lib/services/stripe-service', () => ({
   stripeService: { formatCardDisplay: () => 'Visa •••• 4242' },
 }));
+jest.mock('expo-image', () => ({ Image: () => null }));
+jest.mock('lib/services/focus-analytics', () => ({ trackWorkspacePrimaryTapped: jest.fn() }));
 jest.mock('components/payment-methods-modal', () => ({ PaymentMethodsModal: () => null }));
 jest.mock('components/error-banner', () => {
   const { Text } = require('react-native');
@@ -114,6 +116,10 @@ jest.mock('lib/experiments/payment-promise-copy', () => ({
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { AcceptFundingGate, chargeAmountForShortfall, MIN_SHORTFALL_CHARGE } = require('components/accept-funding-gate');
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { QuickConfirm } = require('components/poster/quick-confirm');
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { FOCUS_POLICY } = require('lib/constants/focus-policy');
 
 const REQ = {
   bountyId: 'b1',
@@ -140,6 +146,8 @@ function makeGate(overrides: Record<string, unknown> = {}) {
     onPaymentPending: jest.fn(),
     onPaymentFailed: jest.fn(),
     onCancel: jest.fn(),
+    canLeavePending: false,
+    onLeavePending: jest.fn(),
     ...overrides,
   };
 }
@@ -174,22 +182,23 @@ describe('AcceptFundingGate', () => {
       test('the card-charge sheet is unchanged', () => {
         const { getByText, queryByText, queryByTestId } = render(<AcceptFundingGate gate={makeGate()} />);
 
-        expect(getByText('Pay $30.00 & hire')).toBeTruthy();
-        expect(getByText('Not now')).toBeTruthy();
-        expect(getByText('Bounty reward $50.00')).toBeTruthy();
-        expect(getByText('charged to your card now')).toBeTruthy();
+        expect(getByText('Pay $30 and choose Ada')).toBeTruthy();
+        expect(getByText('Not yet')).toBeTruthy();
+        expect(getByText('Choose Ada for $50?')).toBeTruthy();
+        expect(getByText(/\$30 from your (card|payment method)\./)).toBeTruthy();
         expect(getByText('Wallet balance')).toBeTruthy();
         expect(getByText(trustSafetyStrings.posterHire)).toBeTruthy();
         expect(queryByTestId('payment-promise-summary')).toBeNull();
         expect(queryByText('Fund and hire')).toBeNull();
-        expect(queryByText('Not yet')).toBeNull();
+        // Focus-first screen E names the back-out button "Not yet" too, so the
+        // promise copy is told apart by its summary and "Fund and hire" above.
       });
 
       test('the balance-covered sheet is unchanged', () => {
         const gate = makeGate({ stage: 'confirm', requirement: balanceOnly });
         const { getByText, queryByText } = render(<AcceptFundingGate gate={gate} />);
 
-        expect(getByText('Confirm & hire')).toBeTruthy();
+        expect(getByText('Choose Ada')).toBeTruthy();
         expect(getByText('After this hire')).toBeTruthy();
         expect(queryByText('Fund and hire')).toBeNull();
       });
@@ -252,6 +261,15 @@ describe('AcceptFundingGate', () => {
         expect(mockPayWithCard).toHaveBeenCalledWith(20);
       });
 
+      test('charges nothing when no hire is waiting on the sheet', () => {
+        const gate = makeGate({ requirement: both, onPaymentStarted: jest.fn(() => false) });
+        const { getByText } = render(<AcceptFundingGate gate={gate} />);
+
+        fireEvent.press(getByText('Fund and hire'));
+
+        expect(mockPayWithCard).not.toHaveBeenCalled();
+      });
+
       test('"Fund and hire" confirms without Stripe when the balance covers it', () => {
         const gate = makeGate({ stage: 'confirm', requirement: balanceOnly });
         const { getByText } = render(<AcceptFundingGate gate={gate} />);
@@ -282,6 +300,341 @@ describe('AcceptFundingGate', () => {
     });
   });
 
+  // fix/no-auto-hire (Whole-Job Test "7s auto-hire"): money moves only when
+  // the poster taps. Every host of the gate (the job page with its offers list
+  // and person view, which pass quickConfirm; the job chat and My Jobs, which
+  // don't) lands on screen E, on native and on web, and nothing confirms on a
+  // timer. These fail on the old code, where quickConfirmSeconds was 7.
+  describe('no auto-hire (quickConfirmSeconds: null)', () => {
+    const quick = { jobTitle: 'Clear the garage', jobIcon: 'chair', sub: '4.8 · 14 jobs' };
+    const covered = { ...REQ, posterBalance: 80, shortfall: 0 };
+    const tick = async (seconds: number) => {
+      for (let i = 0; i < seconds; i++) await act(async () => void jest.advanceTimersByTime(1000));
+    };
+
+    beforeEach(() => {
+      jest.useFakeTimers();
+      (AppState as any).currentState = 'active';
+      (AppState as any).addEventListener = jest.fn(() => ({ remove: jest.fn() }));
+      (AccessibilityInfo as any).addEventListener = jest.fn(() => ({ remove: jest.fn() }));
+      // The case the countdown was riskiest for: no screen reader.
+      (AccessibilityInfo as any).isScreenReaderEnabled = jest.fn(async () => false);
+    });
+    afterEach(() => jest.useRealTimers());
+
+    test('the policy ships with no countdown', () => {
+      expect(FOCUS_POLICY.quickConfirmSeconds).toBeNull();
+    });
+
+    // [entry point, props the host passes]
+    const hosts: [string, Record<string, unknown>][] = [
+      ['job page: offers list and person view', { quickConfirm: quick, hostSlides: true }],
+      ['job chat', {}],
+      ['My Jobs', { overTabBar: true }],
+    ];
+    const cases: [string, Record<string, unknown>, string][] = [
+      ['saved card pays the rest', {}, 'Pay $30 and choose Ada'],
+      ['balance covers it', { stage: 'confirm', requirement: covered }, 'Choose Ada'],
+    ];
+
+    describe.each(['ios', 'android', 'web'])('%s', (os) => {
+      beforeEach(() => {
+        Platform.OS = os as typeof Platform.OS;
+      });
+
+      describe.each(hosts)('%s', (_host, props) => {
+        test.each(cases)('%s: screen E, and 60 seconds later nothing has happened', async (_c, over, primary) => {
+          const gate = makeGate(over);
+          const { getByText, queryByTestId, queryByText } = render(<AcceptFundingGate gate={gate} {...props} />);
+          await act(async () => {});
+
+          expect(queryByTestId('quick-confirm')).toBeNull();
+          expect(getByText('Choose Ada for $50?')).toBeTruthy();
+          expect(getByText(primary)).toBeTruthy();
+          expect(getByText('Not yet')).toBeTruthy();
+          expect(queryByText(/Looks good|Confirms by itself|\(0:\d\d\)/)).toBeNull();
+
+          await tick(60);
+          expect(gate.onConfirm).not.toHaveBeenCalled();
+          expect(gate.onPaymentStarted).not.toHaveBeenCalled();
+          expect(mockPayWithCard).not.toHaveBeenCalled();
+          expect(mockPayWithApplePay).not.toHaveBeenCalled();
+          expect(mockPayWithPaymentSheet).not.toHaveBeenCalled();
+
+          // The poster's tap is still the way to hire.
+          fireEvent.press(getByText(primary));
+          if (over.stage === 'confirm') expect(gate.onConfirm).toHaveBeenCalledTimes(1);
+          else expect(mockPayWithCard).toHaveBeenCalledWith(30);
+        });
+      });
+    });
+
+    test.each([
+      ['null', null],
+      ['0', 0],
+      ['negative', -3],
+      ['NaN', Number.NaN],
+    ])('QuickConfirm with seconds=%s never calls onConfirm by itself', async (_n, seconds) => {
+      const onConfirm = jest.fn();
+      const { getByTestId, queryByText } = render(
+        <QuickConfirm
+          name="Ana"
+          rows={[{ icon: 'lock', title: 'Bounty holds your $60.00' }]}
+          note="No fees for you."
+          seconds={seconds}
+          ready
+          paddingTop={0}
+          paddingBottom={0}
+          onConfirm={onConfirm}
+          onBack={jest.fn()}
+        />
+      );
+      await act(async () => {});
+      expect(queryByText(/\(0:\d\d\)|Confirms by itself/)).toBeNull();
+      await tick(60);
+      expect(onConfirm).not.toHaveBeenCalled();
+      fireEvent.press(getByTestId('quick-confirm-yes'));
+      expect(onConfirm).toHaveBeenCalledTimes(1);
+      expect(onConfirm).toHaveBeenCalledWith('tap');
+    });
+
+    test('the policy switched off mid-countdown: no timeout confirm reaches the gate', async () => {
+      FOCUS_POLICY.quickConfirmSeconds = 2;
+      try {
+        const gate = makeGate({ stage: 'confirm', requirement: covered });
+        const view = render(<AcceptFundingGate gate={gate} quickConfirm={quick} />);
+        await act(async () => {});
+        expect(view.getByTestId('quick-confirm')).toBeTruthy();
+        // Turned off without a re-render: the mounted QuickConfirm still has its
+        // timer, and the gate must drop the 'timeout' it sends.
+        FOCUS_POLICY.quickConfirmSeconds = null;
+        await tick(10);
+        expect(gate.onConfirm).not.toHaveBeenCalled();
+        expect(mockPayWithCard).not.toHaveBeenCalled();
+      } finally {
+        FOCUS_POLICY.quickConfirmSeconds = null;
+      }
+    });
+
+    test('the quick view title asks, it does not say the hire is under way', async () => {
+      const { getByText, queryByText } = render(
+        <QuickConfirm
+          name="Ana"
+          rows={[]}
+          note=""
+          seconds={null}
+          ready
+          paddingTop={0}
+          paddingBottom={0}
+          onConfirm={jest.fn()}
+          onBack={jest.fn()}
+        />
+      );
+      await act(async () => {});
+      expect(getByText('Choose Ana?')).toBeTruthy();
+      expect(queryByText('Choosing Ana…')).toBeNull();
+    });
+  });
+
+  // The opt-in countdown, kept for if the policy is ever set again. These pin
+  // quickConfirmSeconds to 7 themselves; the app ships it null.
+  describe('4b quick confirm (opt-in countdown)', () => {
+    const quick = { jobTitle: 'Clear the garage', jobIcon: 'chair', sub: '4.8 · 14 jobs' };
+    const covered = { ...REQ, posterBalance: 80, shortfall: 0 };
+    let readerOn: boolean;
+    let onAppState: ((s: string) => void) | null;
+    const tick = async (seconds: number) => {
+      for (let i = 0; i < seconds; i++) await act(async () => void jest.advanceTimersByTime(1000));
+    };
+    const open = async (gate = makeGate(), props: Record<string, unknown> = { quickConfirm: quick }) => {
+      const view = render(<AcceptFundingGate gate={gate} {...props} />);
+      await act(async () => {});
+      return { gate, ...view };
+    };
+
+    beforeEach(() => {
+      FOCUS_POLICY.quickConfirmSeconds = 7;
+      jest.useFakeTimers();
+      readerOn = false;
+      onAppState = null;
+      (AppState as any).currentState = 'active';
+      (AppState as any).addEventListener = jest.fn((_e: string, cb: any) => {
+        onAppState = cb;
+        return { remove: jest.fn() };
+      });
+      (AccessibilityInfo as any).addEventListener = jest.fn(() => ({ remove: jest.fn() }));
+      (AccessibilityInfo as any).isScreenReaderEnabled = jest.fn(async () => readerOn);
+    });
+    afterEach(() => {
+      FOCUS_POLICY.quickConfirmSeconds = null;
+      jest.useRealTimers();
+    });
+
+    test('charges exactly the shortfall once, at 0:00 and not before', async () => {
+      const { gate, getByText, queryByTestId } = await open();
+      expect(getByText('Looks good (0:07)')).toBeTruthy();
+      await tick(6);
+      expect(mockPayWithCard).not.toHaveBeenCalled();
+      await tick(5);
+      expect(gate.onPaymentStarted).toHaveBeenCalledWith('card');
+      expect(mockPayWithCard).toHaveBeenCalledTimes(1);
+      expect(mockPayWithCard).toHaveBeenCalledWith(30);
+      // What follows (processing, a decline) is screen E.
+      expect(queryByTestId('quick-confirm')).toBeNull();
+    });
+
+    test('tapping confirms now, and the timer does not confirm again', async () => {
+      const { gate, getByTestId } = await open(makeGate({ stage: 'confirm', requirement: covered }));
+      fireEvent.press(getByTestId('quick-confirm-yes'));
+      await tick(10);
+      expect(gate.onConfirm).toHaveBeenCalledTimes(1);
+      expect(mockPayWithCard).not.toHaveBeenCalled();
+    });
+
+    test('E2E-05: after "Looks good" (from the balance) the button is busy until the gate closes', async () => {
+      const { gate, getByTestId, queryByTestId } = await open(makeGate({ stage: 'confirm', requirement: covered }));
+      fireEvent.press(getByTestId('quick-confirm-yes'));
+      await act(async () => {});
+      expect(gate.onConfirm).toHaveBeenCalledTimes(1);
+      // Still the quick view (not screen E with live buttons), saying what is happening.
+      expect(getByTestId('quick-confirm')).toBeTruthy();
+      expect(within(getByTestId('quick-confirm-yes')).getByText(/^Choosing .+…$/)).toBeTruthy();
+      expect(getByTestId('quick-confirm-yes').props.accessibilityState).toEqual(expect.objectContaining({ busy: true, disabled: true }));
+      // No way to back out of a hire already sent.
+      expect(queryByTestId('quick-confirm-back')).toBeNull();
+    });
+
+    test('Go back cancels and nothing is charged', async () => {
+      const { gate, getByTestId } = await open();
+      fireEvent.press(getByTestId('quick-confirm-back'));
+      await tick(10);
+      expect(gate.onCancel).toHaveBeenCalledTimes(1);
+      expect(mockPayWithCard).not.toHaveBeenCalled();
+    });
+
+    test('Change stops the timer and opens the full screen', async () => {
+      const { getByTestId, getByText } = await open();
+      fireEvent.press(getByTestId('quick-confirm-change'));
+      await tick(10);
+      expect(getByText('Choose Ada for $50?')).toBeTruthy();
+      expect(mockPayWithCard).not.toHaveBeenCalled();
+    });
+
+    test('pauses in the background and carries on after', async () => {
+      const { getByText } = await open();
+      await tick(3);
+      act(() => onAppState!('background'));
+      await tick(30);
+      expect(mockPayWithCard).not.toHaveBeenCalled();
+      act(() => onAppState!('active'));
+      expect(getByText('Looks good (0:04)')).toBeTruthy();
+      await tick(4);
+      expect(mockPayWithCard).toHaveBeenCalledTimes(1);
+    });
+
+    test('a screen reader gets the button and no timer', async () => {
+      readerOn = true;
+      const { getByText, getByTestId } = await open();
+      expect(getByText('Looks good')).toBeTruthy();
+      await tick(30);
+      expect(mockPayWithCard).not.toHaveBeenCalled();
+      fireEvent.press(getByTestId('quick-confirm-yes'));
+      expect(mockPayWithCard).toHaveBeenCalledTimes(1);
+    });
+
+    test('leaving the screen charges nothing', async () => {
+      const { unmount } = await open();
+      unmount();
+      await tick(10);
+      expect(mockPayWithCard).not.toHaveBeenCalled();
+    });
+
+    test('waits while saved cards load', async () => {
+      resetDepositState({ stripeLoading: true, paymentMethods: [] });
+      const { getByText } = await open();
+      expect(getByText('Checking payment…')).toBeTruthy();
+      await tick(30);
+      expect(mockPayWithCard).not.toHaveBeenCalled();
+    });
+
+    test.each([
+      ['no saved card', () => resetDepositState({ paymentMethods: [] }), {}],
+      ['a declined payment', () => {}, { paymentFailure: { error_code: 'card_declined', error_type: 'card_error' } }],
+      ['a remainder to pay', () => {}, { remainderAfterDeposit: true }],
+      ['a pending payment', () => {}, { stage: 'pending' }],
+    ])('%s is screen E, and never confirms itself', async (_n, setup, over) => {
+      setup();
+      const { queryByTestId, gate } = await open(makeGate(over));
+      expect(queryByTestId('quick-confirm')).toBeNull();
+      await tick(30);
+      expect(mockPayWithCard).not.toHaveBeenCalled();
+      expect(mockPayWithPaymentSheet).not.toHaveBeenCalled();
+      expect(gate.onConfirm).not.toHaveBeenCalled();
+    });
+
+    test('is only where the screen asks for it', async () => {
+      const { queryByTestId } = await open(makeGate(), {});
+      expect(queryByTestId('quick-confirm')).toBeNull();
+    });
+
+    test.each([
+      [true, "Stripe checked Ada's photo ID for Bounty"],
+      [false, "Ada hasn't verified a photo ID yet"],
+    ])('ID verified=%s: the ID line under the name, with its link', async (verified, line) => {
+      const { getByTestId } = await open(makeGate({ idCheck: { name: 'Ada', verified } }));
+      expect(getByTestId('quick-confirm')).toBeTruthy();
+      expect(getByTestId('helper-id-line-text')).toHaveTextContent(line);
+      expect(getByTestId('helper-id-line-link')).toHaveTextContent('What Bounty checks');
+    });
+
+    test('holds the countdown while "What Bounty checks" is open, and carries on after', async () => {
+      const { getByTestId, getByText } = await open(makeGate({ idCheck: { name: 'Ada', verified: false } }));
+      await tick(3);
+      fireEvent.press(getByTestId('helper-id-line-link'));
+      expect(getByTestId('what-bounty-checks-sheet')).toBeTruthy();
+      await tick(30);
+      expect(mockPayWithCard).not.toHaveBeenCalled();
+      expect(getByText('Looks good (0:04)')).toBeTruthy();
+      fireEvent.press(getByTestId('what-bounty-checks-sheet-close'));
+      await tick(3);
+      expect(mockPayWithCard).not.toHaveBeenCalled();
+      await tick(1);
+      expect(mockPayWithCard).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('screen E: the ID line', () => {
+    test.each([
+      [true, "Stripe checked Ada's photo ID for Bounty"],
+      [false, "Ada hasn't verified a photo ID yet"],
+    ])('ID verified=%s: one line under the title, with its link', (verified, line) => {
+      const { getByTestId } = render(<AcceptFundingGate gate={makeGate({ idCheck: { name: 'Ada', verified } })} />);
+      const head = getByTestId('hire-confirmation');
+      expect(head).toBeTruthy();
+      expect(getByTestId('helper-id-line-text')).toHaveTextContent(line);
+      expect(getByTestId('helper-id-line-link')).toHaveTextContent('What Bounty checks');
+    });
+
+    test.each([
+      [true, "Stripe checked Ada's photo ID for Bounty"],
+      [false, "Ada hasn't verified a photo ID yet"],
+    ])('payment-promise version, ID verified=%s: the same line under the name', (verified, line) => {
+      mockPaymentPromiseOn = true;
+      const { getByTestId, queryByTestId } = render(
+        <AcceptFundingGate gate={makeGate({ idCheck: { name: 'Ada', verified } })} />
+      );
+      expect(queryByTestId('hire-confirmation')).toBeNull();
+      expect(getByTestId('payment-promise-summary')).toBeTruthy();
+      expect(getByTestId('helper-id-line-text')).toHaveTextContent(line);
+      expect(getByTestId('helper-id-line-link')).toHaveTextContent('What Bounty checks');
+    });
+
+    test('unknown (the offer came without a profile): no ID claim either way', () => {
+      const { queryByTestId } = render(<AcceptFundingGate gate={makeGate({ idCheck: null })} />);
+      expect(queryByTestId('helper-id-line')).toBeNull();
+    });
+  });
+
   describe('balance covers it', () => {
     const covered = { ...REQ, posterBalance: 80, shortfall: 0 };
 
@@ -289,13 +642,13 @@ describe('AcceptFundingGate', () => {
       const gate = makeGate({ stage: 'confirm', requirement: covered });
       const { getByText, queryByText } = render(<AcceptFundingGate gate={gate} />);
 
-      expect(getByText('Ada')).toBeTruthy();
+      expect(getByText('Choose Ada for $50?')).toBeTruthy();
       expect(getByText(trustSafetyStrings.payWhenYouHire)).toBeTruthy();
-      expect(getByText('from your wallet balance')).toBeTruthy();
+      expect(getByText('From your Bounty balance.')).toBeTruthy();
       // No Apple Pay button when there is nothing to charge.
       expect(queryByText('Pay')).toBeNull();
 
-      fireEvent.press(getByText('Confirm & hire'));
+      fireEvent.press(getByText('Choose Ada'));
 
       expect(gate.onConfirm).toHaveBeenCalledTimes(1);
       expect(gate.onPaymentStarted).not.toHaveBeenCalled();
@@ -306,7 +659,7 @@ describe('AcceptFundingGate', () => {
     test('"Not now" backs out', () => {
       const gate = makeGate({ stage: 'confirm', requirement: covered });
       const { getByText } = render(<AcceptFundingGate gate={gate} />);
-      fireEvent.press(getByText('Not now'));
+      fireEvent.press(getByText('Not yet'));
       expect(gate.onCancel).toHaveBeenCalledTimes(1);
       expect(gate.onConfirm).not.toHaveBeenCalled();
     });
@@ -317,10 +670,10 @@ describe('AcceptFundingGate', () => {
       const gate = makeGate();
       const { getByText } = render(<AcceptFundingGate gate={gate} />);
 
-      expect(getByText('charged to your card now')).toBeTruthy();
+      expect(getByText(/\$30 from your (card|payment method)\./)).toBeTruthy();
       expect(getByText(trustSafetyStrings.payWhenYouHire)).toBeTruthy();
 
-      fireEvent.press(getByText('Pay $30.00 & hire'));
+      fireEvent.press(getByText('Pay $30 and choose Ada'));
 
       expect(gate.onPaymentStarted).toHaveBeenCalledWith('card');
       expect(mockPayWithCard).toHaveBeenCalledWith(30);
@@ -340,12 +693,51 @@ describe('AcceptFundingGate', () => {
       expect(mockPayWithCard).not.toHaveBeenCalled();
     });
 
+    // Duplicate-tap protection: `busy` is React state and still reads false for
+    // a second tap that lands before the re-render.
+    test('a double tap on Pay starts one payment and charges once', () => {
+      const gate = makeGate();
+      const { getByText } = render(<AcceptFundingGate gate={gate} />);
+
+      fireEvent.press(getByText('Pay $30 and choose Ada'));
+      fireEvent.press(getByText('Pay $30 and choose Ada'));
+
+      expect(gate.onPaymentStarted).toHaveBeenCalledTimes(1);
+      expect(mockPayWithCard).toHaveBeenCalledTimes(1);
+    });
+
+    test('Apple Pay tapped while a card charge is in flight starts nothing', () => {
+      const gate = makeGate();
+      const { getByText, getByLabelText } = render(<AcceptFundingGate gate={gate} />);
+
+      fireEvent.press(getByText('Pay $30 and choose Ada'));
+      fireEvent.press(getByLabelText('Pay 30.00 dollars with Apple Pay and hire'));
+
+      expect(gate.onPaymentStarted).toHaveBeenCalledTimes(1);
+      expect(mockPayWithCard).toHaveBeenCalledTimes(1);
+      expect(mockPayWithApplePay).not.toHaveBeenCalled();
+    });
+
+    test('after a declined charge the poster can pay again', async () => {
+      mockPayWithCard
+        .mockResolvedValueOnce({ outcome: 'failed', failure: { failure_code: 'card_declined' } })
+        .mockImplementation(() => new Promise(() => {}));
+      const gate = makeGate();
+      const { getByText } = render(<AcceptFundingGate gate={gate} />);
+
+      fireEvent.press(getByText('Pay $30 and choose Ada'));
+      await waitFor(() => expect(gate.onPaymentFailed).toHaveBeenCalledTimes(1));
+      fireEvent.press(getByText('Pay $30 and choose Ada'));
+
+      expect(mockPayWithCard).toHaveBeenCalledTimes(2);
+    });
+
     test('no Apple Pay button off iOS', () => {
       Platform.OS = 'android';
       const gate = makeGate();
       const { queryByLabelText, getByText } = render(<AcceptFundingGate gate={gate} />);
       expect(queryByLabelText('Pay 30.00 dollars with Apple Pay and hire')).toBeNull();
-      expect(getByText('Pay $30.00 & hire')).toBeTruthy();
+      expect(getByText('Pay $30 and choose Ada')).toBeTruthy();
     });
 
     test('with no card on file the primary button opens the Payment Sheet for exactly the shortfall', () => {
@@ -353,7 +745,7 @@ describe('AcceptFundingGate', () => {
       const gate = makeGate();
       const { getByText, queryByText } = render(<AcceptFundingGate gate={gate} />);
 
-      fireEvent.press(getByText('Pay $30.00 & hire'));
+      fireEvent.press(getByText('Pay $30 and choose Ada'));
 
       expect(gate.onPaymentStarted).toHaveBeenCalledWith('paymentSheet');
       expect(mockPayWithPaymentSheet).toHaveBeenCalledWith(30);
@@ -407,7 +799,7 @@ describe('AcceptFundingGate', () => {
       const gate = makeGate();
       const { getByText, queryByText } = render(<AcceptFundingGate gate={gate} />);
 
-      fireEvent.press(getByText('Pay $30.00 & hire'));
+      fireEvent.press(getByText('Pay $30 and choose Ada'));
 
       expect(mockPayWithPaymentSheet).toHaveBeenCalledWith(30);
       expect(mockPayWithCard).not.toHaveBeenCalled();
@@ -432,7 +824,7 @@ describe('AcceptFundingGate', () => {
       const gate = makeGate({ requirement: { ...REQ, posterBalance: 49.8, shortfall: 0.2 } });
       const { getByText } = render(<AcceptFundingGate gate={gate} />);
 
-      fireEvent.press(getByText(`Pay $${MIN_SHORTFALL_CHARGE.toFixed(2)} & hire`));
+      fireEvent.press(getByText(`Pay $${MIN_SHORTFALL_CHARGE.toFixed(2)} and choose Ada`));
 
       expect(mockPayWithCard).toHaveBeenCalledWith(MIN_SHORTFALL_CHARGE);
       expect(chargeAmountForShortfall(0.2)).toBe(0.5);
@@ -446,7 +838,7 @@ describe('AcceptFundingGate', () => {
       const gate = makeGate();
       const { getByText, queryByText } = render(<AcceptFundingGate gate={gate} />);
 
-      fireEvent.press(getByText('Pay $30.00 & hire'));
+      fireEvent.press(getByText('Pay $30 and choose Ada'));
 
       await waitFor(() => expect(gate.onPaymentSucceeded).toHaveBeenCalledWith(30));
       expect(gate.onPaymentSucceeded).toHaveBeenCalledTimes(1);
@@ -467,12 +859,22 @@ describe('AcceptFundingGate', () => {
 
       await waitFor(() => expect(gate.onPaymentPending).toHaveBeenCalledTimes(1));
       rerender(<AcceptFundingGate gate={makeGate({ stage: 'pending' })} />);
-      expect(getByText(/Your payment is still being confirmed/)).toBeTruthy();
+      expect(getByText(/We're still confirming your payment/)).toBeTruthy();
       expect(queryByText('Use another card')).toBeNull();
       expect(getByLabelText('Payment status is still being confirmed').props.accessibilityState)
         .toMatchObject({ disabled: true, busy: true });
-      fireEvent.press(getByLabelText('Not now, go back without hiring'));
+      fireEvent.press(getByLabelText('Not yet, go back without choosing anyone'));
       expect(gate.onCancel).not.toHaveBeenCalled();
+    });
+
+    test('E.3: Back to My Jobs leaves a remembered payment', () => {
+      const gate = makeGate({ stage: 'pending', canLeavePending: true });
+      const onLeavePending = jest.fn();
+      const { getByTestId, queryByText } = render(<AcceptFundingGate gate={gate} onLeavePending={onLeavePending} />);
+      expect(queryByText('Not yet')).toBeNull();
+      fireEvent.press(getByTestId('hire-leave-pending'));
+      expect(gate.onLeavePending).toHaveBeenCalledTimes(1);
+      expect(onLeavePending).toHaveBeenCalledTimes(1);
     });
 
     test('a dismissed Apple Pay sheet is reported as cancelled and the sheet stays up', async () => {
@@ -488,7 +890,7 @@ describe('AcceptFundingGate', () => {
         expect(gate.onPaymentFailed).toHaveBeenCalledWith('cancelled', undefined)
       );
       expect(gate.onPaymentSucceeded).not.toHaveBeenCalled();
-      expect(getByText('Pay $30.00 & hire')).toBeTruthy();
+      expect(getByText('Pay $30 and choose Ada')).toBeTruthy();
     });
 
     test('a declined charge is reported with its Stripe reason and the sheet stays up', async () => {
@@ -504,7 +906,7 @@ describe('AcceptFundingGate', () => {
       const gate = makeGate();
       const { getByText } = render(<AcceptFundingGate gate={gate} />);
 
-      fireEvent.press(getByText('Pay $30.00 & hire'));
+      fireEvent.press(getByText('Pay $30 and choose Ada'));
 
       await waitFor(() => expect(gate.onPaymentFailed).toHaveBeenCalledWith('failed', failure));
       expect(gate.onPaymentSucceeded).not.toHaveBeenCalled();
@@ -531,7 +933,7 @@ describe('AcceptFundingGate', () => {
       expect(getByText('Ada is still selected. Nothing has changed on this bounty.')).toBeTruthy();
       expect(queryByText(/fraud/i)).toBeNull();
       // Still on the sheet, with every way forward available.
-      expect(getByText('Pay $30.00 & hire')).toBeTruthy();
+      expect(getByText('Pay $30 and choose Ada')).toBeTruthy();
       expect(getByText('Use another card')).toBeTruthy();
       expect(gate.onCancel).not.toHaveBeenCalled();
     });
@@ -596,7 +998,7 @@ describe('AcceptFundingGate', () => {
       const { getByText, getByLabelText } = render(<AcceptFundingGate gate={gate} />);
 
       fireEvent.press(getByText('Processing…'));
-      fireEvent.press(getByText('Not now'));
+      fireEvent.press(getByText('Not yet'));
       fireEvent.press(getByLabelText('Pay 30.00 dollars with Apple Pay and hire'));
 
       expect(mockPayWithCard).not.toHaveBeenCalled();
@@ -627,9 +1029,9 @@ describe('AcceptFundingGate', () => {
         expect(getByText(trustSafetyStrings.payWhenYouHire)).toBeTruthy();
         expect(getByText(trustSafetyStrings.posterHire)).toBeTruthy();
         expect(getByText(/Refunds and releases depend/)).toBeTruthy();
-        expect(getByText('Pay $30.00 & hire')).toBeTruthy();
+        expect(getByText('Pay $30 and choose Ada')).toBeTruthy();
         expect(getByLabelText('Pay 30.00 dollars with Apple Pay and hire')).toBeTruthy();
-        expect(getByText('Not now')).toBeTruthy();
+        expect(getByText('Not yet')).toBeTruthy();
         expect(getByText('Wallet balance')).toBeTruthy();
         expect(
           queryByText("If it doesn't work out, you can cancel and the money comes back to your wallet.")
@@ -643,7 +1045,7 @@ describe('AcceptFundingGate', () => {
       const gate = makeGate();
       const { getByText } = render(<AcceptFundingGate gate={gate} />);
       expect(
-        getByText(/Bounty’s payment protections apply only to payments handled through Bounty/)
+        getByText(/Bounty’s payment protections cover only payments made through Bounty/)
       ).toBeTruthy();
     });
 
@@ -655,7 +1057,7 @@ describe('AcceptFundingGate', () => {
       const { getByText } = render(<AcceptFundingGate gate={gate} />);
 
       expect(getByText('Payment received. $20.00 more is needed to hire Ada.')).toBeTruthy();
-      fireEvent.press(getByText('Pay $20.00 & hire'));
+      fireEvent.press(getByText('Pay $20 and choose Ada'));
       expect(mockPayWithCard).toHaveBeenCalledWith(20);
     });
   });

@@ -22,17 +22,33 @@
  *  C. The Applications card says how paying works only when it's known.
  *  D. The take-down confirmation and result match "Take this job down".
  */
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import React from 'react';
 import { Alert } from 'react-native';
+import { FOCUS_POLICY } from '../../lib/constants/focus-policy';
 import { resolveBountyLifecycle } from '../../lib/utils/bounty-lifecycle';
 import { lightTheme } from '../../lib/themes/lightTheme';
 
 let mockBounty: any;
 let mockLifecycleArgs: Record<string, unknown> = {};
+let mockSubmission: Record<string, unknown> | null = null;
 let mockOtherParty: { id: string | null; name: string | null; avatar: string | null };
 let mockParams: Record<string, string> = { bountyId: 'b1' };
 let mockApplicationCount = 0;
+// E2E-01: the reads the stage waits for, beyond the lifecycle.
+let mockApplicantsReady = true;
+// The offers themselves, for the one-person-at-a-time view (step 2).
+let mockApplicants: any[] = [];
+let mockDepositChecked = true;
+// E2E-04/05: the hire banner and the reads the hired stage waits for.
+let mockHireBannerName: string | null = null;
+const mockDismissBanner = jest.fn();
+let mockHireLoaded = true;
+let mockHireAt: string | null = null;
+let mockConversationLoaded = true;
+// The event-log story (get_job_story) read.
+let mockStoryStatus: 'idle' | 'loading' | 'ready' | 'failed' = 'ready';
+let mockStoryRows: any[] = [];
 const mockFundingRequirement = jest.fn();
 const mockPush = jest.fn();
 const mockPlan = jest.fn();
@@ -94,7 +110,7 @@ jest.mock('../../hooks/useBountyLifecycle', () => ({
     state: resolveBountyLifecycle({ bounty: mockBounty, role: 'poster', ...mockLifecycleArgs } as any),
     otherParty: mockOtherParty,
     applicationCount: mockApplicationCount,
-    submission: null,
+    submission: mockSubmission,
     isLoading: false,
     error: null,
     notFound: false,
@@ -121,6 +137,52 @@ jest.mock('../../components/poster-review-modal', () => {
   };
 });
 
+// ── Focus-first workspace dependencies (app/postings/[bountyId]) ──────────
+// The workspace mounts the job thread's pay gate and accept/reject hooks for
+// stage D, and reads the pair's conversation and the problem records. None
+// of that is under test here, so they are inert.
+jest.mock('../../components/accept-funding-gate', () => ({ AcceptFundingGate: () => null }));
+jest.mock('../../hooks/useAcceptFunding', () => ({
+  useAcceptFunding: () => ({ gate: { active: false }, ensureFunded: jest.fn(), handleAcceptFailure: jest.fn() }),
+}));
+jest.mock('../../hooks/useAcceptRequest', () => ({ useAcceptRequest: () => ({ handleAcceptRequest: jest.fn() }) }));
+jest.mock('../../hooks/useRejectRequest', () => ({ useRejectRequest: () => ({ handleRejectRequest: jest.fn() }) }));
+jest.mock('../../hooks/useRequestExpiryPolicy', () => ({
+  useRequestExpiryPolicy: () => ({ expiryHours: 72, interactedExpiryHours: 168 }),
+}));
+// No payment left confirming (E.3); the page waits for this answer (E2E-01).
+jest.mock('../../hooks/useUnresolvedDeposit', () => ({
+  useUnresolvedDeposit: () => ({ record: null, check: jest.fn(), checked: mockDepositChecked }),
+}));
+// The hire banner reads device storage; nothing stored here (E2E-05).
+jest.mock('../../hooks/useHireBanner', () => ({
+  useHireBanner: () => ({ name: mockHireBannerName, ready: true, show: jest.fn(), dismiss: mockDismissBanner }),
+}));
+jest.mock('../../hooks/useJobStory', () => ({
+  useJobStory: (_id: unknown, enabled = true) =>
+    enabled ? { rows: mockStoryRows, status: mockStoryStatus, reload: jest.fn() } : { rows: [], status: 'idle', reload: jest.fn() },
+}));
+jest.mock('../../hooks/useJobWorkspaceData', () => ({
+  useJobConversation: () => ({
+    conversationId: null,
+    lastFromOther: null,
+    awaitingReplySince: null,
+    messages: [],
+    messagesKnown: true,
+    loaded: mockConversationLoaded,
+    reload: jest.fn(),
+  }),
+  usePendingApplicants: () => ({ applicants: mockApplicants, loaded: true, ready: mockApplicantsReady, reload: jest.fn() }),
+  useHireTime: () => ({ at: mockHireAt, loaded: mockHireLoaded }),
+  useClosedOffers: () => ({ names: [], ready: true }),
+  useJobProblemRecords: () => ({ cancellation: null, dispute: null }),
+}));
+jest.mock('../../lib/services/focus-analytics', () => ({ trackWorkspacePrimaryTapped: jest.fn() }));
+jest.mock('../../lib/my-jobs/side-labels-store', () => ({ useWorksBothSides: () => false }));
+jest.mock('../../components/ui/app-modal', () => ({
+  AppModal: ({ visible, children }: { visible: boolean; children: React.ReactNode }) => (visible ? children : null),
+}));
+
 import BountyDashboard from '../../app/postings/[bountyId]/index';
 
 const OPEN_AT_ACCEPT = {
@@ -136,7 +198,30 @@ const OPEN_AT_ACCEPT = {
   created_at: new Date().toISOString(),
 };
 
-function lastAlert() {
+function lastAlert(): { title: string; message: string; buttons: any[] } {
+  // The designed confirmation (J.4) when it's showing, read like an alert.
+  const dialog = screen.queryByTestId('confirm-dialog');
+  if (dialog) {
+    const text = (id: string) => {
+      const node = screen.queryByTestId(id);
+      if (!node) return '';
+      const out: string[] = [];
+      const walk = (n: any) => (typeof n === 'string' ? out.push(n) : (n?.children ?? []).forEach(walk));
+      walk(node);
+      return out.join(' ');
+    };
+    const yes = screen.getByTestId('confirm-dialog-yes');
+    const no = screen.getByTestId('confirm-dialog-no');
+    const all = text('confirm-dialog');
+    return {
+      title: text('confirm-dialog-title') || all,
+      message: all,
+      buttons: [
+        { text: text('confirm-dialog-no').trim(), style: 'cancel', onPress: () => fireEvent.press(no) },
+        { text: text('confirm-dialog-yes').trim(), style: 'destructive', onPress: () => fireEvent.press(yes) },
+      ] as any[],
+    };
+  }
   const calls = (Alert.alert as jest.Mock).mock.calls;
   const [title, message, buttons] = calls[calls.length - 1];
   return { title, message, buttons: buttons ?? [] };
@@ -153,8 +238,18 @@ beforeEach(() => {
   mockParams = { bountyId: 'b1' };
   mockBounty = { ...OPEN_AT_ACCEPT };
   mockLifecycleArgs = {};
+  mockSubmission = null;
   mockOtherParty = { id: null, name: null, avatar: null };
   mockApplicationCount = 0;
+  mockApplicantsReady = true;
+  mockApplicants = [];
+  mockDepositChecked = true;
+  mockHireBannerName = null;
+  mockHireLoaded = true;
+  mockHireAt = null;
+  mockConversationLoaded = true;
+  mockStoryStatus = 'ready';
+  mockStoryRows = [];
   // A real server reply for this at_accept job: nothing funded.
   mockFundingRequirement.mockResolvedValue({ bountyId: 'b1', fundingMode: 'at_accept', alreadyFunded: false });
   mockPlan.mockResolvedValue({ refundAmount: 0, destination: null });
@@ -166,12 +261,25 @@ afterEach(() => {
   (Alert.alert as jest.Mock).mockRestore?.();
 });
 
+
+/**
+ * Edit and take-down sit under the workspace's collapsed "Other options"
+ * (Focus-first handoff). Opens it when it is there; a no-op when the job
+ * offers neither, so "not offered" assertions still see nothing.
+ */
+function openOtherOptions() {
+  const toggle = screen.queryByTestId('bounty-manage-actions-toggle');
+  if (toggle) fireEvent.press(toggle);
+}
+
 describe('Fix 1: Contact support', () => {
   it('opens the real support form with the job id, not the job composer', () => {
     mockBounty = { ...OPEN_AT_ACCEPT, status: 'in_progress', accepted_by: 'hunter-1' };
     mockLifecycleArgs = { hasDispute: true };
     render(<BountyDashboard />);
-    pressSecondary('Contact support');
+    openOtherOptions();
+    fireEvent.press(screen.getByLabelText('Help with this job'));
+    fireEvent.press(screen.getByLabelText('Talk to a person at Bounty'));
     expect(mockPush).toHaveBeenCalledTimes(1);
     const [target] = mockPush.mock.calls[0];
     expect(target).toEqual({
@@ -182,28 +290,167 @@ describe('Fix 1: Contact support', () => {
   });
 });
 
+describe('E2E-01: the stage waits for every read it depends on', () => {
+  const ACTIONS = /See each person|See this person|Done|Add a photo or details|Send rating|Review the completed work/;
+
+  function expectOnlyLoader() {
+    expect(screen.getByText('Loading your job…')).toBeTruthy();
+    expect(screen.queryByTestId('poster-workspace')).toBeNull();
+    expect(screen.queryByText(ACTIONS)).toBeNull();
+  }
+
+  it('three offers counted, list not in yet: the loader, never "No one has offered yet" or an action', () => {
+    mockApplicationCount = 3;
+    mockLifecycleArgs = { applicationCount: 3 };
+    mockApplicantsReady = false;
+    const view = render(<BountyDashboard />);
+    expectOnlyLoader();
+    expect(screen.queryByText(/No one has offered yet|Your job is live/)).toBeNull();
+    mockApplicantsReady = true;
+    view.rerender(<BountyDashboard />);
+    expect(screen.getByText('3 people want to help.')).toBeTruthy();
+  });
+
+  it('whether a payment is still confirming is not known yet: the loader', () => {
+    mockApplicationCount = 3;
+    mockLifecycleArgs = { applicationCount: 3 };
+    mockDepositChecked = false;
+    const view = render(<BountyDashboard />);
+    expectOnlyLoader();
+    mockDepositChecked = true;
+    view.rerender(<BountyDashboard />);
+    expect(screen.getByText('3 people want to help.')).toBeTruthy();
+  });
+
+  it('a finished job waits for "already rated?" before offering a rating', async () => {
+    mockBounty = { ...OPEN_AT_ACCEPT, status: 'completed', accepted_by: 'hunter-1' };
+    mockOtherParty = { id: 'hunter-1', name: 'ana_hunts', avatar: null };
+    let answer!: (v: boolean) => void;
+    mockHasRated.mockReturnValue(new Promise<boolean>((r) => (answer = r)));
+    render(<BountyDashboard />);
+    expectOnlyLoader();
+    await act(async () => answer(true));
+    expect(screen.getByText('Done. Released to ana_hunts.')).toBeTruthy();
+    expect(screen.queryByLabelText('Send rating')).toBeNull();
+  });
+
+  it('once shown, a refetch never drops back to the loader', () => {
+    mockApplicationCount = 3;
+    mockLifecycleArgs = { applicationCount: 3 };
+    const view = render(<BountyDashboard />);
+    expect(screen.getByText('3 people want to help.')).toBeTruthy();
+    // A reload of the offer list in flight.
+    mockApplicantsReady = false;
+    view.rerender(<BountyDashboard />);
+    expect(screen.getByText('3 people want to help.')).toBeTruthy();
+    expect(screen.queryByText('Loading your job…')).toBeNull();
+  });
+});
+
+describe('E2E-05: the hire moment and the hired stage', () => {
+  const hired = () => {
+    mockBounty = { ...OPEN_AT_ACCEPT, status: 'in_progress', accepted_by: 'hunter-1' };
+    mockOtherParty = { id: 'hunter-1', name: 'Ana', avatar: null };
+  };
+
+  it('the hire banner stays on the page until the poster dismisses it', () => {
+    hired();
+    mockHireBannerName = 'Ana';
+    render(<BountyDashboard />);
+    const banner = within(screen.getByTestId('hire-banner'));
+    expect(banner.getByText('You chose Ana.')).toBeTruthy();
+    expect(banner.getByText('Ana is your helper now.')).toBeTruthy();
+    fireEvent.press(screen.getByLabelText('Dismiss: you chose Ana'));
+    expect(mockDismissBanner).toHaveBeenCalled();
+  });
+
+  it('no banner when nothing is stored for this job', () => {
+    hired();
+    render(<BountyDashboard />);
+    expect(screen.queryByTestId('hire-banner')).toBeNull();
+    // The hired stage, not "working": agree a day and time.
+    expect(screen.getByText('Ana is your helper.')).toBeTruthy();
+    expect(screen.getByText(/Agree a day and time with Ana\./)).toBeTruthy();
+    expect(screen.queryByText(/working on your job/)).toBeNull();
+    // The lock note too: "your helper", never "working on this" before they are.
+    expect(screen.queryByText(/working on this/)).toBeNull();
+    expect(screen.getByText(/^Ana is your helper on this job, so its price, place and time can't change/)).toBeTruthy();
+  });
+
+  it('waits for the hire time before showing hired / working / silent', () => {
+    hired();
+    mockHireLoaded = false;
+    const view = render(<BountyDashboard />);
+    expect(screen.getByText('Loading your job…')).toBeTruthy();
+    expect(screen.queryByText(/your helper|working on your job/)).toBeNull();
+    mockHireLoaded = true;
+    view.rerender(<BountyDashboard />);
+    expect(screen.getByText('Ana is your helper.')).toBeTruthy();
+  });
+
+  it('silent: "Tell us Ana hasn\'t replied" opens the report screen for this job with the reason chosen', () => {
+    hired();
+    // Hired four days ago, not a word since (no messages at all).
+    mockHireAt = new Date(Date.now() - 4 * 24 * 3_600_000).toISOString();
+    render(<BountyDashboard />);
+    expect(screen.getByText(/^You haven't heard from Ana since /)).toBeTruthy();
+    fireEvent.press(screen.getByLabelText("Tell us Ana hasn't replied"));
+    expect(mockPush).toHaveBeenCalledWith(
+      expect.objectContaining({ pathname: '/bounty/[id]/dispute', params: { id: 'b1', reason: 'hunter_unresponsive' } })
+    );
+  });
+
+  it('right after choosing someone (page already showing, hire time not in yet) it never says "working"', () => {
+    // The offers stage is on screen first...
+    mockApplicationCount = 1;
+    mockLifecycleArgs = { applicationCount: 1 };
+    const view = render(<BountyDashboard />);
+    expect(screen.getByText('1 person wants to help.')).toBeTruthy();
+    // ...then the hire lands: the job reads in progress, the hire time and
+    // messages are still loading.
+    hired();
+    mockApplicationCount = 0;
+    mockLifecycleArgs = {};
+    mockHireLoaded = false;
+    mockConversationLoaded = false;
+    view.rerender(<BountyDashboard />);
+    expect(screen.queryByText(/working on your job/)).toBeNull();
+    expect(screen.getByText('Ana is your helper.')).toBeTruthy();
+  });
+
+  it("waits for the pair's messages too", () => {
+    hired();
+    mockConversationLoaded = false;
+    render(<BountyDashboard />);
+    expect(screen.getByText('Loading your job…')).toBeTruthy();
+  });
+});
+
 describe('Fix 2: Payment card', () => {
   it('an unhired pay-when-you-choose job says nothing has been paid, never "escrow"', async () => {
     render(<BountyDashboard />);
-    expect(await screen.findByText("You haven't paid anything yet.")).toBeTruthy();
-    expect(screen.getByText('You only pay when you choose someone.')).toBeTruthy();
-    expect(screen.queryByText(/held safely in escrow/i)).toBeNull();
+    openOtherOptions();
+    expect(await screen.findByText(/You haven't paid anything yet\./)).toBeTruthy();
+    expect(screen.getByText(/You only pay when you choose someone\./)).toBeTruthy();
+    expect(screen.queryByText(/is with Bounty\. Nobody is paid until you approve/i)).toBeNull();
     expect(mockPlan).toHaveBeenCalledWith(expect.objectContaining({ id: 'b1' }));
   });
 
   it('says it is checking, not "held", while the server read is in flight', () => {
     mockPlan.mockReturnValue(new Promise(() => {}));
     render(<BountyDashboard />);
-    expect(screen.getByText('Checking your payment…')).toBeTruthy();
+    openOtherOptions();
+    expect(screen.getByText(/Checking your payment…/)).toBeTruthy();
     expect(screen.queryByText(/escrow/i)).toBeNull();
   });
 
   it('a failed read claims neither way', async () => {
     mockPlan.mockRejectedValue(new Error('offline'));
     render(<BountyDashboard />);
+    openOtherOptions();
     expect(await screen.findByText(/couldn't check your payment/i)).toBeTruthy();
-    expect(screen.queryByText(/held safely in escrow/i)).toBeNull();
-    expect(screen.queryByText("You haven't paid anything yet.")).toBeNull();
+    expect(screen.queryByText(/is with Bounty\. Nobody is paid until you approve/i)).toBeNull();
+    expect(screen.queryByText(/You haven't paid anything yet\./)).toBeNull();
   });
 
   it('a job that really was paid for keeps the truthful escrow line, naming no recipient', async () => {
@@ -212,25 +459,48 @@ describe('Fix 2: Payment card', () => {
     // Even if the "other party" resolved to the poster themself, they are not named.
     mockOtherParty = { id: 'poster-1', name: 'poster_username', avatar: null };
     render(<BountyDashboard />);
-    expect(await screen.findByText(/Held safely in escrow\. It's released to the hunter you choose/)).toBeTruthy();
+    openOtherOptions();
+    expect(await screen.findByText(/Your \$60 is with Bounty\. Nobody is paid until you approve\./)).toBeTruthy();
     const { within } = require('@testing-library/react-native');
     expect(within(screen.getByTestId('bounty-payment-state')).queryByText(/poster_username/)).toBeNull();
   });
 
-  it('a hired job keeps the existing escrow line, naming the hunter', () => {
+  it('a hired job keeps the held line, with no time to agree', () => {
     mockBounty = { ...OPEN_AT_ACCEPT, status: 'in_progress', accepted_by: 'hunter-1' };
     mockOtherParty = { id: 'hunter-1', name: 'ana_hunts', avatar: null };
     render(<BountyDashboard />);
-    expect(screen.getByText("Held safely in escrow. It's released to ana_hunts only when you approve the work.")).toBeTruthy();
+    openOtherOptions();
+    // E2E-05: hired with no word yet is "your helper", not "working on your job".
+    expect(screen.getByText('ana_hunts is your helper.')).toBeTruthy();
+    expect(screen.getByText(/Your \$60 is with Bounty\. Nobody is paid until you approve\./)).toBeTruthy();
     // Past the open stage the server read isn't needed.
     expect(mockPlan).not.toHaveBeenCalled();
   });
 
-  it('a completed job says the money went to the hunter', () => {
+  it.each([
+    [true, "Stripe checked ana_hunts's photo ID for Bounty"],
+    [false, "ana_hunts hasn't verified a photo ID yet"],
+  ])('hired: the helper ID line (verified=%s), with its link', (idVerified, line) => {
+    mockBounty = { ...OPEN_AT_ACCEPT, status: 'in_progress', accepted_by: 'hunter-1' };
+    mockOtherParty = { id: 'hunter-1', name: 'ana_hunts', avatar: null, idVerified } as any;
+    render(<BountyDashboard />);
+    expect(screen.getByTestId('helper-id-line-text')).toHaveTextContent(line);
+    expect(screen.getByTestId('helper-id-line-link')).toHaveTextContent('What Bounty checks');
+  });
+
+  it("hired, but the helper's ID status couldn't be read: no claim either way", () => {
+    mockBounty = { ...OPEN_AT_ACCEPT, status: 'in_progress', accepted_by: 'hunter-1' };
+    mockOtherParty = { id: 'hunter-1', name: 'ana_hunts', avatar: null, idVerified: null } as any;
+    render(<BountyDashboard />);
+    expect(screen.queryByTestId('helper-id-line')).toBeNull();
+  });
+
+  it('a completed job says the money went to the hunter', async () => {
     mockBounty = { ...OPEN_AT_ACCEPT, status: 'completed', accepted_by: 'hunter-1' };
     mockOtherParty = { id: 'hunter-1', name: 'ana_hunts', avatar: null };
     render(<BountyDashboard />);
-    expect(screen.getByText('Released to ana_hunts.')).toBeTruthy();
+    // The finished stage waits for the "already rated?" answer (E2E-01).
+    expect(await screen.findByText('Done. Released to ana_hunts.')).toBeTruthy();
   });
 });
 
@@ -239,15 +509,43 @@ describe('Fix 3: completion review', () => {
     mockBounty = { ...OPEN_AT_ACCEPT, status: 'in_progress', accepted_by: 'hunter-1' };
     mockLifecycleArgs = { submissionStatus: 'pending' };
     render(<BountyDashboard />);
+    openOtherOptions();
     expect(screen.queryByTestId('poster-review-modal')).toBeNull();
-    const primary = resolveBountyLifecycle({ bounty: mockBounty, role: 'poster', submissionStatus: 'pending' } as any)
-      .primaryAction!.label;
-    fireEvent.press(screen.getByLabelText(primary));
+    // The workspace shows the resolver's review action as the handoff's \"Review the completed work\".
+    fireEvent.press(screen.getByLabelText('Review the completed work'));
     expect(screen.getByTestId('poster-review-modal').props.children).toBe('review:b1:hunter-1:review');
     expect(mockPush).not.toHaveBeenCalledWith(
       expect.objectContaining({ pathname: '/postings/[bountyId]/review-and-verify' })
     );
     expect(mockApproveAndRelease).not.toHaveBeenCalled();
+  });
+});
+
+describe('E2E-17: how long the poster has to check the work', () => {
+  const submittedAt = new Date(Date.now() - 2 * 3600e3).toISOString();
+  function renderReview() {
+    mockBounty = { ...OPEN_AT_ACCEPT, status: 'in_progress', accepted_by: 'hunter-1' };
+    mockLifecycleArgs = { submissionStatus: 'pending' };
+    mockSubmission = { id: 's1', status: 'pending', proof_items: [], submitted_at: submittedAt, hunter_id: 'hunter-1' };
+    render(<BountyDashboard />);
+  }
+
+  afterEach(() => {
+    FOCUS_POLICY.reviewWindow = null;
+  });
+
+  it('shows nothing while FOCUS_POLICY.reviewWindow is unset', () => {
+    renderReview();
+    expect(screen.getByLabelText('Review the completed work')).toBeTruthy();
+    expect(screen.queryByTestId('review-deadline')).toBeNull();
+  });
+
+  it('shows the deadline and what happens after it once the window is set', () => {
+    FOCUS_POLICY.reviewWindow = 72;
+    renderReview();
+    expect(within(screen.getByTestId('review-deadline')).getByText(
+      /^You have until .+ to check .+ work\. If you don't answer by then, a person at Bounty will look at it\.$/
+    )).toBeTruthy();
   });
 });
 
@@ -260,8 +558,10 @@ describe('Fix 6: Leave a review', () => {
   it('opens the rating step, not the payout receipt', async () => {
     completed();
     render(<BountyDashboard />);
+    await screen.findByLabelText('Send rating');
+    openOtherOptions();
     await act(async () => {
-      fireEvent.press(screen.getByLabelText('Leave a review'));
+      fireEvent.press(screen.getByLabelText('Send rating'));
     });
     expect(mockHasRated).toHaveBeenCalledWith('poster-1', 'b1', 'hunter-1');
     expect(screen.getByTestId('poster-review-modal').props.children).toBe('review:b1:hunter-1:rating');
@@ -273,19 +573,22 @@ describe('Fix 6: Leave a review', () => {
     completed();
     mockHasRated.mockResolvedValue(true);
     render(<BountyDashboard />);
-    await act(async () => {
-      fireEvent.press(screen.getByLabelText('Leave a review'));
-    });
+    // E2E-01: the stage waits for the answer, so "Send rating" never shows
+    // (not even for a moment) to a poster who already rated.
+    expect((await screen.findAllByLabelText('Back to My Jobs')).length).toBeGreaterThan(0);
+    expect(screen.queryByLabelText('Send rating')).toBeNull();
     expect(screen.queryByTestId('poster-review-modal')).toBeNull();
-    expect(lastAlert().title).toBe('Already reviewed');
   });
 
   it('a failed check opens nothing and says to try again', async () => {
     completed();
     mockHasRated.mockRejectedValue(new Error('offline'));
     render(<BountyDashboard />);
+    // A failed check is still an answer: the rating is offered.
+    await screen.findByLabelText('Send rating');
+    openOtherOptions();
     await act(async () => {
-      fireEvent.press(screen.getByLabelText('Leave a review'));
+      fireEvent.press(screen.getByLabelText('Send rating'));
     });
     expect(screen.queryByTestId('poster-review-modal')).toBeNull();
     expect(lastAlert().title).toBe("Couldn't open the review");
@@ -295,6 +598,7 @@ describe('Fix 6: Leave a review', () => {
     completed();
     mockParams = { bountyId: 'b1', openReview: 'true' };
     render(<BountyDashboard />);
+    openOtherOptions();
     expect(await screen.findByTestId('poster-review-modal')).toBeTruthy();
     expect(screen.getByTestId('poster-review-modal').props.children).toBe('review:b1:hunter-1:rating');
   });
@@ -303,6 +607,7 @@ describe('Fix 6: Leave a review', () => {
     mockBounty = { ...OPEN_AT_ACCEPT, status: 'in_progress', accepted_by: 'hunter-1' };
     mockParams = { bountyId: 'b1', openReview: 'true' };
     render(<BountyDashboard />);
+    openOtherOptions();
     await act(async () => {});
     expect(screen.queryByTestId('poster-review-modal')).toBeNull();
     expect(mockHasRated).not.toHaveBeenCalled();
@@ -312,7 +617,8 @@ describe('Fix 6: Leave a review', () => {
 describe('Fix 8: take-down wording', () => {
   it('an unfunded job says "Take this job down" and never "Cancel and refund"', async () => {
     render(<BountyDashboard />);
-    await screen.findByText("You haven't paid anything yet.");
+    openOtherOptions();
+    await screen.findByText(/You haven't paid anything yet\./);
     expect(screen.getByLabelText('Take this job down')).toBeTruthy();
     expect(screen.queryByText('Cancel and refund')).toBeNull();
     expect(screen.queryByLabelText('Cancel and refund')).toBeNull();
@@ -320,13 +626,13 @@ describe('Fix 8: take-down wording', () => {
     await act(async () => {
       fireEvent.press(screen.getByLabelText('Take this job down'));
     });
-    await waitFor(() => expect(Alert.alert).toHaveBeenCalled());
+    await waitFor(() => expect(lastAlert().title).toBeTruthy());
     const confirm = lastAlert();
     // Fix D: the confirmation matches the button.
     expect(confirm.title).toBe('Take this job down?');
-    expect(confirm.message).toContain("You haven't been charged for it, so there's nothing to refund.");
+    expect(confirm.message).toContain("You haven't been charged, so there's nothing to refund.");
     const go = confirm.buttons.find((b: any) => b.style === 'destructive');
-    expect(go.text).toBe('Take it down');
+    expect(go.text).toBe('Yes, take it down');
     expect(mockCancel).not.toHaveBeenCalled();
     await act(async () => {
       go.onPress();
@@ -338,14 +644,15 @@ describe('Fix 8: take-down wording', () => {
 
   it('the confirmation re-reads on tap and acts on the fresh answer, not the one on screen', async () => {
     render(<BountyDashboard />);
-    await screen.findByText("You haven't paid anything yet.");
+    openOtherOptions();
+    await screen.findByText(/You haven't paid anything yet\./);
     // Paid for in the meantime (e.g. on another device).
     mockPlan.mockResolvedValue({ refundAmount: 60, destination: 'wallet' });
     mockFundingRequirement.mockResolvedValue({ bountyId: 'b1', fundingMode: 'at_accept', alreadyFunded: true });
     await act(async () => {
       fireEvent.press(screen.getByLabelText('Take this job down'));
     });
-    await waitFor(() => expect(Alert.alert).toHaveBeenCalled());
+    await waitFor(() => expect(lastAlert().title).toBeTruthy());
     expect(lastAlert().title).toBe('Cancel and refund?');
     await act(async () => {
       lastAlert().buttons.find((b: any) => b.style === 'destructive').onPress();
@@ -358,11 +665,12 @@ describe('Fix 8: take-down wording', () => {
     mockPlan.mockResolvedValue({ refundAmount: 60, destination: 'wallet' });
     mockFundingRequirement.mockResolvedValue({ bountyId: 'b1', fundingMode: 'at_accept', alreadyFunded: true });
     render(<BountyDashboard />);
+    openOtherOptions();
     expect(await screen.findByLabelText('Cancel and refund')).toBeTruthy();
     await act(async () => {
       fireEvent.press(screen.getByLabelText('Cancel and refund'));
     });
-    await waitFor(() => expect(Alert.alert).toHaveBeenCalled());
+    await waitFor(() => expect(lastAlert().title).toBeTruthy());
     expect(lastAlert().message).toContain('$60 goes back to your Bounty balance.');
     await act(async () => {
       lastAlert().buttons.find((b: any) => b.style === 'destructive').onPress();
@@ -374,6 +682,7 @@ describe('Fix 8: take-down wording', () => {
   it('a for-honor job has no money to refund either', () => {
     mockBounty = { ...OPEN_AT_ACCEPT, is_for_honor: true, amount: 0 };
     render(<BountyDashboard />);
+    openOtherOptions();
     expect(screen.getByLabelText('Take this job down')).toBeTruthy();
     expect(mockPlan).not.toHaveBeenCalled();
   });
@@ -389,8 +698,9 @@ describe('A: a failed funding read is never shown as payment', () => {
 
   it('the Payment card and button say neither "held" nor "refund"', async () => {
     render(<BountyDashboard />);
+    openOtherOptions();
     expect(await screen.findByText(/couldn't check your payment/i)).toBeTruthy();
-    expect(screen.queryByText(/held safely in escrow/i)).toBeNull();
+    expect(screen.queryByText(/is with Bounty\. Nobody is paid until you approve/i)).toBeNull();
     expect(screen.getByLabelText('Take this job down')).toBeTruthy();
     expect(screen.queryByLabelText('Cancel and refund')).toBeNull();
     expect(mockFundingRequirement).toHaveBeenCalledWith('b1');
@@ -398,11 +708,12 @@ describe('A: a failed funding read is never shown as payment', () => {
 
   it('the confirmation hedges, but the take-down acts on the same plan as before', async () => {
     render(<BountyDashboard />);
+    openOtherOptions();
     await screen.findByText(/couldn't check your payment/i);
     await act(async () => {
       fireEvent.press(screen.getByLabelText('Take this job down'));
     });
-    await waitFor(() => expect(Alert.alert).toHaveBeenCalled());
+    await waitFor(() => expect(lastAlert().title).toBeTruthy());
     const confirm = lastAlert();
     expect(confirm.title).toBe('Take this job down?');
     expect(confirm.message).toContain("We couldn't confirm whether you've been charged for it.");
@@ -418,14 +729,16 @@ describe('A: a failed funding read is never shown as payment', () => {
   it('a confirmed charge on an at_accept job is shown as held, with refund wording', async () => {
     mockFundingRequirement.mockResolvedValue({ bountyId: 'b1', fundingMode: 'at_accept', alreadyFunded: true });
     render(<BountyDashboard />);
-    expect(await screen.findByText(/Held safely in escrow/)).toBeTruthy();
+    openOtherOptions();
+    expect(await screen.findByText(/Your \$60 is with Bounty\. Nobody is paid until you approve\./)).toBeTruthy();
     expect(screen.getByLabelText('Cancel and refund')).toBeTruthy();
   });
 
   it('an at_post job is not re-read (its fallback and real answers agree)', async () => {
     mockBounty = { ...OPEN_AT_ACCEPT, funding_mode: 'at_post' };
     render(<BountyDashboard />);
-    expect(await screen.findByText(/Held safely in escrow/)).toBeTruthy();
+    openOtherOptions();
+    expect(await screen.findByText(/Your \$60 is with Bounty\. Nobody is paid until you approve\./)).toBeTruthy();
     expect(mockFundingRequirement).not.toHaveBeenCalled();
   });
 });
@@ -437,32 +750,36 @@ describe('C: Applications card', () => {
 
   it('unpaid: says you are charged only when you accept', async () => {
     render(<BountyDashboard />);
-    expect(
-      await screen.findByText("Review who applied and choose the hunter you want. You're charged only when you accept.")
-    ).toBeTruthy();
+    openOtherOptions();
+    expect(await screen.findByText(/You only pay when you choose someone\./)).toBeTruthy();
+    expect(screen.getByText('3 people want to help.')).toBeTruthy();
   });
 
   it('paid up front: says so, and never "charged only when you accept"', async () => {
     mockBounty = { ...OPEN_AT_ACCEPT, funding_mode: 'at_post' };
     mockPlan.mockResolvedValue({ refundAmount: 60, destination: 'wallet' });
     render(<BountyDashboard />);
-    expect(
-      await screen.findByText("Review who applied and choose the hunter you want. You've already paid for this job.")
-    ).toBeTruthy();
-    expect(screen.queryByText(/charged only when you accept/)).toBeNull();
+    openOtherOptions();
+    expect(await screen.findByText(/Your \$60 is with Bounty\. Nobody is paid until you approve\./)).toBeTruthy();
+    expect(screen.queryByText(/You only pay when you choose/)).toBeNull();
   });
 
   it('checking or unknown: makes no payment claim', async () => {
     mockPlan.mockReturnValue(new Promise(() => {}));
     render(<BountyDashboard />);
-    expect(screen.getByText('Review who applied and choose the hunter you want.')).toBeTruthy();
+    openOtherOptions();
+    expect(screen.getByText('3 people want to help.')).toBeTruthy();
+    expect(screen.getByText(/Checking your payment…/)).toBeTruthy();
+    expect(screen.queryByText(/You only pay when you choose/)).toBeNull();
+    expect(screen.queryByText(/is with Bounty/)).toBeNull();
   });
 });
 
 describe('QA pass 2: resilience (2026-11-15)', () => {
   it('coming back to the page re-reads it; the first focus does not double the initial load', async () => {
     render(<BountyDashboard />);
-    await screen.findByText("You haven't paid anything yet.");
+    openOtherOptions();
+    await screen.findByText(/You haven't paid anything yet\./);
     expect(mockRefresh).not.toHaveBeenCalled();
     // e.g. back from Requests after accepting an offer.
     await act(async () => {
@@ -474,27 +791,30 @@ describe('QA pass 2: resilience (2026-11-15)', () => {
   it('a failed payment read offers "Check again", which re-reads and shows the real answer', async () => {
     mockPlan.mockRejectedValueOnce(new Error('offline'));
     render(<BountyDashboard />);
+    openOtherOptions();
     expect(await screen.findByText(/couldn't check your payment/i)).toBeTruthy();
     const retry = screen.getByLabelText('Check payment again');
     expect(retry.props.accessibilityRole ?? 'button').toBe('button');
     await act(async () => {
       fireEvent.press(retry);
     });
-    expect(await screen.findByText("You haven't paid anything yet.")).toBeTruthy();
+    expect(await screen.findByText(/You haven't paid anything yet\./)).toBeTruthy();
     expect(screen.queryByLabelText('Check payment again')).toBeNull();
     expect(mockPlan).toHaveBeenCalledTimes(2);
   });
 
   it('"Check again" only appears when the read failed', async () => {
     render(<BountyDashboard />);
-    await screen.findByText("You haven't paid anything yet.");
+    openOtherOptions();
+    await screen.findByText(/You haven't paid anything yet\./);
     expect(screen.queryByLabelText('Check payment again')).toBeNull();
   });
 
   it('a double tap on "Take this job down" reads once and shows one confirmation', async () => {
     let resolvePlan: (v: unknown) => void = () => {};
     render(<BountyDashboard />);
-    await screen.findByText("You haven't paid anything yet.");
+    openOtherOptions();
+    await screen.findByText(/You haven't paid anything yet\./);
     mockPlan.mockClear();
     mockPlan.mockReturnValue(new Promise(r => { resolvePlan = r; }));
     const button = screen.getByLabelText('Take this job down');
@@ -504,19 +824,20 @@ describe('QA pass 2: resilience (2026-11-15)', () => {
       resolvePlan({ refundAmount: 0, destination: null });
     });
     expect(mockPlan).toHaveBeenCalledTimes(1);
-    await waitFor(() => expect(Alert.alert).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getAllByTestId('confirm-dialog')).toHaveLength(1));
     expect(lastAlert().title).toBe('Take this job down?');
     expect(mockCancel).not.toHaveBeenCalled();
   });
 
   it('a failed take-down check says nothing changed and does not cancel', async () => {
     render(<BountyDashboard />);
-    await screen.findByText("You haven't paid anything yet.");
+    openOtherOptions();
+    await screen.findByText(/You haven't paid anything yet\./);
     mockPlan.mockRejectedValue(new Error('offline'));
     await act(async () => {
       fireEvent.press(screen.getByLabelText('Take this job down'));
     });
-    await waitFor(() => expect(Alert.alert).toHaveBeenCalled());
+    await waitFor(() => expect(lastAlert().title).toBeTruthy());
     expect(lastAlert().title).toBe("Can't take this job down right now");
     expect(lastAlert().message).toContain('nothing was changed');
     expect(mockCancel).not.toHaveBeenCalled();
@@ -526,9 +847,9 @@ describe('QA pass 2: resilience (2026-11-15)', () => {
     mockBounty = { ...OPEN_AT_ACCEPT, status: 'in_progress', accepted_by: 'hunter-1' };
     mockLifecycleArgs = { submissionStatus: 'pending' };
     render(<BountyDashboard />);
-    const primary = resolveBountyLifecycle({ bounty: mockBounty, role: 'poster', submissionStatus: 'pending' } as any)
-      .primaryAction!.label;
-    fireEvent.press(screen.getByLabelText(primary));
+    openOtherOptions();
+    // The workspace shows the resolver's review action as the handoff's \"Review the completed work\".
+    fireEvent.press(screen.getByLabelText('Review the completed work'));
     expect(screen.getByTestId('poster-review-modal')).toBeTruthy();
     await act(async () => {
       fireEvent.press(screen.getByTestId('poster-review-modal-close'));
@@ -539,7 +860,134 @@ describe('QA pass 2: resilience (2026-11-15)', () => {
 
   it('the payment status line is a polite live region (announced when "Checking…" resolves)', async () => {
     render(<BountyDashboard />);
-    await screen.findByText("You haven't paid anything yet.");
+    openOtherOptions();
+    await screen.findByText(/You haven't paid anything yet\./);
     expect(screen.getByTestId('bounty-payment-state').props.accessibilityLiveRegion).toBe('polite');
+  });
+});
+
+describe('The story so far, from the event log', () => {
+  const DAY = 86_400_000;
+  const at = (daysAgo: number) => new Date(Date.now() - daysAgo * DAY).toISOString();
+  const row = (kind: string, daysAgo: number, extra: Record<string, unknown> = {}) => ({
+    kind,
+    at: at(daysAgo),
+    actor: null,
+    amount: null,
+    revision: null,
+    isEstimate: false,
+    ...extra,
+  });
+  const hired = () => {
+    mockBounty = { ...OPEN_AT_ACCEPT, status: 'in_progress', accepted_by: 'hunter-1', created_at: at(3) };
+    mockOtherParty = { id: 'hunter-1', name: 'ana_hunts', avatar: null };
+    mockHireAt = at(1);
+  };
+  const storyText = () => {
+    const out: string[] = [];
+    const walk = (n: any) => (typeof n === 'string' ? out.push(n) : (n?.children ?? []).forEach(walk));
+    walk(screen.getByTestId('story-so-far'));
+    return out.join(' | ');
+  };
+
+  it("tells what the server recorded: the helper's offer and the money held", () => {
+    hired();
+    mockStoryRows = [
+      row('posted', 3, { actor: 'you' }),
+      row('offer', 2, { actor: 'helper' }),
+      row('chosen', 1, { actor: 'you' }),
+      row('paid_in', 1, { actor: 'you', amount: 60 }),
+    ];
+    render(<BountyDashboard />);
+    expect(storyText()).toContain('ana_hunts made an offer');
+    expect(storyText()).toContain('You chose ana_hunts and paid $60 into Bounty');
+  });
+
+  it('says nothing about money the server has no record of (the old rebuild said "paid" from the funding mode)', () => {
+    hired();
+    mockStoryRows = [row('posted', 3, { actor: 'you' }), row('chosen', 1, { actor: 'you' })];
+    render(<BountyDashboard />);
+    expect(storyText()).toContain('You chose ana_hunts');
+    expect(storyText()).not.toMatch(/paid/);
+  });
+
+  it('only if the read failed: the job timestamps, as before', () => {
+    hired();
+    mockStoryStatus = 'failed';
+    render(<BountyDashboard />);
+    expect(storyText()).toContain('You posted the job');
+    expect(storyText()).toContain('You chose ana_hunts and paid $60 into Bounty');
+    expect(storyText()).not.toContain('made an offer');
+  });
+
+  it('while the read is out: the loader, never one story and then another', () => {
+    hired();
+    mockStoryStatus = 'loading';
+    const view = render(<BountyDashboard />);
+    expect(screen.getByText('Loading your job…')).toBeTruthy();
+    expect(screen.queryByTestId('story-so-far')).toBeNull();
+    mockStoryStatus = 'ready';
+    mockStoryRows = [row('posted', 3, { actor: 'you' }), row('offer', 2, { actor: 'helper' })];
+    view.rerender(<BountyDashboard />);
+    expect(storyText()).toContain('ana_hunts made an offer');
+  });
+});
+
+/** True when `node` sits inside the page's ScrollView (it scrolls away). */
+function insideScroll(node: any): boolean {
+  const { ScrollView } = require('react-native');
+  const scrolls = screen.UNSAFE_queryAllByType(ScrollView);
+  for (let n = node.parent; n; n = n.parent) if (scrolls.includes(n)) return true;
+  return false;
+}
+
+describe('Pinned controls: back + Help, and the step 2 person view', () => {
+  const offer = (id: string, username: string) => ({
+    id,
+    hunter_id: `hunter-${id}`,
+    status: 'pending',
+    created_at: '2026-11-20T10:00:00.000Z',
+    profile: { username, avatar: null },
+  });
+
+  it('the job page keeps "My Jobs" and Help pinned above the scroll', () => {
+    render(<BountyDashboard />);
+    const back = screen.getByLabelText('Back to My Jobs');
+    const help = screen.getByLabelText('Help with this job');
+    expect(insideScroll(back)).toBe(false);
+    expect(insideScroll(help)).toBe(false);
+    // Only one back row: the header doesn't draw a second one.
+    expect(screen.getAllByLabelText('Back to My Jobs')).toHaveLength(1);
+  });
+
+  it('step 2: "Your job" + Help are pinned, and Ask / Next / Choose sit in the pinned footer', () => {
+    mockApplicationCount = 2;
+    mockApplicants = [offer('r1', 'ana_hunts'), offer('r2', 'ben_builds')];
+    render(<BountyDashboard />);
+    fireEvent.press(screen.getByLabelText('See each person'));
+
+    expect(screen.getByTestId('poster-person-view')).toBeTruthy();
+    for (const id of ['person-ask', 'person-next', 'person-choose', 'person-pass']) {
+      expect(insideScroll(screen.getByTestId(id))).toBe(false);
+    }
+    expect(insideScroll(screen.getByLabelText('Back to Your job'))).toBe(false);
+    expect(screen.getAllByLabelText('Back to Your job')).toHaveLength(1);
+
+    // Next moves to the next person; Back returns to the job page.
+    expect(screen.getByText(/^Choose ana/)).toBeTruthy();
+    fireEvent.press(screen.getByTestId('person-next'));
+    expect(screen.getByText(/^Choose ben/)).toBeTruthy();
+    expect(screen.queryByText(/^Choose ana/)).toBeNull();
+    fireEvent.press(screen.getByLabelText('Back to Your job'));
+    expect(screen.queryByTestId('poster-person-view')).toBeNull();
+  });
+
+  it('step 2: "Next person" is disabled on the last person', () => {
+    mockApplicationCount = 1;
+    mockApplicants = [offer('r1', 'ana_hunts')];
+    render(<BountyDashboard />);
+    fireEvent.press(screen.getByLabelText(/See (each|this) person/));
+    const next = screen.getByTestId('person-next');
+    expect(next.props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
   });
 });

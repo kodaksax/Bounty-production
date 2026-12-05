@@ -102,6 +102,7 @@ import { isBountyDeadlinePassed } from '../lib/utils/schedule-utils';
 import { coarseRegionFromLocationText, getDeviceServiceabilityContext } from '../lib/utils/serviceable-region';
 import { withTimeout } from '../lib/utils/withTimeout';
 import { withAlpha } from '../lib/utils';
+import { runNavigationPress } from '../lib/navigation/navigation-guard';
 
 export type BountyFeedHandle = {
   refresh: () => void;
@@ -691,10 +692,14 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
   // last-known value rather than flickering away on a flaky network. Both
   // lookups below opt into throwOnError because the services otherwise resolve
   // failures as "nothing found", which would clear or demote the cards.
+  const myActiveBountiesLoadVersionRef = useRef(0);
   const loadMyActiveBounties = useCallback(async () => {
+    const requestVersion = ++myActiveBountiesLoadVersionRef.current;
     const uid = validUserId ?? currentUserId;
     if (!uid) {
-      setMyActiveBounties([]);
+      setMyActiveBounties(prev =>
+        requestVersion === myActiveBountiesLoadVersionRef.current ? [] : prev
+      );
       return;
     }
     let rows: Bounty[] = [];
@@ -747,6 +752,7 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
     }
 
     setMyActiveBounties(prev => {
+      if (requestVersion !== myActiveBountiesLoadVersionRef.current) return prev;
       const priorStages = new Map(prev.map(item => [String(item.bounty.id), item.stage]));
       const items = live.map((bounty): MyBountyProgressItem => {
         if (bounty.status === 'open') return { bounty, stage: 'open' };
@@ -1515,6 +1521,7 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
         location: formatPublicLocation(item) ?? undefined,
         description: item.description,
         isForHonor: Boolean(item.is_for_honor),
+        paymentArchitectureVersion: (item as { payment_architecture_version?: number | null }).payment_architecture_version ?? null,
         user_id: item.user_id,
         work_type: item.work_type,
         poster_avatar: item.poster_avatar,
@@ -2043,10 +2050,12 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
           onTabVisibleChange={setProgressTabVisible}
           tabContentColor={gridBannerCoversStatusBar ? '#ffffff' : theme.text}
           onPressItem={bounty =>
-            router.push({
-              pathname: '/postings/[bountyId]',
-              params: { bountyId: String(bounty.id) },
-            } as never)
+            runNavigationPress(() =>
+              router.push({
+                pathname: '/postings/[bountyId]',
+                params: { bountyId: String(bounty.id) },
+              } as never)
+            )
           }
         />
       )}

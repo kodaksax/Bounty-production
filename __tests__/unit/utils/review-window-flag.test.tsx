@@ -38,7 +38,8 @@ function bothSides() {
   );
 }
 
-const SUPPORT_PROMISE = /Bounty support is reviewing|Bounty reviews it|support reviews it anyway|Bounty is reviewing/;
+// Also the shared deadline sentence (reviewDeadlineSentence): none of it while the window is off.
+const SUPPORT_PROMISE = /Bounty support is reviewing|Bounty reviews it|support reviews it anyway|Bounty is reviewing|a person at Bounty (is looking|will look)/;
 
 it('defaults off', () => {
   expect(REVIEW_WINDOW_ENABLED).toBe(false);
@@ -62,7 +63,7 @@ it('the lifecycle never says support is reviewing or claims a deadline', () => {
 it('the dispute reason help no longer promises a 72-hour support review', () => {
   const hunterSubmitted = getDisputeReasonOptions('hunter', { workSubmitted: true });
   const unresponsive = hunterSubmitted.find(o => o.code === 'poster_unresponsive');
-  expect(unresponsive?.help).toBe('Support contacts the poster. The payment stays in escrow while support reviews.');
+  expect(unresponsive?.help).toBe("We'll contact the poster. Bounty keeps holding the money while we look into it.");
   for (const role of ['poster', 'hunter'] as const) {
     for (const workSubmitted of [true, false]) {
       for (const o of getDisputeReasonOptions(role, { workSubmitted })) {

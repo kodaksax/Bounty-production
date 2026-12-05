@@ -104,6 +104,36 @@ jest.mock('lib/themes/AppThemeContext', () => {
     },
     shadows,
   };
+  // Focus-first colour roles, mapped from the tokens above exactly as
+  // lib/themes/poster-palette.ts#derivePosterPalette maps the real theme.
+  mockTheme.poster = {
+    bg: mockTheme.background,
+    card: mockTheme.surface,
+    ink: mockTheme.text,
+    ink2: mockTheme.textSecondary,
+    line: mockTheme.borderSubtle,
+    outline: mockTheme.border,
+    chip: mockTheme.neutralTint,
+    g: mockTheme.primary,
+    gt: mockTheme.primaryLight,
+    gpill: mockTheme.primaryShade,
+    gpillfg: mockTheme.onPrimary,
+    gtint: mockTheme.primaryTint,
+    w: mockTheme.warning,
+    wt: mockTheme.warningText,
+    wtint: mockTheme.warningTint,
+    e: mockTheme.error,
+    et: mockTheme.errorText,
+    etint: mockTheme.errorTint,
+    it: mockTheme.infoText,
+    itint: mockTheme.infoTint,
+    photo: mockTheme.surfaceSecondary,
+    photoInk: mockTheme.text,
+    onFill: mockTheme.onPrimary,
+    stepDone: mockTheme.primaryLight,
+    stepNow: mockTheme.primary,
+    stepTodo: mockTheme.border,
+  };
   return {
     useAppThemeContext: () => ({
       theme: mockTheme,
@@ -425,6 +455,18 @@ jest.mock('expo-blur', () => {
   };
 });
 
+// Mock expo-glass-effect (ships untranspiled ESM; iOS 26 Liquid Glass is
+// visual only, and the tests run as if it were unavailable)
+jest.mock('expo-glass-effect', () => {
+  const React = require('react');
+  return {
+    GlassView: ({ children, ...props }) => React.createElement('GlassView', props, children),
+    GlassContainer: ({ children, ...props }) => React.createElement('GlassContainer', props, children),
+    isLiquidGlassAvailable: () => false,
+    isGlassEffectAPIAvailable: () => false,
+  };
+});
+
 // Mock expo-secure-store
 jest.mock('expo-secure-store', () => ({
   getItemAsync: jest.fn().mockResolvedValue(null),
@@ -666,6 +708,18 @@ afterAll(() => {
       }
     }
     globalThis.__BACKGROUND_INTERVALS = [];
+  } catch (e) {
+    // swallow
+  }
+});
+
+// The duplicate-navigation guard is a module singleton with a short settle
+// window; without a reset, a row tapped in one test would swallow the tap in
+// the next test of the same file (lib/navigation/navigation-guard.ts).
+afterEach(() => {
+  try {
+    const guard = jest.requireActual('./lib/navigation/navigation-guard');
+    guard.navigationGuard.reset();
   } catch (e) {
     // swallow
   }

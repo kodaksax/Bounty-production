@@ -122,7 +122,8 @@ export function NotificationActionSheet({ notification, currentUserId, onClose, 
     });
     void notificationService.markAsRead([notification.id]).catch(() => {});
     onClose();
-    router.push(POSTER_REQUESTS_PATH as any);
+    const bountyId = getNotificationBountyId(notification.data);
+    router.push((bountyId ? bountyAppTabPath('messages', 'requests', bountyId) : POSTER_REQUESTS_PATH) as any);
   };
 
   const handleDecline = async () => {
@@ -178,7 +179,9 @@ export function NotificationActionSheet({ notification, currentUserId, onClose, 
                 <TrustSafetyNotice message={messagingStrings.notificationAcceptance} />
               )}
 
-              {category === 'marketplace' && !bundled && notification.data?.requestId ? (
+              {/* The poster's decision buttons. Never on the helper's own
+                  "Lee chose you" notice, which also carries the offer's id. */}
+              {category === 'marketplace' && !bundled && notification.data?.requestId && notification.type !== 'acceptance' ? (
                 <View style={s.actionRow}>
                   <TouchableOpacity accessibilityRole="button" style={[s.actionButton, s.declineButton]} onPress={handleDecline} disabled={!!busy}>
                     {busy === 'decline' ? <ActivityIndicator color={theme.error} /> : <Text style={s.declineText}>Decline</Text>}

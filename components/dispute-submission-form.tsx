@@ -15,6 +15,7 @@ import { generateEvidenceId } from '../lib/utils/dispute-helpers';
 import { KeyboardAwareScrollView } from './ui/keyboard-avoiding';
 import { withAlpha } from '../lib/utils';
 import { useAppThemeContext } from '../lib/themes/AppThemeContext';
+import { useSingleFlightCallback } from 'hooks/useSingleFlight';
 
 interface DisputeSubmissionFormProps {
   bountyTitle: string;
@@ -115,9 +116,10 @@ export function DisputeSubmissionForm({
     setEvidence(evidence.filter(e => e.id !== id));
   };
 
-  const handleSubmit = async () => {
+  // Single-flight: a double tap submits the dispute once.
+  const handleSubmit = useSingleFlightCallback(async () => {
     if (!reason.trim()) {
-      Alert.alert("Something went wrong", 'Please provide a reason for the dispute');
+      Alert.alert("Something went wrong", 'Please tell us what happened.');
       return;
     }
 
@@ -125,15 +127,15 @@ export function DisputeSubmissionForm({
       await onSubmit(reason, evidence);
     } catch (error) {
       console.error('Error submitting dispute:', error);
-      Alert.alert("Couldn't submit dispute", "Please try again.");
+      Alert.alert("Couldn't send your report", "Please try again.");
     }
-  };
+  });
 
   return (
     <KeyboardAwareScrollView className="flex-1">
       {/* Bounty Info */}
       <View className="border rounded-lg p-4 mb-6" style={{ backgroundColor: theme.successTint, borderColor: withAlpha(theme.success, 0.4) }}>
-        <Text className="text-sm font-medium mb-1" style={{ color: theme.successText }}>Bounty</Text>
+        <Text className="text-sm font-medium mb-1" style={{ color: theme.successText }}>Job</Text>
         <Text className="text-base font-semibold" numberOfLines={2} style={{ color: theme.text }}>
           {bountyTitle}
         </Text>
@@ -146,15 +148,15 @@ export function DisputeSubmissionForm({
             <MaterialIcons name="info-outline" size={20} color={theme.infoText} />
             <View className="flex-1 ml-3">
               <Text className="font-semibold mb-1" style={{ color: theme.infoText }}>
-                Dispute Process
+                What happens next
               </Text>
               <Text className="text-sm mb-2" style={{ color: theme.infoText }}>
-                Disputes are reviewed by our team within 24-48 hours. Please provide:
+                We read every report within 24–48 hours. It helps to include:
               </Text>
               <Text className="text-sm" style={{ color: theme.infoText }}>
-                • Clear explanation of the issue{'\n'}
-                • Supporting evidence (messages, screenshots, etc.){'\n'}
-                • Expected resolution
+                • What happened{'\n'}
+                • Screenshots or photos, if you have them{'\n'}
+                {"• What you'd like to happen"}
               </Text>
             </View>
           </View>
@@ -164,10 +166,10 @@ export function DisputeSubmissionForm({
       {/* Reason Input */}
       <View className="mb-6">
         <Text className="text-base font-semibold mb-2" style={{ color: theme.text }}>
-          Reason for dispute *
+          What happened? *
         </Text>
         <Text className="text-sm mb-3" style={{ color: theme.textSecondary }}>
-          Clearly explain why you believe this dispute should be reviewed.
+          Tell us in your own words. A few sentences is enough.
         </Text>
         <TextInput
           value={reason}
@@ -186,10 +188,10 @@ export function DisputeSubmissionForm({
       {/* Evidence Section */}
       <View className="mb-6">
         <Text className="text-base font-semibold mb-2" style={{ color: theme.text }}>
-          Supporting Evidence
+          Photos or files
         </Text>
         <Text className="text-sm mb-3" style={{ color: theme.textSecondary }}>
-          Add evidence to support your dispute (optional but recommended)
+          Optional. Screenshots of messages or photos of the work help us sort it out faster.
         </Text>
 
         {/* Evidence List */}
@@ -330,7 +332,7 @@ export function DisputeSubmissionForm({
             <ActivityIndicator color={theme.textSecondary} />
           ) : (
             <Text className="text-center font-semibold text-base" style={{ color: !reason.trim() ? theme.textSecondary : theme.onPrimary }}>
-              Submit Dispute
+              Send report
             </Text>
           )}
         </TouchableOpacity>

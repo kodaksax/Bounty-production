@@ -96,6 +96,15 @@ export type AnalyticsEvent =
   // event (once per cold start). The SDK's duplicate `Application Opened` is
   // dropped in lib/posthog.ts before_send.
   | 'app_opened'
+  // Mandatory-update gate (lib/app-version/gate-controller.ts). New concept,
+  // retires nothing: no version-check events existed before 2026-11-30.
+  | 'app_version_check_started'
+  | 'app_version_check_completed'
+  | 'app_version_check_failed'
+  | 'app_update_required'
+  | 'app_update_button_clicked'
+  | 'app_update_store_opened'
+  | 'app_update_gate_cleared'
   // Auth events
   // `signup_completed` (renamed from `user_signed_up`) is the single signup
   // conversion event. Since SBA-13 the SERVER sends it, once per new profile
@@ -531,6 +540,18 @@ export type AnalyticsEvent =
   // views. Fired from hooks/useApplicationListViews.ts and
   // hooks/useApplicationDecisionVisit.ts.
   | 'application_viewed'
+  // Focus-first My Jobs and job workspaces (both sides). Additive; nothing
+  // is retired. `featured_job_viewed`: the job My Jobs features changed while
+  // the tab is showing (once per job per visit; `reason` auto|manual).
+  // `job_switcher_opened`: the "Switch" sheet opened. `job_switched`: a job
+  // was picked there. `workspace_primary_tapped`: the pinned next step on a
+  // job workspace was tapped (`screen_id` = the handoff's id, e.g. "C",
+  // "H.7"; `action` = the action key). Fired from app/tabs/my-jobs-screen.tsx
+  // and lib/services/focus-analytics.ts.
+  | 'featured_job_viewed'
+  | 'job_switcher_opened'
+  | 'job_switched'
+  | 'workspace_primary_tapped'
   // The POSTER opened a pending application in the bounty thread and left
   // (`trigger`: 'leave' = back/unmount, 'background' = app backgrounded)
   // without accepting, passing or messaging. `dwell_ms` = time on it, to the
@@ -690,7 +711,7 @@ export type AnalyticsEvent =
   //                                        opening (or per refusal to open).
   //                                        `trigger`: cancel | background |
   //                                        unmount | deposit_unconfirmed |
-  //                                        prior_deposit_unconfirmed. Also
+  //                                        prior_deposit_unconfirmed | left_pending. Also
   //                                        `stage`, `balanceCovers`,
   //                                        `paymentAttempts`, `lastFailureCode`,
   //                                        bounty_id / application_id /
@@ -864,7 +885,7 @@ const normalizePropertyKeys = (properties?: AnalyticsProperties): AnalyticsPrope
 // narrower than AnalyticsProperties (which also allows string[] and undefined).
 // Arrays are joined so the value still reaches the dashboard instead of being dropped.
 // Takes Record<string, unknown> rather than AnalyticsProperties because callers
-// (e.g. trackEvent's enrichedProperties) legitimately widen fields like `userId`
+// (e.g. trackEvent's enrichedProperties) legitimately widen fields like `user_id`
 // to `string | null`, which AnalyticsProperties' index signature doesn't allow.
 const toHeyCatchProperties = (
   properties: Record<string, unknown>
@@ -990,13 +1011,21 @@ class AnalyticsService {
     options?: { setPersonProperties?: AnalyticsProperties }
   ): Promise<void> {
     try {
-      const normalizedProperties = normalizePropertyKeys(properties);
+      // user_id only: the camelCase `userId` twin was retired 2026-11-24 (no
+      // saved insight, cohort, action, flag, destination or workflow read it).
+      // A caller still passing `userId` (payment_security_warning,
+      // payment_sca_required, email_verified) has it folded into user_id, the
+      // caller's value used only before identify() has run.
+      const { userId: callerUserId, ...normalizedProperties } = normalizePropertyKeys(properties);
       const enrichedProperties = {
         ...normalizedProperties,
         platform: Platform.OS,
         timestamp: new Date().toISOString(),
-        userId: this.userId,
-        user_id: this.userId,
+        user_id:
+          this.userId ??
+          (typeof callerUserId === 'string' ? callerUserId : null) ??
+          (normalizedProperties.user_id as string | null | undefined) ??
+          null,
       };
 
       // Track in PostHog via the shared client. The helper is a no-op when
@@ -1096,7 +1125,7 @@ class AnalyticsService {
       posthogCapture('user_property_incremented', {
         property,
         increment: value,
-        userId: this.userId,
+        user_id: this.userId,
       });
     } catch (error) {
       console.error('[Analytics] Failed to increment user property:', error);

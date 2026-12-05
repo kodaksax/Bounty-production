@@ -50,6 +50,10 @@ export function supportsActionSheet(ctx: NotificationDeepLinkContext, notificati
   if (ctx.type === 'payout_setup_required' || ctx.type === 'release_waiting_on_hunter') {
     return false;
   }
+  // Nothing to decide: tapping it opens the job, which says the offer closed.
+  if (ctx.type === 'offer_not_chosen') {
+    return false;
+  }
   const category = ctx.category ?? categoryForNotificationType(ctx.type);
   return category === 'marketplace' || category === 'messages' || category === 'payments';
 }
@@ -98,8 +102,9 @@ export function resolveNotificationDeepLink(ctx: NotificationDeepLinkContext): D
       // A new application is only ever sent to the poster, and the only thing
       // to do with it is accept/decline -- land on the Requests tab where that
       // happens (GitHub #809), even for bundled notifications with no bountyId.
+      // With a bountyId, My Jobs opens "Who offered" for that job.
       if (ctx.type === 'application') {
-        return { kind: 'route', path: POSTER_REQUESTS_PATH };
+        return { kind: 'route', path: bountyId ? bountyAppTabPath('messages', 'requests', bountyId) : POSTER_REQUESTS_PATH };
       }
       // The unfinished-post reminder: the Post tab, where the composer offers
       // to continue the draft from the step it stopped on.

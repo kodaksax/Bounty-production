@@ -153,7 +153,7 @@ test('create queues bounty when offline', async () => {
 
   const { bountyService } = await import('../bounty-service');
 
-  const tmp = await bountyService.create({ title: 'A valid title for test' } as any);
+  const tmp = await bountyService.create({ title: 'A valid title for test', work_type: 'online' } as any);
   expect(tmp).toBeTruthy();
   expect((tmp as any).id).toBeDefined();
 });

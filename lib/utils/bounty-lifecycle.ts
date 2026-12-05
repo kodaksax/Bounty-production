@@ -138,6 +138,7 @@ export interface BountyLifecycleInput {
     id?: string | number;
     status?: string | null;
     end_date?: string | null;
+    completed_at?: string | null;
     amount?: number | null;
     is_for_honor?: boolean | null;
     accepted_by?: string | null;
@@ -197,6 +198,8 @@ export interface BountyLifecycleInput {
    * 72-hour review window, which both sides see (lib/utils/review-deadline.ts).
    */
   submittedAt?: string | null;
+  /** completion_submissions.review_escalated_at: a person at Bounty has taken overdue work over. */
+  reviewEscalatedAt?: string | null;
   /** Clock override, for tests. */
   now?: Date;
 }
@@ -229,6 +232,22 @@ export interface BountyLifecycleState {
   group: BountyAttentionGroup;
   /** ISO time the poster's review window closes, while work awaits review. */
   reviewDeadline?: string | null;
+  /**
+   * The poster approved the work (the submission reads `approved`) but the job
+   * row doesn't say `completed` yet. approveAndRelease releases the money before
+   * it approves, and approveSubmission writes the submission before the job
+   * row, so for a moment the server holds exactly this. It is its own stage —
+   * "Paying Ana…" — never "working" or "Work underway".
+   */
+  paying?: boolean;
+}
+
+/** Approved work on a job whose row hasn't read back `completed` yet. */
+export function isPayingState(
+  bounty: { status?: string | null },
+  submissionStatus: string | null | undefined
+): boolean {
+  return submissionStatus === 'approved' && (bounty.status === 'in_progress' || bounty.status === 'cancellation_requested');
 }
 
 /** Request rows alone (and especially chat messages) cannot authorize work. */
@@ -244,16 +263,16 @@ export function getApplicationSafetyMessage({
     bounty.status === 'in_progress'
   ) {
     return bounty.is_for_honor
-      ? `${trustSafetyStrings.acceptedWork} This is an honor bounty; no funds are held or paid.`
+      ? `${trustSafetyStrings.acceptedWork} This job is for honor, so no money is held or paid.`
       : trustSafetyStrings.acceptedWork;
   }
   if (requestStatus === 'pending' && bounty.status === 'open' && !bounty.accepted_by) {
     return submitted ? trustSafetyStrings.applicationSent : trustSafetyStrings.pendingApplication;
   }
   if (requestStatus === 'rejected' || ['completed', 'cancelled', 'archived', 'deleted'].includes(bounty.status ?? '')) {
-    return 'This application is no longer awaiting acceptance. Check its status on Bounty; do not start new work.';
+    return 'This offer is no longer waiting for the poster. Check the job on Bounty; don’t start new work.';
   }
-  return 'Check your application status on Bounty before starting work. A chat message is not official acceptance.';
+  return 'Check your offer on Bounty before starting work. A chat message doesn’t mean you’ve been chosen.';
 }
 
 /**
@@ -373,6 +392,7 @@ export function resolveBountyLifecycle(input: BountyLifecycleInput): BountyLifec
     otherPartyName = null,
     paymentState = null,
     submittedAt = null,
+    reviewEscalatedAt = null,
     now,
   } = input;
 
@@ -381,7 +401,10 @@ export function resolveBountyLifecycle(input: BountyLifecycleInput): BountyLifec
   const revisionRequested = submissionStatus === 'revision_requested';
   const review =
     submissionPending && role !== 'visitor'
-      ? getReviewDeadlineStatus(submittedAt, isPoster ? 'poster' : 'hunter', now ?? new Date())
+      ? getReviewDeadlineStatus(submittedAt, isPoster ? 'poster' : 'hunter', now ?? new Date(), {
+          otherName: otherPartyName,
+          escalatedAt: reviewEscalatedAt,
+        })
       : null;
 
   const status = getBountyDisplayStatus({
@@ -453,7 +476,7 @@ export function resolveBountyLifecycle(input: BountyLifecycleInput): BountyLifec
 
   return isPoster
     ? resolvePoster({ status, bounty, applicationCount, hunter, reward, submissionStatus, paymentState, revisionRequested, submissionPending, review })
-    : resolveHunter({ status, bounty, viewerId: input.viewerId ?? null, requestStatus, requestRejectionSource, requestExpiryPolicy, requestPosterInteracted, poster, reward, revisionRequested, submissionPending, submissionIsMine, paymentState, review });
+    : resolveHunter({ status, bounty, viewerId: input.viewerId ?? null, requestStatus, requestRejectionSource, requestExpiryPolicy, requestPosterInteracted, poster, reward, revisionRequested, submissionPending, submissionIsMine, submissionStatus, paymentState, review });
 }
 
 function resolveVisitor(
@@ -544,6 +567,26 @@ function resolvePoster(args: {
 }): BountyLifecycleState {
   const { status, bounty, applicationCount, hunter, reward, paymentState, revisionRequested, review } = args;
   const hasApplicants = applicationCount > 0;
+
+  // Approved, and the release is finishing: before the switch, because the
+  // display status here is still in_progress (or deadline_passed).
+  if (isPayingState(bounty, args.submissionStatus)) {
+    return finalize({
+      status: 'in_progress',
+      headline: bounty.is_for_honor ? `Finishing up with ${hunter}` : `Paying ${hunter}`,
+      explanation: bounty.is_for_honor
+        ? `You approved the work. This job was for honor, so no money moves.`
+        : `You approved the work. Bounty is sending ${reward} to ${hunter}.`,
+      nextStep: "This page updates by itself when it's done.",
+      waitingOn: 'nobody',
+      needsAttention: false,
+      tone: 'progress',
+      stageIndex: 3,
+      primaryAction: null,
+      secondaryActions: [],
+      paying: true,
+    });
+  }
 
   switch (status) {
     case 'review_needed':
@@ -755,6 +798,7 @@ function resolveHunter(args: {
   revisionRequested: boolean;
   submissionPending: boolean;
   submissionIsMine: boolean;
+  submissionStatus?: string | null;
   paymentState: BountyLifecycleInput['paymentState'];
   review: ReviewDeadlineStatus | null;
 }): BountyLifecycleState {
@@ -787,7 +831,28 @@ function resolveHunter(args: {
     });
   }
 
-  switch (status) {
+  // The poster approved this hunter's work; the job row hasn't caught up yet.
+  if (isSelected && isPayingState(bounty, args.submissionStatus)) {
+    return finalize({
+      status: 'in_progress',
+      headline: `${poster} approved your work`,
+      explanation: bounty.is_for_honor
+        ? 'This job was for honor, so no money moves.'
+        : `${reward} is on its way to your Bounty balance.`,
+      nextStep: "This page updates by itself when it's done.",
+      waitingOn: 'nobody',
+      needsAttention: false,
+      tone: 'progress',
+      stageIndex: 3,
+      primaryAction: null,
+      secondaryActions: [],
+      paying: true,
+    });
+  }
+
+  const resolvedStatus =
+    isSelected && status === 'archived' && !!bounty.completed_at ? 'completed' : status;
+  switch (resolvedStatus) {
     case 'submitted_for_review':
       return finalize({
         status,
@@ -933,7 +998,7 @@ function resolveHunter(args: {
     case 'completed':
       if (paymentState === 'held') {
         return finalize({
-          status,
+          status: resolvedStatus,
           headline: 'Approved — payment on the way',
           explanation: `${poster} approved your work and ${reward} is being released.`,
           nextStep: 'It lands in your Bounty balance, usually within a few minutes.',
@@ -946,7 +1011,7 @@ function resolveHunter(args: {
         });
       }
       return finalize({
-        status,
+        status: resolvedStatus,
         headline: 'Paid',
         explanation: `Your work was approved and ${reward} was added to your balance.`,
         nextStep: 'Withdraw it any time from your wallet.',
@@ -1043,6 +1108,34 @@ export function getBountyDetailSurface(input: {
   if (input.isAcceptedHunter) return 'hunter';
   if (input.requestStatus) return 'hunter';
   return 'public';
+}
+
+/**
+ * Where a party to the job belongs when they open the public page directly
+ * (a shared or pasted /bounty/<id>/public link): the poster to their job
+ * page, the hired helper to theirs. Null for everyone else, who keeps the
+ * public page (Whole-Job Test rerun 2026-11-29: owners saw "Bounty Details",
+ * "choose a hunter" and no take-home there).
+ *
+ * Applicants stay: the public page is where they read the job, and the
+ * helper hub links back to it.
+ */
+export function getOwnerJobSurface(input: {
+  viewerId: string | null | undefined;
+  posterId: string | null | undefined;
+  userId?: string | null | undefined;
+  acceptedBy: string | null | undefined;
+}): Exclude<BountyDetailSurface, 'public'> | null {
+  const viewer = input.viewerId ? String(input.viewerId) : null;
+  if (!viewer) return null;
+  // The poster exactly as the job page decides it (useBountyLifecycle:
+  // poster_id, else user_id). Accepting either column here could send a viewer
+  // the job page doesn't count as the poster to /postings, which sends
+  // non-posters back to this page: a redirect loop.
+  const posterId = input.posterId || input.userId || null;
+  if (posterId && String(posterId) === viewer) return 'poster';
+  if (input.acceptedBy && String(input.acceptedBy) === viewer) return 'hunter';
+  return null;
 }
 
 /** Derives the list grouping from the resolved state so the two can't drift. */

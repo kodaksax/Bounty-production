@@ -211,6 +211,26 @@ describe('NotificationActionSheet', () => {
       mockRejectRequest.mockReset();
     });
 
+    // process-notification turns the acceptance notice's request_id into
+    // requestId, so the helper's own "Lee chose you" row carries one too.
+    it("never shows the poster's Decline / Review & Accept on the chosen helper's notice", () => {
+      const acceptance: Notification = {
+        ...applicationNotification,
+        id: 'acceptance-notification',
+        user_id: 'hunter-id',
+        type: 'acceptance',
+        title: 'Rake leaves in my front yard',
+        body: "Lee chose you for 'Rake leaves in my front yard'. Next: message Lee to agree a day and time.",
+        data: { bountyId: 'b1', requestId: 'req-1', type: 'acceptance' },
+      };
+      const { queryByText, getByText } = render(
+        <NotificationActionSheet notification={acceptance} currentUserId="hunter-id" onClose={jest.fn()} />
+      );
+      expect(getByText(acceptance.body)).toBeTruthy();
+      expect(queryByText('Decline')).toBeNull();
+      expect(queryByText('Review & Accept')).toBeNull();
+    });
+
     it('sends Accept through the Requests tab instead of accepting inline (funding confirmation lives there)', () => {
       const onClose = jest.fn();
       const { getByText } = render(
@@ -223,7 +243,8 @@ describe('NotificationActionSheet', () => {
 
       expect(mockAcceptRequest).not.toHaveBeenCalled();
       expect(onClose).toHaveBeenCalledTimes(1);
-      expect(push).toHaveBeenCalledWith('/tabs/bounty-app?tab=messages&initialTab=requests');
+      // Names the job, so My Jobs opens that job's "Who offered".
+      expect(push).toHaveBeenCalledWith('/tabs/bounty-app?tab=messages&initialTab=requests&bountyId=b1');
     });
 
     it('tells the poster when a decline fails instead of failing silently', async () => {

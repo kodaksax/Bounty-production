@@ -245,6 +245,12 @@ export interface Message {
   isPinned?: boolean;
   /** True when the text field contains a JSON-encoded EncryptedMessage payload */
   isEncrypted?: boolean;
+  /**
+   * messages.message_type: 'text' for what a person sends, 'system' for the
+   * event cards the server writes in someone's name ("Applied to this
+   * bounty.", "Submitted the work for review."). Absent on local rows.
+   */
+  messageType?: string | null;
 }
 
 /**
@@ -286,12 +292,28 @@ export interface Conversation {
   updatedAt?: string;
   participantIds: string[]; // ✅ make required (important)
   unread?: number;
+  /**
+   * When the viewer / the other person last sent a message themselves
+   * (PERSON_MESSAGE_RULE, lib/utils/hired-phase.ts), from
+   * get_conversation_summaries. `undefined` when the list came from the
+   * fallback path (the function is missing): then nobody knows, and My Jobs
+   * features no job as quiet. `null`: they never have.
+   */
+  myLastMessageAt?: string | null;
+  otherLastMessageAt?: string | null;
 }
 
 export interface FullConversation extends Conversation {
   messages: Message[];
+  /**
+   * The conversation the combined view reads live while no job is chosen.
+   * NOT where messages go: the combined Chat view picks a job's thread
+   * (lib/messaging/job-chat-target.ts).
+   */
   realConversationId: string;
   backingConversationIds?: string[];
+  /** Each backing conversation with the job it is about (null: no job). */
+  threads?: { id: string; bountyId: string | null; createdAt: string | null }[];
 }
 
 /**
@@ -664,6 +686,8 @@ export type NotificationType =
   | 'application_bounty_closed'
   /** Hunter-facing (SBA-09): one per hunter per local day, from 17:00, reporting every application_expired / application_bounty_closed since the last one. Those two types are then in-app only and stored already read (data.heldForDigest). data.items lists each closed application, data.alternatives up to three live bounties, and data.bountyId is the first alternative when there is one. */
   | 'application_closure_digest'
+  /** Hunter-facing: the poster chose someone else, so this pending offer closed (fn_notify_offer_not_chosen, from the hire's own transaction). One unread in-app row and one push per helper per job; never emailed. data.bountyId opens the job; data.applicationId is the closed offer (never requestId, which would show the poster's Accept / Decline). */
+  | 'offer_not_chosen'
   /** Poster-facing: they approved a hunter's work 24h ago and still haven't rated them. Fires once per completion_submissions row. */
   | 'rating_reminder'
   /** Poster-facing, local only (lib/services/draft-reminder.ts): their unfinished post has sat untouched for 24h. Scheduled on the device that holds the draft, never sent by the server or stored in notifications; data.stepsLeft is how many composer steps remain. */

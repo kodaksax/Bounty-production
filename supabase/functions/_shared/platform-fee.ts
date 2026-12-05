@@ -17,21 +17,80 @@
  */
 
 /**
- * Platform fee percent used when the PLATFORM_FEE_PERCENT secret is unset.
+ * THE platform fee percent: the one number the app shows and the functions
+ * deduct. The app imports it from here (lib/constants/fees.ts), so there is
+ * no second copy to drift.
  *
- * 5%, taken from the hunter's side (decision 2026-11-09, replacing the 8% of
- * 2026-11-04). Production charged 8% via the PLATFORM_FEE_PERCENT secret from
- * 2026-07-12; that secret must be set to 5 too, or it wins over this default.
- * Keep in lockstep with
- * PLATFORM_FEE_PERCENT in lib/constants/fees.ts (asserted by
- * __tests__/unit/platform-fee-parity.test.ts).
+ * 8%, taken from the helper's side: the rate production deducts (owner,
+ * 2026-11-29). To change it, change this number AND the PLATFORM_FEE_PERCENT
+ * secret in every project, then ship the app: a release refuses to run while
+ * the two disagree.
  */
-export const DEFAULT_PLATFORM_FEE_PERCENT = 5;
+export const PLATFORM_FEE_PERCENT = 8;
 
-/** The fee percent from the PLATFORM_FEE_PERCENT secret, or the default. */
-export function platformFeePercentFromEnv(raw: string | undefined | null): number {
-  return Number(raw ?? String(DEFAULT_PLATFORM_FEE_PERCENT));
+/**
+ * Why the fee is a required secret that must match, not a default
+ * (Whole-Job Test rerun, 2026-11-29): staging's functions were deployed on
+ * 2026-10-09 with an old 5% default and no secret set, so they silently
+ * deducted 5% while the app said 8%. Helpers saw "You earned $23" beside a
+ * $23.75 release. A missing or different setting now stops the release with
+ * an error instead of moving money at a rate nobody was shown.
+ */
+export type PlatformFeeSetting =
+  | { ok: true; percent: number }
+  | { ok: false; code: 'platform_fee_not_configured' | 'platform_fee_mismatch'; message: string };
+
+/** Reads the PLATFORM_FEE_PERCENT secret. Never falls back to a default. */
+export function readPlatformFeeSetting(raw: string | undefined | null): PlatformFeeSetting {
+  const text = (raw ?? '').trim();
+  if (!text) {
+    return {
+      ok: false,
+      code: 'platform_fee_not_configured',
+      message: `PLATFORM_FEE_PERCENT is not set. Set it to ${PLATFORM_FEE_PERCENT} (the fee the app shows).`,
+    };
+  }
+  const percent = Number(text);
+  if (!Number.isFinite(percent) || percent < 0 || percent >= 100) {
+    return {
+      ok: false,
+      code: 'platform_fee_not_configured',
+      message: `PLATFORM_FEE_PERCENT is "${text}", not a percent. Set it to ${PLATFORM_FEE_PERCENT}.`,
+    };
+  }
+  if (percent !== PLATFORM_FEE_PERCENT) {
+    return {
+      ok: false,
+      code: 'platform_fee_mismatch',
+      message: `PLATFORM_FEE_PERCENT is ${percent} but the app shows ${PLATFORM_FEE_PERCENT}%. Change both together.`,
+    };
+  }
+  return { ok: true, percent };
 }
+
+/** Thrown by platformFeePercentFromEnv when the setting is missing or wrong. */
+export class PlatformFeeSettingError extends Error {
+  code: 'platform_fee_not_configured' | 'platform_fee_mismatch';
+  constructor(setting: Extract<PlatformFeeSetting, { ok: false }>) {
+    super(setting.message);
+    this.name = 'PlatformFeeSettingError';
+    this.code = setting.code;
+  }
+}
+
+/** The fee percent from the PLATFORM_FEE_PERCENT secret; throws if it is missing or wrong. */
+export function platformFeePercentFromEnv(raw: string | undefined | null): number {
+  const setting = readPlatformFeeSetting(raw);
+  if (!setting.ok) throw new PlatformFeeSettingError(setting);
+  return setting.percent;
+}
+
+/**
+ * What a release endpoint says when it refuses over the fee setting. Plain
+ * words for whoever sees it; the code and the log carry the detail.
+ */
+export const PLATFORM_FEE_REFUSAL_MESSAGE =
+  "We can't send this payment right now. Nothing was charged or moved. Please try again later.";
 
 export interface PlatformFeeSplit {
   amountCents: number;

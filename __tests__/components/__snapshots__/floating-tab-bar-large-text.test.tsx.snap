@@ -1,0 +1,501 @@
+// Jest Snapshot v1, https://goo.gl/fbAQLP
+
+exports[`large text: 200% system text matches the large-text snapshot 1`] = `
+<View
+  pointerEvents="box-none"
+  style={
+    [
+      {
+        "alignItems": "center",
+        "left": 16,
+        "position": "absolute",
+        "right": 16,
+        "zIndex": 100,
+      },
+      {
+        "bottom": 6,
+      },
+    ]
+  }
+>
+  <View
+    style={
+      {
+        "backgroundColor": "transparent",
+        "borderColor": "rgba(255, 255, 255, 0.1)",
+        "borderRadius": 32,
+        "borderWidth": undefined,
+        "height": 64,
+        "maxWidth": 440,
+        "overflow": "hidden",
+        "padding": 5,
+        "width": "100%",
+      }
+    }
+    testID="tab-bar-blur"
+  >
+    <View
+      pointerEvents="none"
+      style={
+        [
+          undefined,
+          {
+            "backgroundColor": "rgba(17, 24, 39, 0.45)",
+          },
+        ]
+      }
+    />
+    <View
+      accessibilityRole="tabbar"
+      onLayout={[Function]}
+      style={
+        {
+          "flex": 1,
+          "flexDirection": "row",
+        }
+      }
+    >
+      <TouchableOpacity
+        accessibilityLabel="My jobs"
+        accessibilityState={
+          {
+            "selected": false,
+          }
+        }
+        activeOpacity={0.6}
+        aria-selected={false}
+        onPress={[Function]}
+        role="tab"
+        style={
+          {
+            "alignItems": "center",
+            "flex": 1,
+            "gap": 2,
+            "justifyContent": "center",
+          }
+        }
+        testID="tab-messages"
+      >
+        <View>
+          <MaterialIcons
+            color="#9CA3AF"
+            name="work"
+            size={24}
+          />
+        </View>
+        <Text
+          maxFontSizeMultiplier={1.5}
+          style={
+            [
+              {
+                "color": "#9CA3AF",
+                "fontSize": 14,
+                "fontWeight": "600",
+                "letterSpacing": 0.1,
+                "textAlign": "center",
+              },
+              false,
+            ]
+          }
+          testID="tab-label-messages"
+        >
+          Jobs
+        </Text>
+      </TouchableOpacity>
+      <TouchableOpacity
+        accessibilityLabel="View bounty dashboard - Main screen"
+        accessibilityState={
+          {
+            "selected": true,
+          }
+        }
+        activeOpacity={0.6}
+        aria-selected={true}
+        onPress={[Function]}
+        role="tab"
+        style={
+          {
+            "alignItems": "center",
+            "flex": 1,
+            "gap": 2,
+            "justifyContent": "center",
+          }
+        }
+        testID="tab-bounty"
+      >
+        <View>
+          <MaterialIcons
+            color="#10B981"
+            name="gps-fixed"
+            size={24}
+          />
+        </View>
+        <Text
+          maxFontSizeMultiplier={1.5}
+          style={
+            [
+              {
+                "color": "#9CA3AF",
+                "fontSize": 14,
+                "fontWeight": "600",
+                "letterSpacing": 0.1,
+                "textAlign": "center",
+              },
+              {
+                "color": "#10B981",
+              },
+            ]
+          }
+          testID="tab-label-bounty"
+        >
+          Home
+        </Text>
+      </TouchableOpacity>
+      <TouchableOpacity
+        accessibilityLabel="Post a new bounty"
+        accessibilityState={
+          {
+            "selected": false,
+          }
+        }
+        activeOpacity={0.6}
+        aria-selected={false}
+        onPress={[Function]}
+        role="tab"
+        style={
+          {
+            "alignItems": "center",
+            "flex": 1,
+            "gap": 2,
+            "justifyContent": "center",
+          }
+        }
+        testID="tab-postings"
+      >
+        <View>
+          <MaterialIcons
+            color="#9CA3AF"
+            name="add-circle"
+            size={24}
+          />
+        </View>
+        <Text
+          maxFontSizeMultiplier={1.5}
+          style={
+            [
+              {
+                "color": "#9CA3AF",
+                "fontSize": 14,
+                "fontWeight": "600",
+                "letterSpacing": 0.1,
+                "textAlign": "center",
+              },
+              false,
+            ]
+          }
+          testID="tab-label-postings"
+        >
+          Post
+        </Text>
+      </TouchableOpacity>
+      <TouchableOpacity
+        accessibilityLabel="More: Wallet and Profile"
+        accessibilityState={
+          {
+            "selected": false,
+          }
+        }
+        activeOpacity={0.6}
+        aria-selected={false}
+        onPress={[Function]}
+        role="tab"
+        style={
+          {
+            "alignItems": "center",
+            "flex": 1,
+            "gap": 2,
+            "justifyContent": "center",
+          }
+        }
+        testID="tab-more"
+      >
+        <View>
+          <MaterialIcons
+            color="#9CA3AF"
+            name="menu"
+            size={24}
+          />
+        </View>
+        <Text
+          maxFontSizeMultiplier={1.5}
+          style={
+            [
+              {
+                "color": "#9CA3AF",
+                "fontSize": 14,
+                "fontWeight": "600",
+                "letterSpacing": 0.1,
+                "textAlign": "center",
+              },
+              false,
+            ]
+          }
+          testID="tab-label-more"
+        >
+          More
+        </Text>
+      </TouchableOpacity>
+    </View>
+  </View>
+</View>
+`;
+
+exports[`large text: a browser zoomed to 200% (195pt wide) matches the large-text snapshot 1`] = `
+<View
+  pointerEvents="box-none"
+  style={
+    [
+      {
+        "alignItems": "center",
+        "left": 16,
+        "position": "absolute",
+        "right": 16,
+        "zIndex": 100,
+      },
+      {
+        "bottom": 6,
+      },
+    ]
+  }
+>
+  <View
+    style={
+      {
+        "backgroundColor": "transparent",
+        "borderColor": "rgba(255, 255, 255, 0.1)",
+        "borderRadius": 32,
+        "borderWidth": undefined,
+        "height": 64,
+        "maxWidth": 440,
+        "overflow": "hidden",
+        "padding": 5,
+        "width": "100%",
+      }
+    }
+    testID="tab-bar-blur"
+  >
+    <View
+      pointerEvents="none"
+      style={
+        [
+          undefined,
+          {
+            "backgroundColor": "rgba(17, 24, 39, 0.45)",
+          },
+        ]
+      }
+    />
+    <View
+      accessibilityRole="tabbar"
+      onLayout={[Function]}
+      style={
+        {
+          "flex": 1,
+          "flexDirection": "row",
+        }
+      }
+    >
+      <TouchableOpacity
+        accessibilityLabel="My jobs"
+        accessibilityState={
+          {
+            "selected": false,
+          }
+        }
+        activeOpacity={0.6}
+        aria-selected={false}
+        onPress={[Function]}
+        role="tab"
+        style={
+          {
+            "alignItems": "center",
+            "flex": 1,
+            "gap": 2,
+            "justifyContent": "center",
+          }
+        }
+        testID="tab-messages"
+      >
+        <View>
+          <MaterialIcons
+            color="#9CA3AF"
+            name="work"
+            size={24}
+          />
+        </View>
+        <Text
+          maxFontSizeMultiplier={1.5}
+          style={
+            [
+              {
+                "color": "#9CA3AF",
+                "fontSize": 14,
+                "fontWeight": "600",
+                "letterSpacing": 0.1,
+                "textAlign": "center",
+              },
+              false,
+            ]
+          }
+          testID="tab-label-messages"
+        >
+          Jobs
+        </Text>
+      </TouchableOpacity>
+      <TouchableOpacity
+        accessibilityLabel="View bounty dashboard - Main screen"
+        accessibilityState={
+          {
+            "selected": true,
+          }
+        }
+        activeOpacity={0.6}
+        aria-selected={true}
+        onPress={[Function]}
+        role="tab"
+        style={
+          {
+            "alignItems": "center",
+            "flex": 1,
+            "gap": 2,
+            "justifyContent": "center",
+          }
+        }
+        testID="tab-bounty"
+      >
+        <View>
+          <MaterialIcons
+            color="#10B981"
+            name="gps-fixed"
+            size={24}
+          />
+        </View>
+        <Text
+          maxFontSizeMultiplier={1.5}
+          style={
+            [
+              {
+                "color": "#9CA3AF",
+                "fontSize": 14,
+                "fontWeight": "600",
+                "letterSpacing": 0.1,
+                "textAlign": "center",
+              },
+              {
+                "color": "#10B981",
+              },
+            ]
+          }
+          testID="tab-label-bounty"
+        >
+          Home
+        </Text>
+      </TouchableOpacity>
+      <TouchableOpacity
+        accessibilityLabel="Post a new bounty"
+        accessibilityState={
+          {
+            "selected": false,
+          }
+        }
+        activeOpacity={0.6}
+        aria-selected={false}
+        onPress={[Function]}
+        role="tab"
+        style={
+          {
+            "alignItems": "center",
+            "flex": 1,
+            "gap": 2,
+            "justifyContent": "center",
+          }
+        }
+        testID="tab-postings"
+      >
+        <View>
+          <MaterialIcons
+            color="#9CA3AF"
+            name="add-circle"
+            size={24}
+          />
+        </View>
+        <Text
+          maxFontSizeMultiplier={1.5}
+          style={
+            [
+              {
+                "color": "#9CA3AF",
+                "fontSize": 14,
+                "fontWeight": "600",
+                "letterSpacing": 0.1,
+                "textAlign": "center",
+              },
+              false,
+            ]
+          }
+          testID="tab-label-postings"
+        >
+          Post
+        </Text>
+      </TouchableOpacity>
+      <TouchableOpacity
+        accessibilityLabel="More: Wallet and Profile"
+        accessibilityState={
+          {
+            "selected": false,
+          }
+        }
+        activeOpacity={0.6}
+        aria-selected={false}
+        onPress={[Function]}
+        role="tab"
+        style={
+          {
+            "alignItems": "center",
+            "flex": 1,
+            "gap": 2,
+            "justifyContent": "center",
+          }
+        }
+        testID="tab-more"
+      >
+        <View>
+          <MaterialIcons
+            color="#9CA3AF"
+            name="menu"
+            size={24}
+          />
+        </View>
+        <Text
+          maxFontSizeMultiplier={1.5}
+          style={
+            [
+              {
+                "color": "#9CA3AF",
+                "fontSize": 14,
+                "fontWeight": "600",
+                "letterSpacing": 0.1,
+                "textAlign": "center",
+              },
+              false,
+            ]
+          }
+          testID="tab-label-more"
+        >
+          More
+        </Text>
+      </TouchableOpacity>
+    </View>
+  </View>
+</View>
+`;

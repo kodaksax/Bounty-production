@@ -12,9 +12,12 @@ import { supabase } from 'lib/supabase'
 import { wasApplicantProfileViewed } from 'lib/analytics/sessionFlags'
 import type { AcceptFundingContext } from './useAcceptFunding'
 import { deriveCoarseVerificationStatus } from 'lib/utils/normalize-profile'
+import { profileIdVerified } from 'lib/utils/id-check-copy'
 import { router } from 'expo-router'
 import { useCallback } from 'react'
 import { Alert } from 'react-native'
+import { buildHireWelcomeMessage } from '../lib/messaging/hire-welcome'
+import { useSingleFlight } from './useSingleFlight'
 
 interface UseAcceptRequestParams {
   currentUserId?: string
@@ -114,7 +117,7 @@ export function useAcceptRequest({
   handleAcceptFailure,
   showSuccessAlert = true,
 }: UseAcceptRequestParams) {
-  const handleAcceptRequest = useCallback(async (requestId: string | number) => {
+  const acceptRequestOnce = useCallback(async (requestId: string | number) => {
     // Track the conversation id created during this accept flow so
     // the alert action can re-assert the intent when the user taps "View Conversation".
     let pendingConvId: string | null = null
@@ -160,6 +163,9 @@ export function useAcceptRequest({
         // application_accepted on application_id.
         applicationId: String(requestId),
         hunterId: hunterIdForConv ? String(hunterIdForConv) : undefined,
+        // Screen E's ID line. Only when a real profile row came with the
+        // request (the hydrators build a stats-only profile otherwise).
+        hunterIdVerified: profileIdVerified(request.profile as any),
       }
       if (ensureFunded && resolvedBountyId != null) {
         const funded = await ensureFunded(resolvedBountyId, fundingContext)
@@ -410,7 +416,7 @@ export function useAcceptRequest({
             // send initial message via supabase function or messages table
             try {
               if (currentUserId) {
-                await sendSupabaseMessage(convId, `Welcome! You've been selected for: "${(bountyObj as any)?.title || ''}". Let's coordinate the details.`, currentUserId)
+                await sendSupabaseMessage(convId, buildHireWelcomeMessage((bountyObj as any)?.title), currentUserId)
               }
             } catch (msgErr) {
               logClientError('Failed to send initial message via supabase messaging', { err: msgErr, convId, bountyId })
@@ -429,8 +435,8 @@ export function useAcceptRequest({
         // If creating the conversation in Supabase fails, fall back to the local persistent layer
         // so the user still has a conversation to coordinate in the app.
         try {
-          const localConv = await messageService.getOrCreateConversation(
-            [hunterIdForConv],
+          const localConv = await messageService.getOrCreateJobConversation(
+            String(hunterIdForConv),
             request.profile?.username || 'Hunter',
             String(bountyId)
           )
@@ -439,7 +445,7 @@ export function useAcceptRequest({
           try {
             await messageService.sendMessage(
               localConv.id,
-              `Welcome! You've been selected for: "${(bountyObj as any)?.title || ''}". Let's coordinate the details.`,
+              buildHireWelcomeMessage((bountyObj as any)?.title),
               currentUserId
             )
           } catch (localMsgErr) {
@@ -519,8 +525,8 @@ export function useAcceptRequest({
         text: 'Retry Messaging Setup',
         onPress: async () => {
           try {
-            const conversation = await messageService.getOrCreateConversation(
-              [String(hunterIdForConv)],
+            const conversation = await messageService.getOrCreateJobConversation(
+              String(hunterIdForConv),
               request.profile?.username || 'Hunter',
               String(bountyId)
             )
@@ -587,6 +593,19 @@ export function useAcceptRequest({
     handleAcceptFailure,
     showSuccessAlert,
   ])
+
+  // One hire at a time. Callers guard with React state (`busyAction`), which a
+  // fast double tap gets past before the re-render, and a second run would
+  // open the pay-to-hire sheet again and then report the already-accepted
+  // application as "no longer open". A call made while one is running joins
+  // it instead, so the caller's own busy state still ends when the hire does.
+  // The server is the backstop: fn_accept_bounty_request locks the request
+  // and bounty rows and refuses anything not pending/open.
+  const acceptFlight = useSingleFlight()
+  const handleAcceptRequest = useCallback(
+    (requestId: string | number) => acceptFlight.run(() => acceptRequestOnce(requestId)),
+    [acceptFlight, acceptRequestOnce]
+  )
 
   return { handleAcceptRequest }
 }

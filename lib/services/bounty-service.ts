@@ -154,7 +154,44 @@ const MIN_TITLE_LENGTH_FOR_DUPLICATE_CHECK = 10; // Minimum title length for sub
  */
 // Using `escapeIlike` and `quotePostgrestValue` from lib/utils/postgrest-utils
 
+/**
+ * E2E-20: bounties.work_type has a database default of 'online', so a create
+ * that leaves it out turns an in-person job "Online" (no distance on offers,
+ * no address). Every create says which it is; a missing one is a bug in the
+ * caller, so it fails loudly rather than quietly becoming 'online'.
+ */
+export const WORK_TYPE_REQUIRED = 'Choose whether the job is in person or online.';
+export function assertWorkType(bounty: { work_type?: unknown }): void {
+  if (bounty.work_type !== 'online' && bounty.work_type !== 'in_person') {
+    logger.error('Bounty create without work_type', { work_type: bounty.work_type });
+    throw new Error(WORK_TYPE_REQUIRED);
+  }
+}
+
 export const bountyService = {
+  /**
+   * When each bounty is funded ('at_post' or 'at_accept'), for a list of the
+   * viewer's own bounties. The list reads use FEED_SAFE_BOUNTY_COLUMNS, which
+   * leave funding out; My Jobs needs it to tell a poster the money truth
+   * ("You only pay when you choose" vs "already held"). Best effort: an id
+   * that couldn't be read is simply missing from the map.
+   */
+  async getFundingModes(bountyIds: (string | number)[]): Promise<Map<string, 'at_post' | 'at_accept'>> {
+    const modes = new Map<string, 'at_post' | 'at_accept'>();
+    const ids = Array.from(new Set(bountyIds.map(String))).filter(Boolean);
+    if (!isSupabaseConfigured || ids.length === 0) return modes;
+    try {
+      const { data, error } = await supabase.from('bounties').select('id, funding_mode').in('id', ids);
+      if (error) throw error;
+      for (const row of (data ?? []) as { id: string | number; funding_mode?: string | null }[]) {
+        if (row.funding_mode === 'at_post' || row.funding_mode === 'at_accept') modes.set(String(row.id), row.funding_mode);
+      }
+    } catch (error) {
+      logger.warning('Could not load bounty funding modes', { error, count: ids.length });
+    }
+    return modes;
+  },
+
   /**
    * Attach poster username/avatar (from `public_profiles`) to rows the caller
    * already has — one query, versus getById's row read plus profile read.
@@ -786,10 +823,13 @@ export const bountyService = {
       const params = new URLSearchParams();
 
       if (options?.status) params.append('status', options.status);
-      if (options?.userId) params.append('poster_id', options.userId);
+      if (options?.userId) params.append('user_id', options.userId);
       if (options?.workType) params.append('work_type', options.workType);
       if (options?.limit != null) params.append('limit', String(options.limit));
       if (options?.offset != null) params.append('offset', String(options.offset));
+      if (options?.limit != null && options?.offset != null) {
+        params.append('page', String(Math.floor(options.offset / options.limit) + 1));
+      }
       // archived filtering handled client-side if API doesn't support it
 
       const response = await fetch(`${API_URL}?${params.toString()}`);
@@ -797,7 +837,9 @@ export const bountyService = {
         throw new Error(`Failed to fetch bounties: ${response.statusText}`);
       }
       const json = await response.json();
-      let list = Array.isArray(json) ? (json as Bounty[]) : [];
+      let list = Array.isArray(json)
+        ? (json as Bounty[])
+        : (Array.isArray(json?.data) ? json.data : Array.isArray(json?.bounties) ? json.bounties : []) as Bounty[];
       // The REST API takes no status allowlist, so apply it here the same way
       // the Supabase path does server-side.
       if (options?.statuses && options.statuses.length > 0) {
@@ -806,7 +848,7 @@ export const bountyService = {
       } else if (!options?.includeArchived) {
         list = list.filter(b => b.status !== 'archived');
       }
-      if (options?.limit != null || options?.offset != null) {
+      if (!json?.meta && !json?.pagination && (options?.limit != null || options?.offset != null)) {
         const start = options?.offset ?? 0;
         const end = options?.limit != null ? start + options.limit : undefined;
         list = list.slice(start, end);
@@ -857,6 +899,9 @@ export const bountyService = {
       if (contactInfoError) {
         throw new Error(contactInfoError);
       }
+
+      // Before the offline queue too, so a bad payload is never queued.
+      assertWorkType(bounty);
 
       // Spam prevention: rate limiting - max 10 bounties per day
       const posterId = (bounty as any).poster_id || (bounty as any).user_id;
@@ -1023,7 +1068,7 @@ export const bountyService = {
                 status: (normalized as any).status || 'open',
                 timeline: (normalized as any).timeline ?? '',
                 skills_required: (normalized as any).skills_required ?? '',
-                work_type: (normalized as any).work_type || 'online',
+                work_type: normalized.work_type,
               })
             ),
           });
@@ -1293,13 +1338,29 @@ export const bountyService = {
    */
   async getByUserId(
     userId: string,
-    options?: { limit?: number; includeArchived?: boolean; statuses?: string[] }
+    options?: { limit?: number; offset?: number; includeArchived?: boolean; statuses?: string[]; throwOnError?: boolean }
   ): Promise<Bounty[]> {
+    if (!isSupabaseConfigured && options?.statuses?.length) {
+      const pages = await Promise.all(
+        options.statuses.map((status) =>
+          this.getAll({
+            status,
+            userId,
+            limit: options.limit ?? 200,
+            offset: options.offset ?? 0,
+            throwOnError: options.throwOnError,
+          })
+        )
+      );
+      return pages.flat();
+    }
     return this.getAll({
       userId,
       limit: options?.limit ?? 200,
+      offset: options?.offset,
       includeArchived: options?.includeArchived,
       statuses: options?.statuses,
+      throwOnError: options?.throwOnError,
     });
   },
 
@@ -1355,6 +1416,7 @@ export const bountyService = {
   async processQueuedBounty(bounty: Omit<Bounty, 'id' | 'created_at'>): Promise<Bounty | null> {
     // Use direct create logic without offline queueing
     try {
+      assertWorkType(bounty);
       if (bounty.requirements_payload !== undefined) {
         validateRequirements(bounty.requirements_payload);
         if (!isSupabaseConfigured) throw new Error(CAPABILITY_UNAVAILABLE);
@@ -1416,7 +1478,7 @@ export const bountyService = {
             status: (bounty as any).status || 'open',
             timeline: (bounty as any).timeline ?? '',
             skills_required: (bounty as any).skills_required ?? '',
-            work_type: (bounty as any).work_type || 'online',
+            work_type: bounty.work_type,
           }),
         });
         if (!relayResp.ok) {

@@ -180,8 +180,11 @@ try {
         // relax these to make recordings easier to read; use
         // `PostHogMaskView` from posthog-react-native to mask *more*.
         sessionReplayConfig: {
-          // Limit local replay recordings so analytics cannot consume excessive device storage.
-          sampleRate: 0.1,
+          // Record every session. This was 0.1 from 2026-11-06 (#968) after one
+          // "Failed to write manifest file … out of space" report (#952), which
+          // is AsyncStorage failing on a full phone, not a replay write. Replay
+          // coverage fell from about 93% of sessions to under 30%.
+          sampleRate: 1,
           // Masks all text input fields (emails, addresses, phone numbers, payment fields).
           // Static <Text> content is not guaranteed to be masked — wrap sensitive UI in PostHogMaskView.
           maskAllTextInputs: true,
@@ -414,13 +417,20 @@ export const register = (properties: Record<string, any>): void => {
 };
 
 /** Capture a screen view. */
-export const screen = (name: string, properties?: Record<string, any>): void => {
+export const screen = (
+  name: string,
+  properties?: Record<string, any>,
+  options?: { timestamp?: Date }
+): void => {
   try {
     if (!_posthog || typeof _posthog.screen !== 'function') {
       capture('screen_view', { screen_name: name, ...properties });
       return;
     }
-    _posthog.screen(name, properties);
+    // `timestamp` lets a caller report a view after the fact at the moment it
+    // began (lib/analytics/screen-tracking.ts waits for a screen to settle).
+    if (options?.timestamp) _posthog.screen(name, properties, { timestamp: options.timestamp });
+    else _posthog.screen(name, properties);
   } catch (e) {
     // eslint-disable-next-line no-console
     console.error('[posthog] screen failed', e);

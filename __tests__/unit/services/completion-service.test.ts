@@ -64,6 +64,7 @@ jest.mock('../../../lib/services/message-service', () => ({
   messageService: {
     getConversations: jest.fn().mockResolvedValue([]),
     getOrCreateConversation: jest.fn().mockResolvedValue({ id: 'conv123' }),
+    getOrCreateJobConversation: jest.fn().mockResolvedValue({ id: 'job-thread' }),
     sendMessage: jest.fn().mockResolvedValue(true),
   },
 }));
@@ -854,6 +855,53 @@ describe('CompletionService', () => {
       const calls = mockSupabase.from.mock.calls.map((c: any[]) => c[0]);
       expect(calls).not.toContain('notifications_outbox');
       expect(calls).not.toContain('notifications');
+    });
+
+    describe('thread per job: the revision message goes to this job’s thread with this helper', () => {
+      const { messageService } = jest.requireMock('../../../lib/services/message-service');
+
+      function mockRevisionReads() {
+        mockSupabase.from.mockReturnValueOnce({
+          select: jest.fn().mockReturnValue({
+            eq: jest.fn().mockReturnValue({
+              single: jest.fn().mockResolvedValue({
+                data: { bounty_id: 'bounty123', hunter_id: 'hunter123', bounties: { title: 'Test Bounty' } },
+                error: null,
+              }),
+            }),
+          }),
+        });
+        mockSupabase.from.mockReturnValueOnce({
+          update: jest.fn().mockReturnValue({ eq: jest.fn().mockResolvedValue({ error: null }) }),
+        });
+      }
+
+      beforeEach(() => {
+        messageService.getConversations.mockReset();
+        messageService.getOrCreateConversation.mockClear();
+        messageService.getOrCreateJobConversation.mockClear();
+        messageService.sendMessage.mockClear();
+      });
+
+      it('never the thread of someone else who made an offer on the same job', async () => {
+        messageService.getConversations.mockResolvedValue([
+          // An earlier offer on this job from another person: listed first.
+          { id: 'other-offer', bountyId: 'bounty123', isGroup: false, participantIds: ['user123', 'someone-else'] },
+          { id: 'helper-thread', bountyId: 'bounty123', isGroup: false, participantIds: ['user123', 'hunter123'] },
+        ]);
+        mockRevisionReads();
+        await completionService.requestRevision('submission123', 'Please redo the edges');
+        expect(messageService.sendMessage).toHaveBeenCalledWith('helper-thread', expect.stringContaining('Please redo the edges'), 'user123');
+      });
+
+      it('with no thread yet, opens this job’s thread (not the pair’s conversation)', async () => {
+        messageService.getConversations.mockResolvedValue([]);
+        mockRevisionReads();
+        await completionService.requestRevision('submission123', 'Please redo the edges');
+        expect(messageService.getOrCreateJobConversation).toHaveBeenCalledWith('hunter123', 'Bounty bounty123', 'bounty123');
+        expect(messageService.getOrCreateConversation).not.toHaveBeenCalled();
+        expect(messageService.sendMessage).toHaveBeenCalledWith('job-thread', expect.any(String), 'user123');
+      });
     });
 
     it('should handle revision request errors', async () => {

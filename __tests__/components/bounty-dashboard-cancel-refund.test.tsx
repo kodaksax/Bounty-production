@@ -110,10 +110,75 @@ jest.mock('../../components/edit-posting-modal', () => {
   };
 });
 
+// ── Focus-first workspace dependencies (app/postings/[bountyId]) ──────────
+// The workspace mounts the job thread's pay gate and accept/reject hooks for
+// stage D, and reads the pair's conversation and the problem records. None
+// of that is under test here, so they are inert.
+jest.mock('../../components/accept-funding-gate', () => ({ AcceptFundingGate: () => null }));
+jest.mock('../../hooks/useAcceptFunding', () => ({
+  useAcceptFunding: () => ({ gate: { active: false }, ensureFunded: jest.fn(), handleAcceptFailure: jest.fn() }),
+}));
+jest.mock('../../hooks/useAcceptRequest', () => ({ useAcceptRequest: () => ({ handleAcceptRequest: jest.fn() }) }));
+jest.mock('../../hooks/useRejectRequest', () => ({ useRejectRequest: () => ({ handleRejectRequest: jest.fn() }) }));
+jest.mock('../../hooks/useRequestExpiryPolicy', () => ({
+  useRequestExpiryPolicy: () => ({ expiryHours: 72, interactedExpiryHours: 168 }),
+}));
+// No payment left confirming (E.3); the page waits for this answer (E2E-01).
+jest.mock('../../hooks/useUnresolvedDeposit', () => ({
+  useUnresolvedDeposit: () => ({ record: null, check: jest.fn(), checked: true }),
+}));
+// The hire banner reads device storage; nothing stored here (E2E-05).
+jest.mock('../../hooks/useHireBanner', () => ({
+  useHireBanner: () => ({ name: null, ready: true, show: jest.fn(), dismiss: jest.fn() }),
+}));
+// The event-log story read failed: the page tells the story from timestamps, as before.
+jest.mock('../../hooks/useJobStory', () => ({ useJobStory: () => ({ rows: [], status: 'failed', reload: jest.fn() }) }));
+jest.mock('../../hooks/useJobWorkspaceData', () => ({
+  useJobConversation: () => ({ conversationId: null, lastFromOther: null, awaitingReplySince: null, messages: [], messagesKnown: true, loaded: true, reload: jest.fn() }),
+  usePendingApplicants: () => ({ applicants: [], loaded: true, ready: true, reload: jest.fn() }),
+  useHireTime: () => ({ at: null, loaded: true }),
+  useClosedOffers: () => ({ names: [], ready: true }),
+  useJobProblemRecords: () => ({ cancellation: null, dispute: null }),
+}));
+jest.mock('../../lib/services/focus-analytics', () => ({ trackWorkspacePrimaryTapped: jest.fn() }));
+jest.mock('../../lib/my-jobs/side-labels-store', () => ({ useWorksBothSides: () => false }));
+jest.mock('../../components/ui/app-modal', () => ({
+  AppModal: ({ visible, children }: { visible: boolean; children: React.ReactNode }) => (visible ? children : null),
+}));
+// #1049: the add-only save. canAddBountyDetails and the length/contact checks are real.
+const mockAddBountyDetails = jest.fn();
+jest.mock('../../lib/services/bounty-add-details', () => ({
+  ...jest.requireActual('../../lib/services/bounty-add-details'),
+  addBountyDetails: (...a: unknown[]) => mockAddBountyDetails(...a),
+}));
+
 import BountyDashboard from '../../app/postings/[bountyId]/index';
 
 /** The buttons of the most recent Alert.alert call. */
-function lastAlert() {
+function lastAlert(): { title: string; message: string; buttons: any[] } {
+  // The designed confirmation (J.4) when it's showing, read like an alert.
+  const dialog = screen.queryByTestId('confirm-dialog');
+  if (dialog) {
+    const text = (id: string) => {
+      const node = screen.queryByTestId(id);
+      if (!node) return '';
+      const out: string[] = [];
+      const walk = (n: any) => (typeof n === 'string' ? out.push(n) : (n?.children ?? []).forEach(walk));
+      walk(node);
+      return out.join(' ');
+    };
+    const yes = screen.getByTestId('confirm-dialog-yes');
+    const no = screen.getByTestId('confirm-dialog-no');
+    const all = text('confirm-dialog');
+    return {
+      title: text('confirm-dialog-title') || all,
+      message: all,
+      buttons: [
+        { text: text('confirm-dialog-no').trim(), style: 'cancel', onPress: () => fireEvent.press(no) },
+        { text: text('confirm-dialog-yes').trim(), style: 'destructive', onPress: () => fireEvent.press(yes) },
+      ] as any[],
+    };
+  }
   const calls = (Alert.alert as jest.Mock).mock.calls;
   const [title, message, buttons] = calls[calls.length - 1];
   return { title, message, buttons: buttons ?? [] };
@@ -145,6 +210,17 @@ afterEach(() => {
   (Alert.alert as jest.Mock).mockRestore?.();
 });
 
+
+/**
+ * Edit and take-down sit under the workspace's collapsed "Other options"
+ * (Focus-first handoff). Opens it when it is there; a no-op when the job
+ * offers neither, so "not offered" assertions still see nothing.
+ */
+function openOtherOptions() {
+  const toggle = screen.queryByTestId('bounty-manage-actions-toggle');
+  if (toggle) fireEvent.press(toggle);
+}
+
 describe('BountyDashboard — Cancel and refund', () => {
   it.each([
     ['light', lightTheme],
@@ -152,65 +228,137 @@ describe('BountyDashboard — Cancel and refund', () => {
   ])('sits next to Edit details on an open, unhired bounty, with no disclosure to open (%s theme)', async (_n, theme) => {
     mockTheme = theme;
     render(<BountyDashboard />);
+    openOtherOptions();
     expect(screen.getByTestId('bounty-manage-actions')).toBeTruthy();
-    expect(screen.getByLabelText('Edit details')).toBeTruthy();
+    expect(screen.getByLabelText('Edit job details')).toBeTruthy();
     expect(await screen.findByLabelText('Cancel and refund')).toBeTruthy();
     // Not duplicated under the status panel's "More actions".
     if (screen.queryByLabelText('More actions')) fireEvent.press(screen.getByLabelText('More actions'));
-    expect(screen.getAllByLabelText('Edit details')).toHaveLength(1);
+    expect(screen.getAllByLabelText('Edit job details')).toHaveLength(1);
     expect(screen.getAllByLabelText('Cancel and refund')).toHaveLength(1);
   });
 
   it('Edit details opens the editor while nobody has applied', () => {
     render(<BountyDashboard />);
-    fireEvent.press(screen.getByLabelText('Edit details'));
+    openOtherOptions();
+    fireEvent.press(screen.getByLabelText('Edit job details'));
     expect(screen.getByText('edit-modal-open')).toBeTruthy();
   });
 
-  it('is still offered once hunters have applied; Edit explains why the terms are locked', async () => {
+  it('is still offered once hunters have applied; Edit becomes "Add details" (#1049)', async () => {
     mockApplicationCount = 2;
     render(<BountyDashboard />);
+    openOtherOptions();
     expect(await screen.findByLabelText('Cancel and refund')).toBeTruthy();
-    fireEvent.press(screen.getByLabelText('Edit details'));
+    // The terms they applied on can't be rewritten: no full editor.
+    expect(screen.queryByLabelText('Edit job details')).toBeNull();
+    fireEvent.press(screen.getByLabelText('Add details'));
     expect(screen.queryByText('edit-modal-open')).toBeNull();
-    expect(lastAlert().title).toBe('Details are locked');
-    expect(lastAlert().message).toContain('2 hunters have applied on these terms');
+    expect(screen.getByTestId('add-details-sheet')).toBeTruthy();
+    expect(screen.getByText(/The price, place and time stay the same/)).toBeTruthy();
+  });
+
+  it('Add details saves only the addition, then shows it and closes the sheet', async () => {
+    mockApplicationCount = 2;
+    mockAddBountyDetails.mockResolvedValue({});
+    render(<BountyDashboard />);
+    openOtherOptions();
+    fireEvent.press(screen.getByLabelText('Add details'));
+    fireEvent.changeText(screen.getByTestId('add-details-input'), '  The trailer is 14 feet long.  ');
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('add-details-save'));
+    });
+    expect(mockAddBountyDetails).toHaveBeenCalledWith('b1', 'The trailer is 14 feet long.');
+    expect(mockRefresh).toHaveBeenCalled();
+    expect(screen.queryByTestId('add-details-sheet')).toBeNull();
+    expect(screen.getByText('Added to your job details.')).toBeTruthy();
+  });
+
+  it('Add details refuses contact details in the sheet without saving', async () => {
+    mockApplicationCount = 1;
+    render(<BountyDashboard />);
+    openOtherOptions();
+    fireEvent.press(screen.getByLabelText('Add details'));
+    fireEvent.changeText(screen.getByTestId('add-details-input'), 'Text me at 555-123-4567');
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('add-details-save'));
+    });
+    expect(mockAddBountyDetails).not.toHaveBeenCalled();
+    expect(screen.getByTestId('add-details-error')).toBeTruthy();
+    expect(screen.getByTestId('add-details-sheet')).toBeTruthy();
+  });
+
+  it('a refused save keeps the sheet open and says why', async () => {
+    mockApplicationCount = 1;
+    mockAddBountyDetails.mockRejectedValue(new Error("This job has ended, so its details can't change now."));
+    render(<BountyDashboard />);
+    openOtherOptions();
+    fireEvent.press(screen.getByLabelText('Add details'));
+    fireEvent.changeText(screen.getByTestId('add-details-input'), 'More details.');
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('add-details-save'));
+    });
+    expect(screen.getByTestId('add-details-sheet')).toBeTruthy();
+    expect(screen.getByTestId('add-details-error')).toBeTruthy();
   });
 
   it('?openEdit=true opens the editor on an editable bounty', () => {
     mockParams = { bountyId: 'b1', openEdit: 'true' };
     render(<BountyDashboard />);
+    openOtherOptions();
     expect(screen.getByText('edit-modal-open')).toBeTruthy();
   });
 
-  it('?openEdit=true does not open the editor over a hired bounty', () => {
+  it('?openEdit=true opens "Add details", never the editor, over a hired bounty', () => {
     mockParams = { bountyId: 'b1', openEdit: 'true' };
     mockBounty = { ...mockBounty, status: 'in_progress', accepted_by: 'hunter-1' };
     render(<BountyDashboard />);
     expect(screen.queryByText('edit-modal-open')).toBeNull();
+    expect(screen.getByTestId('add-details-sheet')).toBeTruthy();
+  });
+
+  it('?openEdit=true on an ended bounty explains instead of opening anything', () => {
+    mockParams = { bountyId: 'b1', openEdit: 'true' };
+    mockBounty = { ...mockBounty, status: 'completed', accepted_by: 'hunter-1' };
+    render(<BountyDashboard />);
+    expect(screen.queryByText('edit-modal-open')).toBeNull();
+    expect(screen.queryByTestId('add-details-sheet')).toBeNull();
     expect(lastAlert().title).toBe("Can't edit this bounty");
   });
 
-  it('a hired bounty says why it cannot be edited or cancelled instead of offering either', () => {
+  it('a hired bounty says what is locked, cannot be edited or cancelled, but offers "Add details"', () => {
     mockBounty = { ...mockBounty, status: 'in_progress', accepted_by: 'hunter-1' };
     render(<BountyDashboard />);
+    openOtherOptions();
     expect(screen.getByTestId('bounty-manage-locked')).toBeTruthy();
-    expect(screen.queryByLabelText('Edit details')).toBeNull();
+    expect(screen.queryByLabelText('Edit job details')).toBeNull();
+    expect(screen.queryByLabelText('Cancel and refund')).toBeNull();
+    expect(screen.queryByLabelText('Take this job down')).toBeNull();
+    expect(screen.getByLabelText('Add details')).toBeTruthy();
+  });
+
+  it('a hired bounty with a cancellation pending offers nothing to add', () => {
+    mockBounty = { ...mockBounty, status: 'cancellation_requested', accepted_by: 'hunter-1' };
+    render(<BountyDashboard />);
+    openOtherOptions();
+    expect(screen.queryByLabelText('Add details')).toBeNull();
   });
 
   it('a completed bounty offers no edit or cancel', () => {
     mockBounty = { ...mockBounty, status: 'completed', accepted_by: 'hunter-1' };
     render(<BountyDashboard />);
+    openOtherOptions();
     expect(screen.queryByTestId('bounty-manage-actions')).toBeNull();
-    expect(screen.queryByLabelText('Edit details')).toBeNull();
+    expect(screen.queryByLabelText('Edit job details')).toBeNull();
     expect(screen.queryByLabelText('Cancel and refund')).toBeNull();
   });
 
   it('a non-owner never sees the owner actions and is redirected off the screen', () => {
     mockRole = 'hunter';
     render(<BountyDashboard />);
+    openOtherOptions();
     expect(screen.queryByTestId('bounty-manage-actions')).toBeNull();
-    expect(screen.queryByLabelText('Edit details')).toBeNull();
+    expect(screen.queryByLabelText('Edit job details')).toBeNull();
     expect(screen.queryByLabelText('Cancel and refund')).toBeNull();
     expect(mockReplace).toHaveBeenCalled();
   });
@@ -219,11 +367,12 @@ describe('BountyDashboard — Cancel and refund', () => {
     let finish: (v: unknown) => void = () => {};
     mockCancel.mockImplementation(() => new Promise(r => (finish = r)));
     render(<BountyDashboard />);
+    openOtherOptions();
     await screen.findByLabelText('Cancel and refund');
     await act(async () => {
       fireEvent.press(screen.getByLabelText('Cancel and refund'));
     });
-    await waitFor(() => expect(Alert.alert).toHaveBeenCalled());
+    await waitFor(() => expect(lastAlert().title).toBeTruthy());
     const go = lastAlert().buttons.find((b: any) => b.style === 'destructive');
     await act(async () => {
       go.onPress();
@@ -237,11 +386,12 @@ describe('BountyDashboard — Cancel and refund', () => {
 
   it('confirms in the app with the refund amount and destination, then cancels', async () => {
     render(<BountyDashboard />);
+    openOtherOptions();
     await screen.findByLabelText('Cancel and refund');
     await act(async () => {
       fireEvent.press(screen.getByLabelText('Cancel and refund'));
     });
-    await waitFor(() => expect(Alert.alert).toHaveBeenCalled());
+    await waitFor(() => expect(lastAlert().title).toBeTruthy());
     const confirm = lastAlert();
     expect(confirm.title).toBe('Cancel and refund?');
     expect(confirm.message).toContain('$40 goes back to your Bounty balance.');
@@ -264,14 +414,16 @@ describe('BountyDashboard — Cancel and refund', () => {
 
   it('"Keep it" does nothing', async () => {
     render(<BountyDashboard />);
+    openOtherOptions();
     await screen.findByLabelText('Cancel and refund');
     await act(async () => {
       fireEvent.press(screen.getByLabelText('Cancel and refund'));
     });
-    await waitFor(() => expect(Alert.alert).toHaveBeenCalled());
+    await waitFor(() => expect(lastAlert().title).toBeTruthy());
     const keep = lastAlert().buttons.find((b: any) => b.style === 'cancel');
-    expect(keep.text).toBe('Keep it');
-    expect(keep.onPress).toBeUndefined();
+    expect(keep.text).toBe('Keep my job');
+    act(() => keep.onPress());
+    expect(screen.queryByTestId('confirm-dialog')).toBeNull();
     expect(mockCancel).not.toHaveBeenCalled();
   });
 
@@ -279,11 +431,12 @@ describe('BountyDashboard — Cancel and refund', () => {
     const { BountyRefundFailedError } = jest.requireActual('../../lib/services/bounty-cancel-refund');
     mockCancel.mockRejectedValue(new BountyRefundFailedError(new Error('owner_refund_in_progress')));
     render(<BountyDashboard />);
+    openOtherOptions();
     await screen.findByLabelText('Cancel and refund');
     await act(async () => {
       fireEvent.press(screen.getByLabelText('Cancel and refund'));
     });
-    await waitFor(() => expect(Alert.alert).toHaveBeenCalled());
+    await waitFor(() => expect(lastAlert().title).toBeTruthy());
     await act(async () => {
       lastAlert().buttons.find((b: any) => b.style === 'destructive').onPress();
     });
@@ -295,6 +448,7 @@ describe('BountyDashboard — Cancel and refund', () => {
   it('is not offered once a hunter is hired', () => {
     mockBounty = { ...mockBounty, status: 'in_progress', accepted_by: 'hunter-1' };
     render(<BountyDashboard />);
+    openOtherOptions();
     expect(screen.queryByLabelText('Cancel and refund')).toBeNull();
     if (screen.queryByLabelText('More actions')) fireEvent.press(screen.getByLabelText('More actions'));
     expect(screen.queryByLabelText('Cancel and refund')).toBeNull();
@@ -304,10 +458,11 @@ describe('BountyDashboard — Cancel and refund', () => {
     mockBounty = { ...mockBounty, is_for_honor: true, amount: 0 };
     mockPlan.mockResolvedValue({ refundAmount: 0, destination: null });
     render(<BountyDashboard />);
+    openOtherOptions();
     await act(async () => {
       fireEvent.press(screen.getByLabelText('Take this job down'));
     });
-    await waitFor(() => expect(Alert.alert).toHaveBeenCalled());
+    await waitFor(() => expect(lastAlert().title).toBeTruthy());
     expect(lastAlert().message).toContain('no money is involved');
   });
 });

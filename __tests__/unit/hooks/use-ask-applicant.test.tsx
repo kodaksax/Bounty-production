@@ -6,13 +6,18 @@ import { act, renderHook } from '@testing-library/react-native';
 import { Alert } from 'react-native';
 
 const mockPush = jest.fn();
+// The job-keyed open (this job's own thread). Named as before so the #810
+// tests below read unchanged.
 const mockGetOrCreateConversation = jest.fn();
+// The pair-keyed open, which can land in another job's thread: never used.
+const mockPairConversation = jest.fn();
 const mockRpc = jest.fn();
 
 jest.mock('expo-router', () => ({ useRouter: () => ({ push: mockPush }) }));
 jest.mock('lib/services/message-service', () => ({
   messageService: {
-    getOrCreateConversation: (...a: unknown[]) => mockGetOrCreateConversation(...a),
+    getOrCreateJobConversation: (...a: unknown[]) => mockGetOrCreateConversation(...a),
+    getOrCreateConversation: (...a: unknown[]) => mockPairConversation(...a),
   },
 }));
 jest.mock('lib/services/analytics-service', () => ({
@@ -46,6 +51,7 @@ describe('useAskApplicant', () => {
     jest.useFakeTimers();
     mockPush.mockReset();
     mockGetOrCreateConversation.mockReset();
+    mockPairConversation.mockReset();
     mockRpc.mockReset().mockResolvedValue({ error: null });
     jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   });
@@ -53,6 +59,17 @@ describe('useAskApplicant', () => {
   afterEach(() => {
     jest.useRealTimers();
     jest.restoreAllMocks();
+  });
+
+  it('opens this job’s own thread with the applicant, never the pair’s conversation (thread per job)', async () => {
+    mockGetOrCreateConversation.mockResolvedValue({ id: 'job-thread' });
+    const { result } = renderHook(() => useAskApplicant({ bountyRequests: requests }));
+    await act(async () => {
+      await result.current.handleAskApplicant('req-2');
+    });
+    expect(mockGetOrCreateConversation).toHaveBeenCalledWith('hunter-2', '', 'b1');
+    expect(mockPairConversation).not.toHaveBeenCalled();
+    expect(mockPush).toHaveBeenCalledWith('/tabs/messenger/job-thread');
   });
 
   it('opens the messenger once no matter how many times the button is tapped', async () => {

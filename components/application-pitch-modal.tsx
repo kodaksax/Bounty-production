@@ -1,13 +1,21 @@
+import { MaterialIcons } from '@expo/vector-icons';
 import * as React from 'react';
-import { ActivityIndicator, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 import { getPitchPrompt, getPitchRequirement, PITCH_REQUIRED_MIN_LENGTH } from '../lib/utils/pitch-requirement';
 import { useAppThemeContext } from '../lib/themes/AppThemeContext';
 import type { AppTheme } from '../lib/themes/types';
-import { AppModal } from './ui/app-modal';
-import { Button } from './ui/button';
+import { AppModal, useModalContentHeight } from './ui/app-modal';
 import { TrustSafetyNotice } from './ui/trust-safety-notice';
 import { trustSafetyStrings } from '../lib/strings/trust-safety';
 import { detectOffPlatformRisk } from '../lib/utils/off-platform-risk';
+import { describeOfferSheet } from '../lib/utils/hunter-stage-copy';
+import { ConsequenceList } from './poster/blocks';
+import { PosterButton } from './poster/poster-button';
+import { TakeHomeBox, ToldEitherWay } from './hunter/take-home-box';
+import { OFFER_COPY } from '../lib/strings/offer-copy';
+
+/** Space above the "‹ Job" back button, as a fraction of the screen height. */
+const BACK_TOP_OFFSET = 0.06;
 
 export interface ApplicationPitchModalProps {
   visible: boolean;
@@ -30,6 +38,11 @@ export interface ApplicationPitchModalProps {
   onPitchSubmitted?: (pitch: string) => void;
   /** Fired when the primary action is pressed but the pitch is still too short. */
   onPitchBlocked?: (pitchLength: number) => void;
+  /** For "Offer to do …" and "If Jordan chooses you" (Focus-first H.2). */
+  jobTitle?: string;
+  posterName?: string | null;
+  /** releasesToBountyWallet(job): whether to say the money goes to the Bounty wallet. */
+  releasesToWallet?: boolean;
 }
 
 /**
@@ -50,9 +63,13 @@ export function ApplicationPitchModal({
   onPitchStarted,
   onPitchSubmitted,
   onPitchBlocked,
+  jobTitle,
+  posterName,
+  releasesToWallet = false,
 }: ApplicationPitchModalProps) {
   const { theme } = useAppThemeContext();
   const styles = React.useMemo(() => makeStyles(theme), [theme]);
+  const { height: windowHeight } = useWindowDimensions();
 
   const [pitch, setPitch] = React.useState('');
   // Set the first time a required pitch is submitted too short, so the button
@@ -101,50 +118,88 @@ export function ApplicationPitchModal({
     onSubmit(trimmed.length > 0 ? trimmed : null);
   };
 
-  const title = isForHonor ? 'Apply for this bounty?' : `Apply and earn $${netEarnings.toFixed(2)}?`;
-  const description = isForHonor
-    ? "The poster gets your application and can accept it. This is an honor bounty: no funds are held or paid. You can withdraw any time before they accept."
-    : `The poster gets your application and can accept it. If they do, $${grossAmount.toFixed(2)} is held in escrow before you start, and $${netEarnings.toFixed(2)} lands in your wallet once they approve your work. You can withdraw the application any time before they accept.`;
-
-  const primaryLabel = isForHonor ? 'Apply' : `Apply — earn $${netEarnings.toFixed(2)}`;
+  // Focus-first H.2. The amounts are calculateHunterEarnings' (via the
+  // caller's grossAmount, and describeOfferSheet for the take-home and fee).
+  const sheet = describeOfferSheet({
+    title: jobTitle,
+    posterName: posterName ?? null,
+    amount: isForHonor ? null : grossAmount,
+    isForHonor,
+    releasesToWallet,
+  });
+  const primaryLabel = sheet.send;
 
   return (
     <AppModal visible={visible} onRequestClose={onCancel} variant="sheet" dismissable={!isSubmitting}>
-      <View style={styles.card}>
-        <Text style={styles.title}>{title}</Text>
-        <Text style={styles.description}>{description}</Text>
-        <TrustSafetyNotice message={trustSafetyStrings.beforeAcceptance} />
+      <SheetCard style={styles.card}>
+        <ScrollView
+          style={styles.scroll}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={styles.cardContent}
+        >
+          {/* Back, as on a My Jobs job page: the only way out besides sending. */}
+          <TouchableOpacity
+            onPress={onCancel}
+            disabled={isSubmitting}
+            // Offset as a share of the screen height (6%), so it sits at the
+            // same relative spot on every phone.
+            style={[styles.back, { marginTop: Math.round(windowHeight * BACK_TOP_OFFSET) }]}
+            accessibilityRole="button"
+            accessibilityLabel="Back to the job"
+            accessibilityState={{ disabled: isSubmitting }}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            testID="offer-back"
+          >
+            <MaterialIcons name="chevron-left" size={30} color={theme.poster.gt} />
+            <Text style={[styles.backText, { color: theme.poster.gt }]}>Job</Text>
+          </TouchableOpacity>
+          <Text
+            style={styles.title}
+            accessibilityRole="header"
+            numberOfLines={2}
+            adjustsFontSizeToFit
+            minimumFontScale={0.8}
+          >
+            {sheet.title}
+          </Text>
+          <TakeHomeBox takeHome={sheet.takeHome} testID="offer-take-home" />
+          <ConsequenceList
+            label={sheet.label}
+            items={sheet.items.map((item) => ({ ...item, icon: item.icon as never }))}
+            testID="offer-consequences"
+          />
+          <TrustSafetyNotice message={sheet.notice} />
 
-        <View style={styles.pitchSection}>
+          <View style={styles.pitchSection}>
           <View style={styles.pitchLabelRow}>
-            <Text style={styles.pitchLabel}>Why me?</Text>
+            <Text style={styles.pitchLabel}>{requirement === 'required' ? 'Why you?' : sheet.field}</Text>
             {requirement === 'required' && <Text style={styles.requiredTag}>Required</Text>}
-            {requirement === 'optional' && <Text style={styles.optionalTag}>Optional</Text>}
           </View>
           <Text style={styles.pitchPrompt}>{prompt}</Text>
           <TextInput
             value={pitch}
             onChangeText={handleChangeText}
-            placeholder="Share your experience with the poster…"
+            placeholder={OFFER_COPY.pitchPlaceholder}
             placeholderTextColor={theme.textDisabled}
             multiline
-            numberOfLines={4}
+            numberOfLines={2}
             style={styles.input}
             editable={!isSubmitting}
-            accessibilityLabel="Application pitch"
+            accessibilityLabel={OFFER_COPY.pitchLabel}
             accessibilityHint={prompt}
           />
           {detectOffPlatformRisk(pitch) && (
             <TrustSafetyNotice message={trustSafetyStrings.profile} urgent />
           )}
           {requirement === 'encouraged' && trimmed.length === 0 && (
-            <Text style={styles.encouragedHint}>Applications with a pitch get chosen more often.</Text>
+            <Text style={styles.encouragedHint}>{OFFER_COPY.pitchEncouraged}</Text>
           )}
           {requirement === 'required' && (
             <View style={styles.requiredFooter}>
               {showRequiredError && (
                 <Text style={styles.errorHint} accessibilityRole="alert" accessibilityLiveRegion="assertive">
-                  Write at least {PITCH_REQUIRED_MIN_LENGTH} characters to apply for this bounty.
+                  {OFFER_COPY.pitchTooShort(PITCH_REQUIRED_MIN_LENGTH)}
                 </Text>
               )}
               <Text style={[styles.counter, showRequiredError && styles.counterError]}>
@@ -152,29 +207,45 @@ export function ApplicationPitchModal({
               </Text>
             </View>
           )}
-        </View>
+          </View>
+          <ToldEitherWay text={sheet.toldEitherWay} />
+        </ScrollView>
 
-        <View style={styles.actions}>
-          <Button variant="ghost" onPress={onCancel} disabled={isSubmitting} style={styles.cancelButton}>
-            Cancel
-          </Button>
-          <Button
-            variant="default"
+        {/* Pinned under the scroll area so "Send offer" is always on screen. */}
+        <View style={styles.focusActions}>
+          <PosterButton
+            label={primaryLabel}
             onPress={handleSubmit}
-            disabled={isSubmitting}
-            style={styles.submitButton}
-            accessibilityState={{ disabled: isSubmitting }}
-          >
-            {isSubmitting ? <ActivityIndicator size="small" color="#fff" /> : primaryLabel}
-          </Button>
+            loading={isSubmitting}
+            loadingLabel="Sending your offer"
+            testID="offer-send"
+          />
         </View>
-      </View>
+      </SheetCard>
     </AppModal>
+  );
+}
+
+/**
+ * The sheet's card, capped to the height AppModal leaves (window minus
+ * keyboard) so its ScrollView scrolls. It must render inside AppModal: the
+ * height comes from AppModal's context, and reading it from the component
+ * that renders AppModal always returned null, so the card was never capped
+ * and its top (title, take-home) went off-screen once it outgrew the window.
+ */
+function SheetCard({ style, children }: { style: object; children: React.ReactNode }) {
+  const modalContentHeight = useModalContentHeight();
+  return (
+    <View style={[style, modalContentHeight != null && { maxHeight: modalContentHeight }]} testID="offer-sheet-card">
+      {children}
+    </View>
   );
 }
 
 function makeStyles(theme: AppTheme) {
   return StyleSheet.create({
+    focusActions: { paddingTop: 12 },
+    scroll: { flexShrink: 1 },
     card: {
       width: '100%',
       backgroundColor: theme.surface,
@@ -186,11 +257,15 @@ function makeStyles(theme: AppTheme) {
       paddingTop: 20,
       paddingBottom: 28,
     },
+    cardContent: { gap: 10 },
+    back: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', minHeight: 44, marginLeft: -8, paddingRight: 8 },
+    backText: { fontSize: 17, fontWeight: '600' },
     title: {
       fontSize: 18,
+      lineHeight: 24,
       fontWeight: '700',
       color: theme.text,
-      marginBottom: 8,
+      marginBottom: 4,
     },
     description: {
       fontSize: 14,
@@ -199,7 +274,7 @@ function makeStyles(theme: AppTheme) {
       marginBottom: 20,
     },
     pitchSection: {
-      marginBottom: 20,
+      marginBottom: 4,
     },
     pitchLabelRow: {
       flexDirection: 'row',
@@ -208,40 +283,42 @@ function makeStyles(theme: AppTheme) {
       marginBottom: 4,
     },
     pitchLabel: {
-      fontSize: 13,
+      fontSize: 14,
       fontWeight: '600',
       color: theme.text,
     },
     requiredTag: {
-      fontSize: 12,
+      fontSize: 14,
       fontWeight: '700',
       color: theme.error,
       textTransform: 'uppercase',
     },
     optionalTag: {
-      fontSize: 12,
+      fontSize: 14,
       fontWeight: '600',
       color: theme.textSecondary,
       textTransform: 'uppercase',
     },
     pitchPrompt: {
-      fontSize: 13,
+      fontSize: 14,
       color: theme.textSecondary,
       marginBottom: 8,
     },
     input: {
-      minHeight: 88,
+      minHeight: 56,
+      maxHeight: 120,
       borderWidth: 1,
       borderColor: theme.border,
       borderRadius: 12,
-      padding: 12,
-      fontSize: 14,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      fontSize: 17,
       color: theme.text,
       textAlignVertical: 'top',
       backgroundColor: theme.surfaceSecondary,
     },
     encouragedHint: {
-      fontSize: 12,
+      fontSize: 14,
       color: theme.warning,
       marginTop: 6,
     },
@@ -254,12 +331,12 @@ function makeStyles(theme: AppTheme) {
     },
     errorHint: {
       flex: 1,
-      fontSize: 12,
+      fontSize: 14,
       color: theme.error,
     },
     counter: {
       marginLeft: 'auto',
-      fontSize: 12,
+      fontSize: 14,
       color: theme.textSecondary,
     },
     counterError: {

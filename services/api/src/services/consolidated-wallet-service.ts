@@ -14,6 +14,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createClient } from '@supabase/supabase-js';
 import { config } from '../config';
+import { requirePlatformFeePercent } from '../utils/platform-fee';
 import {
     ConflictError,
     ExternalServiceError,
@@ -822,6 +823,9 @@ export async function releaseEscrow(
   // Generate effective idempotency key
   const effectiveIdempotencyKey = idempotencyKey || `release_${bountyId}_${hunterId}`;
 
+  // No fallback: an unset fee throws here, before any ledger write (2026-11-30).
+  const platformFeePercent = requirePlatformFeePercent(config.stripe.platformFeePercent);
+
   // Check for existing release or refund to prevent double-release
   const { data: existingRelease } = await admin
     .from('wallet_transactions')
@@ -912,7 +916,6 @@ export async function releaseEscrow(
   }
 
   // Calculate platform fee
-  const platformFeePercent = config.stripe.platformFeePercent || 5;
   const platformFee = Number(((totalAmount * platformFeePercent) / 100).toFixed(2));
   const hunterAmount = totalAmount - platformFee;
 

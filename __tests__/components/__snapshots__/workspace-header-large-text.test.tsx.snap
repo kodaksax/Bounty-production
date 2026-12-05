@@ -1,0 +1,609 @@
+// Jest Snapshot v1, https://goo.gl/fbAQLP
+
+exports[`at large text: 200% system text matches the large-text snapshot 1`] = `
+<View
+  style={
+    {
+      "gap": 12,
+    }
+  }
+  testID="workspace-header"
+>
+  <View
+    style={
+      {
+        "alignItems": "center",
+        "columnGap": 8,
+        "flexDirection": "row",
+        "flexWrap": "wrap",
+        "justifyContent": "space-between",
+        "marginHorizontal": -8,
+        "minHeight": 48,
+        "rowGap": 8,
+      }
+    }
+    testID="workspace-top-row"
+  >
+    <TouchableOpacity
+      accessibilityLabel="Back to My Jobs"
+      accessibilityRole="button"
+      onPress={[MockFunction]}
+      style={
+        {
+          "alignItems": "center",
+          "flexDirection": "row",
+          "maxWidth": "100%",
+          "minHeight": 48,
+          "paddingRight": 8,
+        }
+      }
+      testID="workspace-back"
+    >
+      <MaterialIcons
+        color="#00701F"
+        name="chevron-left"
+        size={30}
+        style={
+          {
+            "flexShrink": 0,
+          }
+        }
+      />
+      <Text
+        style={
+          {
+            "color": "#00701F",
+            "flexShrink": 1,
+            "fontSize": 17,
+            "fontWeight": "600",
+          }
+        }
+      >
+        My Jobs
+      </Text>
+    </TouchableOpacity>
+    <TouchableOpacity
+      accessibilityLabel="Help with this job"
+      accessibilityRole="button"
+      onPress={[MockFunction]}
+      style={
+        {
+          "alignItems": "center",
+          "backgroundColor": "#FFFFFF",
+          "borderColor": "#D7CBBD",
+          "borderRadius": 999,
+          "borderWidth": 1.5,
+          "flexDirection": "row",
+          "gap": 6,
+          "maxWidth": "100%",
+          "minHeight": 48,
+          "paddingHorizontal": 16,
+        }
+      }
+      testID="workspace-help"
+    >
+      <MaterialIcons
+        color="#00701F"
+        name="support-agent"
+        size={20}
+        style={
+          {
+            "flexShrink": 0,
+          }
+        }
+      />
+      <Text
+        style={
+          {
+            "color": "#31363F",
+            "flexShrink": 1,
+            "fontSize": 16,
+            "fontWeight": "700",
+          }
+        }
+      >
+        Help
+      </Text>
+    </TouchableOpacity>
+  </View>
+  <View
+    style={
+      {
+        "gap": 10,
+      }
+    }
+    testID="workspace-header-large"
+  >
+    <Text
+      accessibilityRole="header"
+      numberOfLines={3}
+      style={
+        {
+          "color": "#31363F",
+          "fontSize": 18,
+          "fontWeight": "800",
+          "lineHeight": 23,
+        }
+      }
+      testID="workspace-title"
+    >
+      [shoal] s11 Remove old furniture from my garage
+    </Text>
+    <Text
+      accessibilityLabel="Step 2 of 5 · Choosing help"
+      accessibilityRole="progressbar"
+      accessibilityValue={
+        {
+          "max": 5,
+          "min": 1,
+          "now": 2,
+        }
+      }
+      style={
+        {
+          "color": "#5A5E65",
+          "fontSize": 14,
+          "fontWeight": "700",
+        }
+      }
+      testID="workspace-step"
+    >
+      Step 2 of 5 · Choosing help
+    </Text>
+    <View
+      accessible={false}
+      importantForAccessibility="no-hide-descendants"
+      style={
+        {
+          "flexDirection": "row",
+          "gap": 5,
+        }
+      }
+    >
+      <View
+        style={
+          [
+            {
+              "borderRadius": 3,
+              "flex": 1,
+              "height": 6,
+            },
+            {
+              "backgroundColor": "#00701F",
+            },
+          ]
+        }
+      />
+      <View
+        style={
+          [
+            {
+              "borderRadius": 3,
+              "flex": 1,
+              "height": 6,
+            },
+            {
+              "backgroundColor": "#008E2A",
+            },
+          ]
+        }
+      />
+      <View
+        style={
+          [
+            {
+              "borderRadius": 3,
+              "flex": 1,
+              "height": 6,
+            },
+            {
+              "backgroundColor": "#D7CBBD",
+            },
+          ]
+        }
+      />
+      <View
+        style={
+          [
+            {
+              "borderRadius": 3,
+              "flex": 1,
+              "height": 6,
+            },
+            {
+              "backgroundColor": "#D7CBBD",
+            },
+          ]
+        }
+      />
+      <View
+        style={
+          [
+            {
+              "borderRadius": 3,
+              "flex": 1,
+              "height": 6,
+            },
+            {
+              "backgroundColor": "#D7CBBD",
+            },
+          ]
+        }
+      />
+    </View>
+    <Text
+      style={
+        {
+          "color": "#5A5E65",
+          "fontSize": 15,
+        }
+      }
+    >
+      $60 · Posted Nov 22
+    </Text>
+    <View
+      style={
+        {
+          "flexDirection": "row",
+          "marginTop": 4,
+        }
+      }
+    >
+      <View
+        style={
+          [
+            {
+              "alignItems": "center",
+              "alignSelf": "flex-start",
+              "borderRadius": 999,
+              "flexDirection": "row",
+              "gap": 5,
+              "paddingLeft": 8,
+              "paddingRight": 10,
+              "paddingVertical": 3,
+            },
+            {
+              "backgroundColor": "#E3F1E5",
+            },
+            {
+              "gap": 6,
+              "paddingLeft": 9,
+              "paddingRight": 12,
+              "paddingVertical": 6,
+            },
+          ]
+        }
+        testID="side-label-posted"
+      >
+        <MaterialIcons
+          color="#31363F"
+          name="assignment-ind"
+          size={18}
+        />
+        <Text
+          style={
+            [
+              {
+                "fontSize": 13,
+                "fontWeight": "800",
+              },
+              {
+                "color": "#31363F",
+              },
+              {
+                "fontSize": 14,
+              },
+            ]
+          }
+        >
+          You posted this
+        </Text>
+      </View>
+    </View>
+  </View>
+</View>
+`;
+
+exports[`at large text: a browser zoomed to 200% (195pt wide) matches the large-text snapshot 1`] = `
+<View
+  style={
+    {
+      "gap": 12,
+    }
+  }
+  testID="workspace-header"
+>
+  <View
+    style={
+      {
+        "alignItems": "center",
+        "columnGap": 8,
+        "flexDirection": "row",
+        "flexWrap": "wrap",
+        "justifyContent": "space-between",
+        "marginHorizontal": -8,
+        "minHeight": 48,
+        "rowGap": 8,
+      }
+    }
+    testID="workspace-top-row"
+  >
+    <TouchableOpacity
+      accessibilityLabel="Back to My Jobs"
+      accessibilityRole="button"
+      onPress={[MockFunction]}
+      style={
+        {
+          "alignItems": "center",
+          "flexDirection": "row",
+          "maxWidth": "100%",
+          "minHeight": 48,
+          "paddingRight": 8,
+        }
+      }
+      testID="workspace-back"
+    >
+      <MaterialIcons
+        color="#00701F"
+        name="chevron-left"
+        size={30}
+        style={
+          {
+            "flexShrink": 0,
+          }
+        }
+      />
+      <Text
+        style={
+          {
+            "color": "#00701F",
+            "flexShrink": 1,
+            "fontSize": 17,
+            "fontWeight": "600",
+          }
+        }
+      >
+        My Jobs
+      </Text>
+    </TouchableOpacity>
+    <TouchableOpacity
+      accessibilityLabel="Help with this job"
+      accessibilityRole="button"
+      onPress={[MockFunction]}
+      style={
+        {
+          "alignItems": "center",
+          "backgroundColor": "#FFFFFF",
+          "borderColor": "#D7CBBD",
+          "borderRadius": 999,
+          "borderWidth": 1.5,
+          "flexDirection": "row",
+          "gap": 6,
+          "maxWidth": "100%",
+          "minHeight": 48,
+          "paddingHorizontal": 16,
+        }
+      }
+      testID="workspace-help"
+    >
+      <MaterialIcons
+        color="#00701F"
+        name="support-agent"
+        size={20}
+        style={
+          {
+            "flexShrink": 0,
+          }
+        }
+      />
+      <Text
+        style={
+          {
+            "color": "#31363F",
+            "flexShrink": 1,
+            "fontSize": 16,
+            "fontWeight": "700",
+          }
+        }
+      >
+        Help
+      </Text>
+    </TouchableOpacity>
+  </View>
+  <View
+    style={
+      {
+        "gap": 10,
+      }
+    }
+    testID="workspace-header-large"
+  >
+    <Text
+      accessibilityRole="header"
+      numberOfLines={3}
+      style={
+        {
+          "color": "#31363F",
+          "fontSize": 18,
+          "fontWeight": "800",
+          "lineHeight": 23,
+        }
+      }
+      testID="workspace-title"
+    >
+      [shoal] s11 Remove old furniture from my garage
+    </Text>
+    <Text
+      accessibilityLabel="Step 2 of 5 · Choosing help"
+      accessibilityRole="progressbar"
+      accessibilityValue={
+        {
+          "max": 5,
+          "min": 1,
+          "now": 2,
+        }
+      }
+      style={
+        {
+          "color": "#5A5E65",
+          "fontSize": 14,
+          "fontWeight": "700",
+        }
+      }
+      testID="workspace-step"
+    >
+      Step 2 of 5 · Choosing help
+    </Text>
+    <View
+      accessible={false}
+      importantForAccessibility="no-hide-descendants"
+      style={
+        {
+          "flexDirection": "row",
+          "gap": 5,
+        }
+      }
+    >
+      <View
+        style={
+          [
+            {
+              "borderRadius": 3,
+              "flex": 1,
+              "height": 6,
+            },
+            {
+              "backgroundColor": "#00701F",
+            },
+          ]
+        }
+      />
+      <View
+        style={
+          [
+            {
+              "borderRadius": 3,
+              "flex": 1,
+              "height": 6,
+            },
+            {
+              "backgroundColor": "#008E2A",
+            },
+          ]
+        }
+      />
+      <View
+        style={
+          [
+            {
+              "borderRadius": 3,
+              "flex": 1,
+              "height": 6,
+            },
+            {
+              "backgroundColor": "#D7CBBD",
+            },
+          ]
+        }
+      />
+      <View
+        style={
+          [
+            {
+              "borderRadius": 3,
+              "flex": 1,
+              "height": 6,
+            },
+            {
+              "backgroundColor": "#D7CBBD",
+            },
+          ]
+        }
+      />
+      <View
+        style={
+          [
+            {
+              "borderRadius": 3,
+              "flex": 1,
+              "height": 6,
+            },
+            {
+              "backgroundColor": "#D7CBBD",
+            },
+          ]
+        }
+      />
+    </View>
+    <Text
+      style={
+        {
+          "color": "#5A5E65",
+          "fontSize": 15,
+        }
+      }
+    >
+      $60 · Posted Nov 22
+    </Text>
+    <View
+      style={
+        {
+          "flexDirection": "row",
+          "marginTop": 4,
+        }
+      }
+    >
+      <View
+        style={
+          [
+            {
+              "alignItems": "center",
+              "alignSelf": "flex-start",
+              "borderRadius": 999,
+              "flexDirection": "row",
+              "gap": 5,
+              "paddingLeft": 8,
+              "paddingRight": 10,
+              "paddingVertical": 3,
+            },
+            {
+              "backgroundColor": "#E3F1E5",
+            },
+            {
+              "gap": 6,
+              "paddingLeft": 9,
+              "paddingRight": 12,
+              "paddingVertical": 6,
+            },
+          ]
+        }
+        testID="side-label-posted"
+      >
+        <MaterialIcons
+          color="#31363F"
+          name="assignment-ind"
+          size={18}
+        />
+        <Text
+          style={
+            [
+              {
+                "fontSize": 13,
+                "fontWeight": "800",
+              },
+              {
+                "color": "#31363F",
+              },
+              {
+                "fontSize": 14,
+              },
+            ]
+          }
+        >
+          You posted this
+        </Text>
+      </View>
+    </View>
+  </View>
+</View>
+`;
