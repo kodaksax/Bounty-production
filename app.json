@@ -14,6 +14,7 @@
       "infoPlist": {
         "NSApplePayCapability": "production",
         "ITSAppUsesNonExemptEncryption": false,
+        "UIStatusBarStyle": "UIStatusBarStyleLightContent",
         "NSPhotoLibraryUsageDescription": "BOUNTY needs access to your photo library to let you choose a profile picture, attach images to posts, and manage your portfolio media.",
         "NSPhotoLibraryAddUsageDescription": "BOUNTY saves selected images to your library when needed.",
         "NSCameraUsageDescription": "BOUNTY needs camera access to take photos for your profile or posts.",
@@ -152,10 +153,14 @@
       [
         "expo-splash-screen",
         {
-          "image": "./assets/images/bounty-icon.png",
-          "imageWidth": 200,
+          "image": "./assets/images/splash-mark.png",
+          "imageWidth": 104,
           "resizeMode": "contain",
-          "backgroundColor": "#15803d"
+          "backgroundColor": "#008E2A",
+          "dark": {
+            "image": "./assets/images/splash-mark-dark.png",
+            "backgroundColor": "#1B1E24"
+          }
         }
       ],
       [
