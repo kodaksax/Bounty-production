@@ -4,6 +4,7 @@ import { AuthContext } from 'hooks/use-auth-context';
 import { DEFERRED_PUSH_REGISTRATION_KEY } from 'lib/constants';
 import { cachedDataService } from 'lib/services/cached-data-service';
 import { notificationService } from 'lib/services/notification-service';
+import { offlineQueueService } from 'lib/services/offline-queue-service';
 import {
     PropsWithChildren,
     useCallback,
@@ -414,6 +415,7 @@ export default function AuthProvider({ children }: PropsWithChildren) {
           setIsAuthStale(false);
           sessionIdRef.current = localSession.user?.id ?? null;
           previousUserIdRef.current = sessionIdRef.current;
+          void offlineQueueService.setActiveUser(sessionIdRef.current).catch(() => undefined);
           profileFetchCompletedRef.current = true;
           setIsEmailVerified(
             Boolean(
@@ -529,6 +531,7 @@ export default function AuthProvider({ children }: PropsWithChildren) {
           setSession(session);
           sessionIdRef.current = session.user.id;
           previousUserIdRef.current = session.user.id;
+          void offlineQueueService.setActiveUser(session.user.id).catch(() => undefined);
 
           // Silent session restore must identify every launch so a fresh
           // anonymous distinct id (after reset/reinstall) merges back to the
@@ -824,6 +827,10 @@ export default function AuthProvider({ children }: PropsWithChildren) {
             previousUserIdRef.current = incomingUserId;
           }
 
+          // The offline queue sends only the signed-in user's items, and drops
+          // items another account left on this device. Signed out pauses it.
+          void offlineQueueService.setActiveUser(incomingUserId).catch(() => undefined);
+
           // If the authenticated user is changing (sign-in, user switch, or sign-out),
           // re-arm the loading gate so downstream consumers like `useAppBootstrap`
           // remain in their "loading" state until the profile fetch below completes.
@@ -959,6 +966,8 @@ export default function AuthProvider({ children }: PropsWithChildren) {
             void Promise.all([
               clearBountyDraftForUser(outgoingUserId ?? undefined),
               cachedDataService.clearAll(),
+              // Unsent offline posts, messages and notification actions too.
+              offlineQueueService.clearAll(),
             ]).catch(e => {
               reportError(e, '[AuthProvider] Data cleanup on sign-out failed (non-critical)');
             });
