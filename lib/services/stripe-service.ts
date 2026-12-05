@@ -45,6 +45,14 @@ import {
   recordPaymentAttempt,
   withPaymentRetry,
 } from './payment-error-handler';
+import {
+  BLOCKED_CARD_MESSAGE,
+  blockPaymentMethod,
+  findBlockedPaymentMethod,
+  isBlockingDecline,
+  trackRetryBlocked,
+  type BlockablePaymentMethod,
+} from './payment-method-block';
 import { paymentMethodsService } from './payment-methods-service';
 import { performanceService } from './performance-service';
 import {
@@ -934,9 +942,27 @@ class StripeService {
       /** Which money flow this charge pays for; payment_failed's `flow`. */
       flow: PaymentFlow;
       userId?: string;
+      /** The saved card's details, so a re-added copy of a blocked card is caught too. */
+      paymentMethod?: BlockablePaymentMethod;
     }
   ): Promise<StripePaymentIntent> {
     const { userId, flow } = options;
+    const card: BlockablePaymentMethod = options.paymentMethod?.id === paymentMethodId
+      ? options.paymentMethod
+      : { id: paymentMethodId };
+
+    // A card declined as fraudulent earlier this session is declined again on
+    // every retry; stop here instead of asking Stripe.
+    const blockedEntry = findBlockedPaymentMethod(card);
+    if (blockedEntry) {
+      const failure = await trackRetryBlocked(blockedEntry, { stage: 'confirm', paymentMethodId, flow });
+      throw Object.assign(new Error(BLOCKED_CARD_MESSAGE), {
+        type: failure.type ?? 'card_error',
+        code: failure.code ?? 'card_declined',
+        decline_code: failure.decline_code,
+        retry_blocked: true,
+      });
+    }
 
     try {
       const result = await withPaymentRetry(
@@ -959,6 +985,9 @@ class StripeService {
         userId,
         stage: 'confirm',
       });
+
+      const failure = failureEventProps(error, { flow, paymentMethodType: 'card' });
+      if (isBlockingDecline(failure)) blockPaymentMethod(card, failure);
 
       throw error;
     }

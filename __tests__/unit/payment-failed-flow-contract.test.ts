@@ -132,6 +132,10 @@ const EXPECTED: Emit[] = [
   { file: 'lib/services/completion-approval.ts', flow: 'escrow_release' },
   { file: 'lib/services/dispute-service.ts', flow: 'dispute' },
   { file: 'lib/services/dispute-service.ts', flow: 'dispute' },
+  // payment-method-block (#1069): a stopped retry of a card declined as
+  // fraudulent. Its flow is the stopped attempt's, passed by stripe-context
+  // (processPaymentSecure) and stripe-service (confirmPaymentSecure).
+  { file: 'lib/services/payment-method-block.ts', flow: 'param' },
   // stripe-service: createPaymentIntent / confirmPayment / payWithPaymentSheet
   // take `flow` from their caller.
   { file: 'lib/services/stripe-service.ts', flow: 'param' },
