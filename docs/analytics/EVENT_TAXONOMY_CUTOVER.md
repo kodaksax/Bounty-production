@@ -733,3 +733,75 @@ returns by hand (a `support_cases` row of kind `wallet_card_refund`).
 
 Server truth for these is the ledger: `wallet_transactions` rows with
 `type = 'refund'` and `metadata->>'purpose' = 'wallet_refund_to_card'`.
+
+---
+
+# Funnel report fixes — 2026-12-03
+
+Three gaps led the 2026-12-03 funnel report to wrong conclusions. Analytics
+only: no payment or navigation behaviour changed. Verification queries:
+`docs/analytics/funnel-event-fixes-verification.sql`.
+
+## `composer_opened`: `entry_kind`, `user_role`
+
+`composer_opened` fires on every settled visit to the Post tab (the tab is
+deliberate navigation, and `need-help-screen.tsx` passes `deliberateTap`), and
+on the automatic open after onboarding. On its own it is not intent to post.
+Split on `entry_kind` (`lib/analytics/composer-entry.ts`):
+
+| `entry_kind` | How the poster got there |
+| --- | --- |
+| `tab_visit` | Post tab (tab bar or swipe), or the postings screen's "New" pill |
+| `post_onboarding` | founder note → Post tab, no tap (poster intent) |
+| `cta` | a moment, Search "Post this", a job page's "Post again", the postings empty-state CTA |
+| `resume` | the app-open "your draft is waiting" sheet |
+| `deep_link` | any other link or stored navigation intent into the Post tab (notifications, draft reminder) |
+
+`role` is always the constant `'poster'` (the composer's side; saved insights
+filter on it, so it stays). The person's own `profiles.primary_role` is
+`user_role` (`'none'` before the profile loads). Earlier events have neither.
+
+## `payment_failed`: `flow`
+
+`flow` says which money flow failed. `failureEventProps()` requires it, and
+`analyticsService.trackEvent('payment_failed', …)` will not type-check without
+it. `__tests__/unit/payment-failed-flow-contract.test.ts` pins every emitter and
+its flow.
+
+| `flow` | Emitters |
+| --- | --- |
+| `wallet_deposit` | Add money (card, Payment Sheet, Apple Pay via `use-wallet-deposit`); also `ach_*_failed`, `setup_intent_failed` |
+| `accept_funding` | the charge due at hire (`accept-funding-gate` → `use-wallet-deposit`, `useAcceptFunding`) |
+| `bounty_publish` | escrow at publish (`useBountyPublish`, `useBountyForm`) |
+| `escrow_release` | approve and release (`completion-approval`) |
+| `payout` | the poster's Payout screen releasing escrow (`app/postings/[bountyId]/payout.tsx`) — same money movement as `escrow_release` |
+| `cancel_refund` | cancellation refunds (`bounty-cancel-refund`, `cancellation-response`) |
+| `dispute` | dispute settlement, release or refund (`dispute-service`) |
+| `apple_pay` | `apple-pay-service` called without a flow. No caller does today: Apple Pay reports the flow it pays for, and `payment_method_type = apple_pay` |
+
+Hunter withdrawals are `payout_failed`, not `payment_failed`.
+
+## `payment_blocked` (server)
+
+`webhooks` `payment_intent.payment_failed` sends `payment_blocked` when Stripe
+Radar blocked the charge (`charge.outcome.type = 'blocked'`):
+`source = 'stripe_webhook'`, uuid fixed per charge (`payment_blocked:<ch_…>`),
+timestamp = Stripe `event.created`. Properties: `flow` (from
+`metadata.purpose`; `wallet_deposit` with a `request_id` is `accept_funding`;
+`unknown` for an unlisted purpose), `purpose`, `amount` (dollars), `currency`,
+`radar_rule` (rule id only), `risk_level`, `outcome_reason`,
+`payment_method_type`, `wallet`, `payment_intent_id`, `charge_id`. Never a card
+fingerprint, last4, ZIP or address
+(`supabase/functions/_shared/payment-blocked-event.ts`). Not sent when the
+intent has no `metadata.user_id`.
+
+## Person property `account_flagged`
+
+`true` when `profiles.account_status` is `suspended` or `banned`, else `false`.
+Synced like `lifetime_*` and `is_internal`, through
+`enqueue_analytics_person_snapshot()` and `process-analytics-person`
+(`20261203180000_account_flagged_person_property.sql`). The profile trigger now
+also fires on `account_status`, so a suspension, ban or reinstatement
+re-syncs the person. Exclude `account_flagged = true` from "external users"
+alongside `is_internal`. A person whose profile was deleted keeps the last
+value PostHog was sent.

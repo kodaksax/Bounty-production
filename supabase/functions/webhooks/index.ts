@@ -28,6 +28,7 @@ import { writePayoutAudit } from '../_shared/payout-audit.ts';
 import { handleDeferredBountySetup } from './deferred-bounty-setup.ts';
 import { sendServerEvent } from '../_shared/posthog-capture.ts';
 import { sendWebBountyPublished } from '../_shared/web-marketplace-events.ts';
+import { sendPaymentBlockedEvent } from '../_shared/payment-blocked-event.ts';
 import {
   buildPayoutCompletedEvent,
   buildPayoutFailedEvent,
@@ -2260,6 +2261,15 @@ Deno.serve(async (req: Request) => {
             },
           })
           .eq('stripe_event_id', event.id);
+
+        // Radar blocks only (charge.outcome.type 'blocked'). Analytics: never
+        // throws, after the ledger work, so it cannot change the 200.
+        await sendPaymentBlockedEvent({
+          paymentIntent,
+          stripeEventCreated: event.created,
+          retrieveCharge: chargeId => stripe.charges.retrieve(chargeId),
+          send: sendServerEvent,
+        });
         break;
       }
 

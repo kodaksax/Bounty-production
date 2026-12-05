@@ -119,16 +119,23 @@ function CancellationResponseScreen() {
                       result = await refundEscrow(bountyId, title, refundPercentage);
                     }
                     try {
-                      await analyticsService.trackEvent(
-                        result ? 'escrow_refunded' : 'payment_failed',
-                        {
+                      const architecture = useV3 ? 'v3' : useV2 ? 'v2' : 'v1';
+                      if (result) {
+                        await analyticsService.trackEvent('escrow_refunded', {
                           bountyId: String(bountyId),
-                          architecture: useV3 ? 'v3' : useV2 ? 'v2' : 'v1',
-                          ...(result
-                            ? {}
-                            : { stage: 'cancel', ...failureEventProps(undefined, 'refund_incomplete') }),
-                        }
-                      );
+                          architecture,
+                        });
+                      } else {
+                        await analyticsService.trackEvent('payment_failed', {
+                          bountyId: String(bountyId),
+                          architecture,
+                          stage: 'cancel',
+                          ...failureEventProps(undefined, {
+                            flow: 'cancel_refund',
+                            fallbackCode: 'refund_incomplete',
+                          }),
+                        });
+                      }
                     } catch {
                       /* analytics is best-effort */
                     }
@@ -139,7 +146,7 @@ function CancellationResponseScreen() {
                         bountyId: String(bountyId),
                         architecture: useV3 ? 'v3' : useV2 ? 'v2' : 'v1',
                         stage: 'cancel',
-                        ...failureEventProps(refundError),
+                        ...failureEventProps(refundError, { flow: 'cancel_refund' }),
                       });
                     } catch {
                       /* analytics is best-effort */

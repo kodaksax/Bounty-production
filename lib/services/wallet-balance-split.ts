@@ -179,7 +179,8 @@ export async function refundUnspentToCard(amount?: number): Promise<RefundToCard
     const e = err instanceof RefundToCardError ? err : new RefundToCardError('Could not reach the server. Please try again.', 'network_error');
     void analyticsService
       .trackEvent('payment_failed', {
-        flow: WALLET_REFUND_TO_CARD_FLOW,
+        // Literal so payment-failed-flow-contract can check it is a PaymentFlow.
+        flow: 'wallet_refund_to_card',
         stage: 'refund_to_card',
         error_code: e.code,
         ...(await withdrawableAfterProps()),
@@ -197,17 +198,30 @@ export async function refundUnspentToCard(amount?: number): Promise<RefundToCard
     withdrawableBalance: typeof body?.withdrawableBalance === 'number' ? body.withdrawableBalance : null,
   };
 
-  void analyticsService
-    .trackEvent(result.refundedAmount + result.pendingAmount > 0 ? 'payment_completed' : 'payment_failed', {
-      flow: WALLET_REFUND_TO_CARD_FLOW,
-      amount: result.refundedAmount + result.pendingAmount,
-      failed_amount: result.failedAmount,
-      support_amount: result.supportAmount,
-      currency: 'usd',
-      withdrawable_balance_after: result.withdrawableBalance,
-      ...(result.refundedAmount + result.pendingAmount > 0 ? {} : { stage: 'refund_to_card', error_code: 'nothing_refunded' }),
-    })
-    .catch(() => {});
+  // One event name per call: payment_failed must be a literal emit with its
+  // flow (payment-failed-flow-contract rejects a name chosen at runtime).
+  const sentAmount = result.refundedAmount + result.pendingAmount;
+  const outcomeProps = {
+    amount: sentAmount,
+    failed_amount: result.failedAmount,
+    support_amount: result.supportAmount,
+    currency: 'usd',
+    withdrawable_balance_after: result.withdrawableBalance,
+  };
+  if (sentAmount > 0) {
+    void analyticsService
+      .trackEvent('payment_completed', { flow: WALLET_REFUND_TO_CARD_FLOW, ...outcomeProps })
+      .catch(() => {});
+  } else {
+    void analyticsService
+      .trackEvent('payment_failed', {
+        flow: 'wallet_refund_to_card',
+        ...outcomeProps,
+        stage: 'refund_to_card',
+        error_code: 'nothing_refunded',
+      })
+      .catch(() => {});
+  }
 
   return result;
 }

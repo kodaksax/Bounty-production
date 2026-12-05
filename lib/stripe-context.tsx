@@ -6,8 +6,14 @@ import {
     StripeSetupIntent,
     stripeService,
 } from './services/stripe-service';
+import {
+    BLOCKED_CARD_MESSAGE,
+    findBlockedPaymentMethod,
+    trackRetryBlocked,
+    type BlockablePaymentMethod,
+} from './services/payment-method-block';
 import { logger } from './utils/error-logger';
-import { failureEventProps, type FailureEventProps } from './utils/stripe-error';
+import { failureEventProps, type FailureEventProps, type PaymentFlow } from './utils/stripe-error';
 import { getNetworkErrorMessage } from './utils/network-connectivity';
 
 export interface ProcessPaymentResult {
@@ -35,7 +41,8 @@ interface StripeContextType {
   processPayment: (amount: number, paymentMethodId?: string) => Promise<ProcessPaymentResult>;
   processPaymentSecure: (
     amount: number,
-    options?: { userId?: string; purpose?: string; paymentMethodId?: string }
+    /** `flow`: which money flow this charge pays for (payment_failed's `flow`). */
+    options: { flow: PaymentFlow; userId?: string; purpose?: string; paymentMethodId?: string }
   ) => Promise<ProcessPaymentResult>;
   createSetupIntent: () => Promise<StripeSetupIntent | null>;
   clearError: () => void;
@@ -246,6 +253,7 @@ export const StripeProvider: React.FC<StripeProviderProps> = ({ children }) => {
     paymentMethodId?: string
   ): Promise<ProcessPaymentResult> => {
     return processPaymentSecure(amount, {
+      flow: 'wallet_deposit',
       paymentMethodId,
       purpose: 'wallet_deposit',
       userId: session?.user?.id,
@@ -254,8 +262,9 @@ export const StripeProvider: React.FC<StripeProviderProps> = ({ children }) => {
 
   const processPaymentSecure = async (
     amount: number,
-    options?: { userId?: string; purpose?: string; paymentMethodId?: string }
+    options: { flow: PaymentFlow; userId?: string; purpose?: string; paymentMethodId?: string }
   ): Promise<ProcessPaymentResult> => {
+    const { flow } = options;
     try {
       setLoadingSafe(true);
       clearError();
@@ -267,6 +276,28 @@ export const StripeProvider: React.FC<StripeProviderProps> = ({ children }) => {
         return { success: false, error: errorMessage };
       }
 
+      // Use provided payment method or default payment method. Resolved before
+      // the intent is created so a missing or blocked card costs no request.
+      const pmId = options.paymentMethodId || paymentMethods[0]?.id;
+
+      if (!pmId) {
+        throw new Error('No payment method available. Please add a payment method first.');
+      }
+      const paymentMethod: BlockablePaymentMethod =
+        paymentMethods.find(pm => pm.id === pmId) ?? { id: pmId };
+
+      // Declined as fraudulent earlier this session: stop before Stripe.
+      const blockedEntry = findBlockedPaymentMethod(paymentMethod);
+      if (blockedEntry) {
+        const failure = await trackRetryBlocked(blockedEntry, {
+          stage: 'initiate',
+          amount,
+          paymentMethodId: pmId,
+          flow,
+        });
+        return { success: false, error: BLOCKED_CARD_MESSAGE, failure };
+      }
+
       // Create payment intent with duplicate protection - pass auth token to authenticate with backend
       const paymentIntent = await stripeService.createPaymentIntentSecure(
         amount,
@@ -275,19 +306,12 @@ export const StripeProvider: React.FC<StripeProviderProps> = ({ children }) => {
         options
       );
 
-      // Use provided payment method or default payment method
-      const pmId = options?.paymentMethodId || paymentMethods[0]?.id;
-
-      if (!pmId) {
-        throw new Error('No payment method available. Please add a payment method first.');
-      }
-
       // Confirm payment with enhanced error handling
       const confirmedIntent = await stripeService.confirmPaymentSecure(
         paymentIntent.client_secret,
         pmId,
         undefined,
-        { userId: options?.userId }
+        { userId: options.userId, flow, paymentMethod }
       );
 
       if (confirmedIntent.status === 'succeeded') {
@@ -297,7 +321,11 @@ export const StripeProvider: React.FC<StripeProviderProps> = ({ children }) => {
           success: false,
           error: 'Payment was not completed. Please try again.',
           failure: {
-            ...failureEventProps(undefined, `intent_${confirmedIntent.status}`, 'card'),
+            ...failureEventProps(undefined, {
+              flow,
+              fallbackCode: `intent_${confirmedIntent.status}`,
+              paymentMethodType: 'card',
+            }),
             payment_intent_id: paymentIntent.id,
           },
         };
@@ -310,7 +338,7 @@ export const StripeProvider: React.FC<StripeProviderProps> = ({ children }) => {
       return {
         success: false,
         error: errorMessage,
-        failure: failureEventProps(err, 'unknown', 'card'),
+        failure: failureEventProps(err, { flow, paymentMethodType: 'card' }),
       };
     } finally {
       setLoadingSafe(false);
