@@ -45,6 +45,9 @@ DROP TABLE IF EXISTS public.user_call_numbers;
 
 DELETE FROM public.notifications WHERE type IN ('call_missed', 'call_incoming');
 
+-- Removes only the two call types. 'support_reply' (#1062) stays allowed:
+-- rolling calls back must not take another feature's notifications with it.
+-- If #1062 is not applied, allowing it is harmless.
 ALTER TABLE public.notifications DROP CONSTRAINT IF EXISTS notifications_type_check;
 ALTER TABLE public.notifications ADD CONSTRAINT notifications_type_check CHECK (type = ANY (ARRAY[
   'application', 'acceptance', 'completion', 'payment', 'message', 'follow',
@@ -61,7 +64,8 @@ ALTER TABLE public.notifications ADD CONSTRAINT notifications_type_check CHECK (
   'bounty_location_nudge', 'application_closure_digest',
   'proof_consent_request',
   'moderation_alert',
-  'offer_not_chosen'
+  'offer_not_chosen',
+  'support_reply'
 ]::text[]));
 
 COMMIT;

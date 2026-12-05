@@ -188,6 +188,11 @@ GRANT ALL ON TABLE public.call_provider_events TO service_role;
 -- Rebuilt from 20261128200000_notify_offers_not_chosen.sql, the latest list
 -- in the repo. Compare the target's live list first: a type live there but
 -- missing here would be dropped, and the ADD fails if rows of it exist.
+-- Also carries 'support_reply' from the open support-chat PR (#1062,
+-- 20261202120000_posthog_support_tickets.sql), which rebuilds this same
+-- constraint and lists the two call types in turn: both write the same
+-- union, so neither can drop the other's types whatever the apply order.
+-- Allowing a type before its feature ships is harmless.
 ALTER TABLE public.notifications DROP CONSTRAINT IF EXISTS notifications_type_check;
 ALTER TABLE public.notifications ADD CONSTRAINT notifications_type_check CHECK (type = ANY (ARRAY[
   'application', 'acceptance', 'completion', 'payment', 'message', 'follow',
@@ -205,6 +210,7 @@ ALTER TABLE public.notifications ADD CONSTRAINT notifications_type_check CHECK (
   'proof_consent_request',
   'moderation_alert',
   'offer_not_chosen',
+  'support_reply',
   'call_missed',
   'call_incoming'
 ]::text[]));
