@@ -77,11 +77,15 @@ export function useSocialAuth() {
     android: androidGoogleClientId,
     default: webGoogleClientId,
   });
-  const isGoogleConfigured = Boolean(
-    googleClientIdForPlatform && !googleClientIdForPlatform.includes('placeholder')
-  );
   // Android uses the native account picker; see lib/auth/google-native.ts.
   const useNativeGoogle = shouldUseNativeGoogleSignIn(webGoogleClientId);
+  // Google is available when the native picker is ready (it needs only the
+  // web client ID), or when this platform's browser client ID is set for the
+  // browser flow. Requiring the Android client ID hid Google on Android
+  // even though the picker never uses it.
+  const isGoogleConfigured =
+    useNativeGoogle ||
+    Boolean(googleClientIdForPlatform && !googleClientIdForPlatform.includes('placeholder'));
 
   // See app/auth/sign-in-form.tsx for why no custom redirectUri is passed here.
   const [googleRequest, googleResponse, promptGoogleAsync] = useIdTokenAuthRequest({

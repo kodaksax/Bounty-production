@@ -183,6 +183,28 @@ describe('native Google picker on Android', () => {
     expect(signInWithIdToken).not.toHaveBeenCalled();
   });
 
+  it('shows Google with only the web client ID set: the picker never uses the Android one', () => {
+    // Only the web ID: under jest Platform.select does not follow the replaced
+    // Platform.OS, so the iOS ID is cleared too or it would mask the result.
+    delete process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID;
+    delete process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID;
+    const useSocialAuth = loadHook('android');
+    const { result } = renderHook(() => useSocialAuth());
+    expect(result.current.isGoogleConfigured).toBe(true);
+    expect(result.current.googleReady).toBe(true);
+  });
+
+  it('is not configured when neither the picker nor a platform client ID is available', () => {
+    // All three cleared: under jest, Platform.select does not follow the
+    // replaced Platform.OS, so a remaining iOS ID would count.
+    delete process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID;
+    delete process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID;
+    delete process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID;
+    const useSocialAuth = loadHook('android');
+    const { result } = renderHook(() => useSocialAuth());
+    expect(result.current.isGoogleConfigured).toBe(false);
+  });
+
   it('falls back to the browser flow when no web client ID is configured', async () => {
     delete process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID;
     const useSocialAuth = loadHook('android');
