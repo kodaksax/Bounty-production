@@ -784,17 +784,53 @@ export class NotificationService {
   }
 
   /**
-   * Mark notification(s) as read
+   * Mark notification(s) as read. Rejects when it couldn't be saved, so
+   * callers don't lower the unread badge for a change the server never made
+   * and the offline queue keeps the action to retry.
+   *
+   * Supabase-first like markAsUnread: the `/notifications/mark-read` route
+   * exists only on the Node API, not on the notifications edge function, so
+   * where API_BASE_URL points at the functions it answered 404 and every
+   * single mark-read was silently lost.
    */
   async markAsRead(notificationIds: string[]): Promise<void> {
+    if (notificationIds.length === 0) return;
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    const userId = session?.user?.id;
+    if (!session?.access_token || !userId) {
+      throw new Error('Not signed in');
+    }
+
+    const applyLocally = async () => {
+      this.cachedNotifications = this.cachedNotifications.map(notif =>
+        notificationIds.includes(notif.id) ? { ...notif, read: true } : notif
+      );
+      await this.persistCachedNotifications(userId);
+      this.syncBadgeCount().catch(() => {});
+    };
+
     try {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      if (!session?.access_token) {
+      const { error } = await supabase
+        .from('notifications')
+        .update({ read: true })
+        .in('id', notificationIds)
+        .eq('user_id', userId);
+      if (!error) {
+        await applyLocally();
         return;
       }
+      if (__DEV__) {
+        console.log('[NotificationService] mark-read update failed, falling back to API:', error);
+      }
+    } catch (error) {
+      if (__DEV__) {
+        console.log('[NotificationService] mark-read update threw, falling back to API:', error);
+      }
+    }
 
+    try {
       const url = `${API_BASE_URL}/notifications/mark-read`;
       const response = await fetchWithApiFallback(url.replace(API_BASE_URL, ''), {
         method: 'POST',
@@ -813,16 +849,10 @@ export class NotificationService {
         throw new Error('Failed to mark notifications as read');
       }
 
-      // Update local cache
-      this.cachedNotifications = this.cachedNotifications.map(notif =>
-        notificationIds.includes(notif.id) ? { ...notif, read: true } : notif
-      );
-      await this.persistCachedNotifications(session.user?.id);
-
-      // Sync OS badge with updated unread count
-      this.syncBadgeCount().catch(() => {});
+      await applyLocally();
     } catch (error) {
       console.error('Error marking notifications as read:', error);
+      throw error;
     }
   }
 
