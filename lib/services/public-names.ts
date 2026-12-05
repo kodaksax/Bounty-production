@@ -11,16 +11,10 @@
  */
 import { supabase } from '../supabase';
 
-/** Stored stand-ins for a name nobody looked up: never shown as a name. */
-export function isPlaceholderName(name: string | null | undefined): boolean {
-  const n = name?.trim().toLowerCase() ?? '';
-  return n === '' || n === 'unknown' || n === 'user_unknown' || n.startsWith('@user_');
-}
-
-/** A usable name, or null when the value is a placeholder. */
-export function usableName(name: string | null | undefined): string | null {
-  return isPlaceholderName(name) ? null : name!.trim();
-}
+// Pure; they live in lib/utils/placeholder-name.ts so code bundled for the
+// website can use them without this module's Supabase client.
+import { isPlaceholderName, usableName } from '../utils/placeholder-name';
+export { isPlaceholderName, usableName };
 
 export interface PublicPerson {
   /** Null when the profile has only a placeholder name. */
