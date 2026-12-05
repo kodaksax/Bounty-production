@@ -11,6 +11,7 @@ import { useAppBootstrap } from '../hooks/useAppBootstrap';
 import { bountyAppTabPath, type BountyAppTab } from '../lib/navigation/bounty-app-tab';
 import { safeManageRedirect } from '../lib/navigation/manage-route';
 import { holdDeepLinks, takeDeferredTabLink } from '../lib/navigation/deferred-deep-link';
+import { markLaunchReady } from '../lib/launch/launch-state';
 import { ROUTES } from '../lib/routes';
 import { getRestorableLastScreen } from '../lib/storage/last-screen';
 import { hasDeviceSignedInBefore } from '../lib/storage/onboarding';
@@ -350,6 +351,16 @@ export default function Index() {
     session?.user?.id,
   ]);
 
+  // The launch screen covers this gate until it settles. Every other outcome
+  // navigates away and is reported by the destination (LaunchRouteReporter,
+  // or the tab shell); these two render here, so they report here.
+  const showsSignInForm =
+    !isAuthStale && bootstrap.status === 'unauthenticated' && confirmedReturningUser;
+  useEffect(() => {
+    if (isAuthStale) markLaunchReady('connection');
+    else if (showsSignInForm) markLaunchReady('sign_in');
+  }, [isAuthStale, showsSignInForm]);
+
   if (isAuthStale) {
     return <ConnectionInterrupted onRetry={() => void attemptRefresh?.()} />;
   }
@@ -367,9 +378,8 @@ export default function Index() {
     if (__DEV__) {
       console.log('[index] Rendering loading/redirecting state:', bootstrap.status);
     }
-    return (
-      <ScreenLoader label={bootstrap.status === 'authenticated' ? 'Redirecting...' : 'Loading...'} />
-    );
+    // Normally under the launch screen; only seen if launch outlasts its cap.
+    return <ScreenLoader label="Loading…" />;
   }
 
   // Unauthenticated returning user — show sign-in form.

@@ -455,6 +455,18 @@ jest.mock('expo-blur', () => {
   };
 });
 
+// Mock expo-glass-effect (ships untranspiled ESM; iOS 26 Liquid Glass is
+// visual only, and the tests run as if it were unavailable)
+jest.mock('expo-glass-effect', () => {
+  const React = require('react');
+  return {
+    GlassView: ({ children, ...props }) => React.createElement('GlassView', props, children),
+    GlassContainer: ({ children, ...props }) => React.createElement('GlassContainer', props, children),
+    isLiquidGlassAvailable: () => false,
+    isGlassEffectAPIAvailable: () => false,
+  };
+});
+
 // Mock expo-secure-store
 jest.mock('expo-secure-store', () => ({
   getItemAsync: jest.fn().mockResolvedValue(null),

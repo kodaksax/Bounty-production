@@ -1,10 +1,12 @@
 /**
- * The tab bar at normal and large text (feat/home-your-jobs-large-text).
+ * The tab bar at normal and large text (feat/home-your-jobs-large-text,
+ * restyled in the Dec 2026 nav redesign).
  *
  * The Whole-Job Test saw 12px labels that read "My…", "Wa…", "Ho…", "Pro…"
- * at 200%. Labels are 14px and never cut off; at large text (130%+ system
- * text, or a screen under 330pt) the bar shows four one-word tabs, Jobs ·
- * Home · Post · More, and More opens Wallet and Profile.
+ * at 200%. Labels are never cut off: 13px at normal text (capped at 120%
+ * scaling), and at large text (130%+ system text, or a screen under 330pt)
+ * the bar shows four one-word tabs at 14px, Jobs · Home · Post · More, and
+ * More opens Wallet and Profile. The unread badge stays 14px.
  */
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import React from 'react';
@@ -41,20 +43,20 @@ afterEach(() => {
 
 const labels = () => screen.getAllByTestId(/^tab-label-/).map((n) => n.props.children as string);
 
-function everyTextAtLeast14() {
+function everyTextAtLeast(min: number) {
   for (const t of screen.UNSAFE_root.findAll((n) => n.type === 'Text')) {
     const size = flat(t.props.style).fontSize as number | undefined;
-    if (size !== undefined) expect([t.props.children, size >= 14]).toEqual([t.props.children, true]);
+    if (size !== undefined) expect([t.props.children, size >= min]).toEqual([t.props.children, true]);
   }
 }
 
 describe('normal text', () => {
   beforeEach(() => windowOf(390, 1));
 
-  it('keeps all five tabs, no label under 14px, none cut off', () => {
+  it('keeps all five tabs, no label under 13px, none cut off', () => {
     render(<FloatingTabBar activeScreen="bounty" onNavigate={jest.fn()} unreadMessageCount={3} />);
     expect(labels()).toEqual(['My jobs', 'Wallet', 'Home', 'Post', 'Profile']);
-    everyTextAtLeast14();
+    everyTextAtLeast(13);
     for (const label of screen.getAllByTestId(/^tab-label-/)) expect(label.props.numberOfLines).toBeUndefined();
   });
 });
@@ -69,7 +71,7 @@ describe.each([
     render(<FloatingTabBar activeScreen="bounty" onNavigate={jest.fn()} unreadMessageCount={3} />);
     expect(labels()).toEqual(['Jobs', 'Home', 'Post', 'More']);
     for (const l of labels()) expect(l).not.toMatch(/\s/);
-    everyTextAtLeast14();
+    everyTextAtLeast(14);
     for (const label of screen.getAllByTestId(/^tab-label-/)) expect(label.props.numberOfLines).toBeUndefined();
   });
 
@@ -78,6 +80,9 @@ describe.each([
     render(<FloatingTabBar activeScreen="bounty" onNavigate={onNavigate} />);
     expect(screen.queryByTestId('tab-more-sheet')).toBeNull();
     fireEvent.press(screen.getByTestId('tab-more'));
+    // The sheet paints its own surface (AppModal's sheet has none), so the
+    // rows don't float over the dimmed screen.
+    expect(flat(screen.getByTestId('tab-more-sheet').props.style).backgroundColor).toBeTruthy();
     expect(screen.getByTestId('tab-more-wallet')).toBeTruthy();
     expect(screen.getByTestId('tab-more-profile')).toBeTruthy();
     fireEvent.press(screen.getByTestId('tab-more-wallet'));
