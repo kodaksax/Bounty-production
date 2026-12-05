@@ -33,6 +33,9 @@ export const NOTIFICATION_TYPE_CATEGORY: Record<NotificationType, NotificationCa
   draft_reminder: 'marketplace',
 
   message: 'messages',
+  // Bounty calls (20261201120000): the same switches as chat messages.
+  call_missed: 'messages',
+  call_incoming: 'messages',
 
   payment: 'payments',
   payout_paid: 'payments',
