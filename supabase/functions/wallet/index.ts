@@ -571,6 +571,24 @@ Deno.serve(async (req: Request) => {
           }
         }
 
+        // Earnings under an uncleared hold are spendable but never go to a
+        // card. If they can't be read, offer no card refund rather than a
+        // figure the server would refuse (begin_wallet_card_refund enforces it).
+        let heldEarnings: number | null = null;
+        if (typedProfile) {
+          const { data: held, error: heldErr } = await supabase.rpc('wallet_uncleared_earnings_hold', {
+            p_user_id: userId,
+          });
+          if (heldErr) {
+            console.error('[wallet] could not read held earnings; card refund not offered', {
+              userId,
+              code: (heldErr as { code?: string }).code,
+            });
+          } else {
+            heldEarnings = Number(held ?? 0) || 0;
+          }
+        }
+
         return jsonResponse({
           balance: reportedBalance,
           currency: 'USD',
@@ -583,10 +601,11 @@ Deno.serve(async (req: Request) => {
           // can spend; withdrawableBalance is the part earned from completed
           // bounties; cashOutAvailable is that less any dispute hold;
           // refundableToCard is unspent added money that can go back to the
-          // card (0 for suspended/banned accounts).
+          // card (0 for suspended/banned accounts, and never earnings under
+          // an uncleared hold).
           withdrawableBalance: Number(typedProfile?.withdrawable_balance ?? 0) || 0,
           cashOutAvailable: cashOutAvailable(typedProfile),
-          refundableToCard: refundableToCard(typedProfile),
+          refundableToCard: heldEarnings === null ? 0 : refundableToCard(typedProfile, heldEarnings),
           payoutFailedAt: typedProfile?.payout_failed_at ?? null,
           payoutFailureCode: typedProfile?.payout_failure_code ?? null,
         });
@@ -596,6 +615,8 @@ Deno.serve(async (req: Request) => {
       //
       // Body: { amount?: number } (dollars; omitted = all of it). The SQL
       // function reserves up to balance - withdrawable_balance - balance_on_hold
+      // - wallet_uncleared_earnings_hold() (unspent added money only; held
+      // earnings never go to a card)
       // against this user's own card deposits, newest first, one pending
       // 'refund' row per deposit, and debits the wallet for them. Each row is
       // then refunded on its own deposit's PaymentIntent: a platform refund to

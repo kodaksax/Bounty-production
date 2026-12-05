@@ -1413,6 +1413,7 @@ REVOKE ALL ON FUNCTION public.prevent_client_writes_to_protected_profile_columns
 GRANT EXECUTE ON FUNCTION public.prevent_client_writes_to_protected_profile_columns() TO service_role;
 
 DROP FUNCTION IF EXISTS public.admin_clear_earnings_hold(uuid, text);
+DROP FUNCTION IF EXISTS public.wallet_uncleared_earnings_hold(uuid);
 DROP FUNCTION IF EXISTS public.complete_wallet_card_refund(uuid, text, text);
 DROP FUNCTION IF EXISTS public.begin_wallet_card_refund(uuid, numeric, integer);
 DROP FUNCTION IF EXISTS public.record_payment_failure(uuid, text, text, text, text, text, boolean);

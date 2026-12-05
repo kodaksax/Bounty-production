@@ -3994,6 +3994,15 @@ Deno.serve(async (req: Request) => {
             });
             throw crErr;
           }
+          // Settled: the money is back in the wallet. This refund belongs to a
+          // wallet deposit, not a bounty payment, so the bounty_payments
+          // handling below does not apply (same as the charge.refunded and
+          // charge.refund.updated branches, which stop here too).
+          console.warn('[webhooks] wallet card refund failed — amount returned to the wallet', {
+            refundId: failedRefund.id,
+            transactionId: failedCardRefundTx,
+          });
+          break;
         }
         const failedRefundPI =
           typeof failedRefund.payment_intent === 'string'

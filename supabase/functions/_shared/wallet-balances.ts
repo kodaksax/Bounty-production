@@ -38,11 +38,21 @@ export function cashOutAvailable(p: WalletProfileLike | null | undefined): numbe
   return Math.max(0, cents(n(p.withdrawable_balance) - n(p.balance_on_hold)))
 }
 
-/** Unspent added money that can go back to the card. 0 for suspended/banned. */
-export function refundableToCard(p: WalletProfileLike | null | undefined): number {
+/**
+ * Unspent added money that can go back to the card. 0 for suspended/banned.
+ *
+ * `heldEarnings` is wallet_uncleared_earnings_hold(): earnings credited under
+ * an earnings hold that an admin has not cleared. They are spendable, but
+ * they are not money the user added, so they never go to a card. Same rule
+ * as begin_wallet_card_refund, which enforces it.
+ */
+export function refundableToCard(p: WalletProfileLike | null | undefined, heldEarnings: number = 0): number {
   if (!p) return 0
   if ((p.account_status ?? 'active') !== 'active') return 0
-  return Math.max(0, cents(n(p.balance) - n(p.withdrawable_balance) - n(p.balance_on_hold)))
+  return Math.max(
+    0,
+    cents(n(p.balance) - n(p.withdrawable_balance) - n(p.balance_on_hold) - n(heldEarnings))
+  )
 }
 
 /** The subset of PaymentIntent.last_payment_error the velocity rule reads. */

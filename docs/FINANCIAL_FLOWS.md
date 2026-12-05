@@ -65,7 +65,20 @@ bounty's poster and the hunter share a deposit card fingerprint
 push-token device id, or a first-seen session IP (`account_signup_ips`), or
 when the poster's account was under 72 h old when the bounty was created.
 Admins clear a hold from the Review Queue ("Allow cash out",
-`admin_clear_earnings_hold`).
+`admin_clear_earnings_hold`), which also stamps
+`metadata.earnings_hold.cleared_at` on the release row. Until then the held
+amount (`wallet_uncleared_earnings_hold()`, read from the release rows) is
+spendable in the app but can be neither cashed out nor returned to a card. A
+review closed any other way leaves it held.
+
+What the hold does and does not catch: it is a first layer of heuristics,
+not proof that two accounts are unrelated. It fires only on the four signals
+above. `push_tokens.device_id` is not populated by the app yet, so the
+device signal does not fire today; card fingerprints exist only for deposits
+made after this deploy; and a poster account older than 72 h, on a different
+card, device and network, passes all four. Top-up then withdraw from one
+account is closed outright; the two-account path is closed only when a
+signal fires.
 
 **Payment velocity.** `payment_intent.payment_failed` calls
 `record_payment_failure`: 2 or more fraud declines (`decline_code`
@@ -74,7 +87,8 @@ failed wallet top-ups, in 24 h move an active account to `suspended` and
 open a `payment_velocity` review row.
 
 **Return unspent money to my card.** `POST /wallet/refund-to-card` (wallet
-function). Up to `balance − withdrawable_balance − balance_on_hold`, against
+function). Up to `balance − withdrawable_balance − balance_on_hold −
+wallet_uncleared_earnings_hold()` (unspent added money only), against
 the user's own card deposits, newest first: one pending `refund` row per
 deposit, then one Stripe refund on that deposit's PaymentIntent (platform
 refund, the card that paid, never Connect), idempotency key

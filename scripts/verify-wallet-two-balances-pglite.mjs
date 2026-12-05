@@ -211,6 +211,56 @@ const beginWithdrawal = (u, amt) =>
   svc1(`SELECT * FROM public.begin_legacy_withdrawal($1,$2,'w','standard',$3,'acct_x',NULL,'{}')`, [u, amt, `idem_${Math.random()}`]);
 const row = async (id) => (await sup(`SELECT *, withdrawable_delta::numeric wd FROM public.wallet_transactions WHERE id=$1`, [id]))[0];
 
+// The production deploy gate (deploy-edge-functions.yml runs
+// scripts/check-rls-policies.js against production before any function
+// deploy). These are this change's entries in supabase/security/rls-manifest.json:
+// while they are missing from the database the gate fails, so the edge
+// functions that need the new column and RPCs cannot ship before both
+// migrations. Run the repo's own analyzer over a snapshot taken with the
+// checker's queries.
+const { analyze } = createRequire(import.meta.url)('./rls-policy-check/rules.js');
+const MANIFEST = JSON.parse(read('supabase/security/rls-manifest.json'));
+const GATE_TABLES = ['account_signup_ips', 'wallet_payment_failures', 'wallet_withdrawable_backfill'];
+const GATE_FUNCTIONS = [
+  'wallet_move(uuid,numeric,numeric)', 'wallet_debit_spend(uuid,uuid,numeric)', 'account_created_at(uuid)',
+  'account_signup_ip(uuid)', 'wallet_release_hold_reasons(uuid,uuid)', 'wallet_credit_release(uuid,uuid,numeric)',
+  'wallet_credit_escrow_refund(uuid,uuid,numeric)', 'update_earned_balance(uuid,numeric,uuid)', 'update_balance(uuid,numeric)',
+  'withdraw_balance(uuid,numeric)', 'apply_deposit(uuid,numeric,text,jsonb)', 'apply_escrow(uuid,uuid,numeric,text,jsonb)',
+  'apply_release_tx(uuid,uuid,numeric)', 'apply_refund_tx(uuid,uuid,numeric)', 'apply_refund(uuid,numeric,text,text,text,jsonb)',
+  'apply_dispute_loss_transaction(uuid,numeric,text,text,text)',
+  'admin_apply_balance_adjustment(uuid,uuid,numeric,text,text,uuid,boolean)',
+  'begin_legacy_withdrawal(uuid,numeric,text,text,text,text,numeric,jsonb)', 'fail_legacy_withdrawal(uuid,uuid,text,text,jsonb)',
+  'retry_failed_withdrawal(uuid,uuid,numeric)', 'record_payment_failure(uuid,text,text,text,text,text,boolean)',
+  'wallet_uncleared_earnings_hold(uuid)', 'begin_wallet_card_refund(uuid,numeric,integer)', 'complete_wallet_card_refund(uuid,text,text)',
+  'fn_profiles_withdrawable_follow_balance()', 'wallet_withdrawable_backfill(boolean)', 'wallet_withdrawable_backfill_revert()',
+  'wallet_withdrawable_reconciliation()', 'admin_clear_earnings_hold(uuid,text)', 'admin_approve_bounty_cancellation(uuid,text)',
+  'fn_release_wallet_escrow_for_dispute(integer)', 'fn_refund_wallet_escrow_for_dispute(integer)',
+];
+const gateManifest = {
+  protected: Object.fromEntries(GATE_TABLES.map((t) => [t, MANIFEST.protected[t]])),
+  functions: MANIFEST.functions.filter((f) => GATE_FUNCTIONS.includes(f.signature)),
+};
+async function gateErrors() {
+  const q = async (sql) => (await db.query(sql)).rows;
+  const snap = {
+    policies: await q(`SELECT tablename, policyname, permissive, cmd, roles::text AS roles, qual, with_check FROM pg_policies WHERE schemaname = 'public'`),
+    grants: await q(`SELECT table_name, grantee, privilege_type FROM information_schema.role_table_grants WHERE table_schema = 'public' AND grantee IN ('anon', 'authenticated')`),
+    triggers: await q(`SELECT c.relname AS table_name, t.tgname, t.tgenabled::text AS enabled FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND NOT t.tgisinternal`),
+    columns: await q(`SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'public'`),
+    tables: await q(`SELECT c.relname AS table_name, c.relrowsecurity AS rls_enabled FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')`),
+    column_grants: [],
+    functions: await q(`SELECT p.oid::regprocedure::text AS signature,
+        array(SELECT x.grantee::regrole::text FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) x WHERE x.privilege_type = 'EXECUTE' AND x.grantee <> 0) AS grantees,
+        EXISTS (SELECT 1 FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) x WHERE x.privilege_type = 'EXECUTE' AND x.grantee = 0) AS public_execute
+      FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public'`),
+  };
+  for (const f of snap.functions) if (f.public_execute) f.grantees.push('anon', 'authenticated', 'PUBLIC');
+  // Tier 1 only (protected tables and functions). The ratchet's "new finding"
+  // lines come from this harness's simplified base grants and the empty
+  // baseline, not from the migration; production has its own baseline.
+  return analyze(snap, gateManifest).errors.filter((e) => !e.startsWith('new finding'));
+}
+
 const ADMIN = uid(999);
 
 // ═══ 1. BEFORE: production's functions ═══════════════════════════════════════
@@ -242,13 +292,27 @@ const ADJ = await user(6, { name: 'adjusted_before' });   // admin credit 12 (co
 await user(999, { name: 'admin' });
 await svc(`SELECT * FROM public.admin_apply_balance_adjustment($1,$2,12,'goodwill','adj_key_0001',NULL)`, [ADMIN, ADJ]);
 
+check('rls-manifest lists every gated function and table',
+  gateManifest.functions.length === GATE_FUNCTIONS.length && GATE_TABLES.every((t) => MANIFEST.protected[t]),
+  GATE_FUNCTIONS.filter((f) => !gateManifest.functions.some((m) => m.signature === f)));
+const gateBefore = await gateErrors();
+check('deploy gate FAILS before the migrations (new functions and tables missing)',
+  gateBefore.some((e) => e === 'function wallet_move(uuid,numeric,numeric) is missing') &&
+  gateBefore.some((e) => e === 'account_signup_ips: protected table does not exist') &&
+  gateBefore.some((e) => e === 'function wallet_withdrawable_backfill(boolean) is missing'), gateBefore);
+
 // ═══ 2. MIGRATION + BACKFILL ═════════════════════════════════════════════════
 console.log('\n2. Migration and backfill');
 const DEPLOYED_AT = (await db.query(`SELECT now()::text AS t`)).rows[0].t;
 await db.exec(MIGRATION);
 await db.exec(MIGRATION);
 check('migration applies twice (idempotent)', true);
+const gateSchemaOnly = await gateErrors();
+check('deploy gate still FAILS with only the schema migration (backfill functions missing)',
+  gateSchemaOnly.length > 0 && gateSchemaOnly.every((e) => /wallet_withdrawable_(backfill|reconciliation)|wallet_withdrawable_backfill: protected/.test(e)), gateSchemaOnly);
 await db.exec(BACKFILL);
+const gateAfter = await gateErrors();
+check('deploy gate PASSES once both migrations are applied', gateAfter.length === 0, gateAfter);
 
 check('every withdrawable_balance is 0 straight after the schema migration',
   (await sup(`SELECT count(*)::int n FROM public.profiles WHERE withdrawable_balance <> 0`))[0].n === 0);
@@ -421,6 +485,56 @@ check('admin clears the hold: 503.50 becomes withdrawable', num(cleared.moved) =
 check('hold review row resolved', (await sup(`SELECT status FROM public.trust_review_queue WHERE id=$1`, [qid]))[0].status === 'resolved');
 const again = (await as('authenticated', ADMIN, `SELECT * FROM public.admin_clear_earnings_hold($1)`, [qid]))[0];
 check('clearing twice moves nothing', num(again.moved) === 0 && eq(await bw(LH), [504.5, 503.5]));
+check('clearing stamps the release row', !!(await row(r50)).metadata.earnings_hold.cleared_at);
+check('nothing of the linked hunter\'s is held after clearing',
+  num((await svc1(`SELECT public.wallet_uncleared_earnings_hold($1) AS h`, [LH])).h) === 0);
+
+console.log('\n3e2. Held earnings never go back to a card');
+// The hunter spends their own top-up, then is paid under a hold. The held
+// money is spendable, but it is not money they added.
+const HT = await user(170, { name: 'held_third_party' });
+const HH = await user(171, { name: 'held_hunter' });
+const HP = await user(172, { name: 'held_new_poster', ageHours: 10 });
+await deposit(HH, 500, 'fp_hh_own', 10);
+const b70 = await bounty(170, HH, 500, { hunter: HT, createdHoursAgo: 200 });
+await escrow(HH, b70, 500);
+await release(HT, b70, 500);
+await deposit(HP, 500, 'fp_hp');
+const b71 = await bounty(171, HP, 500, { hunter: HH, createdHoursAgo: 1 });
+await escrow(HP, b71, 500);
+const r71 = await release(HH, b71, 500);
+check('release held (new poster): 500 / 0', eq(await bw(HH), [500, 0]), await bw(HH));
+check('held amount reported', num((await svc1(`SELECT public.wallet_uncleared_earnings_hold($1) AS h`, [HH])).h) === 500);
+const heldAll = await err(() => svc(`SELECT public.begin_wallet_card_refund($1, NULL)`, [HH]));
+check('card refund of held earnings refused (nothing added is unspent)', heldAll && /nothing_to_refund/.test(heldAll.message), heldAll?.message);
+const heldSome = await err(() => svc(`SELECT public.begin_wallet_card_refund($1, 1)`, [HH]));
+check('even $1 of held earnings refused', heldSome && /refund_exceeds_unspent/.test(heldSome.message), heldSome?.message);
+check('refusals move nothing', eq(await bw(HH), [500, 0]));
+// Money the hunter adds afterwards is still theirs to send back.
+await deposit(HH, 20, 'fp_hh_own');
+const planHH = (await svc1(`SELECT public.begin_wallet_card_refund($1, NULL) AS p`, [HH])).p;
+check('only the new 20 top-up goes back to the card', Number(planHH.refundable_before) === 20 &&
+  eq(planHH.allocations.map((a) => Number(a.amount)), [20]) && eq(await bw(HH), [500, 0]), planHH);
+// Closing the review any other way leaves the money held.
+await sup(`UPDATE public.trust_review_queue SET status = 'resolved', resolution = 'no_action_needed', resolved_at = now()
+            WHERE kind = 'wallet_earnings_hold' AND hunter_id = $1`, [HH]);
+check('a review closed without "Allow cash out" keeps the money held',
+  num((await svc1(`SELECT public.wallet_uncleared_earnings_hold($1) AS h`, [HH])).h) === 500 &&
+  /nothing_to_refund/.test((await err(() => svc(`SELECT public.begin_wallet_card_refund($1, NULL)`, [HH])))?.message ?? ''));
+check('and still cannot be cashed out', (await err(() => svc(`SELECT public.withdraw_balance($1, 1)`, [HH]))) !== null);
+check('held release row not marked cleared', !(await row(r71)).metadata.earnings_hold.cleared_at);
+// Cleared by an admin: cash-out-able, and still never a card refund.
+const HH2 = await user(173, { name: 'held_hunter_two' });
+const HP2 = await user(174, { name: 'held_new_poster_two', ageHours: 10 });
+await deposit(HP2, 60, 'fp_hp2');
+const b73 = await bounty(173, HP2, 60, { hunter: HH2, createdHoursAgo: 1 });
+await escrow(HP2, b73, 60);
+await release(HH2, b73, 60);
+const q73 = (await sup(`SELECT id FROM public.trust_review_queue WHERE kind='wallet_earnings_hold' AND hunter_id=$1`, [HH2]))[0].id;
+await as('authenticated', ADMIN, `SELECT * FROM public.admin_clear_earnings_hold($1, 'ok')`, [q73]);
+check('cleared: 60 withdrawable, nothing held', eq(await bw(HH2), [60, 60]) &&
+  num((await svc1(`SELECT public.wallet_uncleared_earnings_hold($1) AS h`, [HH2])).h) === 0);
+check('cleared earnings are not a card refund either', /nothing_to_refund/.test((await err(() => svc(`SELECT public.begin_wallet_card_refund($1, NULL)`, [HH2])))?.message ?? ''));
 
 console.log('\n3f. Dispute, cancellation, Stripe refund and dispute-loss paths');
 const DP = await user(60, { name: 'disp_poster' });
@@ -546,6 +660,7 @@ for (const [role, fn] of [
   ['authenticated', `SELECT public.wallet_move('${H}', 1, 1)`],
   ['authenticated', `SELECT public.update_earned_balance('${H}', 1, NULL)`],
   ['authenticated', `SELECT public.begin_wallet_card_refund('${H}', NULL)`],
+  ['authenticated', `SELECT public.wallet_uncleared_earnings_hold('${H}')`],
   ['anon', `SELECT public.withdraw_balance('${H}', 1)`],
   ['anon', `SELECT * FROM public.wallet_withdrawable_backfill(false)`],
   ['authenticated', `SELECT * FROM public.record_payment_failure('${H}','e','p','x','x','x',true)`],

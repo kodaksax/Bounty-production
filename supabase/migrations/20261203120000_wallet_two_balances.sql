@@ -44,6 +44,15 @@
 --      always starts at 0.
 --   3. The client-write guard now also protects withdrawable_balance.
 --
+-- WHO MAY CALL THE BACKEND-ONLY FUNCTIONS
+--   The EXECUTE grants in section 11 (service_role only) are the boundary.
+--   The `IF current_user NOT IN (...)` lines at the top of those functions
+--   are NOT one: inside a SECURITY DEFINER function current_user is always
+--   the owner, so the check never fires. They mirror production's
+--   update_balance and are kept only for parity. Never widen a grant on the
+--   strength of them. scripts/verify-wallet-two-balances-pglite.mjs checks
+--   that anon and authenticated are refused.
+--
 -- EARNINGS HOLD (new or linked pairs)
 --   A release is credited as spendable, not withdrawable, and opens a
 --   trust_review_queue row (kind wallet_earnings_hold), when the bounty's
@@ -1785,6 +1794,29 @@ $function$;
 
 -- ─── 9. Return unspent added money to the card ─────────────────────────
 
+-- Earnings credited under an earnings hold that no admin has cleared yet
+-- (admin_clear_earnings_hold stamps metadata.earnings_hold.cleared_at on the
+-- release row). They sit in balance - withdrawable_balance like added money,
+-- but they are not money the user added: they stay spendable in the app and
+-- can neither be cashed out nor returned to a card until the hold is cleared.
+-- Read from the release rows rather than the review row, so closing a review
+-- any other way leaves the money held.
+CREATE OR REPLACE FUNCTION public.wallet_uncleared_earnings_hold(p_user_id uuid)
+RETURNS numeric
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path TO 'public', 'pg_temp'
+AS $function$
+  SELECT COALESCE(sum((t.metadata -> 'earnings_hold' ->> 'amount')::numeric), 0)
+    FROM public.wallet_transactions t
+   WHERE t.user_id = p_user_id
+     AND t.type = 'release'
+     AND t.status = 'completed'
+     AND t.metadata ? 'earnings_hold'
+     AND NOT ((t.metadata -> 'earnings_hold') ? 'cleared_at');
+$function$;
+
 CREATE OR REPLACE FUNCTION public.begin_wallet_card_refund(
   p_user_id     uuid,
   p_amount      numeric DEFAULT NULL,
@@ -1824,7 +1856,10 @@ BEGIN
     RAISE EXCEPTION 'Balance is frozen for profile % due to an open Stripe dispute', p_user_id USING ERRCODE = 'P0001';
   END IF;
 
-  v_refundable := GREATEST(0, v_p.balance - v_p.withdrawable_balance - v_p.on_hold);
+  -- Unspent ADDED money only: held earnings are excluded (see
+  -- wallet_uncleared_earnings_hold).
+  v_refundable := GREATEST(0, v_p.balance - v_p.withdrawable_balance - v_p.on_hold
+                              - public.wallet_uncleared_earnings_hold(p_user_id));
   v_target := round(COALESCE(p_amount, v_refundable), 2);
   IF v_target <= 0 THEN
     RAISE EXCEPTION 'nothing_to_refund: no unspent added money' USING ERRCODE = '22023';
@@ -1994,6 +2029,14 @@ BEGIN
                           'withdrawable', true, 'note', p_note));
   END IF;
 
+  -- The release row is what card refunds read: once cleared, these earnings
+  -- are no longer held (wallet_uncleared_earnings_hold).
+  IF v_tx IS NOT NULL THEN
+    UPDATE public.wallet_transactions
+       SET metadata = jsonb_set(metadata, '{earnings_hold,cleared_at}', to_jsonb(now()))
+     WHERE id = v_tx AND user_id = v_user AND metadata ? 'earnings_hold';
+  END IF;
+
   UPDATE public.trust_review_queue
      SET status = 'resolved', resolution = 'released_by_support', resolution_source = 'admin',
          resolved_at = now(), resolved_by = v_admin,
@@ -2044,6 +2087,7 @@ BEGIN
     'public.fail_legacy_withdrawal(uuid, uuid, text, text, jsonb)',
     'public.retry_failed_withdrawal(uuid, uuid, numeric)',
     'public.record_payment_failure(uuid, text, text, text, text, text, boolean)',
+    'public.wallet_uncleared_earnings_hold(uuid)',
     'public.begin_wallet_card_refund(uuid, numeric, integer)',
     'public.complete_wallet_card_refund(uuid, text, text)',
     'public.prevent_client_writes_to_protected_profile_columns()',

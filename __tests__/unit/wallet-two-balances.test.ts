@@ -2,7 +2,7 @@
  * Two wallet balances (supabase/migrations/20261203120000_wallet_two_balances.sql).
  *
  * The SQL itself is exercised end to end by
- * scripts/verify-wallet-two-balances-pglite.mjs (105 checks: every
+ * scripts/verify-wallet-two-balances-pglite.mjs (135 checks: every
  * transaction type, the escrow split and its exact reversal, withdrawal
  * limits, the 72 h rule, the linked-pair hold, velocity, refund-to-card
  * limits, grants, backfill, reconciliation, rollback). The last test here
@@ -69,6 +69,22 @@ describe('cash-out and card-refund limits', () => {
     expect(refundableToCard({ balance: 50, withdrawable_balance: 5, balance_on_hold: 5 })).toBe(40);
     expect(refundableToCard({ balance: 50, withdrawable_balance: 0, account_status: 'suspended' })).toBe(0);
     expect(refundableToCard({ balance: 50, withdrawable_balance: 0, account_status: 'banned' })).toBe(0);
+  });
+
+  it('earnings under an uncleared hold never count as refundable to a card', () => {
+    // 500 held + 20 added: only the 20 the user added can go back.
+    expect(refundableToCard({ balance: 520, withdrawable_balance: 0, account_status: 'active' }, 500)).toBe(20);
+    // All held: nothing.
+    expect(refundableToCard({ balance: 500, withdrawable_balance: 0, account_status: 'active' }, 500)).toBe(0);
+    // Held amount larger than what is left after spending: never negative.
+    expect(refundableToCard({ balance: 100, withdrawable_balance: 0, balance_on_hold: 0 }, 500)).toBe(0);
+    // Default (no held earnings) is unchanged.
+    expect(refundableToCard({ balance: 50, withdrawable_balance: 5 })).toBe(45);
+  });
+
+  it('GET /wallet/balance subtracts held earnings and offers no refund if it cannot read them', () => {
+    expect(WALLET).toContain("supabase.rpc('wallet_uncleared_earnings_hold'");
+    expect(WALLET).toContain('refundableToCard: heldEarnings === null ? 0 : refundableToCard(typedProfile, heldEarnings)');
   });
 
   it('the refund window is 180 days', () => {
@@ -225,8 +241,41 @@ describe('migration contract', () => {
     expect(fnBody(MIGRATION, 'fn_profiles_withdrawable_follow_balance')).toContain('NEW.withdrawable_balance := 0;');
   });
 
+  it('card refunds exclude earnings under an uncleared hold; clearing stamps the release row', () => {
+    const refund = fnBody(MIGRATION, 'begin_wallet_card_refund');
+    expect(refund).toContain('- public.wallet_uncleared_earnings_hold(p_user_id)');
+    const held = fnBody(MIGRATION, 'wallet_uncleared_earnings_hold');
+    expect(held).toContain("t.metadata ? 'earnings_hold'");
+    expect(held).toContain("NOT ((t.metadata -> 'earnings_hold') ? 'cleared_at')");
+    expect(fnBody(MIGRATION, 'admin_clear_earnings_hold')).toContain("'{earnings_hold,cleared_at}'");
+    for (const env of ['production', 'staging']) {
+      expect(read(`supabase/rollbacks/${env}/20261203120000_wallet_two_balances.down.sql`))
+        .toContain('DROP FUNCTION IF EXISTS public.wallet_uncleared_earnings_hold(uuid);');
+    }
+  });
+
+  it('the production deploy gate knows every new function and table, so functions cannot ship first', () => {
+    // deploy-edge-functions.yml runs scripts/check-rls-policies.js against
+    // production before deploying; a manifest function or table missing from
+    // the database fails it.
+    const manifest = JSON.parse(read('supabase/security/rls-manifest.json'));
+    const sigs = new Set(manifest.functions.map((f: { signature: string }) => f.signature));
+    for (const sig of [
+      'wallet_move(uuid,numeric,numeric)', 'update_earned_balance(uuid,numeric,uuid)',
+      'record_payment_failure(uuid,text,text,text,text,text,boolean)', 'begin_wallet_card_refund(uuid,numeric,integer)',
+      'complete_wallet_card_refund(uuid,text,text)', 'wallet_uncleared_earnings_hold(uuid)',
+      'admin_apply_balance_adjustment(uuid,uuid,numeric,text,text,uuid,boolean)',
+      'wallet_withdrawable_backfill(boolean)', 'admin_clear_earnings_hold(uuid,text)',
+    ]) {
+      expect(sigs.has(sig)).toBe(true);
+    }
+    for (const t of ['account_signup_ips', 'wallet_payment_failures', 'wallet_withdrawable_backfill']) {
+      expect(manifest.protected[t]).toEqual({ policies: [], grants: { anon: [], authenticated: [] } });
+    }
+  });
+
   it('backend-only functions are revoked from anon and authenticated', () => {
-    for (const f of ['wallet_move(uuid, numeric, numeric)', 'update_earned_balance(uuid, numeric, uuid)', 'begin_wallet_card_refund(uuid, numeric, integer)', 'withdraw_balance(uuid, numeric)']) {
+    for (const f of ['wallet_move(uuid, numeric, numeric)', 'update_earned_balance(uuid, numeric, uuid)', 'begin_wallet_card_refund(uuid, numeric, integer)', 'withdraw_balance(uuid, numeric)', 'wallet_uncleared_earnings_hold(uuid)']) {
       expect(MIGRATION).toContain(`'public.${f}'`);
     }
     expect(MIGRATION).toContain("EXECUTE format('REVOKE ALL ON FUNCTION %s FROM anon', f);");
