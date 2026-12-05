@@ -4,7 +4,9 @@
  * step, the fee and take-home from calculateHunterEarnings, the review-window
  * line with the flag on and off, and the offer sheet and job facts.
  */
+import { JARGON } from '../../helpers/jargon';
 import { calculateHunterEarnings, PLATFORM_FEE_PERCENT } from '../../../lib/constants/fees';
+import { formatJobAmount } from '../../../lib/my-jobs/format';
 import {
   describeHunterStage,
   describeJobFacts,
@@ -17,7 +19,8 @@ import {
 } from '../../../lib/utils/hunter-stage-copy';
 
 const NOW = new Date('2026-11-21T12:00:00Z');
-const NET = `$${calculateHunterEarnings(80).net}`;
+// The app's own money format: a fractional take-home reads "$73.60", not "$73.6".
+const NET = formatJobAmount(calculateHunterEarnings(80).net);
 
 function input(status: string, over: Partial<HunterStageInput> = {}): HunterStageInput {
   return {
@@ -84,10 +87,11 @@ describe('without the poster’s name', () => {
     expect(sheet.title).toBe('Offer to do this job');
     expect(sheet.label).toBe('IF THE POSTER CHOOSES YOU');
     expect(sheet.items.map((i) => [i.title, i.detail])).toEqual([
-      ["The poster's $80 is held by Bounty", 'Before you start, so you know the money is there.'],
-      [`You get ${NET} when the poster approves`, `$80 minus the ${PLATFORM_FEE_PERCENT}% service fee.`],
-      ['You can withdraw', 'Any time before the poster chooses.'],
+      ["The poster's $80 is held by Bounty", 'Before you start.'],
+      ['You can withdraw', 'Until the poster chooses.'],
     ]);
+    // The take-home moved to its own rows (feat/helper-take-home).
+    expect(sheet.takeHome?.rows.map((r) => r.value)).toEqual(['$80.00', '−\u2060$6.40', '$73.60']);
   });
 });
 
@@ -115,6 +119,15 @@ describe('after being chosen', () => {
     expect(v.primary?.label).toBe('Send updated work');
     expect(v.show.changeRequested).toBe('Move it 5 cm left.');
   });
+
+  it('"The story so far" on the working stages (as the poster sees it), and not before the hire or after the work is sent', () => {
+    const working = describeHunterStage(input('in_progress'), NOW);
+    const changeAsked = describeHunterStage(input('in_progress', { submission: { status: 'revision_requested' } }), NOW);
+    expect(working.show.story).toBe(true);
+    expect(changeAsked.show.story).toBe(true);
+    expect(describeHunterStage(input('applied'), NOW).show.story).toBe(false);
+    expect(describeHunterStage(input('submitted_for_review', { submission: { status: 'pending' } }), NOW).show.story).toBe(false);
+  });
 });
 
 describe('H.9 — waiting for approval', () => {
@@ -135,11 +148,40 @@ describe('H.9 — waiting for approval', () => {
     expect(describeHunterStage(input('submitted_for_review', { submission: submitted, reviewDeadline: null }), NOW).show.deadline).toBeNull();
   });
 
-  it('review window on: says when, and that Bounty reviews it', () => {
-    const deadline = new Date('2026-11-24T12:40:00Z');
-    const v = describeHunterStage(input('submitted_for_review', { submission: submitted, reviewDeadline: deadline }), NOW);
-    expect(v.show.deadline).toBe(reviewDeadlineLine('Jordan', deadline, NOW));
-    expect(v.show.deadline).toMatch(/^Jordan has until .+ to approve the work or raise a problem\. If they don't respond, Bounty reviews it\.$/);
+  it('review window on: names the day it closes (not "today") and what happens then (E2E-17)', () => {
+    const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+    const now = new Date(2026, 10, 21, 13, 0); // Saturday
+    const deadline = new Date(2026, 10, 24, 12, 40); // Tuesday, three days on
+    const v = describeHunterStage(input('submitted_for_review', { submission: submitted, reviewDeadline: deadline }), now);
+    expect(v.show.deadline).toBe(
+      `Jordan has until ${WEEKDAYS[deadline.getDay()]} at 12:40 pm to check your work. If Jordan doesn't answer by then, a person at Bounty will look at it.`
+    );
+  });
+
+  it('review window passed, not yet escalated: a person will look soon, and the poster can still approve', () => {
+    const deadline = new Date(2026, 10, 24, 12, 40);
+    expect(reviewDeadlineLine('Jordan', deadline, new Date(2026, 10, 25, 9, 0))).toBe(
+      "Jordan didn't answer by yesterday at 12:40 pm, so a person at Bounty will look at your work soon. Jordan can still approve it."
+    );
+  });
+
+  it('review window passed and escalated (review_escalated_at): a person at Bounty is looking', () => {
+    const deadline = new Date(2026, 10, 24, 12, 40);
+    expect(reviewDeadlineLine('Jordan', deadline, new Date(2026, 10, 25, 9, 0), true)).toBe(
+      "Jordan didn't answer by yesterday at 12:40 pm, so a person at Bounty is looking at your work. Jordan can still approve it."
+    );
+    const v = describeHunterStage(
+      input('submitted_for_review', { submission: submitted, reviewDeadline: deadline, reviewEscalated: true }),
+      new Date(2026, 10, 25, 9, 0)
+    );
+    expect(v.show.deadline).toMatch(/so a person at Bounty is looking at your work\./);
+  });
+
+  it('review window with no poster name reads as a sentence', () => {
+    const deadline = new Date(2026, 10, 22, 9, 5);
+    const line = reviewDeadlineLine(null, deadline, new Date(2026, 10, 21, 13, 0));
+    expect(line).toBe("The poster has until tomorrow at 9:05 am to check your work. If the poster doesn't answer by then, a person at Bounty will look at it.");
+    expect(line).not.toMatch(JARGON);
   });
 });
 
@@ -157,8 +199,8 @@ describe('H.10 — approved', () => {
     const split = calculateHunterEarnings(80);
     expect(hunterReceiptRows('Jordan K.', 80)).toEqual([
       { label: 'Jordan paid', value: '$80' },
-      { label: `Service fee (${PLATFORM_FEE_PERCENT}%)`, value: `−$${split.fee}` },
-      { label: 'You get', value: `$${split.net}`, strong: true },
+      { label: `Bounty's fee (${PLATFORM_FEE_PERCENT}%)`, value: `−\u2060${formatJobAmount(split.fee)}` },
+      { label: 'You get', value: formatJobAmount(split.net), strong: true },
     ]);
   });
 
@@ -177,19 +219,82 @@ describe('H.10 — approved', () => {
 });
 
 describe('problems', () => {
-  it('X.1: not chosen — nothing was held', () => {
+  it('X.1: not chosen — the offer is closed and nothing was charged', () => {
     const v = describeHunterStage(input('rejected', { bounty: { amount: 80, status: 'in_progress' } }), NOW);
     expect(v).toEqual(
       expect.objectContaining({
         screenId: 'X.1',
         stage: 'Not going ahead',
         now: 'Jordan chose someone else.',
-        means: "Thanks for offering. This job isn't taking offers any more.",
-        money: { kind: 'none', text: 'Nothing was held, so nothing changes in your wallet.' },
+        means: 'Your offer is closed.',
+        money: { kind: 'none', text: 'Nothing was charged to you.' },
       })
     );
     expect(v.primary?.label).toBe('Find more work');
     expect(v.secondary.map((a) => a.label)).toEqual(['Remove from my list']);
+  });
+
+  // The row a real hire leaves (staging, 2026-11-28): the other offers are
+  // closed as 'system_bounty_closed', and the lifecycle's headline is
+  // "Another hunter was selected". The page used to show that headline.
+  it('X.1 after a real hire says the poster chose someone else, in plain words', () => {
+    const v = describeHunterStage(
+      input('rejected', {
+        bounty: { amount: 80, status: 'in_progress', accepted_by: 'someone-else' },
+        requestStatus: 'rejected',
+        requestRejectionSource: 'system_bounty_closed',
+        lifecycle: {
+          status: 'rejected',
+          headline: 'Another hunter was selected',
+          explanation: 'Jordan chose someone else for this bounty, so your application is closed.',
+          nextStep: 'Nothing is owed either way — there are other bounties open now.',
+          tone: 'neutral',
+          waitingOn: 'nobody',
+        } as any,
+      }),
+      NOW
+    );
+    expect([v.now, v.means, v.money?.text]).toEqual(['Jordan chose someone else.', 'Your offer is closed.', 'Nothing was charged to you.']);
+    for (const text of [v.stage, v.now, v.means, v.money?.text, v.primary?.label, ...v.secondary.map((a) => a.label)]) {
+      expect(text ?? '').not.toMatch(JARGON);
+    }
+  });
+
+  it('X.1 still finished after the hire (completed job) says the same', () => {
+    const v = describeHunterStage(
+      input('rejected', { bounty: { amount: 80, status: 'completed', accepted_by: 'someone-else' }, requestRejectionSource: 'system_bounty_closed' }),
+      NOW
+    );
+    expect(v.now).toBe('Jordan chose someone else.');
+  });
+
+  it('X.1 after a cancel says the poster cancelled, in plain words, not that someone else was chosen', () => {
+    const v = describeHunterStage(
+      input('rejected', {
+        bounty: { amount: 80, status: 'cancelled', accepted_by: null },
+        requestRejectionSource: 'system_bounty_closed',
+        lifecycle: {
+          status: 'rejected',
+          headline: 'Application closed',
+          explanation: 'This bounty is no longer available, so your application closed automatically.',
+          nextStep: 'There are other bounties open now.',
+          tone: 'neutral',
+          waitingOn: 'nobody',
+        } as any,
+      }),
+      NOW
+    );
+    expect(v.now).not.toMatch(/chose someone else/);
+    expect([v.now, v.means, v.money?.text]).toEqual(['Jordan cancelled this job.', 'Your offer is closed.', 'Nothing was charged to you.']);
+    for (const text of [v.stage, v.now, v.means, v.money?.text]) expect(text ?? '').not.toMatch(JARGON);
+  });
+
+  it('X.1 for an offer that timed out before a hire keeps the time-out reason', () => {
+    const v = describeHunterStage(
+      input('rejected', { bounty: { amount: 80, status: 'in_progress', accepted_by: 'someone-else' }, requestRejectionSource: 'system_expiry' }),
+      NOW
+    );
+    expect(v.now).not.toMatch(/chose someone else/);
   });
 
   it('X.1 after a system closure does not say someone else was chosen', () => {
@@ -214,9 +319,13 @@ describe('H.1 / H.2', () => {
     const sheet = describeOfferSheet({ title: 'Mount a TV', posterName: 'Jordan K.', amount: 80 });
     expect(sheet.label).toBe('IF JORDAN CHOOSES YOU');
     expect(sheet.items.map((i) => [i.title, i.detail])).toEqual([
-      ["Jordan's $80 is held by Bounty", 'Before you start, so you know the money is there.'],
-      [`You get ${NET} when Jordan approves`, `$80 minus the ${PLATFORM_FEE_PERCENT}% service fee.`],
-      ['You can withdraw', 'Any time before Jordan chooses.'],
+      ["Jordan's $80 is held by Bounty", 'Before you start.'],
+      ['You can withdraw', 'Until Jordan chooses.'],
+    ]);
+    expect(sheet.takeHome?.rows).toEqual([
+      { label: 'Pays', value: '$80.00' },
+      { label: `Bounty's fee (${PLATFORM_FEE_PERCENT}%)`, value: '−\u2060$6.40' },
+      { label: 'You get', value: '$73.60', strong: true },
     ]);
     expect(sheet.field).toBe('Why you? (optional)');
     expect(sheet.send).toBe('Send offer');
@@ -227,7 +336,8 @@ describe('H.1 / H.2', () => {
     expect(describeJobFacts({ posterName: 'Jordan', amount: 80, online: true }).map((r) => r.value)).toContain('Online');
     const inPerson = describeJobFacts({ posterName: 'Jordan', amount: 80, distanceText: null });
     expect(inPerson.some((r) => r.label === 'Where')).toBe(false);
-    expect(inPerson.find((r) => r.label === 'You get')?.value).toBe(`${NET} after the ${PLATFORM_FEE_PERCENT}% fee`);
+    // Money is describeTakeHome's now, rendered above the facts.
+    expect(inPerson.some((r) => /pays|You get/.test(r.label))).toBe(false);
   });
 
   it('header meta', () => {

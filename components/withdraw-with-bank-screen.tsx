@@ -31,12 +31,19 @@ import { WithdrawalConfirmSheet } from './ui/withdrawal-confirm-sheet';
 import { WithdrawalResultScreen, type WithdrawalResultStatus } from './ui/withdrawal-result-screen';
 import { WithdrawMethodSelect } from './withdraw-method-select';
 import { WithdrawNowCard } from './withdraw-now-card';
+import { describePayoutSetup, payoutSetupAmount, READY_TO_MOVE } from '../lib/wallet/helper-wallet';
 import { KeyboardAwareScrollView, KeyboardAvoidingScreen } from './ui/keyboard-avoiding';
 import { withAlpha } from '../lib/utils';
 
 interface WithdrawWithBankScreenProps {
   onBack?: () => void;
   balance?: number;
+  /**
+   * What the Wallet shows as "On the way to you", in cents: money Bounty holds
+   * for jobs the helper was hired for. Counted here too, so this screen never
+   * says $0.00 on the way while a job's money is held.
+   */
+  onTheWayCents?: number;
 }
 
 interface WithdrawalResultData {
@@ -55,6 +62,7 @@ const FAILED_WITHDRAWAL_STATUSES = new Set(['failed', 'canceled', 'cancelled']);
 export function WithdrawWithBankScreen({
   onBack,
   balance: propBalance,
+  onTheWayCents = 0,
 }: WithdrawWithBankScreenProps) {
   const [withdrawalAmount, setWithdrawalAmount] = useState<string>('');
   const [isOnboarding, setIsOnboarding] = useState(false);
@@ -95,6 +103,15 @@ export function WithdrawWithBankScreen({
     isLoading: isLoadingAccounts,
   } = payoutMethods;
   const hasConnectedAccount = eligibility.isFullyOnboarded;
+  // Plain words for the payout account step (no "Stripe Connect", no
+  // "onboarding"): the same card the Wallet shows.
+  const setupCopy = describePayoutSetup(
+    eligibility.connectedAccountExists === true,
+    payoutSetupAmount(Math.round(balance * 100) + onTheWayCents)
+  );
+  const stripeNeedsMore =
+    eligibility.connectedAccountExists === true &&
+    (!!eligibility.disabledReason || eligibility.requirementsCurrentlyDue.length > 0);
 
   // Auto-select the default bank account (or the first one) whenever the
   // shared bank-account list changes — mirrors the old loadBankAccounts()
@@ -199,10 +216,10 @@ export function WithdrawWithBankScreen({
       console.error('[withdraw-with-bank] Failed to open embedded onboarding', error);
       needsRefreshOnFocusRef.current = false;
       Alert.alert(
-        'Onboarding Failed',
+        "Couldn't open setup",
         error instanceof Error
           ? error.message
-          : 'Unable to start Connect onboarding. Please try again.',
+          : 'Please try again.',
         [{ text: 'OK' }]
       );
       setIsOnboarding(false);
@@ -252,11 +269,11 @@ export function WithdrawWithBankScreen({
     // Check Connect account
     if (!hasConnectedAccount) {
       Alert.alert(
-        'Setup Required',
-        'To withdraw funds, you need to complete Stripe Connect onboarding first.',
+        setupCopy.title,
+        `${setupCopy.time} ${setupCopy.who}`,
         [
-          { text: 'Complete Onboarding', onPress: handleConnectOnboarding },
-          { text: 'Cancel', style: 'cancel' },
+          { text: setupCopy.button, onPress: handleConnectOnboarding },
+          { text: 'Not now', style: 'cancel' },
         ]
       );
       return;
@@ -534,7 +551,7 @@ export function WithdrawWithBankScreen({
         >
           <MaterialIcons name="arrow-back" size={24} color={theme.text} />
         </TouchableOpacity>
-        <Text style={s.headerTitle}>Withdraw Funds</Text>
+        <Text style={s.headerTitle}>Move to my bank</Text>
         <View style={{ width: 40 }} />
       </View>
 
@@ -551,21 +568,22 @@ export function WithdrawWithBankScreen({
           <>
         {/* Balance Display */}
         <View style={s.balanceCard}>
-          <Text style={s.balanceLabel}>Total Balance</Text>
+          <Text style={s.balanceLabel}>In your wallet</Text>
           <Text style={s.balanceAmount}>{formatCurrency(balance)}</Text>
           <View style={s.breakdownRow}>
             <View style={s.breakdownItem}>
-              <Text style={s.breakdownLabel}>Available</Text>
+              <Text style={s.breakdownLabel}>{READY_TO_MOVE.label}</Text>
               <Text style={s.breakdownValue}>
                 {formatCurrency(serverAvailableBalance ?? balance)}
               </Text>
             </View>
             <View style={s.breakdownDivider} />
             <View style={s.breakdownItem}>
-              <Text style={s.breakdownLabel}>Pending</Text>
+              <Text style={s.breakdownLabel}>On the way to you</Text>
               <Text style={s.breakdownValue}>
                 {formatCurrency(
-                  serverAvailableBalance != null ? Math.max(balance - serverAvailableBalance, 0) : 0
+                  onTheWayCents / 100 +
+                    (serverAvailableBalance != null ? Math.max(balance - serverAvailableBalance, 0) : 0)
                 )}
               </Text>
             </View>
@@ -599,10 +617,10 @@ export function WithdrawWithBankScreen({
           onPress={() => setShowPayoutMethods(true)}
           style={s.manageMethodsLink}
           accessibilityRole="button"
-          accessibilityLabel="Manage payout methods"
+          accessibilityLabel="Your bank and debit cards"
         >
           <MaterialIcons name="settings" size={16} color={theme.primary} />
-          <Text style={s.manageMethodsLinkText}>Manage Payout Methods</Text>
+          <Text style={s.manageMethodsLinkText}>Your bank and debit cards</Text>
         </TouchableOpacity>
 
         {/* Connect Status — surfaced first since it blocks withdrawal entirely.
@@ -614,27 +632,25 @@ export function WithdrawWithBankScreen({
             <MaterialIcons name="warning" size={24} color={theme.warningText} />
             <View style={{ flex: 1, marginLeft: 12 }}>
               <Text style={s.warningTitle}>
-                {eligibility.connectedAccountExists ? 'Payouts Currently Disabled' : 'Stripe Connect Required'}
+                {stripeNeedsMore ? 'Stripe needs a few more details' : setupCopy.title}
               </Text>
               <Text style={s.warningText}>
-                {eligibility.connectedAccountExists && eligibility.disabledReason
-                  ? `Stripe: ${eligibility.disabledReason.replace(/[._]/g, ' ')}`
-                  : eligibility.connectedAccountExists && eligibility.requirementsCurrentlyDue.length > 0
-                    ? `Stripe needs more information: ${eligibility.requirementsCurrentlyDue.join(', ')}`
-                    : 'Complete Stripe Connect onboarding to withdraw funds to your bank account.'}
+                {stripeNeedsMore
+                  ? "Stripe can't send your money until you add them. It usually takes a few minutes."
+                  : `${setupCopy.time} ${setupCopy.needs} ${setupCopy.who}`}
               </Text>
               <TouchableOpacity
                 onPress={handleConnectOnboarding}
                 style={s.warningButton}
                 disabled={isOnboarding}
-                accessibilityLabel="Complete Stripe Connect onboarding"
+                accessibilityLabel={setupCopy.button}
                 accessibilityRole="button"
                 accessibilityState={{ disabled: isOnboarding }}
               >
                 {isOnboarding ? (
                   <ActivityIndicator size="small" color="#fff" />
                 ) : (
-                  <Text style={s.warningButtonText}>Complete Onboarding</Text>
+                  <Text style={s.warningButtonText}>{setupCopy.button}</Text>
                 )}
               </TouchableOpacity>
             </View>
@@ -717,7 +733,7 @@ export function WithdrawWithBankScreen({
 
         {/* Amount Input */}
         <View style={s.section}>
-          <Text style={s.sectionTitle}>Withdrawal Amount</Text>
+          <Text style={s.sectionTitle}>How much</Text>
           <View style={s.amountInputContainer}>
             <Text style={s.currencySymbol}>$</Text>
             <TextInput
@@ -727,8 +743,8 @@ export function WithdrawWithBankScreen({
               placeholder="0.00"
               placeholderTextColor={theme.textDisabled}
               keyboardType="decimal-pad"
-              accessibilityLabel="Withdrawal amount"
-              accessibilityHint="Enter the amount you want to withdraw"
+              accessibilityLabel="How much to move"
+              accessibilityHint="Enter the amount to move to your bank"
             />
           </View>
           <Text style={s.limitsHint}>
@@ -775,9 +791,7 @@ export function WithdrawWithBankScreen({
         <View style={s.infoCard}>
           <MaterialIcons name="info-outline" size={20} color={theme.primary} />
           <Text style={s.infoText}>
-            Withdrawals typically arrive in 1-3 business days. There are no fees for standard bank
-            transfers. The bank account you select becomes your default payout account going
-            forward.
+            {READY_TO_MOVE.arrival} The bank you pick here is where your money goes from now on.
           </Text>
         </View>
 
@@ -785,11 +799,11 @@ export function WithdrawWithBankScreen({
             transactions list the Wallet tab loads (no separate fetch). */}
         {(pendingWithdrawals.length > 0 || failedWithdrawals.length > 0 || completedWithdrawals.length > 0) && (
           <View style={s.section}>
-            <Text style={s.sectionTitle}>Withdrawal History</Text>
+            <Text style={s.sectionTitle}>Moved to your bank</Text>
 
             {pendingWithdrawals.length > 0 && (
               <View style={{ marginBottom: 12 }}>
-                <Text style={s.historyGroupLabel}>Pending</Text>
+                <Text style={s.historyGroupLabel}>Sending to your bank</Text>
                 {pendingWithdrawals.map(tx => (
                   <View key={tx.id} style={s.historyRow}>
                     <MaterialIcons name="hourglass-empty" size={18} color={theme.warningText} />
@@ -802,7 +816,7 @@ export function WithdrawWithBankScreen({
 
             {failedWithdrawals.length > 0 && (
               <View style={{ marginBottom: 12 }}>
-                <Text style={s.historyGroupLabel}>Failed</Text>
+                <Text style={s.historyGroupLabel}>{"Didn't go through"}</Text>
                 {failedWithdrawals.map(tx => (
                   <View key={tx.id} style={s.historyRow}>
                     <MaterialIcons name="error-outline" size={18} color={theme.errorText} />
@@ -815,7 +829,7 @@ export function WithdrawWithBankScreen({
 
             {completedWithdrawals.length > 0 && (
               <View>
-                <Text style={s.historyGroupLabel}>Completed</Text>
+                <Text style={s.historyGroupLabel}>Arrived</Text>
                 {completedWithdrawals.map(tx => (
                   <View key={tx.id} style={s.historyRow}>
                     <MaterialIcons name="check-circle-outline" size={18} color={theme.primaryLight} />
@@ -842,14 +856,14 @@ export function WithdrawWithBankScreen({
             style={[s.withdrawButton, isWithdrawDisabled && s.withdrawButtonDisabled]}
             accessibilityLabel={
               withdrawalAmount
-                ? `Withdraw ${formatCurrency(parseFloat(withdrawalAmount))}`
-                : 'Withdraw funds'
+                ? `Move ${formatCurrency(parseFloat(withdrawalAmount))} to my bank`
+                : 'Move to my bank'
             }
             accessibilityRole="button"
             accessibilityState={{ disabled: isWithdrawDisabled }}
           >
             <Text style={s.withdrawButtonText}>
-              Withdraw {withdrawalAmount ? formatCurrency(parseFloat(withdrawalAmount)) : ''}
+              {withdrawalAmount ? `Move ${formatCurrency(parseFloat(withdrawalAmount))} to my bank` : READY_TO_MOVE.button}
             </Text>
           </TouchableOpacity>
         </View>
@@ -1135,6 +1149,8 @@ function makeStyles(t: AppTheme) { return StyleSheet.create({
     backgroundColor: t.warning,
     paddingHorizontal: 14,
     paddingVertical: 6,
+    minHeight: 48,
+    justifyContent: 'center',
     borderRadius: 8,
     alignSelf: 'flex-start',
   },

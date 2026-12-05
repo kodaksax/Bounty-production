@@ -11,6 +11,7 @@ import {
   BOUNTY_ATTENTION_GROUP_LABELS,
   getBountyAttentionGroup,
   getBountyDetailSurface,
+  getOwnerJobSurface,
   getBountyStages,
   getWaitingOnLabel,
   resolveBountyLifecycle,
@@ -572,5 +573,31 @@ describe('money and party name formatting', () => {
       otherPartyName: '   ',
     });
     expect(s.explanation).toContain('the hunter');
+  });
+});
+
+// Whole-Job Test rerun (2026-11-29): a direct /bounty/<id>/public link showed
+// the poster and the hired helper the old public page.
+describe('getOwnerJobSurface', () => {
+  const job = { posterId: 'poster-1', userId: 'poster-1', acceptedBy: 'helper-1' };
+  it('sends the poster and the hired helper to their own job page', () => {
+    expect(getOwnerJobSurface({ ...job, viewerId: 'poster-1' })).toBe('poster');
+    expect(getOwnerJobSurface({ ...job, posterId: null, viewerId: 'poster-1' })).toBe('poster');
+    expect(getOwnerJobSurface({ ...job, viewerId: 'helper-1' })).toBe('hunter');
+  });
+
+  it('decides the poster as the job page does: poster_id, else user_id', () => {
+    // A row whose columns disagree: only poster_id counts, as in
+    // useBountyLifecycle. Otherwise /postings would send the user_id viewer
+    // straight back here (a redirect loop).
+    const split = { posterId: 'poster-1', userId: 'someone-else', acceptedBy: 'helper-1' };
+    expect(getOwnerJobSurface({ ...split, viewerId: 'poster-1' })).toBe('poster');
+    expect(getOwnerJobSurface({ ...split, viewerId: 'someone-else' })).toBeNull();
+  });
+
+  it('keeps the public page for everyone else, applicants and signed-out visitors included', () => {
+    expect(getOwnerJobSurface({ ...job, viewerId: 'someone-else' })).toBeNull();
+    expect(getOwnerJobSurface({ ...job, viewerId: null })).toBeNull();
+    expect(getOwnerJobSurface({ ...job, acceptedBy: null, viewerId: 'applicant-1' })).toBeNull();
   });
 });

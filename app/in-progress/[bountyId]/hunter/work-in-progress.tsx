@@ -41,11 +41,17 @@ import { usePayingSlow } from '../../../../hooks/usePayingSlow';
 import { FOCUS_POLICY } from '../../../../lib/constants/focus-policy';
 import { lastPersonMessageAt, resolveHiredPhase } from '../../../../lib/utils/hired-phase';
 import { useJobConversation, useJobProblemRecords } from '../../../../hooks/useJobWorkspaceData';
+import { useJobStory } from '../../../../hooks/useJobStory';
+import { jobStory } from '../../../../lib/utils/job-story-copy';
 import { firstName, formatJobAmount } from '../../../../lib/my-jobs/format';
 import { useWorksBothSides } from '../../../../lib/my-jobs/side-labels-store';
 import { bountyAppTabPath } from '../../../../lib/navigation/bounty-app-tab';
 import { trackWorkspacePrimaryTapped } from '../../../../lib/services/focus-analytics';
-import { describeHunterStage, type HunterActionKey } from '../../../../lib/utils/hunter-stage-copy';
+import { type HunterActionKey } from '../../../../lib/utils/hunter-stage-copy';
+import { jobStage } from '../../../../lib/utils/job-stage';
+import { HelperPayoutSetup } from '../../../../components/wallet/payout-setup-card';
+import { calculateHunterEarnings } from '../../../../lib/constants/fees';
+import { payoutSetupAmount } from '../../../../lib/wallet/helper-wallet';
 
 export default function HunterWorkInProgressScreen() {
   const { theme } = useAppThemeContext();
@@ -102,6 +108,12 @@ export default function HunterWorkInProgressScreen() {
     since: (request as { accepted_at?: string | null } | null)?.accepted_at ?? null,
   });
   const problems = useJobProblemRecords(routeBountyId, { cancellation: false, dispute: lifecycle.hasDispute });
+  // "The story so far" from the server's event log (H.7 / M.3).
+  const jobStoryRead = useJobStory(
+    routeBountyId,
+    true,
+    `${lifecycle.bounty?.status ?? ''}:${lifecycle.submission?.status ?? ''}:${(lifecycle.submission as any)?.revision_count ?? ''}`
+  );
 
   useEffect(() => {
     if (!routeBountyId) {
@@ -192,7 +204,8 @@ export default function HunterWorkInProgressScreen() {
           return;
         }
 
-        conv = await messageService.getOrCreateConversation([String(bounty.user_id)], '', routeBountyId || undefined);
+        // This job's thread with the poster, never an older job's.
+        conv = await messageService.getOrCreateJobConversation(String(bounty.user_id), '', routeBountyId || undefined);
         if (!isCurrentSend()) return;
         setConversation(conv);
       }
@@ -279,9 +292,10 @@ export default function HunterWorkInProgressScreen() {
   }, [jobConversation.loaded, jobConversation.messagesKnown, jobConversation.messages, lifecycle.bounty?.status, hiredAt, currentUserId]);
   const view = React.useMemo(() => {
     if (!bounty || !lifecycle.state) return null;
-    return describeHunterStage({
+    return jobStage('hunter', {
       payingSlow,
       hired: hiredPhase,
+      cancellation: lifecycle.cancellation ? { requesterType: lifecycle.cancellation.requesterType } : null,
       bounty: bounty as any,
       lifecycle: lifecycle.state,
       posterName: lifecycle.otherParty.name,
@@ -289,8 +303,8 @@ export default function HunterWorkInProgressScreen() {
       submission: lifecycle.submission,
       hasDispute: lifecycle.hasDispute || hasActiveDispute,
       disputeOpenedByViewer: problems.dispute?.initiatorId ? String(problems.dispute.initiatorId) === String(currentUserId) : null,
-    });
-  }, [bounty, lifecycle.state, lifecycle.otherParty.name, lifecycle.submission, lifecycle.hasDispute, hasActiveDispute, request?.status, problems.dispute, currentUserId, payingSlow, hiredPhase]);
+    }).view;
+  }, [bounty, lifecycle.state, lifecycle.otherParty.name, lifecycle.submission, lifecycle.hasDispute, lifecycle.cancellation, hasActiveDispute, request?.status, problems.dispute, currentUserId, payingSlow, hiredPhase]);
 
   // Work already sent and waiting: that step has its own screen (H.9).
   React.useEffect(() => {
@@ -357,6 +371,9 @@ export default function HunterWorkInProgressScreen() {
         case 'cant_do':
           requestCancellation();
           return;
+        case 'respond_cancellation':
+          router.push(`/bounty/${routeBountyId}/cancellation-response` as never);
+          return;
         case 'see_report':
         case 'add_info':
           if (activeDisputeId || problems.dispute?.id) (router as any).push(`/dispute/${activeDisputeId ?? problems.dispute?.id}`);
@@ -370,8 +387,9 @@ export default function HunterWorkInProgressScreen() {
     [routeBountyId, view, openThread, requestCancellation, activeDisputeId, problems.dispute, router]
   );
 
-  // The stage also waits for the pair's messages (hired / working / silent).
-  if (isLoading || lifecycle.isLoading || !jobConversation.loaded) {
+  // The stage also waits for the pair's messages (hired / working / silent)
+  // and the story's read, so neither paints one version and then changes.
+  if (isLoading || lifecycle.isLoading || !jobConversation.loaded || jobStoryRead.status === 'loading') {
     return (
       <View style={[styles.loadingContainer, { paddingTop: insets.top }]}>
         <HunterDashboardSkeleton />
@@ -416,9 +434,21 @@ export default function HunterWorkInProgressScreen() {
       onBack={goBack}
       onAction={(key) => void onAction(key)}
       lastMessage={jobConversation.lastFromOther}
+      story={jobStory({
+        status: jobStoryRead.status,
+        side: 'helper',
+        rows: jobStoryRead.rows,
+        otherName: lifecycle.otherParty.name,
+        firstTalk: jobConversation.firstTalk,
+        // Only if the read failed: the job's own records.
+        fallback: { postedAt: bounty.created_at, hiredAt },
+      })}
       help={help}
       moreExtra={[disputeOption]}
     >
+      {/* Chosen for a paid job with nowhere to send the money yet. */}
+      {!bounty.is_for_honor ? <HelperPayoutSetup testID="job-payout-setup" amount={payoutSetupAmount(Math.round(calculateHunterEarnings(bounty.amount).net * 100))} /> : null}
+
       <TrustSafetyNotice message={getApplicationSafetyMessage({
         bounty, viewerId: currentUserId, requestStatus: request.status,
       })} />

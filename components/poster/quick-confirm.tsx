@@ -9,12 +9,17 @@
  * is false, and it never runs with
  * a screen reader on (or until we know one isn't). It fires at most once, and
  * never after Go back, Change or unmount.
+ *
+ * With `seconds` null (or not a positive number) there is no countdown at
+ * all: no timer is started, so onConfirm('timeout') cannot be called, and the
+ * only way to confirm is the tap. FOCUS_POLICY.quickConfirmSeconds is null in
+ * the app, so the gate shows screen E instead of this view.
  */
 import { MaterialIcons } from '@expo/vector-icons';
 import { Image as ExpoImage } from 'expo-image';
 import * as React from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, ActivityIndicator, AppState, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Animated, AppState, Easing, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useIsScreenFocused } from '../../hooks/useRouteFocus';
 import type { IconName } from '../../lib/my-jobs/types';
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext';
@@ -52,7 +57,8 @@ export function QuickConfirm({
   idLine?: React.ReactNode;
   rows: QuickConfirmRow[];
   note: string;
-  seconds: number;
+  /** Countdown length; null or anything but a positive number means no countdown. */
+  seconds: number | null;
   /** False while the payment method is still loading: no countdown, no button. */
   ready: boolean;
   /**
@@ -78,7 +84,9 @@ export function QuickConfirm({
   const [appActive, setAppActive] = useState(AppState.currentState === 'active');
   // null = not known yet, treated as on.
   const [screenReader, setScreenReader] = useState<boolean | null>(null);
-  const [left, setLeft] = useState(seconds);
+  const total = typeof seconds === 'number' && Number.isFinite(seconds) && seconds > 0 ? Math.floor(seconds) : 0;
+  const countdown = total > 0;
+  const [left, setLeft] = useState(total);
   const settledRef = useRef(false);
   const confirmRef = useRef(onConfirm);
   confirmRef.current = onConfirm;
@@ -97,7 +105,7 @@ export function QuickConfirm({
     };
   }, []);
 
-  const auto = screenReader === false;
+  const auto = countdown && screenReader === false;
   const running = auto && ready && focused && appActive && !paused;
 
   const settle = (run: () => void) => {
@@ -106,8 +114,35 @@ export function QuickConfirm({
     run();
   };
 
+  // The button's fill: one continuous linear animation over the remaining
+  // time on the native thread, instead of a jump once a second. It pauses
+  // where it is whenever the countdown pauses (screen reader, app in the
+  // background, sheet open) and resumes from there.
+  const progress = useRef(new Animated.Value(0)).current;
+  // Where the fill stopped, so a resume runs only the remaining distance.
+  const progressAt = useRef(0);
   useEffect(() => {
-    if (!running || settledRef.current) return;
+    if (!countdown || !running || settledRef.current) return;
+    const remaining = Math.max(0, 1 - progressAt.current);
+    const anim = Animated.timing(progress, {
+      toValue: 1,
+      duration: remaining * total * 1000,
+      easing: Easing.linear,
+      useNativeDriver: true,
+    });
+    anim.start();
+    return () => {
+      anim.stop();
+      progress.stopAnimation?.((value: number) => {
+        progressAt.current = value;
+      });
+    };
+  }, [countdown, running, total, progress]);
+
+  useEffect(() => {
+    // `countdown` is checked here too, not only through `running`: with no
+    // countdown, no timer exists that could confirm.
+    if (!countdown || !running || settledRef.current) return;
     const t = setTimeout(() => {
       if (left > 1) {
         setLeft(left - 1);
@@ -119,7 +154,7 @@ export function QuickConfirm({
       confirmRef.current('timeout');
     }, 1000);
     return () => clearTimeout(t);
-  }, [running, left]);
+  }, [countdown, running, left]);
 
   const initial = name.trim().charAt(0).toUpperCase() || '?';
   return (
@@ -133,7 +168,7 @@ export function QuickConfirm({
               <Text style={s.initial}>{initial}</Text>
             )}
             <View style={s.badge}>
-              <MaterialIcons name="check" size={20} color={p.onFill} />
+              <MaterialIcons name="check" size={16} color={p.onFill} />
             </View>
           </View>
           <Text style={s.name}>{name}</Text>
@@ -142,10 +177,10 @@ export function QuickConfirm({
         </View>
 
         <View style={s.sheet}>
-          <Text style={s.title} accessibilityRole="header">{`Choosing ${name}…`}</Text>
+          <Text style={s.title} accessibilityRole="header">{`Choose ${name}?`}</Text>
           {rows.map((row, i) => (
             <View key={row.title} style={[s.row, i < rows.length - 1 && s.rowDivider]}>
-              <MaterialIcons name={row.icon as IconName} size={26} color={p.ink2} />
+              <MaterialIcons name={row.icon as IconName} size={22} color={p.ink2} />
               <View style={s.rowText}>
                 <Text style={s.rowTitle}>{row.title}</Text>
                 {row.detail ? <Text style={s.rowDetail}>{row.detail}</Text> : null}
@@ -179,7 +214,7 @@ export function QuickConfirm({
           testID="quick-confirm-yes"
         >
           {auto && ready && !busy ? (
-            <View style={[s.fill, { width: `${((seconds - left) / seconds) * 100}%` }]} pointerEvents="none" />
+            <Animated.View style={[s.fill, { transform: [{ scaleX: progress }] }]} pointerEvents="none" />
           ) : null}
           {busy ? <ActivityIndicator color={p.onFill} /> : null}
           <Text style={s.ctaText}>
@@ -201,46 +236,46 @@ export function QuickConfirm({
 function makeStyles(p: PosterPalette) {
   return StyleSheet.create({
     root: { flex: 1, backgroundColor: p.bg, paddingHorizontal: 16 },
-    content: { flexGrow: 1, justifyContent: 'flex-end', gap: 14, paddingBottom: 12 },
-    hero: { alignItems: 'center', gap: 6, paddingVertical: 18 },
+    content: { flexGrow: 1, justifyContent: 'flex-end', gap: 10, paddingBottom: 8 },
+    hero: { alignItems: 'center', gap: 4, paddingVertical: 4 },
     avatar: {
-      width: 112,
-      height: 112,
-      borderRadius: 56,
+      width: 84,
+      height: 84,
+      borderRadius: 42,
       borderWidth: 3,
       borderColor: p.g,
       backgroundColor: p.photo,
       alignItems: 'center',
       justifyContent: 'center',
-      marginBottom: 8,
+      marginBottom: 4,
     },
-    avatarImage: { width: 106, height: 106, borderRadius: 53 },
-    initial: { color: p.photoInk, fontSize: 38, fontWeight: '800' },
+    avatarImage: { width: 78, height: 78, borderRadius: 39 },
+    initial: { color: p.photoInk, fontSize: 30, fontWeight: '800' },
     badge: {
       position: 'absolute',
       right: -4,
       bottom: 2,
-      width: 34,
-      height: 34,
-      borderRadius: 17,
+      width: 28,
+      height: 28,
+      borderRadius: 14,
       borderWidth: 3,
       borderColor: p.bg,
       backgroundColor: p.g,
       alignItems: 'center',
       justifyContent: 'center',
     },
-    name: { color: p.ink, fontSize: 22, fontWeight: '800' },
+    name: { color: p.ink, fontSize: 20, fontWeight: '800' },
     sub: { color: p.ink2, fontSize: 16, fontWeight: '600', textAlign: 'center' },
-    sheet: { backgroundColor: p.card, borderRadius: 28, borderWidth: 1, borderColor: p.line, paddingTop: 24, paddingHorizontal: 20, paddingBottom: 14 },
-    title: { color: p.ink, fontSize: FOCUS.qaHeadline, fontWeight: '800', letterSpacing: -0.4, paddingBottom: 8 },
-    row: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 13 },
+    sheet: { backgroundColor: p.card, borderRadius: 28, borderWidth: 1, borderColor: p.line, paddingTop: 16, paddingHorizontal: 18, paddingBottom: 10 },
+    title: { color: p.ink, fontSize: FOCUS.qaHeadline, fontWeight: '800', letterSpacing: -0.4, paddingBottom: 2 },
+    row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 9 },
     rowDivider: { borderBottomWidth: 1, borderBottomColor: p.line },
-    rowText: { flex: 1, gap: 3 },
+    rowText: { flex: 1, gap: 2 },
     rowTitle: { color: p.ink, fontSize: 17, fontWeight: '700', lineHeight: 22 },
-    rowDetail: { color: p.ink2, fontSize: 15, fontWeight: '600', lineHeight: 20 },
+    rowDetail: { color: p.ink2, fontSize: 14, fontWeight: '600', lineHeight: 19 },
     change: { minHeight: FOCUS.minTouch, minWidth: FOCUS.minTouch, alignItems: 'center', justifyContent: 'center' },
     changeText: { color: p.gt, fontSize: 16, fontWeight: '700' },
-    note: { color: p.ink2, fontSize: 15, lineHeight: 21, paddingTop: 8 },
+    note: { color: p.ink2, fontSize: 14, lineHeight: 19, paddingTop: 6 },
     actions: { gap: 6, paddingTop: 4 },
     cta: {
       minHeight: FOCUS.buttonPrimary,
@@ -253,7 +288,15 @@ function makeStyles(p: PosterPalette) {
       overflow: 'hidden',
     },
     ctaDisabled: { opacity: 0.6 },
-    fill: { position: 'absolute', left: 0, top: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.22)' },
+    fill: {
+      position: 'absolute',
+      left: 0,
+      right: 0,
+      top: 0,
+      bottom: 0,
+      backgroundColor: 'rgba(0,0,0,0.22)',
+      transformOrigin: 'left',
+    },
     ctaText: { color: p.onFill, fontSize: 18, fontWeight: '700' },
   });
 }

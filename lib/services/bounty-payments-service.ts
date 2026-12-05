@@ -59,6 +59,26 @@ export interface CancelBountyPaymentResult {
 
 export type BountyPaymentSettlement = 'released' | 'pending' | 'unknown';
 
+/**
+ * Raw bounty_payments.status per bounty (v2 only; participant RLS). Use it
+ * when 'captured' (funded, not released) must be told apart from
+ * 'release_pending' (transfer sent, not landed): the settlement summary above
+ * calls both 'pending'.
+ */
+export async function getBountyPaymentStatuses(bountyIds: readonly string[]): Promise<Map<string, string>> {
+  const statuses = new Map<string, string>();
+  const ids = Array.from(new Set(bountyIds.map(String).filter(Boolean)));
+  for (let offset = 0; offset < ids.length; offset += 100) {
+    const { data, error } = await supabase
+      .from('bounty_payments')
+      .select('bounty_id, status')
+      .in('bounty_id', ids.slice(offset, offset + 100));
+    if (error) throw error;
+    for (const payment of data ?? []) statuses.set(String(payment.bounty_id), String(payment.status ?? ''));
+  }
+  return statuses;
+}
+
 /** Payment confirmation for completed-job copy; lifecycle completion alone is not settlement. */
 export async function getBountyPaymentSettlementStates(
   bountyIds: readonly string[]

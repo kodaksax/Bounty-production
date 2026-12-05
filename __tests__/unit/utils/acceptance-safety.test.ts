@@ -14,7 +14,8 @@ describe('application and acceptance safety copy', () => {
   it('does not tell a recovered accepted request that it is pending', () => {
     const message = getApplicationSafetyMessage({ bounty, viewerId: 'me', requestStatus: 'accepted' });
     expect(message).not.toMatch(/pending|not accepted yet|officially accepted/i);
-    expect(message).toContain('A chat message is not official acceptance');
+    // Plain words since feat/helper-take-home (was "is not official acceptance").
+    expect(message).toMatch(/A chat message doesn.t mean you.ve been chosen/);
   });
 
   it('only acknowledges acceptance for the officially assigned hunter on active work', () => {
@@ -54,7 +55,7 @@ describe('application and acceptance safety copy', () => {
     expect(getApplicationSafetyMessage({
       bounty: { ...bounty, status: 'in_progress', accepted_by: 'me', is_for_honor: true },
       viewerId: 'me', requestStatus: 'accepted',
-    })).toContain('no funds are held or paid');
+    })).toContain('no money is held or paid');
     const state = resolveBountyLifecycle({
       bounty: { ...bounty, is_for_honor: true }, role: 'poster', applicationCount: 1,
     });

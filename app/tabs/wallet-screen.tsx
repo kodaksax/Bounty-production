@@ -19,6 +19,7 @@ import { PaymentMethodSkeleton } from "../../components/ui/skeleton-loaders";
 import { TrustSafetyNotice } from "../../components/ui/trust-safety-notice";
 import { WithdrawWithBankScreen } from "../../components/withdraw-with-bank-screen";
 import { useAuthContext } from '../../hooks/use-auth-context';
+import { useHelperWallet } from '../../hooks/use-helper-wallet';
 import { useWalletBalanceDisplay } from '../../hooks/use-wallet-balance-display';
 import { useForegroundRefresh } from '../../hooks/useForegroundRefresh';
 import { useRefreshOnReturn } from '../../hooks/useRouteFocus';
@@ -30,6 +31,7 @@ import { trustSafetyStrings } from '../../lib/strings/trust-safety';
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext';
 import type { AppTheme } from '../../lib/themes/types';
 import { formatCurrency, formatCurrencyCents } from '../../lib/utils';
+import { describeOnTheWay, titleFromDescription } from '../../lib/wallet/helper-wallet';
 import { useWallet, type WalletTransactionRecord } from '../../lib/wallet-context';
 
 
@@ -37,27 +39,40 @@ interface WalletScreenProps {
   onBack?: () => void
 }
 
+// A row's title, or nothing when the server's text is only an id ("Payment
+// for bounty b2f8c0e0-…", E2E-18): the row then reads "Received", never a raw id.
+const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+function transactionTitle(tx: WalletTransactionRecord): string | null {
+  const description = tx.details.title?.trim();
+  const title = titleFromDescription(description) ?? description;
+  if (!title || UUID_RE.test(title)) return null;
+  return title;
+}
+
 // Pure function of its argument — hoisted out of the component so the
 // transaction FlatList's renderItem (below) doesn't need to recreate it (and
 // isn't forced to list it as a render-time dependency) on every render.
 function getTransactionLabel(tx: WalletTransactionRecord): string {
+  const title = transactionTitle(tx);
   switch (tx.type) {
     case 'deposit':
       return `Deposit${tx.details.method ? ` via ${tx.details.method}` : ''}`;
     case 'withdrawal':
       return `Withdrawal${tx.details.method ? ` to ${tx.details.method}` : ''}`;
     case 'bounty_posted':
-      return `Posted${tx.details.title ? ` · ${tx.details.title}` : ''}`;
+      return `Posted${title ? ` · ${title}` : ''}`;
     case 'bounty_completed':
-      return `Completed${tx.details.title ? ` · ${tx.details.title}` : ''}`;
+      return `Completed${title ? ` · ${title}` : ''}`;
     case 'bounty_received':
-      return `Received${tx.details.title ? ` · ${tx.details.title}` : ''}`;
+      return `Received${title ? ` · ${title}` : ''}`;
     case 'escrow':
-      return `Escrow${tx.details.title ? ` · ${tx.details.title}` : ''}`;
+      return `Escrow${title ? ` · ${title}` : ''}`;
     case 'release':
-      return `Released${tx.details.title ? ` · ${tx.details.title}` : ''}`;
+      return `Released${title ? ` · ${title}` : ''}`;
     case 'refund':
-      return `Refund${tx.details.title ? ` · ${tx.details.title}` : ''}`;
+      return `Refund${title ? ` · ${title}` : ''}`;
+    case 'platform_fee':
+      return `Bounty's fee${title ? ` · ${title}` : ''}`;
     default:
       return 'Transaction';
   }
@@ -93,7 +108,7 @@ export function WalletScreen({ onBack }: WalletScreenProps = {}) {
   const [showAddMoney, setShowAddMoney] = useState(false)
   const [showPaymentMethods, setShowPaymentMethods] = useState(false)
   const [showTransactionHistory, setShowTransactionHistory] = useState(false)
-  const { balance, transactions, refreshFromApi, secureStoreAvailable } = useWallet();
+  const { balance, transactions, refreshFromApi } = useWallet();
   // The one authoritative balance path — see hooks/use-wallet-balance-display.
   // Never read useWallet().balance for display; it is the legacy ledger figure
   // and does not reflect Phase 2 earnings held in the Connect account.
@@ -109,6 +124,12 @@ export function WalletScreen({ onBack }: WalletScreenProps = {}) {
   const hasValidSession = !!(session?.access_token && session?.user?.id &&
     session.user.id !== '00000000-0000-0000-0000-000000000001');
   const accessToken = session?.access_token;
+
+  // Not shown here: the Withdraw screen's "On the way to you" counts the
+  // helper's held jobs, not the ledger-only $0.00 (Whole-Job rerun).
+  const helper = useHelperWallet(hasValidSession ? session?.user?.id : null, transactions);
+  const onTheWayCents = useMemo(() => describeOnTheWay(helper.heldJobs)?.netCents ?? 0, [helper.heldJobs]);
+  const reloadHelper = helper.reload;
 
   const refreshBalance = balanceDisplay.refresh;
 
@@ -140,6 +161,7 @@ export function WalletScreen({ onBack }: WalletScreenProps = {}) {
       if (balanceDisplay.source === 'connect') {
         refreshBalance({ force: true });
       }
+      void reloadHelper();
     }
   };
   useForegroundRefresh(resync);
@@ -160,11 +182,12 @@ export function WalletScreen({ onBack }: WalletScreenProps = {}) {
         balanceDisplay.source === 'connect'
           ? refreshBalance({ force: true })
           : Promise.resolve(),
+        reloadHelper(),
       ]);
     } finally {
       setRefreshing(false);
     }
-  }, [accessToken, balanceDisplay.source, hasValidSession, refreshFromApi, refreshBalance]);
+  }, [accessToken, balanceDisplay.source, hasValidSession, refreshFromApi, refreshBalance, reloadHelper]);
 
   const handleAddMoney = async (amount: number) => {
     // AddMoneyScreen now handles Stripe integration internally
@@ -202,6 +225,7 @@ export function WalletScreen({ onBack }: WalletScreenProps = {}) {
       const isPositive = tx.amount > 0;
       const amountColor = isPositive ? theme.success : theme.text;
       const status = tx.details.status?.toLowerCase();
+      const statusLabel = status === 'pending' ? 'Pending' : status === 'failed' ? 'Failed' : null;
       const statusColor = status === 'failed' ? theme.error : status === 'pending' ? theme.warning : theme.success;
 
       return (
@@ -222,10 +246,10 @@ export function WalletScreen({ onBack }: WalletScreenProps = {}) {
               </View>
               <View style={s.bountyBottomRow}>
                 <Text style={s.bountyDate}>{format(tx.date, 'MMM d · h:mm a')}</Text>
-                {status && (
+                {statusLabel && (
                   <View style={s.bountyStatusRow}>
                     <View style={[s.bountyStatusDot, { backgroundColor: statusColor }]} />
-                    <Text style={[s.bountyStatusText, { color: statusColor }]}>{tx.details.status}</Text>
+                    <Text style={[s.bountyStatusText, { color: statusColor }]}>{statusLabel}</Text>
                   </View>
                 )}
               </View>
@@ -238,7 +262,13 @@ export function WalletScreen({ onBack }: WalletScreenProps = {}) {
   );
 
   if (showWithdraw) {
-    return <WithdrawWithBankScreen onBack={() => setShowWithdraw(false)} balance={balance} />;
+    return (
+      <WithdrawWithBankScreen
+        onBack={() => setShowWithdraw(false)}
+        balance={balance}
+        onTheWayCents={onTheWayCents}
+      />
+    );
   }
   if (showAddMoney) {
     return <AddMoneyScreen onBack={() => setShowAddMoney(false)} onAddMoney={handleAddMoney} />;
@@ -280,15 +310,14 @@ export function WalletScreen({ onBack }: WalletScreenProps = {}) {
 
             {/* Balance Card */}
             <View style={s.sectionPad}>
-              {/* Warning if secure storage for sensitive keys is unavailable */}
-              {!secureStoreAvailable && (
-                <View style={{ backgroundColor: theme.warningTint, padding: 10, borderRadius: 8, marginBottom: 10 }}>
-                  <Text style={{ color: theme.warningText, fontWeight: '600' }}>Security Notice</Text>
-                  <Text style={{ color: theme.warningText }}>
-                    Your device does not support secure storage. Sensitive wallet data is not being stored encrypted. Please use a managed build or sign out and back in on a supported device.
-                  </Text>
-                </View>
-              )}
+              {/* No "Security Notice" (E2E-21). secureStoreAvailable is false
+                  when SecureStore can't write the wallet cache: always on web
+                  (expo-secure-store has no web store), rarely on a phone whose
+                  keychain/keystore errors. Wallet keys never fall back to plain
+                  storage (lib/utils/secure-storage SENSITIVE_KEYS), so nothing is
+                  stored unencrypted: the balance and history just load from the
+                  server each time. Nothing for the person to do, so nothing to
+                  show; wallet-context logs it. */}
               <View style={s.balanceCard}>
                 <View style={s.balanceCardHeader}>
                   <Text style={s.balanceLabel}>

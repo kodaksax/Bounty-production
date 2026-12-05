@@ -47,12 +47,21 @@ export default defineConfig({
   // standalone. First run bundles the whole Metro graph (~1-2 min); the long
   // timeout below accounts for that. Set `reuseExistingServer` behavior via
   // CI env so local runs reuse a server you already started by hand.
-  webServer: {
-    command: `npx expo start --web --port ${PORT}`,
-    url: BASE_URL,
-    reuseExistingServer: !process.env.CI,
-    timeout: 180 * 1000,
-    stdout: 'pipe',
-    stderr: 'pipe',
-  },
+  //
+  // Setting PLAYWRIGHT_BASE_URL means "I am serving the app myself": no server
+  // is booted or health-checked. Use it for staging runs (e2e/chat-composer.spec.ts),
+  // where the server must be started with .env.staging's EXPO_PUBLIC_* exported.
+  // The one booted here loads .env.production, and in dev every route answers
+  // 500 from static rendering even though the page hydrates, so the
+  // reuse check never sees a hand-started server as ready.
+  webServer: process.env.PLAYWRIGHT_BASE_URL
+    ? undefined
+    : {
+        command: `npx expo start --web --port ${PORT}`,
+        url: BASE_URL,
+        reuseExistingServer: !process.env.CI,
+        timeout: 180 * 1000,
+        stdout: 'pipe',
+        stderr: 'pipe',
+      },
 });

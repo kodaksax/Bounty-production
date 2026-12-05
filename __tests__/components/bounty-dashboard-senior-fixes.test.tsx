@@ -25,16 +25,20 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import React from 'react';
 import { Alert } from 'react-native';
+import { FOCUS_POLICY } from '../../lib/constants/focus-policy';
 import { resolveBountyLifecycle } from '../../lib/utils/bounty-lifecycle';
 import { lightTheme } from '../../lib/themes/lightTheme';
 
 let mockBounty: any;
 let mockLifecycleArgs: Record<string, unknown> = {};
+let mockSubmission: Record<string, unknown> | null = null;
 let mockOtherParty: { id: string | null; name: string | null; avatar: string | null };
 let mockParams: Record<string, string> = { bountyId: 'b1' };
 let mockApplicationCount = 0;
 // E2E-01: the reads the stage waits for, beyond the lifecycle.
 let mockApplicantsReady = true;
+// The offers themselves, for the one-person-at-a-time view (step 2).
+let mockApplicants: any[] = [];
 let mockDepositChecked = true;
 // E2E-04/05: the hire banner and the reads the hired stage waits for.
 let mockHireBannerName: string | null = null;
@@ -42,6 +46,9 @@ const mockDismissBanner = jest.fn();
 let mockHireLoaded = true;
 let mockHireAt: string | null = null;
 let mockConversationLoaded = true;
+// The event-log story (get_job_story) read.
+let mockStoryStatus: 'idle' | 'loading' | 'ready' | 'failed' = 'ready';
+let mockStoryRows: any[] = [];
 const mockFundingRequirement = jest.fn();
 const mockPush = jest.fn();
 const mockPlan = jest.fn();
@@ -103,7 +110,7 @@ jest.mock('../../hooks/useBountyLifecycle', () => ({
     state: resolveBountyLifecycle({ bounty: mockBounty, role: 'poster', ...mockLifecycleArgs } as any),
     otherParty: mockOtherParty,
     applicationCount: mockApplicationCount,
-    submission: null,
+    submission: mockSubmission,
     isLoading: false,
     error: null,
     notFound: false,
@@ -151,6 +158,10 @@ jest.mock('../../hooks/useUnresolvedDeposit', () => ({
 jest.mock('../../hooks/useHireBanner', () => ({
   useHireBanner: () => ({ name: mockHireBannerName, ready: true, show: jest.fn(), dismiss: mockDismissBanner }),
 }));
+jest.mock('../../hooks/useJobStory', () => ({
+  useJobStory: (_id: unknown, enabled = true) =>
+    enabled ? { rows: mockStoryRows, status: mockStoryStatus, reload: jest.fn() } : { rows: [], status: 'idle', reload: jest.fn() },
+}));
 jest.mock('../../hooks/useJobWorkspaceData', () => ({
   useJobConversation: () => ({
     conversationId: null,
@@ -161,7 +172,7 @@ jest.mock('../../hooks/useJobWorkspaceData', () => ({
     loaded: mockConversationLoaded,
     reload: jest.fn(),
   }),
-  usePendingApplicants: () => ({ applicants: [], loaded: true, ready: mockApplicantsReady, reload: jest.fn() }),
+  usePendingApplicants: () => ({ applicants: mockApplicants, loaded: true, ready: mockApplicantsReady, reload: jest.fn() }),
   useHireTime: () => ({ at: mockHireAt, loaded: mockHireLoaded }),
   useClosedOffers: () => ({ names: [], ready: true }),
   useJobProblemRecords: () => ({ cancellation: null, dispute: null }),
@@ -227,14 +238,18 @@ beforeEach(() => {
   mockParams = { bountyId: 'b1' };
   mockBounty = { ...OPEN_AT_ACCEPT };
   mockLifecycleArgs = {};
+  mockSubmission = null;
   mockOtherParty = { id: null, name: null, avatar: null };
   mockApplicationCount = 0;
   mockApplicantsReady = true;
+  mockApplicants = [];
   mockDepositChecked = true;
   mockHireBannerName = null;
   mockHireLoaded = true;
   mockHireAt = null;
   mockConversationLoaded = true;
+  mockStoryStatus = 'ready';
+  mockStoryRows = [];
   // A real server reply for this at_accept job: nothing funded.
   mockFundingRequirement.mockResolvedValue({ bountyId: 'b1', fundingMode: 'at_accept', alreadyFunded: false });
   mockPlan.mockResolvedValue({ refundAmount: 0, destination: null });
@@ -359,7 +374,7 @@ describe('E2E-05: the hire moment and the hired stage', () => {
     expect(screen.queryByText(/working on your job/)).toBeNull();
     // The lock note too: "your helper", never "working on this" before they are.
     expect(screen.queryByText(/working on this/)).toBeNull();
-    expect(screen.getByText(/^Ana is your helper on this job, so it can't be edited/)).toBeTruthy();
+    expect(screen.getByText(/^Ana is your helper on this job, so its price, place and time can't change/)).toBeTruthy();
   });
 
   it('waits for the hire time before showing hired / working / silent', () => {
@@ -503,6 +518,34 @@ describe('Fix 3: completion review', () => {
       expect.objectContaining({ pathname: '/postings/[bountyId]/review-and-verify' })
     );
     expect(mockApproveAndRelease).not.toHaveBeenCalled();
+  });
+});
+
+describe('E2E-17: how long the poster has to check the work', () => {
+  const submittedAt = new Date(Date.now() - 2 * 3600e3).toISOString();
+  function renderReview() {
+    mockBounty = { ...OPEN_AT_ACCEPT, status: 'in_progress', accepted_by: 'hunter-1' };
+    mockLifecycleArgs = { submissionStatus: 'pending' };
+    mockSubmission = { id: 's1', status: 'pending', proof_items: [], submitted_at: submittedAt, hunter_id: 'hunter-1' };
+    render(<BountyDashboard />);
+  }
+
+  afterEach(() => {
+    FOCUS_POLICY.reviewWindow = null;
+  });
+
+  it('shows nothing while FOCUS_POLICY.reviewWindow is unset', () => {
+    renderReview();
+    expect(screen.getByLabelText('Review the completed work')).toBeTruthy();
+    expect(screen.queryByTestId('review-deadline')).toBeNull();
+  });
+
+  it('shows the deadline and what happens after it once the window is set', () => {
+    FOCUS_POLICY.reviewWindow = 72;
+    renderReview();
+    expect(within(screen.getByTestId('review-deadline')).getByText(
+      /^You have until .+ to check .+ work\. If you don't answer by then, a person at Bounty will look at it\.$/
+    )).toBeTruthy();
   });
 });
 
@@ -820,5 +863,131 @@ describe('QA pass 2: resilience (2026-11-15)', () => {
     openOtherOptions();
     await screen.findByText(/You haven't paid anything yet\./);
     expect(screen.getByTestId('bounty-payment-state').props.accessibilityLiveRegion).toBe('polite');
+  });
+});
+
+describe('The story so far, from the event log', () => {
+  const DAY = 86_400_000;
+  const at = (daysAgo: number) => new Date(Date.now() - daysAgo * DAY).toISOString();
+  const row = (kind: string, daysAgo: number, extra: Record<string, unknown> = {}) => ({
+    kind,
+    at: at(daysAgo),
+    actor: null,
+    amount: null,
+    revision: null,
+    isEstimate: false,
+    ...extra,
+  });
+  const hired = () => {
+    mockBounty = { ...OPEN_AT_ACCEPT, status: 'in_progress', accepted_by: 'hunter-1', created_at: at(3) };
+    mockOtherParty = { id: 'hunter-1', name: 'ana_hunts', avatar: null };
+    mockHireAt = at(1);
+  };
+  const storyText = () => {
+    const out: string[] = [];
+    const walk = (n: any) => (typeof n === 'string' ? out.push(n) : (n?.children ?? []).forEach(walk));
+    walk(screen.getByTestId('story-so-far'));
+    return out.join(' | ');
+  };
+
+  it("tells what the server recorded: the helper's offer and the money held", () => {
+    hired();
+    mockStoryRows = [
+      row('posted', 3, { actor: 'you' }),
+      row('offer', 2, { actor: 'helper' }),
+      row('chosen', 1, { actor: 'you' }),
+      row('paid_in', 1, { actor: 'you', amount: 60 }),
+    ];
+    render(<BountyDashboard />);
+    expect(storyText()).toContain('ana_hunts made an offer');
+    expect(storyText()).toContain('You chose ana_hunts and paid $60 into Bounty');
+  });
+
+  it('says nothing about money the server has no record of (the old rebuild said "paid" from the funding mode)', () => {
+    hired();
+    mockStoryRows = [row('posted', 3, { actor: 'you' }), row('chosen', 1, { actor: 'you' })];
+    render(<BountyDashboard />);
+    expect(storyText()).toContain('You chose ana_hunts');
+    expect(storyText()).not.toMatch(/paid/);
+  });
+
+  it('only if the read failed: the job timestamps, as before', () => {
+    hired();
+    mockStoryStatus = 'failed';
+    render(<BountyDashboard />);
+    expect(storyText()).toContain('You posted the job');
+    expect(storyText()).toContain('You chose ana_hunts and paid $60 into Bounty');
+    expect(storyText()).not.toContain('made an offer');
+  });
+
+  it('while the read is out: the loader, never one story and then another', () => {
+    hired();
+    mockStoryStatus = 'loading';
+    const view = render(<BountyDashboard />);
+    expect(screen.getByText('Loading your job…')).toBeTruthy();
+    expect(screen.queryByTestId('story-so-far')).toBeNull();
+    mockStoryStatus = 'ready';
+    mockStoryRows = [row('posted', 3, { actor: 'you' }), row('offer', 2, { actor: 'helper' })];
+    view.rerender(<BountyDashboard />);
+    expect(storyText()).toContain('ana_hunts made an offer');
+  });
+});
+
+/** True when `node` sits inside the page's ScrollView (it scrolls away). */
+function insideScroll(node: any): boolean {
+  const { ScrollView } = require('react-native');
+  const scrolls = screen.UNSAFE_queryAllByType(ScrollView);
+  for (let n = node.parent; n; n = n.parent) if (scrolls.includes(n)) return true;
+  return false;
+}
+
+describe('Pinned controls: back + Help, and the step 2 person view', () => {
+  const offer = (id: string, username: string) => ({
+    id,
+    hunter_id: `hunter-${id}`,
+    status: 'pending',
+    created_at: '2026-11-20T10:00:00.000Z',
+    profile: { username, avatar: null },
+  });
+
+  it('the job page keeps "My Jobs" and Help pinned above the scroll', () => {
+    render(<BountyDashboard />);
+    const back = screen.getByLabelText('Back to My Jobs');
+    const help = screen.getByLabelText('Help with this job');
+    expect(insideScroll(back)).toBe(false);
+    expect(insideScroll(help)).toBe(false);
+    // Only one back row: the header doesn't draw a second one.
+    expect(screen.getAllByLabelText('Back to My Jobs')).toHaveLength(1);
+  });
+
+  it('step 2: "Your job" + Help are pinned, and Ask / Next / Choose sit in the pinned footer', () => {
+    mockApplicationCount = 2;
+    mockApplicants = [offer('r1', 'ana_hunts'), offer('r2', 'ben_builds')];
+    render(<BountyDashboard />);
+    fireEvent.press(screen.getByLabelText('See each person'));
+
+    expect(screen.getByTestId('poster-person-view')).toBeTruthy();
+    for (const id of ['person-ask', 'person-next', 'person-choose', 'person-pass']) {
+      expect(insideScroll(screen.getByTestId(id))).toBe(false);
+    }
+    expect(insideScroll(screen.getByLabelText('Back to Your job'))).toBe(false);
+    expect(screen.getAllByLabelText('Back to Your job')).toHaveLength(1);
+
+    // Next moves to the next person; Back returns to the job page.
+    expect(screen.getByText(/^Choose ana/)).toBeTruthy();
+    fireEvent.press(screen.getByTestId('person-next'));
+    expect(screen.getByText(/^Choose ben/)).toBeTruthy();
+    expect(screen.queryByText(/^Choose ana/)).toBeNull();
+    fireEvent.press(screen.getByLabelText('Back to Your job'));
+    expect(screen.queryByTestId('poster-person-view')).toBeNull();
+  });
+
+  it('step 2: "Next person" is disabled on the last person', () => {
+    mockApplicationCount = 1;
+    mockApplicants = [offer('r1', 'ana_hunts')];
+    render(<BountyDashboard />);
+    fireEvent.press(screen.getByLabelText(/See (each|this) person/));
+    const next = screen.getByTestId('person-next');
+    expect(next.props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
   });
 });

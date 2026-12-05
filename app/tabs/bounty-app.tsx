@@ -39,6 +39,7 @@ import { API_TIMEOUTS } from '../../lib/config/network'
 import { authProfileService } from '../../lib/services/auth-profile-service'
 import { navigationIntent } from '../../lib/services/navigation-intent'
 import { getOnboardingCompleteKey } from '../../lib/storage/onboarding'
+import { markLaunchReady } from '../../lib/launch/launch-state'
 import { saveLastScreen } from '../../lib/storage/last-screen'
 import { parseBountyAppTabParams, parseBountyAppTabUrl } from '../../lib/navigation/bounty-app-tab'
 import { subscribeComposerRequests } from '../../lib/navigation/composer-request'
@@ -56,11 +57,6 @@ const MainTabBar: typeof BottomNav = FloatingTabBar
 // in the bar, Profile drops out of the swipe order too.
 const SWIPE_ORDER = ['messages', 'wallet', 'bounty', 'postings', 'profile']
 const SWIPE_ORDER_WITH_ADMIN = ['messages', 'wallet', 'bounty', 'postings']
-
-// How long a tab-bar tap's animated scroll to the adjacent tab is given
-// before its result is committed anyway. Android's programmatic smooth
-// scroll doesn't report momentum end; iOS does, and commits sooner.
-const TAP_SCROLL_COMMIT_FALLBACK_MS = 500
 
 // One page of the native pager, exactly one pager wide. Memoised so a shell
 // re-render (the tab bar highlight, the unread badge) that hands it the same
@@ -243,6 +239,10 @@ function BountyAppInner() {
   // live, while activeScreen commits only once the pager settles.
   const [barScreen, setBarScreen] = useState(paramScreen)
   const [mountedTabs, setMountedTabs] = useState<ReadonlySet<string>>(() => new Set([paramScreen]))
+  // Read by setActiveScreen, which must know synchronously whether a tab's
+  // page is already rendered.
+  const mountedTabsRef = useRef(mountedTabs)
+  mountedTabsRef.current = mountedTabs
 
   const pagerRef = useRef<ScrollView>(null)
   // The native pager's gesture, so a swipe nested inside a tab (the Inbox
@@ -258,14 +258,9 @@ function BountyAppInner() {
   pageWidthRef.current = pageWidth
   const lastOffsetXRef = useRef(0)
   const draggingRef = useRef(false)
-  const tapCommitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  // A tap that jumps past the neighbours: committed first (so the target
+  // A tap to a tab that isn't mounted yet: committed first (so the target
   // mounts), then the pager jumps there once React has rendered it.
   const [pendingJump, setPendingJump] = useState<string | null>(null)
-
-  useEffect(() => () => {
-    if (tapCommitTimerRef.current) clearTimeout(tapCommitTimerRef.current)
-  }, [])
 
   // Mount `key` and its swipe neighbours (they stay mounted from then on).
   const mountAround = useCallback((key: string) => {
@@ -302,10 +297,6 @@ function BountyAppInner() {
   }, [setBar])
 
   const commitIndex = useCallback((idx: number) => {
-    if (tapCommitTimerRef.current) {
-      clearTimeout(tapCommitTimerRef.current)
-      tapCommitTimerRef.current = null
-    }
     const key = swipeOrderRef.current[idx]
     if (key) commitScreen(key)
   }, [commitScreen])
@@ -348,35 +339,27 @@ function BountyAppInner() {
   }, [commitIndex])
 
   // Every programmatic tab change (tab bar taps, a child's onBack, a
-  // navigation intent) goes through here. Like Instagram's tab bar, an
-  // adjacent tab scrolls over and anything further jumps straight there.
+  // navigation intent) goes through here. Like a native tab bar, a tap
+  // switches at once — the content is there on the next frame and only the
+  // tab bar's capsule slides. Swiping between tabs is the pager's own
+  // gesture and is unaffected.
   const setActiveScreen = useCallback((next: string) => {
     const prev = activeRef.current
     if (next === prev) return
     Keyboard.dismiss()
-    const order = swipeOrderRef.current
-    const fromIdx = order.indexOf(prev)
-    const toIdx = order.indexOf(next)
-    if (toIdx !== -1 && fromIdx !== -1 && Math.abs(toIdx - fromIdx) === 1) {
-      setBar(next)
-      scrollToIndex(toIdx, true)
-      if (tapCommitTimerRef.current) clearTimeout(tapCommitTimerRef.current)
-      tapCommitTimerRef.current = setTimeout(() => {
-        tapCommitTimerRef.current = null
-        // Commit wherever the pager actually is — the poster may have
-        // grabbed it mid-scroll.
-        if (draggingRef.current) return
-        const width = pageWidthRef.current
-        if (width > 0) commitIndex(Math.round(lastOffsetXRef.current / width))
-      }, TAP_SCROLL_COMMIT_FALLBACK_MS)
+    const toIdx = swipeOrderRef.current.indexOf(next)
+    // A neighbour is always mounted already: jump now. Anything further is
+    // mounted in the same render as the commit and jumped to once it has
+    // rendered, so the pager never lands on an empty page.
+    if (toIdx !== -1 && mountedTabsRef.current.has(next)) {
+      commitScreen(next)
+      scrollToIndex(toIdx, false)
       return
     }
-    // Mount the target in the same render as the commit, so the jump below
-    // lands on a rendered page rather than an empty one.
     mountAround(next)
     commitScreen(next)
     if (toIdx !== -1) setPendingJump(next)
-  }, [setBar, scrollToIndex, commitIndex, commitScreen, mountAround])
+  }, [scrollToIndex, commitScreen, mountAround])
 
   // Jump once the target tab has rendered (it may have just mounted), so the
   // pager never lands on an empty page.
@@ -607,10 +590,10 @@ function BountyAppInner() {
   // Screens pushed over the shell (Search's "Post this") send the poster to
   // the composer through lib/navigation/composer-request.ts. Listened to only
   // while focused, so the switch happens once the shell is back on screen.
-  // It jumps rather than scrolls: the shell's pager is re-laid out as it
-  // comes back into view, which snaps it to the committed tab, and an
-  // animated switch to a neighbour only commits after its scroll settles, so
-  // it lost that race and landed back on Home.
+  // It commits first and jumps after the render: the shell's pager is
+  // re-laid out as it comes back into view, which snaps it to the committed
+  // tab. (When tab switches still animated, a switch that committed only
+  // after its scroll settled lost that race and landed back on Home.)
   const openComposerFromElsewhere = useCallback((entryPoint: string) => {
     if (activeRef.current === 'postings') return
     setComposerEntryPoint(entryPoint)
@@ -667,14 +650,6 @@ function BountyAppInner() {
     return () => sub.remove()
   }, [currentUserId])
 
-  // Redirect unauthenticated users immediately — do not wait for AsyncStorage.
-  if (!isLoading && !session) {
-    if (__DEV__) {
-      console.log('[bounty-app] Not authenticated, redirecting to index')
-    }
-    return <Redirect href="/" />
-  }
-
   // True while we are still waiting for async checks to complete:
   // - auth loading, OR
   // - per-user storage flag not yet read, OR
@@ -683,6 +658,21 @@ function BountyAppInner() {
     isLoading ||
     storageOnboardingDone === null ||
     (storageOnboardingDone === true && profile == null && profileVerifiedForLocalFlag === null)
+
+  // The shell's real content (or its onboarding redirect) is about to render:
+  // the launch screen can lift (lib/launch/launch-state.ts).
+  const shellSettled = !!session && !isVerificationInProgress
+  useEffect(() => {
+    if (shellSettled) markLaunchReady('home')
+  }, [shellSettled])
+
+  // Redirect unauthenticated users immediately — do not wait for AsyncStorage.
+  if (!isLoading && !session) {
+    if (__DEV__) {
+      console.log('[bounty-app] Not authenticated, redirecting to index')
+    }
+    return <Redirect href="/" />
+  }
 
   if (isVerificationInProgress) {
     return <ScreenLoader label="Loading..." />

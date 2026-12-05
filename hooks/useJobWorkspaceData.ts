@@ -20,6 +20,13 @@ import { disputeService } from '../lib/services/dispute-service';
 import * as supabaseMessaging from '../lib/services/supabase-messaging';
 import type { BountyCancellation, BountyDispute, Message } from '../lib/types';
 import { sortApplicantsLocalFirst } from '../lib/utils/applicant-distance';
+import {
+  countLiveJobs,
+  isUntaggedThread,
+  messagesThatCountForJob,
+  threadsThatCountForJob,
+} from '../lib/messaging/pair-job-threads';
+import { fetchPairJobs } from '../lib/services/pair-jobs';
 
 export interface JobConversationState {
   conversationId: string | null;
@@ -31,11 +38,11 @@ export interface JobConversationState {
   firstTalk: { at: string; mine: boolean } | null;
   /**
    * Every message either of them sent themselves (no server event cards, no
-   * hire welcome) in ANY conversation the two share, not only this job's: a
-   * direct message can land in an older job's thread
-   * (rpc_get_or_create_dm_conversation reuses the pair's conversation) and
-   * Chat shows them all as one. Sender and time, for the hired / working /
-   * silent phase (lib/utils/hired-phase.ts), which the hire time bounds.
+   * hire welcome) that speaks for THIS job (threadsThatCountForJob): its own
+   * thread, plus threads with no job on them when this is the pair's only
+   * live job, and then only from the hire on. Another job's thread never
+   * counts, so a message about job B can't make job A "working". Sender and
+   * time, for the hired / working / silent phase (lib/utils/hired-phase.ts).
    */
   messages: ThreadMessage[];
   /**
@@ -60,8 +67,8 @@ const EMPTY_CONVERSATION: JobConversationState = {
 /**
  * The viewer's 1:1 conversation with `otherId` on this job: the last message,
  * reply and first word come from this job's own thread only (the same match
- * My Jobs uses); `messages` spans every conversation the pair shares. Reads
- * only: it never creates a conversation. Encrypted message bodies are
+ * My Jobs uses); `messages` holds what speaks for this job's stage (see the
+ * field). Reads only: it never creates a conversation. Encrypted message bodies are
  * skipped rather than shown. Both reads report failure instead of returning
  * a cached or empty list.
  */
@@ -115,6 +122,17 @@ export function useJobConversation(args: {
           return;
         }
         const conv = pair.find((c) => String(c.bountyId) === String(bountyId)) ?? null;
+        // Which threads speak for this job's stage (lib/messaging/
+        // pair-job-threads.ts): its own, plus threads with no job on them
+        // only when this is the pair's one live job. Whether it is needs the
+        // jobs behind their threads, read only when an untagged thread exists.
+        let liveJobCount: number | null = null;
+        if (pair.some(isUntaggedThread)) {
+          const jobIds = pair.filter((c) => !isUntaggedThread(c)).map((c) => String(c.bountyId));
+          const jobs = await fetchPairJobs([...jobIds, String(bountyId)]);
+          liveJobCount = countLiveJobs(jobs, [String(viewerId), String(otherId)]);
+        }
+        const counted = threadsThatCountForJob(pair, String(bountyId), liveJobCount);
         const all: Message[] = await messageService.getMessagesForConversations(pair.map((c) => String(c.id)));
         // Server event cards ("Applied to this bounty.") are written in a
         // person's name but aren't them talking: never a last message, a
@@ -140,7 +158,7 @@ export function useJobConversation(args: {
             firstTalk: talk ? { at: talk.createdAt, mine: String(talk.senderId) === String(viewerId) } : null,
             awaitingReplySince: lastMineAt && (!lastReplyAt || lastReplyAt < lastMineAt) ? lastMineAt : null,
             lastFromOther: last ? { text: last.text.trim(), at: last.createdAt } : null,
-            messages: pairMessages.map((m) => ({
+            messages: messagesThatCountForJob(pairMessages, counted, since).map((m) => ({
               senderId: String(m.senderId),
               createdAt: m.createdAt,
               text: m.text,

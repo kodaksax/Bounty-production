@@ -34,14 +34,46 @@ export const FOCUS_POLICY = {
    * Until that notification exists (prompt 7), the hired stage says only that
    * their offers are closed; true adds "and they've been told".
    */
-  othersToldOnHire: false,
+  othersToldOnHire: true,
+  /**
+   * When the not-chosen notice started (ISO time 20261128200000 was applied to
+   * production). The hired stage says "and they've been told" only for hires
+   * at or after it: the Hired stage lasts until the helper writes, so a job
+   * hired before the notice existed would otherwise claim it too. Null (not
+   * yet applied, or unknown): never says it. Set it in the same change that
+   * records the production apply.
+   */
+  othersToldSince: null as string | null,
   /**
    * 4b: seconds before the quick confirm hires, and charges the balance or
    * saved card, by itself. Built at the product owner's direction (2026-11-23);
    * the handoff marks auto-confirming a payment as needing policy sign-off.
-   * null turns 4b off and every hire uses screen E.
+   *
+   * null (decided 2026-11-29, fix/no-auto-hire, E2E audit "7s auto-hire"):
+   * money moves only when the poster taps. 4b is off and every hire, from
+   * every entry point, uses screen E ("Choose Ana" / "Not yet"). With null,
+   * QuickConfirm never counts down and the gate drops any 'timeout' confirm,
+   * so nothing can hire or charge on a timer (accept-funding-gate.test.tsx,
+   * "no auto-hire").
    */
-  quickConfirmSeconds: 7 as number | null,
+  quickConfirmSeconds: null as number | null,
+  /**
+   * E2E-17 / trust-spine T6: hours the poster has to check work the helper
+   * sent before a person at Bounty takes it over. When set, both job pages
+   * show the deadline (H on the poster side, H.9 on the helper's); null hides
+   * it there and everywhere else REVIEW_WINDOW_ENABLED gates (that flag is
+   * derived from this value).
+   *
+   * Must equal completion_review_policy.window_hours (72 on staging since
+   * 2026-10-20). What the server does, and so all the copy may say:
+   * fn_process_completion_review_window (cron every 15 min, migration
+   * 20261002120100) reminds the poster at +24h and +48h; at the deadline it
+   * opens a trust_review_queue item, pages Bounty's admins and tells both
+   * people support is reviewing. It never approves, releases or refunds
+   * anything, and the poster can still approve or ask for a change.
+   * Set it once the same cron is confirmed live on production.
+   */
+  reviewWindow: null as number | null,
 };
 
 /** The handoff's wording for J.2, with its placeholders. */

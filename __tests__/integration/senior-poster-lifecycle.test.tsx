@@ -352,22 +352,15 @@ describe('Unfunded job (pay when you choose): open → hired → submitted → r
     expect(screen.getAllByText(/All cleared out\./).length).toBeGreaterThanOrEqual(2);
     expect(mockApproveAndRelease).not.toHaveBeenCalled();
 
-    // ── 7. The irreversible step, then backing out of it ──────────────────
+    // ── 7. The irreversible step is spelled out before the button ─────────
     expect(screen.getByText('Your $60 is released to ana_hunts')).toBeTruthy();
     expect(screen.getByText("This can't be undone")).toBeTruthy();
-    fireEvent.press(screen.getByLabelText('Approve and pay ana_hunts $60'));
-    fireEvent.press(screen.getByLabelText('Back to previous step'));
-    expect(screen.queryByLabelText('Yes, pay ana_hunts $60')).toBeNull();
-    expect(screen.getByText('Is the job finished?')).toBeTruthy();
     expect(mockApproveAndRelease).not.toHaveBeenCalled();
 
-    // ── 8. Explicit confirmation releases, exactly once ───────────────────
+    // ── 8. "Approve and pay" releases, exactly once ───────────────────────
     mockApproveAndRelease.mockResolvedValue(true);
-    fireEvent.press(screen.getByLabelText('Approve and pay ana_hunts $60'));
-    expect(screen.getByText('Pay ana_hunts $60?')).toBeTruthy();
-    expect(mockApproveAndRelease).not.toHaveBeenCalled();
     await act(async () => {
-      fireEvent.press(screen.getByLabelText('Yes, pay ana_hunts $60'));
+      fireEvent.press(screen.getByLabelText('Approve and pay ana_hunts $60'));
     });
     await waitFor(() => expect(mockApproveAndRelease).toHaveBeenCalledTimes(1));
     expect(mockApproveAndRelease.mock.calls[0][0]).toEqual(
@@ -385,7 +378,10 @@ describe('Unfunded job (pay when you choose): open → hired → submitted → r
     expect(mockSubmitRating.mock.calls[0][0]).toEqual(
       expect.objectContaining({ bounty_id: 'b1', to_user_id: 'hunter-1', rating: 5 })
     );
-    expect(lastAlert().title).toBe('Thanks for your review');
+    // In the sheet, not an Alert (react-native-web drops Alerts: "Submit
+    // review does nothing", Whole-Job Test rerun 2026-11-29).
+    expect(await screen.findByText('Thanks, your rating was saved')).toBeTruthy();
+    expect(screen.getByText('You gave ana_hunts 5 stars.')).toBeTruthy();
 
     // ── 10. Back on the job: its final state ──────────────────────────────
     mockServer = {
@@ -396,7 +392,7 @@ describe('Unfunded job (pay when you choose): open → hired → submitted → r
     };
     const refreshesBefore = mockRefreshCount;
     await act(async () => {
-      lastAlert().buttons.find((b: any) => b.text === 'OK').onPress();
+      fireEvent.press(screen.getByTestId('rating-saved-done'));
     });
     expect(mockRefreshCount).toBeGreaterThan(refreshesBefore);
     expect(screen.queryByText('Rate ana_hunts')).toBeNull();
@@ -404,12 +400,12 @@ describe('Unfunded job (pay when you choose): open → hired → submitted → r
     expect(within(screen.getByTestId('bounty-payment-state')).getByText(/Released to ana_hunts/)).toBeTruthy();
     expect(within(screen.getByTestId('bounty-payment-state')).queryByText(/escrow/i)).toBeNull();
 
-    // ── 11. Leave a review again: already done, nothing reopens ───────────
-    mockHasRated.mockResolvedValue(true);
-    await act(async () => {
-      fireEvent.press(screen.getByLabelText('Send rating'));
-    });
-    expect(lastAlert().title).toBe('Already reviewed');
+    // ── 11. One rating prompt, not two: the finished page doesn't ask again ─
+    // (Whole-Job Test rerun 2026-11-29: Olive and Hal got the sheet, then
+    // stars and "Send rating" again on the finished page.)
+    expect(screen.queryByLabelText('Send rating')).toBeNull();
+    expect(screen.queryByText(/How did ana_hunts do\?/)).toBeNull();
+    expect(screen.getByTestId('stage-action-back_to_jobs')).toBeTruthy();
     expect(screen.queryByText('Rate ana_hunts')).toBeNull();
     // Only the one release, ever.
     expect(mockApproveAndRelease).toHaveBeenCalledTimes(1);
@@ -430,9 +426,8 @@ describe('Unfunded job (pay when you choose): open → hired → submitted → r
     openOtherOptions();
     fireEvent.press(await screen.findByLabelText('Review the completed work'));
     await screen.findByText('Is the job finished?');
-    fireEvent.press(screen.getByLabelText('Approve and pay ana_hunts $60'));
     await act(async () => {
-      fireEvent.press(screen.getByLabelText('Yes, pay ana_hunts $60'));
+      fireEvent.press(screen.getByLabelText('Approve and pay ana_hunts $60'));
     });
     await waitFor(() => expect(lastAlert().title).toBe('Payment not confirmed'));
     expect(screen.queryByText(/has been released/)).toBeNull();

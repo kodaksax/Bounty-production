@@ -13,6 +13,7 @@ import { API_TIMEOUTS } from './config/network';
 import { bountyPaymentsService } from './services/bounty-payments-service';
 import { bountyService } from './services/bounty-service';
 import { paymentService } from './services/payment-service';
+import { logClientError } from './services/monitoring';
 import { supabase } from './supabase';
 import { uniqueRealtimeTopic } from './utils/realtime-topic';
 import { logger } from './utils/error-logger';
@@ -1134,6 +1135,16 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 'The hunter has not set up their payout account. Funds remain in escrow — please contact support.'
               );
             } else if (response.status === 401 || response.status === 403) {
+              // Record where the request went and what answered, so a
+              // sign-in/functions project mismatch is visible in client_logs.
+              void logClientError('wallet_release auth rejected', {
+                bountyId: bountyIdStr,
+                status: response.status,
+                url: `${FINANCIAL_API_BASE_URL}/wallet/release`,
+                authUrl: config.supabase.url,
+                code: errCode,
+                body: JSON.stringify(errData).slice(0, 300),
+              });
               // Auth failure — guide the poster to re-authenticate.
               throw new Error(
                 'Authorization error releasing funds. Please sign out and sign back in, then try again.'
@@ -1234,6 +1245,14 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return true;
       } catch (error) {
         console.error('Error releasing funds:', error);
+        // The caller only sees `false`; record why, so a release that fails
+        // before any request is sent is still diagnosable from client_logs.
+        void logClientError('releaseFunds threw', {
+          bountyId: String(bountyId),
+          hunterId,
+          error: error instanceof Error ? `${error.name}: ${error.message}` : String(error),
+          stack: error instanceof Error ? error.stack?.split('\n').slice(0, 6).join('\n') : undefined,
+        });
         return false;
       }
     },

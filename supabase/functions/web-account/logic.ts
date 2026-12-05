@@ -4,8 +4,10 @@
 // orchestrates I/O.
 //
 // Nothing here moves money or decides a fee: the fee percent comes from the
-// same PLATFORM_FEE_PERCENT the release endpoints read, and the arithmetic in
-// hunterNetCents() mirrors theirs line for line.
+// same PLATFORM_FEE_PERCENT the release endpoints read (via _shared, which is
+// pure), and the arithmetic in hunterNetCents() mirrors theirs line for line.
+
+import { platformFeePercentFromEnv } from '../_shared/platform-fee.ts'
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
@@ -17,12 +19,12 @@ export function isUuid(value: unknown): value is string {
 
 /**
  * The platform fee percent, read exactly as bounty-payments and wallet read
- * it (platformFeePercentFromEnv in _shared/platform-fee.ts — default 5), so
- * the amount shown is the amount released. Kept inline to stay
- * dependency-free; platform-fee-parity.test.ts asserts the two agree.
+ * it (_shared/platform-fee.ts), so the amount shown is the amount released.
+ * No default: throws when the PLATFORM_FEE_PERCENT secret is missing or
+ * differs from the fee the app shows.
  */
 export function platformFeePercent(raw: string | undefined | null): number {
-  return Number(raw ?? '5')
+  return platformFeePercentFromEnv(raw)
 }
 
 /**

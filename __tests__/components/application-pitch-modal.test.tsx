@@ -49,7 +49,7 @@ describe('ApplicationPitchModal required-pitch gate', () => {
     const pitch = 'x'.repeat(PITCH_REQUIRED_MIN_LENGTH);
     const { props, getByLabelText, getByText } = renderModal();
 
-    fireEvent.changeText(getByLabelText('Application pitch'), pitch);
+    fireEvent.changeText(getByLabelText('Your note to the poster'), pitch);
     fireEvent.press(getByText('Send offer'));
 
     expect(props.onPitchBlocked).not.toHaveBeenCalled();
@@ -63,7 +63,7 @@ describe('ApplicationPitchModal required-pitch gate', () => {
     fireEvent.press(getByText('Send offer'));
     expect(queryByText(/Write at least/)).toBeTruthy();
 
-    fireEvent.changeText(getByLabelText('Application pitch'), 'x'.repeat(PITCH_REQUIRED_MIN_LENGTH));
+    fireEvent.changeText(getByLabelText('Your note to the poster'), 'x'.repeat(PITCH_REQUIRED_MIN_LENGTH));
     expect(queryByText(/Write at least/)).toBeNull();
   });
 
@@ -90,5 +90,54 @@ describe('ApplicationPitchModal optional pitch', () => {
     fireEvent.press(getByText('Send offer'));
     expect(props.onPitchBlocked).not.toHaveBeenCalled();
     expect(props.onSubmit).toHaveBeenCalledWith(null);
+  });
+});
+
+describe('ApplicationPitchModal layout (offer sheet)', () => {
+  it('has a "‹ Job" back button that closes the sheet, and no Cancel button', () => {
+    const { props, getByLabelText, getByText, queryByTestId, queryByText } = renderModal({ bounty: OPTIONAL_BOUNTY });
+    expect(queryByTestId('offer-cancel')).toBeNull();
+    expect(queryByText('Cancel')).toBeNull();
+    expect(getByText('Job')).toBeTruthy();
+    fireEvent.press(getByLabelText('Back to the job'));
+    expect(props.onCancel).toHaveBeenCalledTimes(1);
+    expect(props.onSubmit).not.toHaveBeenCalled();
+  });
+
+  it('disables the back button while the offer is sending', () => {
+    const { getByTestId } = renderModal({ bounty: OPTIONAL_BOUNTY, isSubmitting: true });
+    const back = getByTestId('offer-back');
+    expect(back.props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
+  });
+
+  it('keeps "Send offer" outside the scroll view so it is always on screen', () => {
+    const { ScrollView } = require('react-native');
+    const { getByTestId, UNSAFE_getByType } = renderModal({ bounty: OPTIONAL_BOUNTY });
+    const scroll = UNSAFE_getByType(ScrollView);
+    const send = getByTestId('offer-send');
+    let inside = false;
+    for (let n = send.parent; n; n = n.parent) if (n === scroll) inside = true;
+    expect(inside).toBe(false);
+  });
+
+  it('fits a long job title: at most two lines, shrinking to fit', () => {
+    const jobTitle = 'Help me move a very heavy sofa and two bookcases up three flights of stairs';
+    const { getByText } = renderModal({ bounty: OPTIONAL_BOUNTY, jobTitle });
+    const title = getByText(`Offer to do “${jobTitle}”`);
+    expect(title.props.numberOfLines).toBe(2);
+    expect(title.props.adjustsFontSizeToFit).toBe(true);
+  });
+
+  it('uses the short copy under the take-home', () => {
+    const { getByText, queryByText } = renderModal({ bounty: OPTIONAL_BOUNTY, posterName: 'Lee', jobTitle: 'Mow' });
+    expect(getByText("Don't start until you're chosen.")).toBeTruthy();
+    expect(getByText('Before you start.')).toBeTruthy();
+    expect(getByText('Until Lee chooses.')).toBeTruthy();
+    expect(queryByText(/so you know the money is there/)).toBeNull();
+  });
+
+  it('keeps the note field compact (two lines to start)', () => {
+    const { getByLabelText } = renderModal({ bounty: OPTIONAL_BOUNTY });
+    expect(getByLabelText('Your note to the poster').props.numberOfLines).toBe(2);
   });
 });

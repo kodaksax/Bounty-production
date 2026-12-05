@@ -3,7 +3,6 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { userProfileService } from 'lib/services/userProfile';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-    AccessibilityInfo,
     ActivityIndicator,
     Alert,
     Modal,
@@ -67,7 +66,11 @@ interface PosterReviewModalProps {
    */
   initialRating?: number;
   onClose: () => void;
-  onComplete: () => void;
+  /**
+   * The sheet is done. `ratingOffered`: it showed the rating step (rated or
+   * skipped), so the page behind it shouldn't ask again this visit.
+   */
+  onComplete: (outcome?: { ratingOffered: boolean }) => void;
 }
 
 export function PosterReviewModal({
@@ -97,6 +100,11 @@ export function PosterReviewModal({
   const [isProcessing, setIsProcessing] = useState(false);
   const [showRatingForm, setShowRatingForm] = useState(false);
   const [rating, setRating] = useState(0);
+  // The stars just saved, shown as "Thanks, your rating was saved" in the
+  // sheet. It used to be an Alert, which react-native-web drops (Alert.alert
+  // is an empty function there), so on web "Submit review" looked dead
+  // (Whole-Job Test rerun 2026-11-29).
+  const [savedRating, setSavedRating] = useState<number | null>(null);
   const [ratingComment, setRatingComment] = useState('');
   const [revisionFeedback, setRevisionFeedback] = useState('');
   const [showRevisionForm, setShowRevisionForm] = useState(false);
@@ -117,10 +125,6 @@ export function PosterReviewModal({
   // release is in flight, but that is state too: two taps in one render
   // must still reach approveAndRelease only once.
   const releasingRef = useRef(false);
-  // Second step of approve-and-pay: "Approve and pay $X" opens this
-  // confirmation; only its "Yes, pay $X" calls approveAndRelease.
-  const [showPayConfirm, setShowPayConfirm] = useState(false);
-  const payConfirmQuestionRef = useRef<React.ElementRef<typeof Text> | null>(null);
   const ratingPromptLoggedRef = useRef(false);
   // Bumped on every load and on close, so a load that finishes after the
   // sheet closed (or after a newer load started) changes nothing.
@@ -134,17 +138,13 @@ export function PosterReviewModal({
     }
   }, [bountyAmount]);
 
-  const displayHunterName = hunterProfile?.username || hunterName || submission?.hunter_id || 'Hunter';
+  const displayHunterName = hunterProfile?.username || hunterName || submission?.hunter_id || 'your helper';
 
   // Approve-and-pay copy (Focus-first I / I.2). A for-honor job moves no
   // money, so it never says "pay". Amounts drop whole cents, as in the design.
   const shortAmount = formatJobAmount(bountyAmount);
   const helperFirst = firstName(displayHunterName) ?? displayHunterName;
   const payPrimaryLabel = isForHonor ? 'Approve and mark complete' : `Approve and pay ${helperFirst} ${shortAmount}`;
-  const payConfirmQuestion = isForHonor
-    ? `Mark this job complete for ${helperFirst}?`
-    : `Pay ${helperFirst} ${shortAmount}?`;
-  const payYesLabel = isForHonor ? 'Yes, mark complete' : `Yes, pay ${helperFirst} ${shortAmount}`;
   const payBusyLabel = isForHonor ? 'Marking complete' : 'Sending payment';
 
   useEffect(() => {
@@ -172,10 +172,10 @@ export function PosterReviewModal({
     if (!visible) {
       setViewerVisible(false);
       setSelectedAttachment(null);
-      setShowPayConfirm(false);
       setShowRatingForm(false);
       setShowRevisionForm(false);
       setRating(0);
+      setSavedRating(null);
       setRatingComment('');
       setRevisionFeedback('');
       setIsProcessing(false);
@@ -192,20 +192,6 @@ export function PosterReviewModal({
       loadSeqRef.current += 1;
     }
   }, [visible]);
-
-  // The confirmation replaces the button that had screen-reader focus, so
-  // move VoiceOver/TalkBack focus to its question. Otherwise focus can land
-  // anywhere and the poster hears nothing about what they're confirming.
-  useEffect(() => {
-    if (!showPayConfirm) return;
-    const timer = setTimeout(() => {
-      const node = payConfirmQuestionRef.current;
-      if (node && typeof AccessibilityInfo.sendAccessibilityEvent === 'function') {
-        AccessibilityInfo.sendAccessibilityEvent(node as any, 'focus');
-      }
-    }, 150);
-    return () => clearTimeout(timer);
-  }, [showPayConfirm]);
 
   useEffect(() => {
     if (visible && startOnRating) setShowRatingForm(true);
@@ -296,15 +282,12 @@ export function PosterReviewModal({
       if (!ok) {
         Alert.alert(paymentNotConfirmedTitle(isForHonor), paymentNotConfirmedMessage(isForHonor));
         // Back to the single "Approve and pay" button: the alert asks the
-        // poster to check the job before trying again, so the "Yes, pay"
-        // step is not left armed.
-        setShowPayConfirm(false);
+        // poster to check the job before trying again.
         return false;
       }
 
       triggerHaptic('success');
       setApprovedHere(true);
-      setShowPayConfirm(false);
       setShowRatingForm(true);
       return true;
     } catch (err) {
@@ -313,7 +296,6 @@ export function PosterReviewModal({
       // act on (no payout account, session expired), so show it.
       const reason = err instanceof Error && err.message ? `${err.message}\n\n` : '';
       Alert.alert(paymentNotConfirmedTitle(isForHonor), `${reason}${paymentNotConfirmedMessage(isForHonor)}`);
-      setShowPayConfirm(false);
       return false;
     } finally {
       releasingRef.current = false;
@@ -348,13 +330,11 @@ export function PosterReviewModal({
   // refresh, whichever way the sheet is closed.
   const closeSheet = () => {
     onClose();
-    if (approvedHere) onComplete();
+    if (approvedHere) onComplete({ ratingOffered: showRatingForm });
   };
 
   const handleHeaderClose = () => {
     if (showRevisionForm) { setShowRevisionForm(false); return; }
-    // Steps back one at a time: "Yes, pay" → "Approve and pay" → closed.
-    if (showPayConfirm) { setShowPayConfirm(false); return; }
     closeSheet();
   };
 
@@ -398,15 +378,11 @@ export function PosterReviewModal({
           .trackEvent('review_submitted', { bountyId: String(bountyId), role: 'poster' })
           .catch(() => {});
       }
-      // Says only what this step did: it saved a review. It used to add
-      // "Payment has been released." even from a completed job's "Leave a
-      // review", where this sheet releases nothing (and a v3 release is still
-      // settling when the rating step first appears).
-      Alert.alert(
-        'Thanks for your review',
-        `You rated ${displayHunterName} ${rating} ${rating === 1 ? 'star' : 'stars'}.`,
-        [{ text: 'OK', onPress: () => { onClose(); onComplete(); } }]
-      );
+      // Says only what this step did: it saved a review (never "Payment has
+      // been released.": from a completed job's "Leave a review" this sheet
+      // releases nothing). Shown in the sheet, not an Alert, so web sees it.
+      triggerHaptic('success');
+      setSavedRating(rating);
     } catch (err) {
       console.error('Error submitting rating:', err);
       // The stars and comment stay on screen, so "Try again" is one tap. It
@@ -417,7 +393,7 @@ export function PosterReviewModal({
           ? 'Your approval of the work already went through. Only the review was not saved. Check your connection and try again.'
           : 'Your review was not saved. Check your connection and try again.',
         [
-          { text: 'Not now', style: 'cancel', onPress: () => { onClose(); onComplete(); } },
+          { text: 'Not now', style: 'cancel', onPress: () => { onClose(); onComplete({ ratingOffered: true }); } },
           { text: 'Try again', onPress: () => { void handleSubmitRating(); } },
         ]
       );
@@ -437,7 +413,7 @@ export function PosterReviewModal({
       .trackEvent('rating_skipped', { bountyId: String(bountyId), role: 'poster' })
       .catch(() => {});
     onClose();
-    onComplete();
+    onComplete({ ratingOffered: true });
   };
 
   const formatFileSize = (bytes?: number) => {
@@ -499,9 +475,9 @@ export function PosterReviewModal({
 
   if (!visible) return null;
 
-  // Inside a step (asking for changes, or the "Yes, pay" confirmation), the
-  // header steps back one level; on the review itself it closes the sheet.
-  const steppedIn = showRevisionForm || showPayConfirm;
+  // Inside a step (asking for changes), the header steps back one level; on
+  // the review itself it closes the sheet.
+  const steppedIn = showRevisionForm;
 
   // The proof, as the design's review screen (I) shows it: photos in a grid,
   // any other file as a row. Both open the attachment viewer.
@@ -518,11 +494,35 @@ export function PosterReviewModal({
 
   // Shared by the normal flow (after approval) and startOnRating (a completed
   // job's "Leave a review", which may have no submission row to show).
+  const ratingSavedView = savedRating != null ? (
+    <View
+      style={s.ratingFormContainer}
+      accessibilityRole="alert"
+      accessibilityLiveRegion="polite"
+      testID="rating-saved"
+    >
+      <MaterialIcons name="check-circle" size={64} color={theme.success} />
+      <Text style={s.ratingTitle}>Thanks, your rating was saved</Text>
+      <Text style={s.ratingSubtitle}>
+        {`You gave ${displayHunterName} ${savedRating} ${savedRating === 1 ? 'star' : 'stars'}.`}
+      </Text>
+      <TouchableOpacity
+        accessibilityRole="button"
+        style={s.primaryButton}
+        onPress={() => { onClose(); onComplete({ ratingOffered: true }); }}
+        testID="rating-saved-done"
+      >
+        <Text style={s.buttonText}>Done</Text>
+      </TouchableOpacity>
+    </View>
+  ) : null;
+
   const ratingForm = (
     <KeyboardAwareScrollView
       style={s.scrollView}
       contentContainerStyle={[s.content, { paddingBottom: insets.bottom + 20 }]}
     >
+      {ratingSavedView ?? (
       <View style={s.ratingFormContainer}>
         {approvedHere && (
           // The release's only confirmation used to be a haptic. Announced
@@ -545,13 +545,13 @@ export function PosterReviewModal({
         )}
         <MaterialIcons name="star" size={64} color={theme.warningText} />
         <Text style={s.ratingTitle}>Rate {hunterName}</Text>
-        <Text style={s.ratingSubtitle}>How would you rate their work on this bounty?</Text>
+        <Text style={s.ratingSubtitle}>How did they do on this job?</Text>
         <View style={s.ratingStarsContainer}>
           <RatingStars rating={rating} onRatingChange={setRating} size="large" />
         </View>
         <TextInput
           style={s.commentInput}
-          placeholder="Add an optional comment (visible to hunter)..."
+          placeholder={`Add a comment if you like (${displayHunterName} can see it)`}
           placeholderTextColor={theme.textDisabled}
           value={ratingComment}
           onChangeText={setRatingComment}
@@ -587,6 +587,7 @@ export function PosterReviewModal({
           <Text style={s.skipRatingText}>Skip for now</Text>
         </TouchableOpacity>
       </View>
+      )}
     </KeyboardAwareScrollView>
   );
 
@@ -766,68 +767,31 @@ export function PosterReviewModal({
                 />
               </View>
 
-              {/* Two steps, both plain buttons: "Approve and pay $X" only opens
-                  the confirmation; "Yes, pay $X" is the one tap that releases.
-                  A screen reader completes it with two double taps, no drag. */}
-              {!showPayConfirm ? (
-                <TouchableOpacity
-                  accessibilityRole="button"
-                  style={[s.payPrimaryButton, isProcessing && s.buttonDisabled]}
-                  onPress={() => { if (!isProcessing) setShowPayConfirm(true); }}
-                  disabled={isProcessing}
-                  accessibilityLabel={payPrimaryLabel}
-                  accessibilityHint="Asks you to confirm first."
-                  accessibilityState={{ disabled: isProcessing }}
-                  testID="approve-pay-button"
-                >
-                  <MaterialIcons name="check-circle" size={20} color="#fff" />
-                  <Text style={s.buttonText}>{payPrimaryLabel}</Text>
-                </TouchableOpacity>
-              ) : (
-                <View style={s.payConfirmCard} testID="approve-pay-confirm">
-                  <Text
-                    ref={payConfirmQuestionRef}
-                    style={s.payConfirmQuestion}
-                    accessibilityRole="header"
-                  >
-                    {payConfirmQuestion}
-                  </Text>
-                  <Text style={s.payConfirmBody}>{"Only approve if the job is finished. This can't be undone."}</Text>
-                  <TouchableOpacity
-                    accessibilityRole="button"
-                    style={[s.payPrimaryButton, isProcessing && s.buttonDisabled]}
-                    onPress={() => { void handleApprove(); }}
-                    disabled={isProcessing}
-                    accessibilityLabel={isProcessing ? payBusyLabel : payYesLabel}
-                    accessibilityHint={isProcessing ? undefined : "This can't be undone."}
-                    accessibilityState={{ disabled: isProcessing, busy: isProcessing }}
-                    testID="approve-pay-yes"
-                  >
-                    {isProcessing ? (
-                      <ActivityIndicator size="small" color="#fff" />
-                    ) : (
-                      <Text style={s.buttonText}>{payYesLabel}</Text>
-                    )}
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    accessibilityRole="button"
-                    style={[s.payNotYetButton, isProcessing && s.buttonDisabled]}
-                    onPress={() => setShowPayConfirm(false)}
-                    disabled={isProcessing}
-                    accessibilityLabel="Go back"
-                    accessibilityHint="Goes back without paying anything."
-                    accessibilityState={{ disabled: isProcessing }}
-                    testID="approve-pay-not-yet"
-                  >
-                    <Text style={s.payNotYetText}>Go back</Text>
-                  </TouchableOpacity>
-                </View>
-              )}
+              {/* One button: approving pays out. */}
+              <TouchableOpacity
+                accessibilityRole="button"
+                style={[s.payPrimaryButton, isProcessing && s.buttonDisabled]}
+                onPress={() => { void handleApprove(); }}
+                disabled={isProcessing}
+                accessibilityLabel={isProcessing ? payBusyLabel : payPrimaryLabel}
+                accessibilityHint={isProcessing ? undefined : "Pays now. This can't be undone."}
+                accessibilityState={{ disabled: isProcessing, busy: isProcessing }}
+                testID="approve-pay-button"
+              >
+                {isProcessing ? (
+                  <ActivityIndicator size="small" color="#fff" />
+                ) : (
+                  <>
+                    <MaterialIcons name="check-circle" size={20} color="#fff" />
+                    <Text style={s.buttonText}>{payPrimaryLabel}</Text>
+                  </>
+                )}
+              </TouchableOpacity>
 
               <View style={s.warningActions}>
                 <TouchableOpacity accessibilityRole="button"
                   style={[s.warningCancelButton, isProcessing && s.buttonDisabled]}
-                  onPress={() => { setShowPayConfirm(false); setShowRevisionForm(true); }}
+                  onPress={() => setShowRevisionForm(true)}
                   disabled={isProcessing}
                   accessibilityLabel="Something isn't finished"
                   accessibilityHint="Ask for a change instead of approving."
@@ -1047,7 +1011,7 @@ function makeStyles(t: AppTheme) {
     skipRatingButton: {
       paddingVertical: 12,
       paddingHorizontal: 16,
-      minHeight: 44,
+      minHeight: 48,
       justifyContent: 'center',
     },
     skipRatingText: {
@@ -1170,43 +1134,6 @@ function makeStyles(t: AppTheme) {
       ...EMERALD_SHADOW,
     },
     focusApprove: { gap: 18, marginBottom: 20 },
-    payConfirmCard: {
-      alignSelf: 'stretch',
-      gap: 12,
-      padding: 20,
-      borderRadius: 16,
-      borderWidth: 2,
-      borderColor: t.primary,
-      backgroundColor: t.isDark ? withAlpha(t.primary, 0.18) : t.surface,
-    },
-    payConfirmQuestion: {
-      color: t.text,
-      fontSize: 20,
-      fontWeight: '700',
-      textAlign: 'center',
-    },
-    payConfirmBody: {
-      color: t.text,
-      fontSize: 15,
-      textAlign: 'center',
-      lineHeight: 22,
-      marginBottom: 4,
-    },
-    payNotYetButton: {
-      alignSelf: 'stretch',
-      alignItems: 'center',
-      justifyContent: 'center',
-      minHeight: 52,
-      borderRadius: 12,
-      borderWidth: 1,
-      borderColor: t.isDark ? withAlpha(t.primary, 0.35) : t.border,
-      backgroundColor: t.isDark ? withAlpha(t.primary, 0.2) : t.surfaceSecondary,
-    },
-    payNotYetText: {
-      color: t.text,
-      fontSize: 16,
-      fontWeight: '600',
-    },
     warningActions: {
       alignItems: 'center',
       marginTop: 8,

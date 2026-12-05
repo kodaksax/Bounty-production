@@ -8,13 +8,18 @@
  * whose job and how much, the title, what just happened, what it means with
  * the money truth, the story so far, and one green next step. Anything else
  * you can do with the job sits behind "Other options".
+ *
+ * The photo and the words are one tap target that opens the job's own page
+ * (E2E-15: 2 of 2 helpers tapped there and nothing happened). The buttons sit
+ * below it, not inside it, so each keeps its own tap and its own
+ * screen-reader stop.
  */
 import { MaterialIcons } from '@expo/vector-icons'
 import { Image as ExpoImage } from 'expo-image'
 import * as React from 'react'
-import { useMemo, useState } from 'react'
-import { StyleSheet, Text, TouchableOpacity, View, type LayoutChangeEvent } from 'react-native'
-import { getFeaturedFlag } from '../../lib/my-jobs/format'
+import { useMemo, useRef, useState } from 'react'
+import { Pressable, StyleSheet, Text, TouchableOpacity, View, type LayoutChangeEvent } from 'react-native'
+import { FEATURED_CARD_OPEN_HINT, featuredCardOpenLabel, getFeaturedFlag } from '../../lib/my-jobs/format'
 import type { ManageAction } from '../../lib/my-jobs/manage-actions'
 import type { MyJob } from '../../lib/my-jobs/types'
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext'
@@ -31,6 +36,8 @@ export interface FeaturedJobCardProps {
   manageActions: ManageAction[]
   onPrimary: () => void
   onManageAction: (action: ManageAction) => void
+  /** Tapping the photo or the words: opens the job's own page. */
+  onOpenCard: () => void
   /** Set when the main action goes to messages, so the job's own screen stays one tap away. */
   onOpenJob?: () => void
   /** Photo height; the screen shrinks it so everything below the card fits. */
@@ -74,7 +81,7 @@ function flagColor(p: PosterPalette, kind: ReturnType<typeof getFeaturedFlag>['k
   }
 }
 
-export function FeaturedJobCard({ job, showSideLabel, manageActions, onPrimary, onManageAction, onOpenJob, heroHeight, onLayout, onBodyHeight }: FeaturedJobCardProps) {
+export function FeaturedJobCard({ job, showSideLabel, manageActions, onPrimary, onManageAction, onOpenCard, onOpenJob, heroHeight, onLayout, onBodyHeight }: FeaturedJobCardProps) {
   const { theme } = useAppThemeContext()
   const p = theme.poster
   const s = useMemo(() => makeStyles(theme), [theme])
@@ -82,58 +89,76 @@ export function FeaturedJobCard({ job, showSideLabel, manageActions, onPrimary, 
   const statusColor = toneColor(theme, job.status.tone)
   const flag = getFeaturedFlag(job)
   const side = job.side === 'posted' ? 'posted' : job.finished ? 'did' : 'doing'
+  // Everything under the photo is the words plus the buttons, measured apart.
+  const heights = useRef({ info: 0, actions: 0 })
+  const reportBodyHeight = (part: 'info' | 'actions', height: number) => {
+    heights.current[part] = height
+    const { info, actions } = heights.current
+    if (info > 0 && actions > 0) onBodyHeight?.(info + actions)
+  }
 
   return (
     <View style={s.card} onLayout={onLayout} testID="featured-job-card">
-      <View style={[s.hero, heroHeight != null && { height: heroHeight }]}>
-        {job.coverUri ? (
-          <ExpoImage
-            source={{ uri: job.coverUri }}
-            style={StyleSheet.absoluteFill}
-            contentFit="cover"
-            accessibilityLabel={job.side === 'posted' ? 'Your photo of the job' : 'Photo of the job'}
-          />
-        ) : (
-          <MaterialIcons name={job.icon} size={44} color={p.photoInk} />
-        )}
-        <View style={[s.pill, s.pillTop]} testID="featured-job-flag" accessibilityLabel={flag.text}>
-          <MaterialIcons name={flag.icon} size={18} color={flagColor(p, flag.kind)} />
-          <Text style={s.pillText}>{flag.text}</Text>
-        </View>
-        {showSideLabel ? (
-          <View style={s.heroSide}>
-            <SidePill side={side} size="large" testID={`side-label-${job.side}`} />
+      <Pressable
+        onPress={onOpenCard}
+        style={({ pressed }) => pressed && s.pressed}
+        accessibilityRole="button"
+        accessibilityLabel={featuredCardOpenLabel(job, flag.text)}
+        accessibilityHint={FEATURED_CARD_OPEN_HINT}
+        testID="featured-job-body"
+      >
+        <View style={[s.hero, heroHeight != null && { height: heroHeight }]}>
+          {job.coverUri ? (
+            <ExpoImage
+              source={{ uri: job.coverUri }}
+              style={StyleSheet.absoluteFill}
+              contentFit="cover"
+              accessibilityLabel={job.side === 'posted' ? 'Your photo of the job' : 'Photo of the job'}
+            />
+          ) : (
+            <MaterialIcons name={job.icon} size={44} color={p.photoInk} />
+          )}
+          <View style={[s.pill, s.pillTop]} testID="featured-job-flag" accessibilityLabel={flag.text}>
+            <MaterialIcons name={flag.icon} size={18} color={flagColor(p, flag.kind)} />
+            <Text style={s.pillText}>{flag.text}</Text>
           </View>
-        ) : null}
-      </View>
+          {showSideLabel ? (
+            <View style={s.heroSide}>
+              <SidePill side={side} size="large" testID={`side-label-${job.side}`} />
+            </View>
+          ) : null}
+        </View>
+
+        <View style={s.info} onLayout={(e) => reportBodyHeight('info', e.nativeEvent.layout.height)}>
+          <Text style={s.kicker} numberOfLines={1}>
+            {job.contextLine}
+          </Text>
+          <Text style={s.title} numberOfLines={3}>
+            {job.title}
+          </Text>
+
+          <View style={s.statusRow} testID="featured-job-status">
+            <MaterialIcons name={job.status.icon} size={26} color={statusColor} />
+            <Text style={[s.status, { color: statusColor }]}>{job.status.text}</Text>
+          </View>
+          {job.detail ? <Text style={s.detail}>{job.detail}</Text> : null}
+
+          {job.historyLine ? (
+            <View style={s.history}>
+              <MaterialIcons name="history" size={18} color={p.ink2} />
+              <Text style={s.historyText}>{job.historyLine}</Text>
+            </View>
+          ) : null}
+        </View>
+      </Pressable>
 
       <View
-        style={s.body}
+        style={s.actions}
         onLayout={(e) => {
           // Opening the options should scroll, not squeeze the photo.
-          if (!optionsOpen) onBodyHeight?.(e.nativeEvent.layout.height)
+          if (!optionsOpen) reportBodyHeight('actions', e.nativeEvent.layout.height)
         }}
       >
-        <Text style={s.kicker} numberOfLines={1}>
-          {job.contextLine}
-        </Text>
-        <Text style={s.title} accessibilityRole="header" numberOfLines={3}>
-          {job.title}
-        </Text>
-
-        <View style={s.statusRow} testID="featured-job-status">
-          <MaterialIcons name={job.status.icon} size={26} color={statusColor} />
-          <Text style={[s.status, { color: statusColor }]}>{job.status.text}</Text>
-        </View>
-        {job.detail ? <Text style={s.detail}>{job.detail}</Text> : null}
-
-        {job.historyLine ? (
-          <View style={s.history}>
-            <MaterialIcons name="history" size={18} color={p.ink2} />
-            <Text style={s.historyText}>{job.historyLine}</Text>
-          </View>
-        ) : null}
-
         <TouchableOpacity
           onPress={onPrimary}
           style={s.cta}
@@ -201,7 +226,10 @@ function makeStyles(t: AppTheme) {
     pillTop: { top: 14, left: 14 },
     pillText: { color: p.ink, fontSize: 15, fontWeight: '800' },
     heroSide: { position: 'absolute', bottom: 14, left: 14 },
-    body: { paddingTop: 22, paddingHorizontal: 22, paddingBottom: 24, gap: 10 },
+    pressed: { opacity: 0.88 },
+    // The words, then the buttons: 16 between them, as the CTA's old 6 + gap 10.
+    info: { paddingTop: 22, paddingHorizontal: 22, gap: 10 },
+    actions: { paddingTop: 16, paddingHorizontal: 22, paddingBottom: 24, gap: 10 },
     kicker: { color: p.ink2, fontSize: 15, fontWeight: '700' },
     title: { color: p.ink, fontSize: FOCUS.featureTitle, fontWeight: '800', lineHeight: 30, letterSpacing: -0.3 },
     statusRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingTop: 2 },
@@ -218,7 +246,6 @@ function makeStyles(t: AppTheme) {
     },
     historyText: { flex: 1, color: p.ink2, fontSize: 15, lineHeight: 22 },
     cta: {
-      marginTop: 6,
       minHeight: FOCUS.featureAction,
       borderRadius: 18,
       backgroundColor: p.g,

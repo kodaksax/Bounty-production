@@ -30,7 +30,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { AcceptFundingGate } from '../../../components/accept-funding-gate';
 import { EditPostingModal } from '../../../components/edit-posting-modal';
 import { NotFoundScreen } from '../../../components/not-found-screen';
+import { addBountyDetails, canAddBountyDetails } from '../../../lib/services/bounty-add-details';
 import {
+  AddDetailsSheet,
   ApplicantProfile,
   FourQuestions,
   HelpSheet,
@@ -42,10 +44,12 @@ import {
   PosterButton,
   ProofPhotos,
   StageFooter,
+  StageInlineActions,
   StageToast,
   StarRating,
   StorySoFar,
   WorkspaceHeader,
+  WorkspaceTopBar,
   WorkspaceLayout,
   type OtherOption,
 } from '../../../components/poster';
@@ -61,6 +65,7 @@ import { formatExactAddress, useBountyExactLocation } from '../../../hooks/useBo
 import { useBountyLifecycle } from '../../../hooks/useBountyLifecycle';
 import { useClosedOffers, useHireTime, useJobConversation, usePendingApplicants } from '../../../hooks/useJobWorkspaceData';
 import { useHireBanner } from '../../../hooks/useHireBanner';
+import { useJobStory } from '../../../hooks/useJobStory';
 import { usePayingSlow } from '../../../hooks/usePayingSlow';
 import { FOCUS_POLICY } from '../../../lib/constants/focus-policy';
 import { lastPersonMessageAt, resolveHiredPhase } from '../../../lib/utils/hired-phase';
@@ -96,13 +101,14 @@ import { isPhase2Bounty, isV3Bounty } from '../../../lib/utils/payment-architect
 import {
   describeApplicant,
   describeApplicantBrief,
-  describePosterStage,
   formatClock,
   posterHeaderMeta,
   type OpenJobCharge,
   type PosterActionKey,
 } from '../../../lib/utils/poster-stage-copy';
+import { jobStage } from '../../../lib/utils/job-stage';
 import { formatPublicLocation } from '../../../lib/utils/public-location';
+import { jobStory } from '../../../lib/utils/job-story-copy';
 import { markBountyRemovedLocally } from '../../../lib/utils/bounty-visibility';
 import { shareBounty } from '../../../lib/utils/share-utils';
 import { useWallet } from '../../../lib/wallet-context';
@@ -163,6 +169,7 @@ export default function BountyDashboard() {
 
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
+  const [showAddDetails, setShowAddDetails] = useState(false);
   const [busyAction, setBusyAction] = useState<PosterActionKey | 'delete' | 'choose' | 'pass' | null>(null);
   const [toast, setToast] = useState<string | null>(posted === '1' || posted === 'true' ? 'Your job is posted.' : null);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -170,6 +177,10 @@ export default function BountyDashboard() {
   const [personIndex, setPersonIndex] = useState<number | null>(null);
   const [stars, setStars] = useState(0);
   const [alreadyRated, setAlreadyRated] = useState(false);
+  // The review sheet already asked for a rating this visit (after paying, or
+  // from "Send rating"): the finished page doesn't ask a second time
+  // (Whole-Job Test rerun: a sheet, then stars again on the finished page).
+  const [ratingOfferedHere, setRatingOfferedHere] = useState(false);
   const { ask: askConfirm, dialog: confirmDialog } = useConfirmDialog();
   const { refundEscrow, refreshFromApi } = useWallet();
   // Blocks a second tap from re-entering the refund while one is in flight.
@@ -214,6 +225,15 @@ export default function BountyDashboard() {
   // the pair's messages and who else's offers closed (E2E-04/05).
   const hiredWorking = isPoster && !!helperId && bounty?.status === 'in_progress';
   const closedOffers = useClosedOffers(bounty?.id != null ? String(bounty.id) : null, hiredWorking);
+  // "The story so far" from the server's event log, on the stages that show
+  // it (hired, working, a change asked for, cancelling: describePosterStage).
+  const storyShown =
+    isPoster && !!helperId && (bounty?.status === 'in_progress' || String(bounty?.status) === 'cancellation_requested');
+  const jobStoryRead = useJobStory(
+    bounty?.id != null ? String(bounty.id) : null,
+    storyShown,
+    `${bounty?.status ?? ''}:${submission?.status ?? ''}:${(submission as any)?.revision_count ?? ''}`
+  );
   // "You chose Ana. Ana is your helper now." until the poster dismisses it.
   const hireBanner = useHireBanner(routeBountyId);
   const refreshWallet = useCallback(async () => {
@@ -320,6 +340,9 @@ export default function BountyDashboard() {
   // Editing is only honest while the terms can still legally change: open,
   // nobody hired, and nobody has applied on the current terms yet.
   const canEditTerms = !!bounty && bounty.status === 'open' && !bounty.accepted_by && applicationCount === 0;
+  // Once the terms are locked the poster can still add to the description
+  // (#1049): dated, under what was there, nothing rewritten.
+  const canAddDetails = !canEditTerms && canAddBountyDetails(bounty);
 
   const explainEditLocked = useCallback(() => {
     if (!bounty) return;
@@ -327,21 +350,29 @@ export default function BountyDashboard() {
     Alert.alert(title, message);
   }, [bounty, applicationCount]);
 
+  // "Edit" or "Add details": the full editor while the terms can change,
+  // the add-only sheet once they can't, and an explanation when neither.
+  const openDetailsEditor = useCallback(() => {
+    if (canEditTerms) setShowEditModal(true);
+    else if (canAddDetails) setShowAddDetails(true);
+    else explainEditLocked();
+  }, [canEditTerms, canAddDetails, explainEditLocked]);
+
   // Waits for the bounty so a notification for a bounty that has since been
   // applied to or hired can't open the editor over agreed terms.
   React.useEffect(() => {
     if (openEdit !== 'true' || autoOpenEditHandledRef.current) return;
     if (isLoading || !bounty || role !== 'poster') return;
     autoOpenEditHandledRef.current = true;
-    if (canEditTerms) setShowEditModal(true);
-    else explainEditLocked();
-  }, [openEdit, isLoading, bounty, role, canEditTerms, explainEditLocked]);
+    openDetailsEditor();
+  }, [openEdit, isLoading, bounty, role, openDetailsEditor]);
 
   const reloadAll = useCallback(async () => {
     await refresh();
     reloadApplicants();
     conversation.reload();
-  }, [refresh, reloadApplicants, conversation]);
+    jobStoryRead.reload();
+  }, [refresh, reloadApplicants, conversation, jobStoryRead]);
 
   const onRefresh = useCallback(async () => {
     setIsRefreshing(true);
@@ -558,6 +589,19 @@ export default function BountyDashboard() {
     [bounty, refresh]
   );
 
+  // A refusal throws; the sheet shows its message and stays open.
+  const handleAddDetails = useCallback(
+    async (text: string) => {
+      if (!bounty) return;
+      await addBountyDetails(bounty.id, text);
+      setShowAddDetails(false);
+      setDetailsOpen(true);
+      setToast('Added to your job details.');
+      await refresh();
+    },
+    [bounty, refresh]
+  );
+
   // ── J.4: take this job down (nobody chosen) ──────────────────────────────
   // The same refund-then-delete path as My Jobs (lib/services/bounty-cancel-refund.ts).
   const runCancel = useCallback(
@@ -645,6 +689,9 @@ export default function BountyDashboard() {
   // A hired job also waits for the hire time, the pair's messages and the
   // closed offers, so "hired", "working" and "silent" are never guessed.
   const hiredReady = !hiredWorking || (hire.loaded && conversation.loaded && closedOffers.ready);
+  // And for the story's read, so it never paints one version and changes
+  // under the reader.
+  const storyReady = jobStoryRead.status !== 'loading';
   const stageReady =
     !isAuthLoading &&
     !isLoading &&
@@ -654,6 +701,7 @@ export default function BountyDashboard() {
     (!isPoster || depositChecked) &&
     ratedReady &&
     hiredReady &&
+    storyReady &&
     hireBanner.ready;
 
   // Hired, nothing sent yet: hired / working / silent, from the helper's own
@@ -676,7 +724,7 @@ export default function BountyDashboard() {
 
   const view = useMemo(() => {
     if (!bounty || !state) return null;
-    return describePosterStage({
+    return jobStage('poster', {
       bounty: bounty as any,
       lifecycle: state,
       helperName,
@@ -693,17 +741,16 @@ export default function BountyDashboard() {
           }
         : null,
       openJobCharge,
-      // Hired but the phase's reads aren't in yet (the moment right after
-      // choosing someone, when the page is already showing): "Ana is your
-      // helper" is true whatever the phase turns out to be; "working" isn't
-      // (found on the staging hire replay, E2E-05).
-      hired: hiredPhase ?? (hiredWorking ? { phase: 'hired', hiredAt: hireAt, silentSince: null, othersClosed: [] } : null),
+      // Null until the phase's reads are in: jobStage then says "hired",
+      // never "working" (E2E-05).
+      hired: hiredPhase,
+      hiredAt: hireAt,
       paymentConfirmingFor: unresolvedDeposit?.hunterName ?? null,
       justPosted: posted === '1' || posted === 'true',
       expiryHours: expiryPolicy.expiryHours,
-      canRate: !alreadyRated,
+      canRate: !alreadyRated && !ratingOfferedHere,
       payingSlow,
-    });
+    }).view;
   }, [
     bounty,
     state,
@@ -716,12 +763,12 @@ export default function BountyDashboard() {
     currentUserId,
     openJobCharge,
     hiredPhase,
-    hiredWorking,
     hireAt,
     unresolvedDeposit,
     posted,
     expiryPolicy.expiryHours,
     alreadyRated,
+    ratingOfferedHere,
     payingSlow,
   ]);
 
@@ -743,8 +790,7 @@ export default function BountyDashboard() {
           goBack();
           return;
         case 'add_details':
-          if (canEditTerms) setShowEditModal(true);
-          else explainEditLocked();
+          openDetailsEditor();
           return;
         case 'see_people':
           setPersonIndex(0);
@@ -779,8 +825,7 @@ export default function BountyDashboard() {
       view,
       posted,
       goBack,
-      canEditTerms,
-      explainEditLocked,
+      openDetailsEditor,
       openThread,
       helperId,
       currentUserId,
@@ -882,15 +927,23 @@ export default function BountyDashboard() {
   });
   const heldAmount = bounty.is_for_honor ? null : formatJobAmount(bounty.amount);
   const cancelLabel = openJobCharge === 'held' ? 'Cancel and refund' : 'Take this job down';
+  const addDetailsItem: OtherOption = {
+    key: 'add_details',
+    label: 'Add details',
+    icon: 'post-add',
+    onPress: () => setShowAddDetails(true),
+  };
   const moreItems: OtherOption[] = canPosterCancelBounty(bounty)
     ? [
-        {
-          key: 'edit',
-          label: 'Edit job details',
-          icon: canEditTerms ? 'edit' : 'lock-outline',
-          onPress: canEditTerms ? () => setShowEditModal(true) : explainEditLocked,
-          disabledReason: canEditTerms ? undefined : 'Explains why the details are locked',
-        },
+        canAddDetails
+          ? addDetailsItem
+          : {
+              key: 'edit',
+              label: 'Edit job details',
+              icon: canEditTerms ? 'edit' : 'lock-outline',
+              onPress: canEditTerms ? () => setShowEditModal(true) : explainEditLocked,
+              disabledReason: canEditTerms ? undefined : 'Explains why the details are locked',
+            },
         {
           key: 'take_down',
           label: cancelLabel,
@@ -900,7 +953,9 @@ export default function BountyDashboard() {
           onPress: () => void handleCancelAndRefund(),
         },
       ]
-    : [];
+    : canAddDetails
+      ? [addDetailsItem]
+      : [];
 
   // ── D: one person at a time ──────────────────────────────────────────────
   const person = shownPerson;
@@ -916,8 +971,32 @@ export default function BountyDashboard() {
     personScreen = (
       <WorkspaceLayout
         testID="poster-person-view"
+        topBar={<WorkspaceTopBar onBack={() => setPersonIndex(null)} backLabel="Your job" onHelp={() => setHelpOpen(true)} />}
         footer={
           <PinnedFooter>
+            {/* Buttons, never a swipe: ask and next stay pinned with choose so
+                the poster never scrolls to find them; previous sits in the body. */}
+            <View style={s.personNav}>
+              <PosterButton
+                kind="secondary"
+                label={`Ask ${personView.first} a question`}
+                onPress={() => {
+                  markEngaged('message');
+                  openThread(String((person as any).hunter_id ?? ''));
+                }}
+                style={s.flex}
+                testID="person-ask"
+              />
+              <PosterButton
+                kind="neutral"
+                label="Next person"
+                trailingIcon="chevron-right"
+                disabled={personIndex >= applicants.length - 1}
+                onPress={() => setPersonIndex(Math.min(applicants.length - 1, personIndex + 1))}
+                style={s.flex}
+                testID="person-next"
+              />
+            </View>
             <PosterButton
               label={`Choose ${personView.first}`}
               loading={busyAction === 'choose'}
@@ -934,6 +1013,7 @@ export default function BountyDashboard() {
         }
       >
         <WorkspaceHeader
+          hideTopBar
           onBack={() => setPersonIndex(null)}
           backLabel="Your job"
           onHelp={() => setHelpOpen(true)}
@@ -959,28 +1039,6 @@ export default function BountyDashboard() {
           note={personView.note}
           facts={personView.facts.map((f) => ({ icon: f.icon as IconName, text: f.text, muted: f.muted, kind: f.kind }))}
         />
-        {/* Buttons, never a swipe: previous, ask, next. */}
-        <View style={s.personNav}>
-          <PosterButton
-            kind="secondary"
-            label={`Ask ${personView.first} a question`}
-            onPress={() => {
-              markEngaged('message');
-              openThread(String((person as any).hunter_id ?? ''));
-            }}
-            style={s.flex}
-            testID="person-ask"
-          />
-          <PosterButton
-            kind="neutral"
-            label="Next person"
-            trailingIcon="chevron-right"
-            disabled={personIndex >= applicants.length - 1}
-            onPress={() => setPersonIndex(Math.min(applicants.length - 1, personIndex + 1))}
-            style={s.flex}
-            testID="person-next"
-          />
-        </View>
         {personIndex > 0 ? (
           <PosterButton
             kind="text"
@@ -1010,30 +1068,20 @@ export default function BountyDashboard() {
       label: item.name || `Photo ${i + 1}`,
       onPress: handleReviewSubmission,
     }));
-  // DESIGN-GAP: bounty_events is admin-only (RLS), so "the story so far" is
-  // rebuilt from this job's own timestamps (posted, chosen), not an event log.
-  // TODO(E): a participant-readable event log for the full story.
-  const story: { when: string; what: string }[] = [];
-  const postedDay = formatJobDay(bounty.created_at);
-  if (postedDay) story.push({ when: capitalizeDay(postedDay), what: 'You posted the job' });
-  const hiredDay = formatJobDay(hireAt);
-  if (hiredDay && helperName) {
-    story.push({
-      when: capitalizeDay(hiredDay),
-      what:
-        bounty.is_for_honor || bounty.funding_mode === 'at_post'
-          ? `You chose ${helperFirst}`
-          : `You chose ${helperFirst} and paid ${formatJobAmount(bounty.amount)} into Bounty`,
-    });
-  }
-  const talkDay = formatJobDay(conversation.firstTalk?.at);
-  if (talkDay && conversation.firstTalk && helperName) {
-    // Not "agreed Saturday": an agreed time isn't stored, only that they wrote.
-    story.push({
-      when: capitalizeDay(talkDay),
-      what: conversation.firstTalk.mine ? `You messaged ${helperFirst}` : `${HelperFirst} messaged you`,
-    });
-  }
+  // From the server's event log (get_job_story); the job's own timestamps
+  // only if that read failed.
+  const story = jobStory({
+    status: jobStoryRead.status,
+    side: 'poster',
+    rows: jobStoryRead.rows,
+    otherName: helperName,
+    firstTalk: conversation.firstTalk,
+    fallback: {
+      postedAt: bounty.created_at,
+      hiredAt: hireAt,
+      paidOnHire: bounty.is_for_honor || bounty.funding_mode === 'at_post' ? null : bounty.amount,
+    },
+  });
   const lastMessage = conversation.lastFromOther;
 
   const workspace = (
@@ -1041,16 +1089,19 @@ export default function BountyDashboard() {
       refreshing={isRefreshing}
       onRefresh={onRefresh}
       testID="poster-workspace"
+      topBar={<WorkspaceTopBar onBack={goBack} onHelp={() => setHelpOpen(true)} />}
       footer={
         <StageFooter
           primary={view.primary}
           secondary={view.secondary}
           onAction={(key) => void handleAction(key)}
           busyKey={busyAction && busyAction !== 'delete' && busyAction !== 'choose' && busyAction !== 'pass' ? busyAction : null}
+          inlineSecondaryAtLargeText
         />
       }
     >
       <WorkspaceHeader
+        hideTopBar
         onBack={goBack}
         onHelp={() => setHelpOpen(true)}
         icon={icon}
@@ -1082,6 +1133,14 @@ export default function BountyDashboard() {
       {toast ? <StageToast text={toast} onHide={() => setToast(null)} /> : null}
 
       <FourQuestions now={view.now} means={view.means} money={view.money} after={view.after} moneyTestID="bounty-payment-state" />
+      <StageInlineActions
+        secondary={view.secondary}
+        onAction={(key) => void handleAction(key)}
+        busyKey={busyAction && busyAction !== 'delete' && busyAction !== 'choose' && busyAction !== 'pass' ? busyAction : null}
+      />
+
+      {/* E2E-17: the same deadline the helper sees, only while FOCUS_POLICY.reviewWindow is set. */}
+      {view.show.deadline ? <NoteBox tone="i" icon="schedule" text={view.show.deadline} testID="review-deadline" /> : null}
 
       {view.show.helperIdLine && helperName && typeof otherParty.idVerified === 'boolean' ? (
         <IdCheckLine name={helperName} verified={otherParty.idVerified} />
@@ -1143,13 +1202,16 @@ export default function BountyDashboard() {
         </>
       ) : null}
 
-      {moreItems.length > 0 ? (
-        <OtherOptions items={moreItems} initiallyOpen={view.moreOpen} testID="bounty-manage-actions" />
-      ) : working && helperId ? (
+      {working && helperId ? (
         <Text style={s.smallMuted} testID="bounty-manage-locked">
           {/* True in every hired stage (hired, working, silent): never "working on this" before they are. */}
-          {`${HelperFirst} is your helper on this job, so it can't be edited or taken down. If something's wrong, tap Help.`}
+          {canAddDetails
+            ? `${HelperFirst} is your helper on this job, so its price, place and time can't change, and it can't be taken down. You can still add details. If something's wrong, tap Help.`
+            : `${HelperFirst} is your helper on this job, so it can't be edited or taken down. If something's wrong, tap Help.`}
         </Text>
+      ) : null}
+      {moreItems.length > 0 ? (
+        <OtherOptions items={moreItems} initiallyOpen={view.moreOpen} testID="bounty-manage-actions" />
       ) : null}
 
       <JobDetails
@@ -1180,6 +1242,15 @@ export default function BountyDashboard() {
       {showEditModal && (
         <EditPostingModal visible={showEditModal} bounty={bounty} onClose={() => setShowEditModal(false)} onSave={handleSaveEdit} />
       )}
+      {canAddDetails ? (
+        <AddDetailsSheet
+          visible={showAddDetails}
+          currentDescription={bounty.description}
+          hired={!!helperId}
+          onClose={() => setShowAddDetails(false)}
+          onSave={handleAddDetails}
+        />
+      ) : null}
 
       {!!bounty.accepted_by && (
         <PosterReviewModal
@@ -1198,7 +1269,8 @@ export default function BountyDashboard() {
             closeReview();
             void reloadAll();
           }}
-          onComplete={() => {
+          onComplete={(outcome) => {
+            if (outcome?.ratingOffered) setRatingOfferedHere(true);
             closeReview();
             void reloadAll();
           }}
@@ -1252,11 +1324,6 @@ export default function BountyDashboard() {
       }
     />
   );
-}
-
-/** "today" → "Today", "Monday" stays; for the start of a line. */
-function capitalizeDay(day: string): string {
-  return day ? day.charAt(0).toUpperCase() + day.slice(1) : day;
 }
 
 /** The job's own details, collapsed: description, place, timing, skills, and Share. */
@@ -1336,8 +1403,7 @@ function makeStyles(p: PosterPalette) {
     hireBanner: { gap: 4 },
     centered: { flex: 1, backgroundColor: p.bg, justifyContent: 'center', gap: 12, padding: 24 },
     flex: { flex: 1 },
-    personNav: { flexDirection: 'row', gap: 10 },
-    smallMuted: { color: p.ink2, fontSize: 15, lineHeight: 22 },
+    personNav: { flexDirection: 'row', gap: 10 },    smallMuted: { color: p.ink2, fontSize: 15, lineHeight: 22 },
     h2: { color: p.ink, fontSize: 20, fontWeight: '800', paddingTop: 4 },
     details: { borderTopWidth: 1, borderBottomWidth: 1, borderColor: p.line },
     detailsToggle: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 56 },

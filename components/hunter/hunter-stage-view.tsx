@@ -21,8 +21,11 @@ import {
   OtherOptions,
   ReceiptRows,
   StageFooter,
+  StageInlineActions,
+  StorySoFar,
   StageToast,
   WorkspaceHeader,
+  WorkspaceTopBar,
   WorkspaceLayout,
   type HelpOption,
   type OtherOption,
@@ -50,6 +53,8 @@ export interface HunterStageViewProps {
   yourNote?: string | null;
   /** H.7: the poster's latest message. */
   lastMessage?: { text: string; at: string } | null;
+  /** H.7 / M.3: "The story so far" (lib/utils/job-story-copy.ts). */
+  story?: { when: string; what: string }[] | null;
   /** H.10. */
   receipt?: { label: string; value: string; strong?: boolean }[] | null;
   /** H.10: RateCounterpartyCard. */
@@ -92,16 +97,19 @@ export function HunterStageScreen(props: HunterStageViewProps) {
       refreshing={props.refreshing}
       onRefresh={props.onRefresh}
       testID="hunter-workspace"
+      topBar={<WorkspaceTopBar onBack={props.onBack} onHelp={props.help.open} />}
       footer={
         <StageFooter
           primary={view.primary}
           secondary={view.secondary}
           onAction={props.onAction}
           busyKey={props.busyKey ?? null}
+          inlineSecondaryAtLargeText
         />
       }
     >
       <WorkspaceHeader
+        hideTopBar
         onBack={props.onBack}
         onHelp={props.help.open}
         icon={getBountyCategoryIcon(bounty.category ?? undefined) as IconName}
@@ -115,6 +123,7 @@ export function HunterStageScreen(props: HunterStageViewProps) {
       {props.toast ? <StageToast text={props.toast} onHide={props.onToastHide} /> : null}
 
       <FourQuestions now={view.now} means={view.means} money={view.money} after={view.after} />
+      <StageInlineActions secondary={view.secondary} onAction={props.onAction} busyKey={props.busyKey ?? null} />
 
       {view.show.deadline ? <NoteBox tone="i" icon="schedule" text={view.show.deadline} testID="review-deadline" /> : null}
 
@@ -139,6 +148,8 @@ export function HunterStageScreen(props: HunterStageViewProps) {
           testID="last-poster-message"
         />
       ) : null}
+
+      {view.show.story && props.story ? <StorySoFar items={props.story} /> : null}
 
       {view.show.receipt && props.receipt ? <ReceiptRows rows={props.receipt} testID="hunter-receipt" /> : null}
       {props.rating}

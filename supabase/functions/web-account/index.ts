@@ -58,7 +58,6 @@ import {
   payoutStageV1,
   payoutStageV2,
   payoutStageV3,
-  platformFeePercent,
   releaseMayStart,
   releaseRoute,
   type Role,
@@ -68,6 +67,7 @@ import {
 } from './logic.ts'
 // The app's own My jobs and job-thread rules, bundled (scripts/build-web-app-rules.mjs).
 import { assembleWebMyJobs, describeWebThread } from '../_shared/generated/app-rules.js'
+import { PlatformFeeSettingError, readPlatformFeeSetting } from '../_shared/platform-fee.ts'
 
 const DEFAULT_ALLOWED_ORIGINS = ['https://www.bountyfinder.net', 'https://bountyfinder.net']
 const ACTIVE_DISPUTE_STATUSES = ['open', 'under_review', 'stripe_dispute']
@@ -162,8 +162,16 @@ Deno.serve(async (req: Request) => {
     global: { headers: { Authorization: authHeader } },
   })
 
-  // Same variable, same default as the release endpoints.
-  const feePercent = platformFeePercent(Deno.env.get('PLATFORM_FEE_PERCENT'))
+  // Same variable and rule as the release endpoints: no default. A missing or
+  // different fee would show a take-home the release won't pay, so every
+  // route that shows one refuses (the catch at the bottom answers 500 with
+  // the code). Read on use, not up front: /message, /accept and /payout-link
+  // show no money and keep working while the setting is wrong.
+  const feeSetting = readPlatformFeeSetting(Deno.env.get('PLATFORM_FEE_PERCENT'))
+  const feePercent = (): number => {
+    if (!feeSetting.ok) throw new PlatformFeeSettingError(feeSetting)
+    return feeSetting.percent
+  }
 
   // ── loaders ──────────────────────────────────────────────────────────────
 
@@ -251,8 +259,9 @@ Deno.serve(async (req: Request) => {
 
     const baseReceipt = (b: any) => {
       const amountCents = Math.round(Number(b.amount || 0) * 100)
-      const net = hunterNetCents(Number(b.amount || 0), feePercent)
-      return { amount_cents: amountCents, fee_cents: amountCents - net, hunter_net_cents: net, fee_percent: feePercent }
+      const fee = feePercent()
+      const net = hunterNetCents(Number(b.amount || 0), fee)
+      return { amount_cents: amountCents, fee_cents: amountCents - net, hunter_net_cents: net, fee_percent: fee }
     }
 
     const [bpRes, v3Res, v1Res] = await Promise.all([
@@ -659,7 +668,7 @@ Deno.serve(async (req: Request) => {
           created_at: b.created_at,
         },
         role,
-        fee_percent: feePercent,
+        fee_percent: feePercent(),
         hunter_net_cents: b.is_for_honor ? 0 : state.receipt.hunter_net_cents,
         // Only the poster and the hired hunter see where the money is.
         payout_stage: role === 'poster' || b.accepted_by === userId ? state.payoutStage : null,
@@ -1088,6 +1097,10 @@ Deno.serve(async (req: Request) => {
 
     return reply({ error: 'Not found', code: 'not_found' }, 404)
   } catch (err) {
+    if (err instanceof PlatformFeeSettingError) {
+      console.error('[web-account] refused:', err.message)
+      return reply({ error: "We can't show this job right now. Please try again later.", code: err.code }, 500)
+    }
     console.error('[web-account] unhandled', err)
     return reply({ error: 'Something went wrong. Please try again.', code: 'server_error' }, 500)
   }

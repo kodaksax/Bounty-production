@@ -27,29 +27,29 @@ export function getDisputeReasonOptions(
     if (!opts.workSubmitted) {
       options.push({
         code: 'hunter_unresponsive',
-        label: "Hunter hasn't responded",
-        help: "Bounty support contacts the hunter. If they can't finish, support can return your escrow.",
+        label: "Your helper hasn't replied",
+        help: "We'll contact your helper. If they can't do the job, Bounty gives you back the money it holds for it.",
       });
     }
     if (opts.workSubmitted) {
       options.push({
         code: 'work_quality',
         label: "Work doesn't match the job",
-        help: 'Support looks at the submission and the job description, then decides how the escrow is settled.',
+        help: "We look at the work they sent and the job description, then decide who gets the money Bounty holds.",
       });
     }
     options.push(
       {
         code: 'missed_deadline',
         label: 'Missed the agreed time',
-        help: 'Support checks what was agreed in your messages and settles the escrow.',
+        help: 'We check what you agreed in your messages, then decide who gets the money Bounty holds.',
       },
       {
         code: 'scope_disagreement',
         label: 'We disagree about the job',
-        help: 'Support reviews your messages and the job description with both of you.',
+        help: 'We read your messages and the job description with both of you.',
       },
-      { code: 'other', label: 'Something else', help: 'Tell us what happened and support will follow up.' }
+      { code: 'other', label: 'Something else', help: "Tell us what happened and we'll follow up." }
     );
     return options;
   }
@@ -61,28 +61,28 @@ export function getDisputeReasonOptions(
   if (opts.workSubmitted && REVIEW_WINDOW_ENABLED) {
     options.push({
       code: 'poster_unresponsive',
-      label: "Poster hasn't responded",
-      help: "Your work is already with the poster. If they don't respond within 72 hours of submission, support reviews it anyway.",
+      label: "The poster hasn't replied",
+      help: "Your work is already with the poster. If they don't reply within 72 hours of you sending it, we look at it anyway.",
     });
   } else {
     options.push({
       code: 'poster_unresponsive',
-      label: "Poster hasn't responded",
-      help: 'Support contacts the poster. The payment stays in escrow while support reviews.',
+      label: "The poster hasn't replied",
+      help: "We'll contact the poster. Bounty keeps holding the money while we look into it.",
     });
   }
   options.push(
     {
       code: 'scope_disagreement',
       label: 'The poster changed the job',
-      help: 'Support reviews your messages and the original job description.',
+      help: 'We read your messages and the original job description.',
     },
     {
       code: 'communication',
       label: 'Communication broke down',
-      help: 'Support steps in between you and the poster.',
+      help: "We'll step in between you and the poster.",
     },
-    { code: 'other', label: 'Something else', help: 'Tell us what happened and support will follow up.' }
+    { code: 'other', label: 'Something else', help: "Tell us what happened and we'll follow up." }
   );
   return options;
 }

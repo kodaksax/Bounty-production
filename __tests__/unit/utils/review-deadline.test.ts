@@ -19,6 +19,8 @@ import {
 import {
   resolveBountyLifecycle,
 } from '../../../lib/utils/bounty-lifecycle';
+import { reviewDeadlineLine } from '../../../lib/utils/hunter-stage-copy';
+import { posterReviewDeadlineLine } from '../../../lib/utils/poster-stage-copy';
 
 // Tuesday 2026-10-06 15:00 local.
 const SUBMITTED = new Date(2026, 9, 6, 15, 0);
@@ -39,26 +41,26 @@ describe('getReviewDeadline', () => {
 });
 
 describe('formatReviewDeadline', () => {
-  const deadline = new Date(2026, 9, 9, 15, 0); // Friday 3:00 PM
+  const deadline = new Date(2026, 9, 9, 15, 0); // Friday 3:00 pm
 
   it('names the weekday within the week', () => {
-    expect(formatReviewDeadline(deadline, new Date(2026, 9, 6, 16, 0))).toBe('Friday at 3:00 PM');
+    expect(formatReviewDeadline(deadline, new Date(2026, 9, 6, 16, 0))).toBe('Friday at 3:00 pm');
   });
 
   it('says tomorrow / today / yesterday when close', () => {
-    expect(formatReviewDeadline(deadline, new Date(2026, 9, 8, 9, 0))).toBe('tomorrow at 3:00 PM');
-    expect(formatReviewDeadline(deadline, new Date(2026, 9, 9, 8, 0))).toBe('today at 3:00 PM');
-    expect(formatReviewDeadline(deadline, new Date(2026, 9, 10, 8, 0))).toBe('yesterday at 3:00 PM');
+    expect(formatReviewDeadline(deadline, new Date(2026, 9, 8, 9, 0))).toBe('tomorrow at 3:00 pm');
+    expect(formatReviewDeadline(deadline, new Date(2026, 9, 9, 8, 0))).toBe('today at 3:00 pm');
+    expect(formatReviewDeadline(deadline, new Date(2026, 9, 10, 8, 0))).toBe('yesterday at 3:00 pm');
   });
 
-  it('formats midnight, noon and minutes', () => {
+  it('formats midnight, noon and minutes, in the job pages\' lowercase clock', () => {
     const now = new Date(2026, 9, 9, 0, 0);
-    expect(formatReviewDeadline(new Date(2026, 9, 9, 0, 5), now)).toBe('today at 12:05 AM');
-    expect(formatReviewDeadline(new Date(2026, 9, 9, 12, 30), now)).toBe('today at 12:30 PM');
+    expect(formatReviewDeadline(new Date(2026, 9, 9, 0, 5), now)).toBe('today at 12:05 am');
+    expect(formatReviewDeadline(new Date(2026, 9, 9, 12, 30), now)).toBe('today at 12:30 pm');
   });
 
   it('falls back to a date beyond a week', () => {
-    expect(formatReviewDeadline(deadline, new Date(2026, 8, 20, 9, 0))).toBe('Oct 9 at 3:00 PM');
+    expect(formatReviewDeadline(deadline, new Date(2026, 8, 20, 9, 0))).toBe('Oct 9 at 3:00 pm');
   });
 });
 
@@ -66,27 +68,59 @@ describe('getReviewDeadlineStatus', () => {
   const during = new Date(SUBMITTED.getTime() + 30 * HOUR); // Wednesday 9 PM
   const after = new Date(SUBMITTED.getTime() + 73 * HOUR);
 
-  it('tells the hunter when the poster must act, and that Bounty reviews it otherwise', () => {
-    const s = getReviewDeadlineStatus(SUBMITTED, 'hunter', during)!;
+  it('tells the hunter when the poster must act, and that a person at Bounty looks otherwise', () => {
+    const s = getReviewDeadlineStatus(SUBMITTED, 'hunter', during, { otherName: 'Lee Wright' })!;
     expect(s.overdue).toBe(false);
     expect(s.message).toBe(
-      "The poster has until Friday at 3:00 PM to approve the work or raise a problem. If they don't respond, Bounty reviews it."
+      "Lee has until Friday at 3:00 pm to check your work. If Lee doesn't answer by then, a person at Bounty will look at it."
     );
   });
 
   it('tells the poster the same deadline from their side', () => {
-    const s = getReviewDeadlineStatus(SUBMITTED, 'poster', during)!;
+    const s = getReviewDeadlineStatus(SUBMITTED, 'poster', during, { otherName: 'Ray' })!;
     expect(s.message).toBe(
-      "You have until Friday at 3:00 PM to approve the work or report a problem. If you don't respond, Bounty reviews it."
+      "You have until Friday at 3:00 pm to check Ray's work. If you don't answer by then, a person at Bounty will look at it."
     );
   });
 
-  it('after the window: support is reviewing, the poster can still act', () => {
-    const h = getReviewDeadlineStatus(SUBMITTED, 'hunter', after)!;
-    const p = getReviewDeadlineStatus(SUBMITTED, 'poster', after)!;
+  it('without a name: "the poster" / "your helper"', () => {
+    expect(getReviewDeadlineStatus(SUBMITTED, 'hunter', during)!.message).toMatch(/^The poster has until .* If the poster doesn't answer/);
+    expect(getReviewDeadlineStatus(SUBMITTED, 'poster', during)!.message).toMatch(/to check your helper's work\./);
+  });
+
+  it('after the window, before the server escalates: a person "will look at it soon"', () => {
+    const h = getReviewDeadlineStatus(SUBMITTED, 'hunter', after, { otherName: 'Lee' })!;
+    const p = getReviewDeadlineStatus(SUBMITTED, 'poster', after, { otherName: 'Ray' })!;
     expect(h.overdue).toBe(true);
-    expect(h.message).toMatch(/Bounty support is reviewing your work/);
-    expect(p.message).toMatch(/Bounty support is reviewing this\. You can still approve/);
+    expect(h.message).toBe(
+      "Lee didn't answer by today at 3:00 pm, so a person at Bounty will look at your work soon. Lee can still approve it."
+    );
+    expect(p.message).toBe(
+      "You didn't answer by today at 3:00 pm, so a person at Bounty will look at it soon. You can still approve the work or ask for a change."
+    );
+  });
+
+  it('after the server escalates (review_escalated_at): a person "is looking"', () => {
+    const escalatedAt = new Date(SUBMITTED.getTime() + 72.1 * HOUR).toISOString();
+    const h = getReviewDeadlineStatus(SUBMITTED, 'hunter', after, { otherName: 'Lee', escalatedAt })!;
+    const p = getReviewDeadlineStatus(SUBMITTED, 'poster', after, { otherName: 'Ray', escalatedAt })!;
+    expect(h.message).toMatch(/so a person at Bounty is looking at your work\. Lee can still approve it\.$/);
+    expect(p.message).toMatch(/so a person at Bounty is looking at it\. You can still approve the work or ask for a change\.$/);
+  });
+
+  it('is the same sentence the job pages show (one owner: reviewDeadlineSentence)', () => {
+    const deadline = getReviewDeadline(SUBMITTED)!;
+    for (const now of [during, after]) {
+      for (const escalated of [false, true]) {
+        const escalatedAt = escalated ? after.toISOString() : null;
+        expect(getReviewDeadlineStatus(SUBMITTED, 'poster', now, { otherName: 'Ray', escalatedAt })!.message).toBe(
+          posterReviewDeadlineLine('Ray', deadline, now, escalated)
+        );
+        expect(getReviewDeadlineStatus(SUBMITTED, 'hunter', now, { otherName: 'Lee', escalatedAt })!.message).toBe(
+          reviewDeadlineLine('Lee', deadline, now, escalated)
+        );
+      }
+    }
   });
 
   it('never promises automatic payment (Phase A is human review)', () => {
@@ -124,8 +158,8 @@ describe('resolveBountyLifecycle — review window', () => {
     const h = hunter(during);
     expect(p.reviewDeadline).toBe(h.reviewDeadline);
     expect(p.reviewDeadline).toBe(new Date(SUBMITTED.getTime() + 72 * HOUR).toISOString());
-    expect(p.nextStep).toMatch(/^You have until Friday at 3:00 PM/);
-    expect(h.nextStep).toMatch(/^The poster has until Friday at 3:00 PM/);
+    expect(p.nextStep).toMatch(/^You have until Friday at 3:00 pm to check your helper's work/);
+    expect(h.nextStep).toMatch(/^The poster has until Friday at 3:00 pm to check your work/);
     expect(p.waitingOn).toBe('you');
     expect(h.waitingOn).toBe('other');
   });

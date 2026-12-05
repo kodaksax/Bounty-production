@@ -35,7 +35,11 @@ import { firstName, formatJobAmount } from '../../../../lib/my-jobs/format';
 import { useWorksBothSides } from '../../../../lib/my-jobs/side-labels-store';
 import { bountyAppTabPath } from '../../../../lib/navigation/bounty-app-tab';
 import { trackWorkspacePrimaryTapped } from '../../../../lib/services/focus-analytics';
-import { describeHunterStage, hunterReceiptRows, type HunterActionKey } from '../../../../lib/utils/hunter-stage-copy';
+import { hunterReceiptRows, type HunterActionKey } from '../../../../lib/utils/hunter-stage-copy';
+import { jobStage } from '../../../../lib/utils/job-stage';
+import { HelperPayoutSetup } from '../../../../components/wallet/payout-setup-card';
+import { calculateHunterEarnings } from '../../../../lib/constants/fees';
+import { payoutSetupAmount } from '../../../../lib/wallet/helper-wallet';
 
 export default function HunterPayoutScreen() {
   const { theme } = useAppThemeContext();
@@ -57,6 +61,8 @@ export default function HunterPayoutScreen() {
   const [isProcessing, setIsProcessing] = useState(false);
   // submitted_at of this hunter's submission while it waits on the poster.
   const [pendingSubmittedAt, setPendingSubmittedAt] = useState<string | null>(null);
+  // Set once the server hands overdue work to a person (review_escalated_at).
+  const [pendingEscalated, setPendingEscalated] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const worksBothSides = useWorksBothSides(currentUserId);
 
@@ -100,14 +106,15 @@ export default function HunterPayoutScreen() {
       // The review deadline is informational: never block the screen on it.
       completionService
         .getSubmission(id)
-        .then((submission) =>
-          setPendingSubmittedAt(
-            submission?.status === 'pending' && String(submission.hunter_id) === String(currentUserId)
-              ? (submission.submitted_at ?? null)
-              : null
-          )
-        )
-        .catch(() => setPendingSubmittedAt(null));
+        .then((submission) => {
+          const mine = submission?.status === 'pending' && String(submission.hunter_id) === String(currentUserId);
+          setPendingSubmittedAt(mine ? (submission?.submitted_at ?? null) : null);
+          setPendingEscalated(mine && !!submission?.review_escalated_at);
+        })
+        .catch(() => {
+          setPendingSubmittedAt(null);
+          setPendingEscalated(false);
+        });
 
       // Check if hunter has an accepted request for this bounty
       const requests = await bountyRequestService.getAll({
@@ -249,8 +256,9 @@ export default function HunterPayoutScreen() {
   const payingSlow = usePayingSlow(!!lifecycle.state?.paying, routeBountyId);
   const view = React.useMemo(() => {
     if (!bounty || !lifecycle.state) return null;
-    return describeHunterStage({
+    return jobStage('hunter', {
       payingSlow,
+      cancellation: lifecycle.cancellation ? { requesterType: lifecycle.cancellation.requesterType } : null,
       bounty: bounty as any,
       lifecycle: lifecycle.state,
       posterName: lifecycle.otherParty.name,
@@ -258,8 +266,9 @@ export default function HunterPayoutScreen() {
       submission: lifecycle.submission,
       hasDispute: lifecycle.hasDispute,
       reviewDeadline: reviewDeadline ? reviewDeadline.deadline : null,
-    });
-  }, [bounty, lifecycle.state, lifecycle.otherParty.name, lifecycle.submission, lifecycle.hasDispute, request?.status, reviewDeadline, payingSlow]);
+      reviewEscalated: pendingEscalated,
+    }).view;
+  }, [bounty, lifecycle.state, lifecycle.otherParty.name, lifecycle.submission, lifecycle.hasDispute, lifecycle.cancellation, request?.status, reviewDeadline, pendingEscalated, payingSlow]);
 
   // H.9: "Sent to Jordan." straight after sending the work.
   React.useEffect(() => {
@@ -298,6 +307,9 @@ export default function HunterPayoutScreen() {
           return;
         case 'message':
           openThread();
+          return;
+        case 'respond_cancellation':
+          if (routeBountyId) router.push(`/bounty/${routeBountyId}/cancellation-response` as never);
           return;
         case 'see_wallet':
           router.push(bountyAppTabPath('wallet') as never);
@@ -368,6 +380,9 @@ export default function HunterPayoutScreen() {
           : []
       }
     >
+      {/* Waiting for approval, or paid, with nowhere to send the money yet. */}
+      {!bounty.is_for_honor ? <HelperPayoutSetup testID="job-payout-setup" amount={payoutSetupAmount(Math.round(calculateHunterEarnings(bounty.amount).net * 100))} /> : null}
+
       {/* Payout Status */}
       {!bounty.is_for_honor && (
         <TrustSafetyNotice message={trustSafetyStrings.paymentProtection} />

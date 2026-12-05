@@ -1,4 +1,5 @@
 import Constants from 'expo-constants';
+import { config } from '../config';
 import getApiBaseFallback from 'lib/utils/dev-host';
 import { getReachableApiBaseUrl } from 'lib/utils/network';
 
@@ -19,18 +20,37 @@ function fromExtra(key: string): string {
 // Functions automatically without extra configuration.
 // Format: https://<project-ref>.supabase.co/functions/v1  (no trailing slash)
 //
-// Priority: Constants.expoConfig.extra (set by app.config.js at server-start time
-// using the correct env file with override:true) BEFORE Metro-baked process.env.
-// This prevents a base .env file's stale values from shadowing .env.staging when
-// running `expo start` with APP_ENV=staging.
-const explicitFunctionsUrl = fromExtra('EXPO_PUBLIC_SUPABASE_FUNCTIONS_URL')
-  || (process.env.EXPO_PUBLIC_SUPABASE_FUNCTIONS_URL as string | undefined)?.trim()
-  || ''
-const supabaseBaseUrl = fromExtra('EXPO_PUBLIC_SUPABASE_URL')
-  || (process.env.EXPO_PUBLIC_SUPABASE_URL as string | undefined)?.trim()
-  || ''
-const derivedFunctionsUrl = supabaseBaseUrl ? `${supabaseBaseUrl.replace(/\/+$/, '')}/functions/v1` : ''
-const supabaseFunctionsUrl = (explicitFunctionsUrl || derivedFunctionsUrl).replace(/\/+$/, '')
+// Anchored to the SAME Supabase URL the auth client uses (config.supabase.url).
+// The access token sent to these functions is issued by that project, so the
+// functions must belong to it too. Reading the two from different sources
+// (this file used to prefer Constants.expoConfig.extra, lib/config.ts prefers
+// the Metro-baked process.env) let a dev client holding a manifest from an
+// earlier `start:prod` session send staging tokens to production's wallet and
+// payments functions, which answered 401 to every top-up and release.
+//
+// An explicit EXPO_PUBLIC_SUPABASE_FUNCTIONS_URL is honoured only when it is
+// on the auth project's host; otherwise the URL is derived from the auth URL.
+function hostOf(url: string): string {
+  const m = /^https?:\/\/([^/]+)/i.exec(url)
+  return m ? m[1].toLowerCase() : ''
+}
+const supabaseBaseUrl = (config.supabase.url
+  || fromExtra('EXPO_PUBLIC_SUPABASE_URL')
+  || '').replace(/\/+$/, '')
+const explicitFunctionsUrl = ((process.env.EXPO_PUBLIC_SUPABASE_FUNCTIONS_URL as string | undefined)?.trim()
+  || fromExtra('EXPO_PUBLIC_SUPABASE_FUNCTIONS_URL')
+  || '').replace(/^["']|["']$/g, '')
+const derivedFunctionsUrl = supabaseBaseUrl ? `${supabaseBaseUrl}/functions/v1` : ''
+const explicitMatchesAuth =
+  !!explicitFunctionsUrl && (!supabaseBaseUrl || hostOf(explicitFunctionsUrl) === hostOf(supabaseBaseUrl))
+if (explicitFunctionsUrl && !explicitMatchesAuth && __DEV__) {
+  // eslint-disable-next-line no-console
+  console.warn(
+    `[API Config] EXPO_PUBLIC_SUPABASE_FUNCTIONS_URL (${hostOf(explicitFunctionsUrl)}) is not on the ` +
+      `auth project (${hostOf(supabaseBaseUrl)}); using ${derivedFunctionsUrl} so tokens match.`
+  )
+}
+const supabaseFunctionsUrl = (explicitMatchesAuth ? explicitFunctionsUrl : derivedFunctionsUrl).replace(/\/+$/, '')
 
 // Preferred environment variables (Expo public envs are bundled to client)
 const preferred = (process.env.EXPO_PUBLIC_API_BASE_URL as string | undefined)

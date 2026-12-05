@@ -386,7 +386,7 @@ export function PaymentMethodsModal({ isOpen, onClose, onBackdropPress, preferre
                     <Text style={s.emptyText}>
                       {selectedMethodType === 'card'
                         ? 'No cards added yet.\nAdd your first card to get started.'
-                        : 'No bank accounts linked yet.\nAdd one for ACH deposits.'}
+                        : 'No bank accounts linked yet.\nAdd one to pay for jobs from your bank.'}
                     </Text>
                   </View>
                 ) : (
@@ -540,11 +540,11 @@ function PaymentMethodRow({
 const segmentStyles = StyleSheet.create({
   tab: {
     flex: 1,
-    paddingVertical: 10,
-    borderRadius: 8,
+    paddingVertical: 13,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
-    minHeight: 40,
+    minHeight: 50,
   },
   tabText: {
     textAlign: 'center',

@@ -24,7 +24,9 @@ import type { BountyLifecycleState } from './bounty-lifecycle';
 import { JOB_STEP, stepDetail, stepLine } from './job-steps';
 import { describeIdLine } from './id-check-copy';
 import { DEFAULT_REQUEST_EXPIRY_HOURS, formatExpiryWindow } from './request-expiry';
-import type { StageAction, StageMoney, StageViewModel } from './stage-copy-types';
+import { getReviewDeadline, reviewDeadlineSentence } from './review-deadline';
+import type { StageAction, StageMoney, StageViewModel, ThreadCardCopy, ThreadCardInput } from './stage-copy-types';
+import { SHARED_THREAD_CARD } from './shared-job-copy';
 import { MIN_RATING_SAMPLE } from './trust-summary';
 
 export type PosterActionKey =
@@ -61,7 +63,13 @@ export interface PosterStageInput {
   helperName: string | null;
   /** Pending offers. */
   applicantCount: number;
-  submission?: { status?: string | null; proof_items?: unknown[] | null; submitted_at?: string | null } | null;
+  submission?: {
+    status?: string | null;
+    proof_items?: unknown[] | null;
+    submitted_at?: string | null;
+    /** Set by fn_process_completion_review_window when a person at Bounty takes it over. */
+    review_escalated_at?: string | null;
+  } | null;
   hasDispute: boolean;
   /** True when this poster opened the dispute, false when the helper did, null when unknown. */
   disputeOpenedByViewer?: boolean | null;
@@ -85,6 +93,11 @@ export interface PosterStageInput {
     silentSince: string | null;
     othersClosed?: readonly string[];
   } | null;
+  /**
+   * When the helper was chosen, if known, for a hired job whose `hired` reads
+   * aren't in yet (jobStage then says "hired", never "working").
+   */
+  hiredAt?: string | null;
   /** A payment to hire this person is still confirming (E.3). */
   paymentConfirmingFor?: string | null;
   /** The poster arrived straight from publishing it. */
@@ -114,6 +127,8 @@ export interface PosterStageView extends StageViewModel<PosterActionKey> {
     checkPaymentAgain: boolean;
     /** The hired helper's ID line (id-check-copy.ts), on the hired stage. */
     helperIdLine: boolean;
+    /** When the review window closes (E2E-17); only when FOCUS_POLICY.reviewWindow is set. */
+    deadline: string | null;
   };
 }
 
@@ -144,6 +159,22 @@ export function formatClock(iso: string | null | undefined): string | null {
   const h = d.getHours();
   const m = String(d.getMinutes()).padStart(2, '0');
   return `${h % 12 === 0 ? 12 : h % 12}:${m} ${h < 12 ? 'am' : 'pm'}`;
+}
+
+/**
+ * E2E-17. "You have until Friday at 3:00 pm to check Ray's work. If you don't
+ * answer by then, a person at Bounty will look at it." The sentence itself is
+ * reviewDeadlineSentence's (review-deadline.ts), shared with every other
+ * screen that shows this deadline. `escalated`: the server has handed it to
+ * a person (completion_submissions.review_escalated_at is set).
+ */
+export function posterReviewDeadlineLine(
+  helperFirstName: string | null,
+  deadline: Date,
+  now: Date = new Date(),
+  escalated = false
+): string {
+  return reviewDeadlineSentence({ viewer: 'poster', otherName: helperFirstName, deadline, escalated, now });
 }
 
 function imageCount(proofItems: unknown[] | null | undefined): number {
@@ -182,15 +213,30 @@ function openJobMoney(input: PosterStageInput, amount: string): { money: StageMo
         checkAgain: true,
       };
     default:
-      // Not read (e.g. nothing to charge): pay-when-you-choose unless it was paid at posting.
+      // Not read (My Jobs, the chat): the job's funding mode says it. An
+      // unknown mode claims neither, so it can never deny a real payment.
       return {
         money:
           input.bounty.funding_mode === 'at_post'
             ? { kind: 'held', text: posterHeldLine(amount) }
-            : { kind: 'none', text: POSTER_UNPAID },
+            : input.bounty.funding_mode === 'at_accept'
+              ? { kind: 'none', text: POSTER_UNPAID }
+              : null,
         checkAgain: false,
       };
   }
+}
+
+/**
+ * Whether the people not chosen on this hire were told (#1036 review): only
+ * with the notice on, and only for hires at or after it started
+ * (FOCUS_POLICY.othersToldSince). An unknown hire time never claims it.
+ */
+export function othersWereTold(hiredAt: string | null | undefined): boolean {
+  if (!FOCUS_POLICY.othersToldOnHire || !FOCUS_POLICY.othersToldSince || !hiredAt) return false;
+  const hired = Date.parse(hiredAt);
+  const since = Date.parse(FOCUS_POLICY.othersToldSince);
+  return Number.isFinite(hired) && Number.isFinite(since) && hired >= since;
 }
 
 const NO_BLOCKS: PosterStageView['show'] = {
@@ -202,7 +248,18 @@ const NO_BLOCKS: PosterStageView['show'] = {
   rating: false,
   checkPaymentAgain: false,
   helperIdLine: false,
+  deadline: null,
 };
+
+/** The deadline line for a pending submission, or null while the window is unset. */
+function reviewDeadlineFor(input: PosterStageInput, helperFirstName: string | null, now: Date): string | null {
+  if (FOCUS_POLICY.reviewWindow === null) return null;
+  if (input.submission?.status && input.submission.status !== 'pending') return null;
+  const deadline = getReviewDeadline(input.submission?.submitted_at);
+  return deadline
+    ? posterReviewDeadlineLine(helperFirstName, deadline, now, !!input.submission?.review_escalated_at)
+    : null;
+}
 
 /**
  * The poster workspace for one job. Order matters: a dispute or a helper's
@@ -234,6 +291,7 @@ export function describePosterStage(input: PosterStageInput): PosterStageView {
     return {
       ...base,
       screenId: 'J.2',
+      stageKey: 'paused',
       step: 4,
       stage: 'Paused · Bounty is reviewing',
       now: 'Bounty is looking into it.',
@@ -264,6 +322,7 @@ export function describePosterStage(input: PosterStageInput): PosterStageView {
     return {
       ...base,
       screenId: 'J.3',
+      stageKey: 'cancel_requested',
       step: JOB_STEP.working,
       stage: stepDetail(JOB_STEP.working, `${Helper} asked to cancel`),
       now: `${Helper} asked to cancel.`,
@@ -278,12 +337,35 @@ export function describePosterStage(input: PosterStageInput): PosterStageView {
     };
   }
 
+  // J.3b — the poster asked to cancel, or a request is open and who asked
+  // isn't known. Before this the page said "working" while My Jobs said
+  // "Cancellation requested" (refactor/single-job-stage).
+  if (input.cancellation?.requesterType === 'poster' || (!input.cancellation && lifecycle.status === 'cancellation_requested')) {
+    const mine = input.cancellation?.requesterType === 'poster';
+    return {
+      ...base,
+      screenId: 'J.3',
+      stageKey: 'cancel_requested',
+      step: JOB_STEP.working,
+      stage: stepDetail(JOB_STEP.working, mine ? 'You asked to cancel' : 'Asked to cancel'),
+      now: mine ? 'You asked to cancel.' : 'A request to cancel is open.',
+      means: mine
+        ? `${Helper} will answer your request. Until then the job carries on as it is.`
+        : 'Nothing changes until the request is answered.',
+      money: held,
+      after: null,
+      primary: action('message', `Message ${helper}`, 'quiet', 'chat-bubble-outline'),
+      show: NO_BLOCKS,
+    };
+  }
+
   // I.2 — approved, the payment is finishing. The submission says approved but
   // the job row doesn't say completed yet (lifecycle.paying). Never "working".
   if (lifecycle.paying) {
     return {
       ...base,
       screenId: 'I.2',
+      stageKey: 'paying',
       step: JOB_STEP.finished,
       stage: stepDetail(JOB_STEP.finished, honor ? 'Finishing up' : `Paying ${helper}`),
       now: input.payingSlow ? "We're confirming the payment." : honor ? `You approved ${helper}'s work.` : `Paying ${helper}…`,
@@ -305,6 +387,7 @@ export function describePosterStage(input: PosterStageInput): PosterStageView {
       return {
         ...base,
         screenId: 'H',
+        stageKey: 'reviewing',
         step: JOB_STEP.reviewing,
         stage: stepLine(JOB_STEP.reviewing),
         now: `${Helper} says the job is done.`,
@@ -315,7 +398,7 @@ export function describePosterStage(input: PosterStageInput): PosterStageView {
         money: held,
         after: honor ? 'You decide whether to approve it.' : 'You decide whether to approve and pay.',
         primary: action('review_work', 'Review the completed work', 'primary'),
-        show: { ...NO_BLOCKS, proofPhotos: n > 0 },
+        show: { ...NO_BLOCKS, proofPhotos: n > 0, deadline: reviewDeadlineFor(input, firstName(helperFull), now) },
       };
     }
 
@@ -325,6 +408,7 @@ export function describePosterStage(input: PosterStageInput): PosterStageView {
         return {
           ...base,
           screenId: 'G',
+          stageKey: 'change_requested',
           step: JOB_STEP.working,
           stage: stepLine(JOB_STEP.working),
           now: `You asked ${helper} for a change.`,
@@ -348,6 +432,7 @@ export function describePosterStage(input: PosterStageInput): PosterStageView {
         return {
           ...base,
           screenId: 'E.2',
+          stageKey: 'silent',
           step: JOB_STEP.working,
           stage: stepDetail(JOB_STEP.working, `Waiting to hear from ${helper}`),
           now: day ? `You haven't heard from ${helper} since ${day}.` : `You haven't heard from ${helper}.`,
@@ -355,7 +440,11 @@ export function describePosterStage(input: PosterStageInput): PosterStageView {
           money: held,
           after: null,
           primary: action('message', `Message ${helper}`, 'primary', 'chat-bubble-outline'),
-          secondary: [action('report_no_reply', `Tell us ${helper} hasn't replied`, 'text')],
+          secondary: [
+            // A bordered, full-width button tied to the silence, not a text
+            // link: 2 of 2 posters missed the link (Whole-Job Test rerun).
+            action('report_no_reply', `Tell us ${helper} hasn't replied`, 'secondary', 'person-off'),
+          ],
           show: { ...NO_BLOCKS, lastMessage: true },
         };
       }
@@ -365,13 +454,15 @@ export function describePosterStage(input: PosterStageInput): PosterStageView {
         const day = onDay(input.hired.hiredAt, now);
         const time = formatClock(input.hired.hiredAt);
         const chose = day ? `You chose ${helper} ${day}${time ? ` at ${time}` : ''}.` : null;
-        const closed = othersClosedLine(input.hired.othersClosed ?? [], FOCUS_POLICY.othersToldOnHire);
+        const closed = othersClosedLine(input.hired.othersClosed ?? [], othersWereTold(input.hired.hiredAt));
         return {
           ...base,
           screenId: 'G.0',
+          stageKey: 'hired',
           step: JOB_STEP.working,
           stage: stepDetail(JOB_STEP.working, 'Hired'),
-          now: `${Helper} is your helper.`,
+          // Without a name, "Your helper is your helper." said nothing.
+          now: helperFull ? `${Helper} is your helper.` : 'You chose a helper.',
           means: [chose, closed ? `${closed}.` : null].filter(Boolean).join(' ') || `You chose ${helper}.`,
           money: held,
           after: `Agree a day and time with ${helper}.`,
@@ -382,6 +473,7 @@ export function describePosterStage(input: PosterStageInput): PosterStageView {
       return {
         ...base,
         screenId: 'G',
+        stageKey: 'working',
         step: JOB_STEP.working,
         stage: stepLine(JOB_STEP.working),
         now: `${Helper} is working on your job.`,
@@ -401,6 +493,7 @@ export function describePosterStage(input: PosterStageInput): PosterStageView {
         return {
           ...base,
           screenId: 'E.3',
+          stageKey: 'payment_confirming',
           step: JOB_STEP.choosing,
           stage: stepLine(JOB_STEP.choosing),
           now: pending.now,
@@ -420,6 +513,7 @@ export function describePosterStage(input: PosterStageInput): PosterStageView {
           ...base,
           more,
           screenId: 'C',
+          stageKey: 'choosing',
           step: JOB_STEP.choosing,
           stage: stepLine(JOB_STEP.choosing),
           now: n === 1 ? '1 person wants to help.' : `${n} people want to help.`,
@@ -442,6 +536,7 @@ export function describePosterStage(input: PosterStageInput): PosterStageView {
           ...base,
           more,
           screenId: 'A',
+          stageKey: 'posted',
           step: JOB_STEP.posted,
           stage: stepLine(JOB_STEP.posted),
           now: 'Your job is live.',
@@ -458,6 +553,7 @@ export function describePosterStage(input: PosterStageInput): PosterStageView {
         more,
         moreOpen: true,
         screenId: 'B',
+        stageKey: 'posted',
         step: JOB_STEP.posted,
         stage: stepLine(JOB_STEP.posted),
         now: 'No one has offered yet.',
@@ -476,6 +572,7 @@ export function describePosterStage(input: PosterStageInput): PosterStageView {
         return {
           ...base,
           screenId: 'I.3',
+          stageKey: 'releasing',
           step: JOB_STEP.finished,
           stage: stepLine(JOB_STEP.finished),
           now: 'You approved the work.',
@@ -491,6 +588,7 @@ export function describePosterStage(input: PosterStageInput): PosterStageView {
       return {
         ...base,
         screenId: 'I.3',
+        stageKey: 'finished',
         step: JOB_STEP.finished,
         stage: stepLine(JOB_STEP.finished),
         now: honor ? `Done. ${Helper} finished the job.` : `Done. Released to ${helper}.`,
@@ -513,6 +611,7 @@ export function describePosterStage(input: PosterStageInput): PosterStageView {
       return {
         ...base,
         screenId: 'past',
+        stageKey: lifecycle.status === 'deadline_passed' ? 'deadline_passed' : 'closed',
         step: hired ? JOB_STEP.working : JOB_STEP.posted,
         stage: stepDetail(hired ? JOB_STEP.working : JOB_STEP.posted, lifecycle.headline),
         now: `${lifecycle.headline}.`,
@@ -688,4 +787,110 @@ export function describeHire(input: HireCopyInput) {
     /** E.3, while a payment is still confirming. */
     pending: pendingPaymentCopy(first),
   };
+}
+
+// ── The job chat, poster side (/tabs/bounty-thread/[bountyId]?role=poster) ──
+// The poster's words in the chat with one helper. Strings both sides see
+// come from shared-job-copy.ts; this side never says hunter, applicant,
+// escrow or bounty (Whole-Job Test 2026-11-24, E2E-13).
+
+export const POSTER_THREAD_COPY = {
+  /** The chip and the header button: both open the poster's job page. */
+  seeJob: 'See the job',
+  /** Before an offer exists there is nobody to message. */
+  noOffersComposer: 'When someone offers to help, they show up here and on your job page.',
+  messageButton: (helper: string) => `Message ${helper}`,
+  sayNoTitle: (helper: string) => `Not this time for ${helper}?`,
+  sayNoBody: (helper: string) => `${helper}'s offer will be removed. Your job stays open, and everyone else's offers stay as they are.`,
+  sayNoKeep: 'Keep the offer',
+  sayNoConfirm: 'Remove offer',
+  sayNoButton: 'Not this time',
+  sayNoA11y: (helper: string) => `Not this time: remove ${helper}'s offer`,
+  chooseButton: 'Choose',
+  chooseA11y: (helper: string) => `Choose ${helper}`,
+  cardEyebrow: 'Your job',
+  /** On "The job was cancelled": opens the job page, whose money box says where the money is. */
+  seeJobMoney: 'See the job for where your money is',
+  waitingOnReply: (helper: string) => `Waiting on ${helper} to respond to your request.`,
+} as const;
+
+/** The helper as the poster's chat names them: their public name, or "your helper". */
+export function posterThreadHelper(otherName: string | null): { name: string; Name: string } {
+  const name = otherName?.trim() || null;
+  return { name: name ?? 'your helper', Name: name ?? 'Your helper' };
+}
+
+/**
+ * The poster's words for one timeline card. Labels (the small line above the
+ * title) and anything else both sides see are shared-job-copy.ts's.
+ */
+export function posterThreadCard(input: ThreadCardInput): ThreadCardCopy {
+  const S = SHARED_THREAD_CARD;
+  const { name, Name } = posterThreadHelper(input.otherName);
+  const amount = formatJobAmount(input.amount);
+  switch (input.kind) {
+    case 'posted':
+      return { label: S.postedLabel, title: input.title };
+    case 'applied':
+      return { label: S.offerLabel, title: `${Name} offered to help` };
+    case 'application_declined':
+      return {
+        label: S.offerLabel,
+        title: input.meta?.hiredSomeoneElse
+          ? 'You chose someone else'
+          : input.meta?.systemClosed
+            ? S.offerClosed
+            : 'You said no to this offer',
+      };
+    case 'hired':
+      // No money line: the strip above says what Bounty holds, from the job's state.
+      return { label: S.hiredLabel, title: `You chose ${name}` };
+    case 'work_submitted':
+      return {
+        label: Number(input.meta?.revisionCount ?? 0) > 0 ? S.resubmittedLabel : '',
+        title: `${Name} says it's done`,
+        ...(input.action === 'review_and_pay' ? { cta: 'Review the completed work' } : {}),
+      };
+    case 'revision_requested':
+      return { label: '', title: 'You asked for changes' };
+    case 'paid': {
+      if (input.isForHonor) return { label: S.honorLabel, title: S.honorTitle };
+      const released = input.paymentState === 'released';
+      return {
+        label: released ? S.releasedLabel : S.payingLabel,
+        title: amount,
+        // Released only once the server says so (paymentState), as on the job page.
+        subtitle: released ? `Released to ${name}` : `Paying ${name}…`,
+      };
+    }
+    case 'cancellation_requested':
+      return {
+        label: S.cancelLabel,
+        title: input.mine ? 'You asked to cancel' : `${Name} asked to cancel`,
+        ...(input.live && input.mine ? { subtitle: `Waiting on ${name}` } : {}),
+        ...(input.action === 'respond_cancellation'
+          ? { cta: S.cancelRespond }
+          : input.action === 'view_cancellation'
+            ? { cta: S.cancelViewRequest }
+            : {}),
+      };
+    case 'cancellation_resolved':
+      return input.meta?.outcome === 'accepted'
+        ? {
+            label: S.cancelLabel,
+            title: S.cancelApprovedTitle,
+            // Nothing about money here: the job page's money box says where it is.
+            ...(input.action === 'see_job_money' ? { cta: POSTER_THREAD_COPY.seeJobMoney } : {}),
+          }
+        : { label: S.cancelLabel, title: S.cancelDeclinedTitle, subtitle: S.cancelDeclinedSubtitle };
+    case 'dispute_opened':
+      return {
+        label: S.disputeLabel,
+        title: input.mine ? S.disputeMine : S.disputeTheirs(Name),
+        subtitle: input.live ? S.disputeLive : S.disputeClosed,
+        cta: S.disputeCta,
+      };
+    default:
+      return { label: S.update, title: S.update };
+  }
 }

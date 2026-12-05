@@ -141,7 +141,7 @@ describe('My Jobs cards say the same', () => {
     const model = buildMyJobs(input);
     const postedCard = model.jobs.find((j) => j.bountyId === 'p1')!;
     const doingCard = model.jobs.find((j) => j.bountyId === 'd1')!;
-    expect(postedCard.status.text).toBe('Paying Ana');
+    expect(postedCard.status.text).toBe('Paying Ana…');
     expect(doingCard.status.text).toBe('Lee approved your work');
     expect(doingCard.detail).toBe(`Your ${NET} is on its way.`);
     for (const card of [postedCard, doingCard]) {

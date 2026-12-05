@@ -6,11 +6,18 @@
  *   PinnedFooter     the footer on its own (page colour, hairline on top)
  *   StageFooter      a stage view model's primary + up to two secondary
  *                    actions, bound to the screen's handlers
+ *   StageInlineActions  the secondary actions in the page body, at large text
+ *
+ * Large text (useLargeText): the pinned footer keeps only the primary action
+ * and the others sit in the body under "What's happening". At 200% both in
+ * the footer took half the screen and clipped the header (Whole-Job Test
+ * rerun 2026-11-29, poster's hired and silent stages).
  */
 import * as React from 'react';
 import { useMemo } from 'react';
 import { RefreshControl, StyleSheet, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useLargeText } from '../../hooks/useLargeText';
 import type { IconName } from '../../lib/my-jobs/types';
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext';
 import type { PosterPalette } from '../../lib/themes/poster-palette';
@@ -32,21 +39,14 @@ export function PinnedFooter({ children, testID = 'pinned-footer' }: { children:
   );
 }
 
-export function StageFooter<K extends string>({
-  primary,
-  secondary,
-  onAction,
-  busyKey,
-  disabledKeys,
-}: {
-  primary: StageAction<K> | null;
-  secondary: StageAction<K>[];
+interface StageActionsProps<K extends string> {
   onAction: (key: K) => void;
   busyKey?: K | null;
   disabledKeys?: readonly K[];
-}) {
-  if (!primary && secondary.length === 0) return null;
-  const render = (action: StageAction<K>) => (
+}
+
+function renderStageAction<K extends string>(action: StageAction<K>, { onAction, busyKey, disabledKeys }: StageActionsProps<K>) {
+  return (
     <PosterButton
       key={action.key}
       kind={action.kind}
@@ -58,13 +58,45 @@ export function StageFooter<K extends string>({
       testID={`stage-action-${action.key}`}
     />
   );
+}
+
+export function StageFooter<K extends string>({
+  primary,
+  secondary,
+  inlineSecondaryAtLargeText = false,
+  ...actions
+}: StageActionsProps<K> & {
+  primary: StageAction<K> | null;
+  secondary: StageAction<K>[];
+  /** The screen renders StageInlineActions in its body; at large text the footer pins only the primary. */
+  inlineSecondaryAtLargeText?: boolean;
+}) {
+  const large = useLargeText();
+  const pinned = large && inlineSecondaryAtLargeText ? [] : secondary.slice(0, 2);
+  if (!primary && pinned.length === 0) return null;
   return (
     <PinnedFooter>
-      {primary ? render(primary) : null}
-      {secondary.slice(0, 2).map(render)}
+      {primary ? renderStageAction(primary, actions) : null}
+      {pinned.map((a) => renderStageAction(a, actions))}
     </PinnedFooter>
   );
 }
+
+/** The secondary actions in the page body, at large text only (see StageFooter). */
+export function StageInlineActions<K extends string>({
+  secondary,
+  ...actions
+}: StageActionsProps<K> & { secondary: StageAction<K>[] }) {
+  const large = useLargeText();
+  if (!large || secondary.length === 0) return null;
+  return (
+    <View style={inline.actions} testID="stage-inline-actions">
+      {secondary.slice(0, 2).map((a) => renderStageAction(a, actions))}
+    </View>
+  );
+}
+
+const inline = StyleSheet.create({ actions: { gap: 10 } });
 
 export function WorkspaceLayout({
   children,
@@ -73,9 +105,15 @@ export function WorkspaceLayout({
   onRefresh,
   background = 'page',
   testID,
+  topBar,
 }: {
   children: React.ReactNode;
   footer?: React.ReactNode;
+  /**
+   * Pinned above the scroll view, so it never scrolls away: the job screens'
+   * back + Help row (WorkspaceTopBar).
+   */
+  topBar?: React.ReactNode;
   refreshing?: boolean;
   onRefresh?: () => void;
   /** 'card' for full-screen steps drawn on a card (E, H.8). */
@@ -89,6 +127,11 @@ export function WorkspaceLayout({
   return (
     <KeyboardAvoidingScreen style={s.root}>
       <SafeAreaView style={[s.root, { backgroundColor: bg }]} edges={['top']} testID={testID}>
+        {topBar ? (
+          <View style={[s.topBar, { backgroundColor: bg }]} testID="workspace-pinned-top">
+            {topBar}
+          </View>
+        ) : null}
         <KeyboardAwareScrollView
           style={s.scroll}
           contentContainerStyle={s.content}
@@ -113,6 +156,7 @@ function makeStyles(p: PosterPalette) {
     root: { flex: 1 },
     scroll: { flex: 1 },
     content: { paddingTop: 4, paddingHorizontal: 20, paddingBottom: 24, gap: 16 },
+    topBar: { paddingHorizontal: 20, paddingBottom: 4, zIndex: 1 },
     footer: {
       backgroundColor: p.bg,
       borderTopWidth: 1,

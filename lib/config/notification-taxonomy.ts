@@ -28,6 +28,7 @@ export const NOTIFICATION_TYPE_CATEGORY: Record<NotificationType, NotificationCa
   application_expired: 'marketplace',
   application_bounty_closed: 'marketplace',
   application_closure_digest: 'marketplace',
+  offer_not_chosen: 'marketplace',
   rating_reminder: 'marketplace',
   draft_reminder: 'marketplace',
 

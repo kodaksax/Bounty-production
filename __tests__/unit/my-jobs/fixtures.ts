@@ -10,6 +10,7 @@ import type { Bounty } from '../../../lib/services/database.types';
 import type { Conversation } from '../../../lib/types';
 import type { BountyLifecycleInput } from '../../../lib/utils/bounty-lifecycle';
 import { resolveBountyLifecycle } from '../../../lib/utils/bounty-lifecycle';
+import { isHireWelcomeMessage } from '../../../lib/messaging/hire-welcome';
 
 export const ME = 'me';
 export const NOW = new Date('2026-11-21T12:00:00Z');
@@ -66,6 +67,7 @@ export function makeInput(
     conversations: [],
     now: NOW,
     getSubmission: (id) => submissions.get(id),
+    getOverlay: () => lifecycleExtras,
     getLifecycle: (b, variant) => {
       const submission = input.getSubmission(String(b.id));
       return resolveBountyLifecycle({
@@ -82,6 +84,24 @@ export function makeInput(
     },
     ...over,
   };
+  // Stand-ins for the two reads useMyJobsData makes, built from the fixture
+  // data unless a test passes its own: each poster's public name (as
+  // public_profiles would return it) and the last message a person sent in
+  // each conversation (lib/services/last-person-message.ts drops the hire
+  // welcome and the server's event cards).
+  if (!over.publicNames) {
+    const names = new Map<string, string>();
+    for (const r of hunterRequests) {
+      const b = r.bounty;
+      if (b.poster_id && b.username && !b.username.startsWith('@user_')) names.set(String(b.poster_id), b.username);
+    }
+    input.publicNames = names;
+  }
+  if (!over.lastPersonMessages) {
+    input.lastPersonMessages = new Map(
+      (input.conversations ?? []).map((c) => [c.id, c.lastMessage && !isHireWelcomeMessage(c.lastMessage) ? c.lastMessage : null])
+    );
+  }
   return input;
 }
 

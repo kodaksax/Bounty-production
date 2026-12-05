@@ -5,6 +5,7 @@
  * stage-aware help options.
  */
 import { FOCUS_POLICY } from '../../../lib/constants/focus-policy';
+import { JARGON as SHARED_JARGON } from '../../helpers/jargon';
 import { getHelpOptions, helpSubtitle } from '../../../lib/utils/help-options';
 import {
   describeApplicant,
@@ -384,8 +385,11 @@ describe('hired, working, silent (E2E-04, E2E-05)', () => {
         hired: { phase, hiredAt: '2026-11-18T16:12:00Z', silentSince: '2026-11-18T16:12:00Z', othersClosed: ['Ted K.', 'Sam'], ...over },
       })
     );
+  const toldOnHire = FOCUS_POLICY.othersToldOnHire;
+  const toldSince = FOCUS_POLICY.othersToldSince;
   afterEach(() => {
-    FOCUS_POLICY.othersToldOnHire = false;
+    FOCUS_POLICY.othersToldOnHire = toldOnHire;
+    FOCUS_POLICY.othersToldSince = toldSince;
     FOCUS_POLICY.supportReplyTime = null;
     FOCUS_POLICY.disputeRefundDestination = null;
   });
@@ -396,6 +400,8 @@ describe('hired, working, silent (E2E-04, E2E-05)', () => {
     expect(v.step).toBe(3);
     expect(v.stage).toBe('Step 3 of 5 · Hired');
     expect(v.now).toBe('Ana is your helper.');
+    // As it ships: othersToldSince is null until 20261128200000 is applied to
+    // production, so no hire claims "they've been told" yet.
     expect(v.means).toMatch(/^You chose Ana on Wednesday at \d{1,2}:12 (am|pm)\. Ted's and Sam's offers are closed\.$/);
     expect(v.money).toEqual({ kind: 'held', text: 'Your $60 is with Bounty. Nobody is paid until you approve.' });
     expect(v.after).toBe('Agree a day and time with Ana.');
@@ -404,9 +410,26 @@ describe('hired, working, silent (E2E-04, E2E-05)', () => {
   });
 
   it("HIRED: \"and they've been told\" only behind othersToldOnHire", () => {
+    FOCUS_POLICY.othersToldSince = '2026-11-18T00:00:00Z';
+    FOCUS_POLICY.othersToldOnHire = false;
     expect(at('hired').means).not.toMatch(/been told/);
     FOCUS_POLICY.othersToldOnHire = true;
     expect(at('hired').means).toMatch(/Ted's and Sam's offers are closed and they've been told\./);
+  });
+
+  it("HIRED: \"they've been told\" only for hires at or after the notice started (othersToldSince)", () => {
+    FOCUS_POLICY.othersToldOnHire = true;
+    // Hired 2026-11-18T16:12Z (the fixture).
+    FOCUS_POLICY.othersToldSince = null;
+    expect(at('hired').means).not.toMatch(/been told/);
+    FOCUS_POLICY.othersToldSince = '2026-11-18T16:13:00Z'; // a minute after the hire
+    expect(at('hired').means).not.toMatch(/been told/);
+    FOCUS_POLICY.othersToldSince = '2026-11-18T16:12:00Z'; // the same moment
+    expect(at('hired').means).toMatch(/and they've been told\./);
+    FOCUS_POLICY.othersToldSince = '2026-11-18T16:11:00Z'; // a minute before
+    expect(at('hired').means).toMatch(/and they've been told\./);
+    // No hire time: never claimed.
+    expect(at('hired', { hiredAt: null as any }).means ?? '').not.toMatch(/been told/);
   });
 
   it('HIRED with nobody else offering leaves the closed-offers sentence out', () => {
@@ -422,6 +445,8 @@ describe('hired, working, silent (E2E-04, E2E-05)', () => {
     expect(v.money).toEqual({ kind: 'held', text: 'Your $60 is with Bounty. Nobody is paid until you approve.' });
     expect(v.primary).toEqual(expect.objectContaining({ key: 'message', label: 'Message Ana', kind: 'primary' }));
     expect(v.secondary[0]).toEqual(expect.objectContaining({ key: 'report_no_reply', label: "Tell us Ana hasn't replied" }));
+    // A bordered button (52px), not a text link: 2 of 2 posters missed the link (rerun 2026-11-29).
+    expect(v.secondary[0]).toEqual(expect.objectContaining({ kind: 'secondary', icon: 'person-off' }));
   });
 
   it('SILENT: the reply-time and refund sentences appear only when their policy values are set', () => {
@@ -489,4 +514,82 @@ it('jargon: hired, silent (with and without policy sentences) and working read i
   FOCUS_POLICY.supportReplyTime = null;
   FOCUS_POLICY.disputeRefundDestination = null;
   FOCUS_POLICY.othersToldOnHire = false;
+});
+
+describe('H — how long the poster has to check the work (E2E-17)', () => {
+  const HOUR = 3600e3;
+  const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  // Sent Saturday noon (local), so the 72h window closes Tuesday noon.
+  const sent = new Date(2026, 10, 21, 12, 0);
+  const review = (over: Partial<PosterStageInput> = {}) =>
+    describePosterStage(
+      input({
+        bounty: HIRED,
+        lifecycle: lifecycle('review_needed'),
+        helperName: 'Ray B.',
+        submission: { status: 'pending', proof_items: [], submitted_at: sent.toISOString() },
+        openJobCharge: null,
+        now: new Date(sent.getTime() + HOUR),
+        ...over,
+      })
+    );
+
+  afterEach(() => {
+    FOCUS_POLICY.reviewWindow = null;
+  });
+
+  it('says nothing while the window is unset (the default)', () => {
+    expect(FOCUS_POLICY.reviewWindow).toBeNull();
+    expect(review().show.deadline).toBeNull();
+  });
+
+  it('names the day the window closes and what happens then', () => {
+    FOCUS_POLICY.reviewWindow = 72;
+    const due = new Date(sent.getTime() + 72 * HOUR);
+    expect(review().show.deadline).toBe(
+      `You have until ${WEEKDAYS[due.getDay()]} at 12:00 pm to check Ray's work. If you don't answer by then, a person at Bounty will look at it.`
+    );
+  });
+
+  it('once it has passed, before the server escalates: a person will look soon; the poster can still decide', () => {
+    FOCUS_POLICY.reviewWindow = 72;
+    expect(review({ now: new Date(sent.getTime() + 100 * HOUR) }).show.deadline).toBe(
+      "You didn't answer by yesterday at 12:00 pm, so a person at Bounty will look at it soon. You can still approve the work or ask for a change."
+    );
+  });
+
+  it('says a person "is looking" only once review_escalated_at is set', () => {
+    FOCUS_POLICY.reviewWindow = 72;
+    const escalated = {
+      status: 'pending',
+      proof_items: [],
+      submitted_at: sent.toISOString(),
+      review_escalated_at: new Date(sent.getTime() + 72.2 * HOUR).toISOString(),
+    };
+    expect(review({ submission: escalated, now: new Date(sent.getTime() + 100 * HOUR) }).show.deadline).toBe(
+      "You didn't answer by yesterday at 12:00 pm, so a person at Bounty is looking at it. You can still approve the work or ask for a change."
+    );
+  });
+
+  it('follows the policy hours, and falls back to "your helper" with no name', () => {
+    FOCUS_POLICY.reviewWindow = 48;
+    expect(review({ helperName: null }).show.deadline).toBe(
+      "You have until Monday at 12:00 pm to check your helper's work. If you don't answer by then, a person at Bounty will look at it."
+    );
+  });
+
+  it('no deadline without a send time, or once the work is no longer waiting', () => {
+    FOCUS_POLICY.reviewWindow = 72;
+    expect(review({ submission: { status: 'pending', proof_items: [], submitted_at: null } }).show.deadline).toBeNull();
+    expect(review({ submission: { status: 'approved', proof_items: [], submitted_at: sent.toISOString() } }).show.deadline).toBeNull();
+  });
+
+  it('jargon: both deadline sentences read in plain words', () => {
+    FOCUS_POLICY.reviewWindow = 72;
+    for (const hours of [1, 100]) {
+      const text = review({ now: new Date(sent.getTime() + hours * HOUR) }).show.deadline!;
+      expect(text).toBeTruthy();
+      expect(text).not.toMatch(SHARED_JARGON);
+    }
+  });
 });

@@ -69,12 +69,16 @@ const sample = () =>
     const text = (el) => (el ? el.innerText.replace(/\s+/g, ' ').trim() : null);
     return {
       quick: text(q('quick-confirm-yes')),
+      // Whichever confirm is working (quick confirm or the funding gate's):
+      // both set accessibilityState.busy, which react-native-web renders as aria-busy.
+      busy: text(document.querySelector('[role="button"][aria-busy="true"]')),
       header: text(q('workspace-header')),
       now: q('four-questions') ? q('four-questions').innerText.split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 2).join(' | ') : null,
       banner: text(q('hire-banner')),
     };
   });
-const label = (f) => [f.quick && `button "${f.quick}"`, f.banner && `banner "${f.banner.slice(0, 60)}"`, f.now && `stage "${f.now.slice(0, 80)}"`].filter(Boolean).join(' · ') || 'nothing yet';
+const isBusy = (f) => /Choosing/.test(f.quick ?? '') || !!f.busy;
+const label = (f) => [f.quick && `button "${f.quick}"`, f.busy && `busy "${f.busy}"`, f.banner && `banner "${f.banner.slice(0, 60)}"`, f.now && `stage "${f.now.slice(0, 80)}"`].filter(Boolean).join(' · ') || 'nothing yet';
 
 try {
   await page.goto(BASE + '/auth/sign-in-form', { waitUntil: 'networkidle' });
@@ -83,19 +87,45 @@ try {
   await page.getByRole('button', { name: /^sign in$/i }).first().click();
   await page.waitForURL(/\/tabs\//, { timeout: 45000 });
   await page.goto(BASE + '/postings/' + jobId, { waitUntil: 'networkidle' });
-  await page.getByText(/wants to help/).first().waitFor({ timeout: 30000 });
+  // "1 person wants to help" or "4 people want to help".
+  await page.getByText(/wants? to help/).first().waitFor({ timeout: 30000 });
   const title = await page.locator('[data-testid="workspace-header"]').innerText();
   if (!/\[shoal\] hire-replay /.test(title)) {
     console.error('refusing: the job on screen is not a "[shoal] hire-replay" job: ' + title.slice(0, 120));
     process.exit(2);
   }
-  await page.getByRole('button', { name: /^See this person$/ }).first().click();
+  // One offer: "See this person". Several: "See each person" (opens on the first listed).
+  await page.getByRole('button', { name: /^(See this person|See each person)$/ }).first().click();
   const choose = page.getByTestId('person-choose');
   await choose.waitFor({ timeout: 15000 });
   await choose.click();
-  const yes = page.getByTestId('quick-confirm-yes');
-  await yes.waitFor({ timeout: 20000 });
-  await page.waitForFunction(() => !/Checking payment/.test(document.querySelector('[data-testid="quick-confirm-yes"]')?.textContent ?? ''), null, { timeout: 20000 });
+  // quickConfirmSeconds: null (PR #1042) means every hire goes through the funding gate's
+  // confirmation ("Choose X" / "Not yet") instead of the quick-confirm sheet.
+  const quickYes = page.getByTestId('quick-confirm-yes');
+  const gate = page.getByTestId('hire-confirmation');
+  await Promise.race([quickYes.waitFor({ timeout: 20000 }), gate.waitFor({ timeout: 20000 })]);
+  const viaGate = !(await quickYes.isVisible().catch(() => false));
+  // The gate's confirm reads "Choose <name>", or "Fund and hire" with the
+  // payment promise. Look for it only inside the gate: the person screen
+  // stays mounted underneath with its own "Choose <name>" (person-choose), so
+  // a page-wide match could tap that instead. The gate's container is the
+  // innermost element holding both its heading and a confirm button.
+  const CONFIRM = /^(Choose |Fund and hire)/;
+  let yes = quickYes;
+  if (viaGate) {
+    const gateRoot = page.locator('div').filter({ has: gate }).filter({ has: page.getByRole('button', { name: CONFIRM }) }).last();
+    if ((await gateRoot.getByTestId('person-choose').count()) > 0 || (await gateRoot.getByRole('button', { name: CONFIRM }).count()) !== 1) {
+      console.error("refusing: couldn't find the funding gate's own confirm button (is a card needed?)");
+      process.exit(2);
+    }
+    yes = gateRoot.getByRole('button', { name: CONFIRM });
+  }
+  await page.waitForFunction(
+    () => !/Checking payment/.test(document.body.innerText),
+    null,
+    { timeout: 20000 }
+  );
+  console.log('  confirm via ' + (viaGate ? 'funding gate' : 'quick confirm') + ': "' + (await yes.innerText()).trim() + '"');
   await page.screenshot({ path: path.join(out, 'hire-01-quick-confirm-390x844.png') });
   const t0 = Date.now();
   await yes.click(); // the one hire (test-mode balance)
@@ -105,7 +135,7 @@ try {
     const at = Date.now() - t0;
     const f = await sample().catch(() => ({}));
     frames.push({ at, ...f });
-    if (!shotBusy && /Choosing/.test(f.quick ?? '')) {
+    if (!shotBusy && isBusy(f)) {
       shotBusy = true;
       await page.screenshot({ path: path.join(out, 'hire-02-busy-390x844.png') });
     }
@@ -146,7 +176,7 @@ try {
   const working = frames.filter((f) => /working on your job|don't need to do anything/.test(f.now ?? ''));
   const summary = {
     frames: frames.length,
-    busyFrames: frames.filter((f) => /Choosing/.test(f.quick ?? '')).length,
+    busyFrames: frames.filter(isBusy).length,
     firstBannerAt: frames.find((f) => f.banner)?.at ?? null,
     workingFrames: working.length,
     bannerAfterReload: !!frames.find((f) => f.at === 'after reload')?.banner,

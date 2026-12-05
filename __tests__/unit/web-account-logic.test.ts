@@ -31,9 +31,10 @@ const ctx = (over: Partial<CardContext> = {}): CardContext => ({
 })
 
 describe('fee', () => {
-  it('reads PLATFORM_FEE_PERCENT with the release endpoints’ default', () => {
-    expect(platformFeePercent(undefined)).toBe(5)
-    expect(platformFeePercent('10')).toBe(10)
+  it('reads PLATFORM_FEE_PERCENT with the release endpoints’ rule: required, and equal to the app fee', () => {
+    expect(platformFeePercent('8')).toBe(8)
+    expect(() => platformFeePercent(undefined)).toThrow(/not set/)
+    expect(() => platformFeePercent('5')).toThrow(/but the app shows 8%/)
   })
 
   it('mirrors the release arithmetic (fee rounded to the cent, then subtracted)', () => {

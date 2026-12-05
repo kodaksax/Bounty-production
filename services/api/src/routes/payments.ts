@@ -758,6 +758,12 @@ export async function registerPaymentRoutes(fastify: FastifyInstance) {
         }
 
         // Capture the PaymentIntent (confirms the charge)
+        // Fee first: an unset fee must stop the release before the charge is
+        // captured, not leave a captured charge with no transfer (2026-11-30).
+        const { config } = await import('../config');
+        const { requirePlatformFeePercent } = await import('../utils/platform-fee');
+        const platformFeePercentage = requirePlatformFeePercent(config.stripe.platformFeePercent);
+
         const capturedIntent = await stripe.paymentIntents.capture(escrowId);
 
         // Platform fee. This route used to hardcode 10 while every other
@@ -776,8 +782,6 @@ export async function registerPaymentRoutes(fastify: FastifyInstance) {
         // whole route module unloadable when Stripe is not configured — which
         // is exactly the case payments.no-stripe.test.ts asserts still works.
         // Reaching this line means Stripe IS configured.
-        const { config } = await import('../config');
-        const platformFeePercentage = config.stripe.platformFeePercent;
         const amountCents = capturedIntent.amount;
         const platformFeeCents = Math.round((amountCents * platformFeePercentage) / 100);
         const hunterAmountCents = amountCents - platformFeeCents;
