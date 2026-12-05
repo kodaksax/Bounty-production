@@ -121,7 +121,7 @@ describe('stripeService: confirmPayment', () => {
       headers: { get: () => null },
     });
 
-    const result = await stripeService.confirmPayment('pi_succ_secret_abc', 'pm_1', 'auth-jwt');
+    const result = await stripeService.confirmPayment('pi_succ_secret_abc', 'pm_1', 'auth-jwt', 'wallet_deposit');
     expect(result.status).toBe('succeeded');
     expect(result.id).toBe('pi_succ');
     expect(mockSdk.confirmPayment).toHaveBeenCalled();
@@ -132,7 +132,7 @@ describe('stripeService: confirmPayment', () => {
       paymentIntent: null,
       error: { code: 'Canceled', message: 'user cancelled' },
     });
-    await expect(stripeService.confirmPayment('pi_x_secret_a', 'pm_1')).rejects.toMatchObject({
+    await expect(stripeService.confirmPayment('pi_x_secret_a', 'pm_1', undefined, 'wallet_deposit')).rejects.toMatchObject({
       message: expect.any(String),
     });
   });
@@ -142,21 +142,21 @@ describe('stripeService: confirmPayment', () => {
       paymentIntent: null,
       error: { code: 'card_declined', type: 'card_error', message: 'declined' },
     });
-    await expect(stripeService.confirmPayment('pi_x_secret_a', 'pm_1')).rejects.toMatchObject({
+    await expect(stripeService.confirmPayment('pi_x_secret_a', 'pm_1', undefined, 'wallet_deposit')).rejects.toMatchObject({
       message: expect.stringMatching(/declined/i),
     });
   });
 
   it('throws api_error when SDK returns empty result', async () => {
     mockSdk.confirmPayment = jest.fn().mockResolvedValue({ paymentIntent: null, error: null });
-    await expect(stripeService.confirmPayment('pi_x_secret_a', 'pm_1')).rejects.toMatchObject({
+    await expect(stripeService.confirmPayment('pi_x_secret_a', 'pm_1', undefined, 'wallet_deposit')).rejects.toMatchObject({
       message: expect.any(String),
     });
   });
 
   it('falls back to simulated success when SDK lacks confirmPayment', async () => {
     // No mockSdk methods → facade takes fallback path and simulates success.
-    const result = await stripeService.confirmPayment('pi_fallback_secret_xyz', 'pm_1');
+    const result = await stripeService.confirmPayment('pi_fallback_secret_xyz', 'pm_1', undefined, 'wallet_deposit');
     expect(result.status).toBe('succeeded');
     expect(result.id).toBe('pi_fallback');
   });
@@ -182,7 +182,7 @@ describe('stripeService: confirmPayment', () => {
       headers: { get: () => null },
     });
 
-    const result = await stripeService.confirmPayment('pi_3ds_secret_a', 'pm_1');
+    const result = await stripeService.confirmPayment('pi_3ds_secret_a', 'pm_1', undefined, 'wallet_deposit');
     expect(result.status).toBe('succeeded');
     expect(mockSdk.handleNextAction).toHaveBeenCalled();
   });
@@ -193,7 +193,7 @@ describe('stripeService: confirmPayment', () => {
       error: null,
     });
     (global.fetch as jest.Mock).mockRejectedValue(new Error('backend offline'));
-    const result = await stripeService.confirmPayment('pi_s_secret_a', 'pm_1');
+    const result = await stripeService.confirmPayment('pi_s_secret_a', 'pm_1', undefined, 'wallet_deposit');
     expect(result.status).toBe('succeeded');
   });
 });
@@ -321,6 +321,7 @@ describe('stripeService: secure wrappers', () => {
 
     const result = await stripeService.createPaymentIntentSecure(10, 'usd', 'auth', {
       userId: 'u1',
+      flow: 'wallet_deposit',
     });
     expect(result.id).toBe('pi_a');
     expect(payErr.recordPaymentAttempt).toHaveBeenCalledWith('key_123');
@@ -330,7 +331,7 @@ describe('stripeService: secure wrappers', () => {
   it('createPaymentIntentSecure: rejects duplicate submissions without network call', async () => {
     payErr.checkDuplicatePayment.mockReturnValueOnce(true);
     await expect(
-      stripeService.createPaymentIntentSecure(10, 'usd', 'auth', { userId: 'u1' })
+      stripeService.createPaymentIntentSecure(10, 'usd', 'auth', { userId: 'u1', flow: 'wallet_deposit' })
     ).rejects.toMatchObject({ code: 'duplicate_transaction' });
     expect(global.fetch).not.toHaveBeenCalled();
     expect(payErr.recordPaymentAttempt).not.toHaveBeenCalled();
@@ -344,7 +345,7 @@ describe('stripeService: secure wrappers', () => {
       headers: { get: () => null },
     });
 
-    await expect(stripeService.createPaymentIntentSecure(10, 'usd', 'auth')).rejects.toBeInstanceOf(
+    await expect(stripeService.createPaymentIntentSecure(10, 'usd', 'auth', { flow: 'wallet_deposit' })).rejects.toBeInstanceOf(
       Error
     );
 
@@ -365,6 +366,7 @@ describe('stripeService: secure wrappers', () => {
 
     const result = await stripeService.confirmPaymentSecure('pi_ok_secret_a', 'pm_1', 'auth', {
       userId: 'u1',
+      flow: 'bounty_publish',
     });
     expect(result.status).toBe('succeeded');
   });
@@ -373,7 +375,7 @@ describe('stripeService: secure wrappers', () => {
     mockSdk.confirmPayment = jest.fn().mockRejectedValue(new Error('SDK crash'));
 
     await expect(
-      stripeService.confirmPaymentSecure('pi_x_secret_a', 'pm_1', 'auth', { userId: 'u1' })
+      stripeService.confirmPaymentSecure('pi_x_secret_a', 'pm_1', 'auth', { userId: 'u1', flow: 'bounty_publish' })
     ).rejects.toBeInstanceOf(Error);
     expect(payErr.logPaymentError).toHaveBeenCalled();
   });
@@ -491,7 +493,7 @@ describe('stripeService: confirmPayment error codes', () => {
       },
     });
 
-    await expect(stripeService.confirmPayment('pi_e_secret_a', 'pm_1')).rejects.toMatchObject({
+    await expect(stripeService.confirmPayment('pi_e_secret_a', 'pm_1', undefined, 'wallet_deposit')).rejects.toMatchObject({
       code: 'expired_card',
     });
 
@@ -503,6 +505,7 @@ describe('stripeService: confirmPayment error codes', () => {
       sdk_code: 'Failed',
       payment_method_type: 'card',
       stage: 'confirm',
+      flow: 'wallet_deposit',
     });
   });
 });
@@ -544,7 +547,7 @@ describe('stripeService: payWithPaymentSheet', () => {
       })
     );
 
-    const result = await stripeService.payWithPaymentSheet(30, { authToken: 'jwt', userId: 'u1' });
+    const result = await stripeService.payWithPaymentSheet(30, { authToken: 'jwt', userId: 'u1', flow: 'wallet_deposit' });
 
     expect(result).toEqual({ outcome: 'succeeded', paymentIntentId: 'pi_s' });
     const sentBody = JSON.parse((global.fetch as jest.Mock).mock.calls[0][1].body);
@@ -570,7 +573,7 @@ describe('stripeService: payWithPaymentSheet', () => {
     (global.fetch as jest.Mock).mockResolvedValue(
       intentResponse({ clientSecret: 'pi_o_secret_x', paymentIntentId: 'pi_o' })
     );
-    const result = await stripeService.payWithPaymentSheet(30);
+    const result = await stripeService.payWithPaymentSheet(30, { flow: 'wallet_deposit' });
     expect(result.outcome).toBe('succeeded');
     const config = mockSdk.initPaymentSheet.mock.calls[0][0];
     expect(config.customerId).toBeUndefined();
@@ -583,7 +586,7 @@ describe('stripeService: payWithPaymentSheet', () => {
     );
     mockSdk.presentPaymentSheet.mockResolvedValue({ error: { code: 'Canceled', message: 'x' } });
 
-    const result = await stripeService.payWithPaymentSheet(30);
+    const result = await stripeService.payWithPaymentSheet(30, { flow: 'wallet_deposit' });
 
     expect(result).toEqual({ outcome: 'cancelled', paymentIntentId: 'pi_c' });
     expect(eventsNamed('payment_failed')).toHaveLength(0);
@@ -607,7 +610,7 @@ describe('stripeService: payWithPaymentSheet', () => {
       },
     });
 
-    const result = await stripeService.payWithPaymentSheet(30);
+    const result = await stripeService.payWithPaymentSheet(30, { flow: 'accept_funding' });
 
     expect(result.outcome).toBe('failed');
     expect(result.failure).toMatchObject({
@@ -617,11 +620,13 @@ describe('stripeService: payWithPaymentSheet', () => {
       type: 'card_error',
       payment_method_type: 'payment_sheet',
       payment_intent_id: 'pi_d',
+      flow: 'accept_funding',
     });
     expect(eventsNamed('payment_failed')[0]).toMatchObject({
       error_code: 'insufficient_funds',
       stage: 'confirm',
       sheet_closed_after_decline: true,
+      flow: 'accept_funding',
     });
   });
 
@@ -636,7 +641,7 @@ describe('stripeService: payWithPaymentSheet', () => {
       paymentIntent: { status: 'Succeeded', lastPaymentError: null },
     });
 
-    const result = await stripeService.payWithPaymentSheet(30);
+    const result = await stripeService.payWithPaymentSheet(30, { flow: 'wallet_deposit' });
 
     expect(result).toEqual({ outcome: 'succeeded', paymentIntentId: 'pi_lost' });
     expect(eventsNamed('payment_completed')).toHaveLength(1);
@@ -654,7 +659,7 @@ describe('stripeService: payWithPaymentSheet', () => {
       paymentIntent: { status: 'Processing', lastPaymentError: null },
     });
 
-    const result = await stripeService.payWithPaymentSheet(30);
+    const result = await stripeService.payWithPaymentSheet(30, { flow: 'wallet_deposit' });
 
     expect(result).toEqual({ outcome: 'pending', paymentIntentId: 'pi_pending' });
     expect(eventsNamed('payment_failed')).toHaveLength(0);
@@ -669,7 +674,7 @@ describe('stripeService: payWithPaymentSheet', () => {
     });
     mockSdk.retrievePaymentIntent.mockRejectedValue(new Error('network unavailable'));
 
-    const result = await stripeService.payWithPaymentSheet(30);
+    const result = await stripeService.payWithPaymentSheet(30, { flow: 'wallet_deposit' });
 
     expect(result).toEqual({ outcome: 'pending', paymentIntentId: 'pi_unreadable' });
     expect(eventsNamed('payment_failed')).toHaveLength(0);
@@ -683,7 +688,7 @@ describe('stripeService: payWithPaymentSheet', () => {
       error: { code: 'Failed', stripeErrorCode: 'processing_error', type: 'card_error', message: 'x' },
     });
 
-    const result = await stripeService.payWithPaymentSheet(30);
+    const result = await stripeService.payWithPaymentSheet(30, { flow: 'wallet_deposit' });
 
     expect(result.failure).toMatchObject({ error_code: 'processing_error', sdk_code: 'Failed' });
     expect(eventsNamed('payment_failed')[0]).toMatchObject({ sheet_closed_after_decline: false });
@@ -697,9 +702,11 @@ describe('stripeService: payWithPaymentSheet', () => {
       headers: { get: () => null },
     });
 
-    const result = await stripeService.payWithPaymentSheet(30);
+    const result = await stripeService.payWithPaymentSheet(30, { flow: 'wallet_deposit' });
 
     expect(result.outcome).toBe('failed');
+    expect(result.failure).toMatchObject({ flow: 'wallet_deposit' });
     expect(mockSdk.presentPaymentSheet).not.toHaveBeenCalled();
+    expect(eventsNamed('payment_failed')[0]).toMatchObject({ stage: 'initiate', flow: 'wallet_deposit' });
   });
 });

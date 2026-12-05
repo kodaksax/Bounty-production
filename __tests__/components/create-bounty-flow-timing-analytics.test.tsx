@@ -237,6 +237,7 @@ jest.mock('components/add-money-screen', () => ({
 
 import { CreateBountyFlow } from 'app/screens/CreateBounty/index';
 import { analyticsService } from 'lib/services/analytics-service';
+import { authProfileService } from 'lib/services/auth-profile-service';
 import { bountyService } from 'app/services/bountyService';
 import { useBackHandler } from 'hooks/useBackHandler';
 import { useFormSubmission } from 'hooks/useFormSubmission';
@@ -655,6 +656,57 @@ describe('CreateBountyFlow — deliberateTap gating', () => {
 
     expect(lastEventNamed('post_field_focused')).toMatchObject({ entry_point: 'need_help_tab' });
     expect(lastEventNamed('composer_opened')).toMatchObject({ entry_point: 'need_help_tab' });
+  });
+});
+
+// entry_kind / user_role (funnel report fixes, 2026-12-03): every Post-tab
+// visit sends composer_opened, so the event alone is not intent.
+describe('CreateBountyFlow — composer_opened entry_kind and user_role', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockNow = 0;
+    mockIsLoading = false;
+    appStateHandlers = [];
+    installPerformanceNowMock();
+    installAppStateMock();
+  });
+
+  afterEach(() => {
+    restorePerformanceNow();
+    jest.restoreAllMocks();
+  });
+
+  it.each(['tab_visit', 'post_onboarding', 'cta', 'resume', 'deep_link'] as const)(
+    'reports entry_kind %s',
+    kind => {
+      render(<CreateBountyFlow deliberateTap entryKind={kind} />);
+      expect(eventsNamed('composer_opened')).toHaveLength(1);
+      expect(lastEventNamed('composer_opened')).toMatchObject({ entry_kind: kind });
+    }
+  );
+
+  it("keeps role the constant 'poster' and reports the profile's primary_role as user_role", () => {
+    jest.spyOn(authProfileService, 'getPrimaryRoleForAnalytics').mockReturnValue('hunter');
+    render(<CreateBountyFlow deliberateTap entryKind="tab_visit" />);
+    expect(lastEventNamed('composer_opened')).toMatchObject({ role: 'poster', user_role: 'hunter' });
+  });
+
+  it("says user_role 'none' before the profile is known", () => {
+    jest.spyOn(authProfileService, 'getPrimaryRoleForAnalytics').mockReturnValue(null);
+    render(<CreateBountyFlow deliberateTap entryKind="tab_visit" />);
+    expect(lastEventNamed('composer_opened')).toMatchObject({ user_role: 'none' });
+  });
+
+  it('latches the entry kind when the preloaded flow opens, not at mount', () => {
+    // The Post tab is preloaded as a tab visit; a CTA then sends the poster there.
+    const { rerender } = render(
+      <CreateBountyFlow deliberateTap isActive={false} entryKind="tab_visit" />
+    );
+    rerender(<CreateBountyFlow deliberateTap isActive entryKind="cta" />);
+    expect(lastEventNamed('composer_opened')).toMatchObject({ entry_kind: 'cta' });
+    // A later change while open does not rewrite it.
+    rerender(<CreateBountyFlow deliberateTap isActive entryKind="deep_link" />);
+    expect(eventsNamed('composer_opened')).toHaveLength(1);
   });
 });
 

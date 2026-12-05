@@ -52,7 +52,7 @@ beforeEach(() => {
 test.each(['payWithCard', 'payWithPaymentSheet', 'payWithApplePay'])(
   '%s($0.30) shows the minimum and makes no network call',
   async method => {
-    const { result } = renderHook(() => useWalletDeposit());
+    const { result } = renderHook(() => useWalletDeposit({ flow: 'wallet_deposit' }));
     let outcome: any;
     await act(async () => {
       outcome = await result.current[method](0.3);
@@ -73,7 +73,7 @@ test.each(['payWithCard', 'payWithPaymentSheet', 'payWithApplePay'])(
 
 test('$0.49 is refused and $0.50 goes through to the card charge', async () => {
   mockProcessPaymentSecure.mockResolvedValue({ success: false });
-  const { result } = renderHook(() => useWalletDeposit());
+  const { result } = renderHook(() => useWalletDeposit({ flow: 'wallet_deposit' }));
 
   await act(async () => {
     await result.current.payWithCard(0.49);

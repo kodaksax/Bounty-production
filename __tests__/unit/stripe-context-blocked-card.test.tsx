@@ -75,6 +75,7 @@ test('a re-added copy of a blocked card returns the blocked failure without crea
   let outcome: any;
   await act(async () => {
     outcome = await result.current.processPaymentSecure(25, {
+      flow: 'wallet_deposit',
       userId: 'u1',
       purpose: 'wallet_deposit',
       paymentMethodId: 'pm_new',
@@ -96,6 +97,7 @@ test('a re-added copy of a blocked card returns the blocked failure without crea
       stage: 'initiate',
       amount: 25,
       paymentMethodId: 'pm_new',
+      flow: 'wallet_deposit',
     })
   );
 });
@@ -111,12 +113,13 @@ test('an unblocked card is passed to confirmPaymentSecure with its details', asy
   await waitFor(() => expect(result.current.paymentMethods).toHaveLength(1));
 
   await act(async () => {
-    await result.current.processPaymentSecure(25, { userId: 'u1', paymentMethodId: 'pm_new' });
+    await result.current.processPaymentSecure(25, { flow: 'bounty_publish', userId: 'u1', paymentMethodId: 'pm_new' });
   });
 
   expect(mockCreateIntent).toHaveBeenCalledTimes(1);
   expect(mockConfirm).toHaveBeenCalledWith('pi_1_secret_x', 'pm_new', undefined, {
     userId: 'u1',
+    flow: 'bounty_publish',
     paymentMethod: savedCard,
   });
 });

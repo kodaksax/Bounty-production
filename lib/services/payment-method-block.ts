@@ -15,7 +15,7 @@
  * decline's properties plus `retry_blocked: true`. Existing payment_failed
  * insights keep counting it; filter on retry_blocked to tell the two apart.
  */
-import type { FailureEventProps } from '../utils/stripe-error';
+import type { FailureEventProps, PaymentFlow } from '../utils/stripe-error';
 import { analyticsService } from './analytics-service';
 
 /** Decline codes that block the card for the session. */
@@ -77,10 +77,14 @@ export function findBlockedPaymentMethod(pm: BlockablePaymentMethod): BlockedEnt
 /**
  * Emits payment_failed for a stopped retry and returns the failure to hand
  * back to the caller: the original decline, marked retry_blocked.
+ *
+ * `flow` is the flow of the attempt being stopped, which can differ from the
+ * one the card was first declined in (declined on a top-up, then tried again
+ * to publish a bounty), so it replaces the original decline's flow.
  */
 export async function trackRetryBlocked(
   entry: BlockedEntry,
-  context: { stage: 'initiate' | 'confirm'; amount?: number; paymentMethodId: string }
+  context: { stage: 'initiate' | 'confirm'; amount?: number; paymentMethodId: string; flow: PaymentFlow }
 ): Promise<FailureEventProps> {
   // The stopped attempt never reached Stripe: it has no intent, charge or
   // request of its own, so the original decline's ids would mislead.
@@ -90,7 +94,7 @@ export async function trackRetryBlocked(
     request_id: _request,
     ...decline
   } = entry.failure;
-  const failure: FailureEventProps = { ...decline, retry_blocked: true };
+  const failure: FailureEventProps = { ...decline, flow: context.flow, retry_blocked: true };
   try {
     await analyticsService.trackEvent('payment_failed', {
       ...(context.amount !== undefined ? { amount: context.amount, currency: 'usd' } : {}),

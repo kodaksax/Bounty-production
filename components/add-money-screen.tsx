@@ -78,7 +78,7 @@ export function AddMoneyScreen({ onBack, onAddMoney, initialAmount, headerLabel,
     showPaymentMethodsModal, setShowPaymentMethodsModal,
     primaryCardPaymentMethod, stripeLoading, stripeError, loadPaymentMethods,
     payWithCard, payWithApplePay,
-  } = useWalletDeposit()
+  } = useWalletDeposit({ flow: 'wallet_deposit' })
   const { theme } = useAppThemeContext()
   const insets = useSafeAreaInsets()
   const { width: windowWidth, height: windowHeight } = useWindowDimensions()

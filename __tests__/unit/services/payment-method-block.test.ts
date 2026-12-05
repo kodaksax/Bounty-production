@@ -51,8 +51,22 @@ beforeEach(() => {
 
 afterEach(() => confirmPayment.mockRestore());
 
-const confirm = (pm: ReturnType<typeof card>) =>
-  stripeService.confirmPaymentSecure(SECRET, pm.id, undefined, { userId: 'u1', paymentMethod: pm });
+const confirm = (
+  pm: ReturnType<typeof card>,
+  flow: 'wallet_deposit' | 'bounty_publish' = 'wallet_deposit'
+) => stripeService.confirmPaymentSecure(SECRET, pm.id, undefined, { userId: 'u1', paymentMethod: pm, flow });
+
+test('a stopped retry reports the flow of the attempt it stopped, not of the first decline', async () => {
+  confirmPayment.mockRejectedValueOnce(fraudulentDecline());
+  await expect(confirm(card('pm_A'), 'wallet_deposit')).rejects.toBeTruthy();
+
+  await expect(confirm(card('pm_A'), 'bounty_publish')).rejects.toMatchObject({ retry_blocked: true });
+  const blocked = trackEvent.mock.calls.filter(
+    ([event, props]) => event === 'payment_failed' && props.retry_blocked === true
+  );
+  expect(blocked).toHaveLength(1);
+  expect(blocked[0][1]).toMatchObject({ flow: 'bounty_publish', stage: 'confirm' });
+});
 
 test('after a fraudulent decline the same card is stopped before Stripe, with retry_blocked: true', async () => {
   confirmPayment.mockRejectedValueOnce(fraudulentDecline());
