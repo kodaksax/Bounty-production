@@ -6,6 +6,12 @@ import {
     StripeSetupIntent,
     stripeService,
 } from './services/stripe-service';
+import {
+    BLOCKED_CARD_MESSAGE,
+    findBlockedPaymentMethod,
+    trackRetryBlocked,
+    type BlockablePaymentMethod,
+} from './services/payment-method-block';
 import { logger } from './utils/error-logger';
 import { failureEventProps, type FailureEventProps } from './utils/stripe-error';
 import { getNetworkErrorMessage } from './utils/network-connectivity';
@@ -267,6 +273,27 @@ export const StripeProvider: React.FC<StripeProviderProps> = ({ children }) => {
         return { success: false, error: errorMessage };
       }
 
+      // Use provided payment method or default payment method. Resolved before
+      // the intent is created so a missing or blocked card costs no request.
+      const pmId = options?.paymentMethodId || paymentMethods[0]?.id;
+
+      if (!pmId) {
+        throw new Error('No payment method available. Please add a payment method first.');
+      }
+      const paymentMethod: BlockablePaymentMethod =
+        paymentMethods.find(pm => pm.id === pmId) ?? { id: pmId };
+
+      // Declined as fraudulent earlier this session: stop before Stripe.
+      const blockedEntry = findBlockedPaymentMethod(paymentMethod);
+      if (blockedEntry) {
+        const failure = await trackRetryBlocked(blockedEntry, {
+          stage: 'initiate',
+          amount,
+          paymentMethodId: pmId,
+        });
+        return { success: false, error: BLOCKED_CARD_MESSAGE, failure };
+      }
+
       // Create payment intent with duplicate protection - pass auth token to authenticate with backend
       const paymentIntent = await stripeService.createPaymentIntentSecure(
         amount,
@@ -275,19 +302,12 @@ export const StripeProvider: React.FC<StripeProviderProps> = ({ children }) => {
         options
       );
 
-      // Use provided payment method or default payment method
-      const pmId = options?.paymentMethodId || paymentMethods[0]?.id;
-
-      if (!pmId) {
-        throw new Error('No payment method available. Please add a payment method first.');
-      }
-
       // Confirm payment with enhanced error handling
       const confirmedIntent = await stripeService.confirmPaymentSecure(
         paymentIntent.client_secret,
         pmId,
         undefined,
-        { userId: options?.userId }
+        { userId: options?.userId, paymentMethod }
       );
 
       if (confirmedIntent.status === 'succeeded') {

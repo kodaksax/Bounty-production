@@ -4,8 +4,10 @@ import { config } from '../lib/config';
 import { API_BASE_URL } from '../lib/config/api';
 import { analyticsService } from '../lib/services/analytics-service';
 import { applePayService } from '../lib/services/apple-pay-service';
+import { isBlockingDecline } from '../lib/services/payment-method-block';
 import { stripeService } from '../lib/services/stripe-service';
 import { useStripe } from '../lib/stripe-context';
+import { validateTopUpAmount } from '../lib/utils/bounty-validation';
 import { logger } from '../lib/utils/error-logger';
 import { describePaymentFailure } from '../lib/utils/payment-failure-message';
 import { failureEventProps, type FailureEventProps } from '../lib/utils/stripe-error';
@@ -43,6 +45,17 @@ const failed = (code: string): DepositResult => ({
   outcome: 'failed',
   failure: failureEventProps(undefined, code),
 });
+
+/** Failure code for a top-up under $0.50, stopped before any network call. */
+export const AMOUNT_BELOW_MINIMUM = 'amount_below_minimum';
+
+/**
+ * True when retrying the same card can't help: it was declined as
+ * fraudulent, or a retry was already stopped. Screens hide "Try again" then.
+ */
+export function isBlockedCardFailure(failure: FailureEventProps | null | undefined): boolean {
+  return !!failure && (failure.retry_blocked === true || isBlockingDecline(failure));
+}
 
 /**
  * Shared wallet-deposit business logic behind both the general "Add Cash"
@@ -182,6 +195,21 @@ export function useWalletDeposit() {
     setError({ message: `${title} ${message}`, type: 'payment', failure });
   };
 
+  /**
+   * Checks the amount before any network call. Stripe refuses USD charges
+   * under $0.50; sending one used to come back as a raw API error after four
+   * attempts. Returns the failed result to hand back, or null when the
+   * amount is fine. Shown in the banner rather than an Alert, which does
+   * nothing on web.
+   */
+  const rejectAmount = (numAmount: number): DepositResult | null => {
+    const problem = validateTopUpAmount(numAmount);
+    if (!problem) return null;
+    const code = Number.isFinite(numAmount) ? AMOUNT_BELOW_MINIMUM : 'invalid_amount';
+    setError({ message: problem, type: 'validation', code });
+    return failed(code);
+  };
+
   /** Credits the wallet after Stripe captured the charge; shared by every method. */
   const settleDeposit = async (
     numAmount: number,
@@ -220,12 +248,8 @@ export function useWalletDeposit() {
   };
 
   const payWithCard = async (numAmount: number): Promise<DepositResult> => {
-    if (isNaN(numAmount) || numAmount <= 0) {
-      Alert.alert('Invalid Amount', 'Please enter a valid amount greater than $0.', [
-        { text: 'OK' },
-      ]);
-      return failed('invalid_amount');
-    }
+    const rejected = rejectAmount(numAmount);
+    if (rejected) return rejected;
 
     if (!primaryCardPaymentMethod) {
       if (paymentMethods.length > 0) {
@@ -288,10 +312,8 @@ Platform.OS === 'ios'
    * payer pick another method without leaving it.
    */
   const payWithPaymentSheet = async (numAmount: number): Promise<DepositResult> => {
-    if (isNaN(numAmount) || numAmount < 0.5) {
-      Alert.alert('Minimum Amount', 'Amount must be at least $0.50');
-      return failed('invalid_amount');
-    }
+    const rejected = rejectAmount(numAmount);
+    if (rejected) return rejected;
 
     setIsProcessing(true);
     setError(null);
@@ -325,15 +347,8 @@ Platform.OS === 'ios'
   };
 
   const payWithApplePay = async (numAmount: number): Promise<DepositResult> => {
-    if (isNaN(numAmount) || numAmount <= 0) {
-      Alert.alert('Invalid Amount', 'Please enter a valid amount');
-      return failed('invalid_amount');
-    }
-
-    if (numAmount < 0.5) {
-      Alert.alert('Minimum Amount', 'Amount must be at least $0.50');
-      return failed('invalid_amount');
-    }
+    const rejected = rejectAmount(numAmount);
+    if (rejected) return rejected;
 
     // Locked before the availability re-check below (which is async) so a
     // caller gating a "cancel"/"not now" affordance on `isProcessing` can't
