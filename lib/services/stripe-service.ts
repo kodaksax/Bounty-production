@@ -30,6 +30,7 @@ import {
   failureFromLastPaymentError,
   getPaymentIntentIdFromClientSecret,
   type FailureEventProps,
+  type PaymentFlow,
   type PaymentMethodTypeTag,
 } from '../utils/stripe-error';
 import { connectService } from './connect-service';
@@ -44,6 +45,14 @@ import {
   recordPaymentAttempt,
   withPaymentRetry,
 } from './payment-error-handler';
+import {
+  BLOCKED_CARD_MESSAGE,
+  blockPaymentMethod,
+  findBlockedPaymentMethod,
+  isBlockingDecline,
+  trackRetryBlocked,
+  type BlockablePaymentMethod,
+} from './payment-method-block';
 import { paymentMethodsService } from './payment-methods-service';
 import { performanceService } from './performance-service';
 import {
@@ -297,16 +306,19 @@ class StripeService {
   async createPaymentIntent(
     amount: number,
     currency: string = 'usd',
-    authToken?: string,
-    idempotencyKey?: string,
-    options?: {
+    authToken: string | undefined,
+    idempotencyKey: string | undefined,
+    options: {
+      /** Which money flow this charge pays for; payment_failed's `flow`. */
+      flow: PaymentFlow;
       /** Ask the server for a customer ephemeral key (Payment Sheet saved cards). */
       includeEphemeralKey?: boolean;
       /** How this intent will be paid; tags payment_initiated/payment_failed. */
       paymentMethodType?: PaymentMethodTypeTag;
     }
   ): Promise<StripePaymentIntent> {
-    const paymentMethodType = options?.paymentMethodType ?? 'card';
+    const paymentMethodType = options.paymentMethodType ?? 'card';
+    const { flow } = options;
     performanceService.startMeasurement('payment_initiate', 'payment_process', {
       amount,
       currency,
@@ -335,7 +347,7 @@ class StripeService {
           currency,
           metadata: { purpose: 'wallet_deposit' },
           ...(idempotencyKey ? { idempotencyKey } : {}),
-          ...(options?.includeEphemeralKey ? { includeEphemeralKey: true } : {}),
+          ...(options.includeEphemeralKey ? { includeEphemeralKey: true } : {}),
         },
         ...(authToken ? { accessToken: authToken } : {}),
       });
@@ -371,7 +383,7 @@ class StripeService {
       await analyticsService.trackEvent('payment_failed', {
         amount,
         currency,
-        ...failureEventProps(error, 'unknown', paymentMethodType),
+        ...failureEventProps(error, { flow, paymentMethodType }),
         stage: 'initiate',
       });
 
@@ -396,7 +408,9 @@ class StripeService {
   async confirmPayment(
     paymentIntentClientSecret: string,
     paymentMethodId: string,
-    authToken?: string
+    authToken: string | undefined,
+    /** Which money flow this charge pays for; payment_failed's `flow`. */
+    flow: PaymentFlow
   ): Promise<StripePaymentIntent> {
     performanceService.startMeasurement('payment_confirm', 'payment_process', {
       paymentMethodId,
@@ -482,6 +496,12 @@ class StripeService {
           stage: 'confirm',
         });
       }
+      await analyticsService.trackEvent('payment_failed', {
+        paymentMethodId,
+        payment_intent_id: getPaymentIntentIdFromClientSecret(paymentIntentClientSecret),
+        ...failureEventProps(error, { flow, paymentMethodType: 'card' }),
+        stage: 'confirm',
+      });
 
       await performanceService.endMeasurement('payment_confirm', {
         success: false,
@@ -766,19 +786,24 @@ class StripeService {
    */
   async payWithPaymentSheet(
     amount: number,
-    options: { authToken?: string; userId?: string; purpose?: string } = {}
+    options: { authToken?: string; userId?: string; purpose?: string; flow: PaymentFlow }
   ): Promise<PaymentSheetPayResult> {
+    const { flow } = options;
     let intent: StripePaymentIntent;
     try {
       intent = await this.createPaymentIntentSecure(amount, 'usd', options.authToken, {
         userId: options.userId,
         purpose: options.purpose ?? 'wallet_deposit',
+        flow,
         includeEphemeralKey: true,
         paymentMethodType: 'payment_sheet',
       });
     } catch (error) {
       // createPaymentIntent has already emitted payment_failed (stage initiate).
-      return { outcome: 'failed', failure: failureEventProps(error, 'unknown', 'payment_sheet') };
+      return {
+        outcome: 'failed',
+        failure: failureEventProps(error, { flow, paymentMethodType: 'payment_sheet' }),
+      };
     }
 
     const sheet = await this.presentPaymentSheet(intent.client_secret, {
@@ -800,7 +825,7 @@ class StripeService {
     if (sheet.success) return completePayment();
 
     const closedByPayer = sheet.error?.code === 'canceled';
-    const retrieved = await this.readLastPaymentFailure(intent.client_secret, intent.id);
+    const retrieved = await this.readLastPaymentFailure(intent.client_secret, intent.id, flow);
     if (retrieved?.status === 'succeeded') return completePayment();
 
     // A failed SDK response is not proof that Stripe did not capture the
@@ -823,7 +848,7 @@ class StripeService {
     }
 
     const failure: FailureEventProps = recorded ?? {
-      ...failureEventProps(sheet.error, 'unknown', 'payment_sheet'),
+      ...failureEventProps(sheet.error, { flow, paymentMethodType: 'payment_sheet' }),
       payment_intent_id: intent.id,
     };
     await analyticsService.trackEvent('payment_failed', {
@@ -867,6 +892,8 @@ class StripeService {
     currency?: string;
     failure: FailureEventProps | null;
   } | null> {
+    flow: PaymentFlow
+  ): Promise<{ status?: StripePaymentIntent['status']; failure: FailureEventProps | null } | null> {
     try {
       const sdk = stripeSdk.getSDK();
       if (!sdk?.retrievePaymentIntent) return null;
@@ -898,6 +925,8 @@ class StripeService {
           paymentIntent?.lastPaymentError,
           paymentIntentId,
           method
+          'payment_sheet',
+          flow
         ),
       };
     } catch (error) {
@@ -991,8 +1020,10 @@ class StripeService {
   async createPaymentIntentSecure(
     amount: number,
     currency: string = 'usd',
-    authToken?: string,
-    options?: {
+    authToken: string | undefined,
+    options: {
+      /** Which money flow this charge pays for; payment_failed's `flow`. */
+      flow: PaymentFlow;
       userId?: string;
       purpose?: string;
       metadata?: Record<string, string>;
@@ -1000,7 +1031,7 @@ class StripeService {
       paymentMethodType?: PaymentMethodTypeTag;
     }
   ): Promise<StripePaymentIntent> {
-    const { userId = 'anonymous', purpose = 'payment' } = options || {};
+    const { userId = 'anonymous', purpose = 'payment' } = options;
 
     // Deterministic key: only used for the client-side rapid-double-click
     // guard below (checkDuplicatePayment/recordPaymentAttempt), NOT sent to
@@ -1031,8 +1062,9 @@ class StripeService {
       const result = await withPaymentRetry(
         async () => {
           return await this.createPaymentIntent(amount, currency, authToken, stripeIdempotencyKey, {
-            includeEphemeralKey: options?.includeEphemeralKey,
-            paymentMethodType: options?.paymentMethodType,
+            flow: options.flow,
+            includeEphemeralKey: options.includeEphemeralKey,
+            paymentMethodType: options.paymentMethodType,
           });
         },
         {
@@ -1069,18 +1101,48 @@ class StripeService {
   async confirmPaymentSecure(
     paymentIntentClientSecret: string,
     paymentMethodId: string,
-    authToken?: string,
-    options?: {
+    authToken: string | undefined,
+    options: {
+      /** Which money flow this charge pays for; payment_failed's `flow`. */
+      flow: PaymentFlow;
       userId?: string;
+      /** The saved card's details, so a re-added copy of a blocked card is caught too. */
+      paymentMethod?: BlockablePaymentMethod;
     }
   ): Promise<StripePaymentIntent> {
-    const { userId } = options || {};
+    const { userId, flow } = options;
+    const card: BlockablePaymentMethod = options.paymentMethod?.id === paymentMethodId
+      ? options.paymentMethod
+      : { id: paymentMethodId };
+
+    // A card declined as fraudulent earlier this session is declined again on
+    // every retry; stop here instead of asking Stripe.
+    const blockedEntry = findBlockedPaymentMethod(card);
+    if (blockedEntry) {
+      const failure = await trackRetryBlocked(blockedEntry, { stage: 'confirm', paymentMethodId, flow });
+      throw Object.assign(new Error(BLOCKED_CARD_MESSAGE), {
+        type: failure.type ?? 'card_error',
+        code: failure.code ?? 'card_declined',
+        decline_code: failure.decline_code,
+        retry_blocked: true,
+      });
+    }
 
     try {
       // Confirmed once, never retried: a confirm whose response was lost may
       // already have charged the card, and a second confirm cannot tell.
       // confirmPayment reads the intent back instead.
       const result = await this.confirmPayment(paymentIntentClientSecret, paymentMethodId, authToken);
+      const result = await withPaymentRetry(
+        async () => {
+          return await this.confirmPayment(paymentIntentClientSecret, paymentMethodId, authToken, flow);
+        },
+        {
+          maxRetries: 2, // Fewer retries for confirmation
+          baseDelayMs: 2000,
+          maxDelayMs: 5000,
+        }
+      );
 
       return result;
     } catch (error) {
@@ -1091,6 +1153,9 @@ class StripeService {
         userId,
         stage: 'confirm',
       });
+
+      const failure = failureEventProps(error, { flow, paymentMethodType: 'card' });
+      if (isBlockingDecline(failure)) blockPaymentMethod(card, failure);
 
       throw error;
     }

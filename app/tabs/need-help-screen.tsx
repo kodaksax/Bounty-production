@@ -6,6 +6,7 @@ import * as React from "react"
 import { useEffect, useRef, useState } from "react"
 import { View } from "react-native"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
+import type { ComposerEntryKind } from "../../lib/analytics/composer-entry"
 import { getBottomNavBaseClearance } from "../../lib/constants/navigation"
 import { useAppThemeContext } from "../../lib/themes/AppThemeContext"
 
@@ -26,6 +27,12 @@ interface NeedHelpScreenProps {
    * tab itself sent the poster here. Becomes the composer's `entry_point`.
    */
   entryPoint?: string
+  /**
+   * How this visit to the Post tab started (`composer_opened.entry_kind`).
+   * Required: the shell knows whether it was a tab visit, a CTA, the resume
+   * sheet, onboarding or a link; this screen cannot tell.
+   */
+  entryKind: ComposerEntryKind
 }
 
 /**
@@ -37,7 +44,7 @@ interface NeedHelpScreenProps {
  * flow owns the full screen so its progress bar sits at the top, matching the
  * design; there is deliberately no branding/wallet header here.
  */
-export function NeedHelpScreen({ activeScreen, setActiveScreen, onBountyPosted, setShowBottomNav, isActive = true, entryPoint = "need_help_tab" }: NeedHelpScreenProps) {
+export function NeedHelpScreen({ activeScreen, setActiveScreen, onBountyPosted, setShowBottomNav, isActive = true, entryPoint = "need_help_tab", entryKind }: NeedHelpScreenProps) {
   const insets = useSafeAreaInsets()
   const router = useRouter()
   const { theme } = useAppThemeContext()
@@ -71,11 +78,14 @@ export function NeedHelpScreen({ activeScreen, setActiveScreen, onBountyPosted, 
       <CreateBountyFlow
         key={flowKey}
         entryPoint={entryPoint}
+        entryKind={entryKind}
         // Every flow instance here only becomes active when the poster
         // navigates to the Post tab (tab bar, swipe or an in-app CTA), and
         // CreateBountyFlow fires nothing while inactive — so whenever this
         // instance reports anything, a deliberate navigation got the poster
         // here. Instances remounted on leave sit inactive until the next one.
+        // A deliberate navigation is not the same as intent to post, though:
+        // a tab visit sends composer_opened too. entry_kind tells them apart.
         deliberateTap
         isActive={isActive}
         topInset={insets.top}

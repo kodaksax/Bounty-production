@@ -4,11 +4,13 @@ import { config } from '../lib/config';
 import { API_BASE_URL } from '../lib/config/api';
 import { analyticsService } from '../lib/services/analytics-service';
 import { applePayService } from '../lib/services/apple-pay-service';
+import { isBlockingDecline } from '../lib/services/payment-method-block';
 import { stripeService } from '../lib/services/stripe-service';
 import { useStripe } from '../lib/stripe-context';
+import { validateTopUpAmount } from '../lib/utils/bounty-validation';
 import { logger } from '../lib/utils/error-logger';
 import { describePaymentFailure } from '../lib/utils/payment-failure-message';
-import { failureEventProps, type FailureEventProps } from '../lib/utils/stripe-error';
+import { failureEventProps, type FailureEventProps, type PaymentFlow } from '../lib/utils/stripe-error';
 import { useWallet } from '../lib/wallet-context';
 import { useAuthContext } from './use-auth-context';
 import { useSingleFlight } from './useSingleFlight';
@@ -50,9 +52,9 @@ export interface DepositResult {
   paymentIntentId?: string;
 }
 
-const failed = (code: string): DepositResult => ({
+const failedFor = (flow: DepositFlow, code: string): DepositResult => ({
   outcome: 'failed',
-  failure: failureEventProps(undefined, code),
+  failure: failureEventProps(undefined, { flow, fallbackCode: code }),
 });
 
 /** A persist call that hangs must not hold the deposit screen on "Processing…". */
@@ -64,6 +66,23 @@ function newAttemptId(): string {
     ? crypto.randomUUID()
     : `${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;
 }
+
+/** Failure code for a top-up under $0.50, stopped before any network call. */
+export const AMOUNT_BELOW_MINIMUM = 'amount_below_minimum';
+
+/**
+ * True when retrying the same card can't help: it was declined as
+ * fraudulent, or a retry was already stopped. Screens hide "Try again" then.
+ */
+export function isBlockedCardFailure(failure: FailureEventProps | null | undefined): boolean {
+  return !!failure && (failure.retry_blocked === true || isBlockingDecline(failure));
+}
+
+/**
+ * Which money flow a deposit pays for, payment_failed's `flow`: a wallet
+ * top-up, or the charge due when a poster hires (components/accept-funding-gate.tsx).
+ */
+export type DepositFlow = Extract<PaymentFlow, 'wallet_deposit' | 'accept_funding'>;
 
 /**
  * Shared wallet-deposit business logic behind both the general "Add Cash"
@@ -156,7 +175,8 @@ async function persistDeposit(
   return false;
 }
 
-export function useWalletDeposit() {
+export function useWalletDeposit({ flow }: { flow: DepositFlow }) {
+  const failed = (code: string) => failedFor(flow, code);
   const [isProcessing, setIsProcessing] = useState(false);
   const [isApplePayAvailable, setIsApplePayAvailable] = useState(false);
   const [isGooglePayAvailable, setIsGooglePayAvailable] = useState(false);
@@ -214,6 +234,21 @@ export function useWalletDeposit() {
     setError({ message: `${title} ${message}`, type: 'payment', failure });
   };
 
+  /**
+   * Checks the amount before any network call. Stripe refuses USD charges
+   * under $0.50; sending one used to come back as a raw API error after four
+   * attempts. Returns the failed result to hand back, or null when the
+   * amount is fine. Shown in the banner rather than an Alert, which does
+   * nothing on web.
+   */
+  const rejectAmount = (numAmount: number): DepositResult | null => {
+    const problem = validateTopUpAmount(numAmount);
+    if (!problem) return null;
+    const code = Number.isFinite(numAmount) ? AMOUNT_BELOW_MINIMUM : 'invalid_amount';
+    setError({ message: problem, type: 'validation', code });
+    return failed(code);
+  };
+
   /** Credits the wallet after Stripe captured the charge; shared by every method. */
   const settleDeposit = async (
     numAmount: number,
@@ -252,12 +287,8 @@ export function useWalletDeposit() {
   };
 
   const payWithCard = async (numAmount: number): Promise<DepositResult> => {
-    if (isNaN(numAmount) || numAmount <= 0) {
-      Alert.alert('Invalid Amount', 'Please enter a valid amount greater than $0.', [
-        { text: 'OK' },
-      ]);
-      return failed('invalid_amount');
-    }
+    const rejected = rejectAmount(numAmount);
+    if (rejected) return rejected;
 
     if (!primaryCardPaymentMethod) {
       if (paymentMethods.length > 0) {
@@ -294,6 +325,7 @@ Platform.OS === 'ios'
 
       // processPaymentSecure handles idempotent payment intent creation and confirmation
       const result = await processPaymentSecure(numAmount, {
+        flow,
         userId: session?.user?.id,
         purpose: 'wallet_deposit',
         paymentMethodId: primaryCardPaymentMethod.id,
@@ -314,7 +346,7 @@ Platform.OS === 'ios'
     } catch (err: any) {
       console.error('Payment error:', err);
       setError(err);
-      return { outcome: 'failed', failure: failureEventProps(err, 'unknown', 'card') };
+      return { outcome: 'failed', failure: failureEventProps(err, { flow, paymentMethodType: 'card' }) };
     } finally {
       setIsProcessing(false);
     }
@@ -326,10 +358,8 @@ Platform.OS === 'ios'
    * payer pick another method without leaving it.
    */
   const payWithPaymentSheet = async (numAmount: number): Promise<DepositResult> => {
-    if (isNaN(numAmount) || numAmount < 0.5) {
-      Alert.alert('Minimum Amount', 'Amount must be at least $0.50');
-      return failed('invalid_amount');
-    }
+    const rejected = rejectAmount(numAmount);
+    if (rejected) return rejected;
 
     setIsProcessing(true);
     setError(null);
@@ -342,6 +372,7 @@ Platform.OS === 'ios'
         authToken: session.access_token,
         userId: session.user?.id,
         purpose: 'wallet_deposit',
+        flow,
       });
       if (result.outcome === 'succeeded') {
         await settleDeposit(numAmount, result.paymentIntentId, 'paymentSheet');
@@ -359,22 +390,18 @@ Platform.OS === 'ios'
     } catch (err: any) {
       console.error('Payment sheet error:', err);
       setError(err);
-      return { outcome: 'failed', failure: failureEventProps(err, 'unknown', 'payment_sheet') };
+      return {
+        outcome: 'failed',
+        failure: failureEventProps(err, { flow, paymentMethodType: 'payment_sheet' }),
+      };
     } finally {
       setIsProcessing(false);
     }
   };
 
   const payWithApplePay = async (numAmount: number): Promise<DepositResult> => {
-    if (isNaN(numAmount) || numAmount <= 0) {
-      Alert.alert('Invalid Amount', 'Please enter a valid amount');
-      return failed('invalid_amount');
-    }
-
-    if (numAmount < 0.5) {
-      Alert.alert('Minimum Amount', 'Amount must be at least $0.50');
-      return failed('invalid_amount');
-    }
+    const rejected = rejectAmount(numAmount);
+    if (rejected) return rejected;
 
     // Locked before the availability re-check below (which is async) so a
     // caller gating a "cancel"/"not now" affordance on `isProcessing` can't
@@ -431,6 +458,7 @@ Platform.OS === 'ios'
           amount: numAmount,
           description: 'Add Money to Wallet',
           attemptId: attempt.id,
+          flow,
         },
         session?.access_token
       );
@@ -450,13 +478,14 @@ Platform.OS === 'ios'
         // user cancelled - no alert
         return { outcome: 'cancelled' };
       }
-      const failure = result.failure ?? failureEventProps(result.error, 'unknown', 'apple_pay');
+      const failure =
+        result.failure ?? failureEventProps(result.error, { flow, paymentMethodType: 'apple_pay' });
       showFailure(failure);
       return { outcome: 'failed', failure };
     } catch (err) {
       console.error('Apple Pay error:', err);
       setError(err);
-      return { outcome: 'failed', failure: failureEventProps(err, 'unknown', 'apple_pay') };
+      return { outcome: 'failed', failure: failureEventProps(err, { flow, paymentMethodType: 'apple_pay' }) };
     } finally {
       setIsProcessing(false);
     }

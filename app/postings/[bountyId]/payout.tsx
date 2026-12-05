@@ -177,7 +177,7 @@ export default function PayoutScreen() {
               bountyId: String(bounty.id),
               architecture: useV3 ? 'v3' : 'v2',
               stage: 'release',
-              ...failureEventProps(releaseErr),
+              ...failureEventProps(releaseErr, { flow: 'payout' }),
             });
           } catch {
             /* analytics is best-effort */

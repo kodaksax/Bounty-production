@@ -762,7 +762,11 @@ export function useAcceptFunding(options: UseAcceptFundingOptions = {}): UseAcce
       }
       setPendingRecord(null);
       if (verdict === 'credited') void onPaymentSucceeded(pendingRecord.amount, pendingRecord.paymentIntentId);
-      else onPaymentFailed('failed', failureEventProps(undefined, 'payment_not_completed'));
+      else
+        onPaymentFailed(
+          'failed',
+          failureEventProps(undefined, { flow: 'accept_funding', fallbackCode: 'payment_not_completed' })
+        );
     };
     timer = setTimeout(() => void poll(), pendingPollDelayMs);
     return () => {

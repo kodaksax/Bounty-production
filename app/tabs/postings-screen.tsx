@@ -5,6 +5,7 @@ import { saveStructuredBountyEdit } from '../../lib/services/bounty-requirements
 import { MaterialIcons } from "@expo/vector-icons"
 // DateTimePicker removed from inline usage; dedicated screen handles picking
 import { CreateBountyFlow } from "app/screens/CreateBounty"
+import type { ComposerEntryKind } from "lib/analytics/composer-entry"
 import { BrandingLogo } from "components/ui/branding-logo"
 import { useLocalSearchParams, useRouter } from "expo-router"
 import { discardApplication, withdrawApplication } from "lib/services/application-withdrawal"
@@ -206,6 +207,11 @@ export function PostingsScreen({ onBack, initialTab, activeScreen, setActiveScre
   // by CreateBountyFlow at mount to gate post_flow_started; see
   // CreateBountyFlowProps' `deliberateTap`.
   const deliberateTapRef = useRef(deliberateTapParam === '1')
+  // composer_opened.entry_kind, set alongside deliberateTapRef: a moments CTA
+  // (the `deliberateTap=1` param) and the empty-state "Post a Bounty" are
+  // 'cta'; the in-screen "New" pill, or landing on it by default, is a
+  // 'tab_visit' (see lib/analytics/composer-entry.ts).
+  const composerEntryKindRef = useRef<ComposerEntryKind>(deliberateTapParam === '1' ? 'cta' : 'tab_visit')
 
   // Per-item native refs so we can measure exact layout relative to the list
   const itemRefs = useRef<Record<string, any>>({})
@@ -433,6 +439,7 @@ export function PostingsScreen({ onBack, initialTab, activeScreen, setActiveScre
   useEffect(() => {
     if (activeTab !== 'new') {
       deliberateTapRef.current = false
+      composerEntryKindRef.current = 'tab_visit'
     }
   }, [activeTab])
 
@@ -1143,7 +1150,10 @@ export function PostingsScreen({ onBack, initialTab, activeScreen, setActiveScre
                   <TouchableOpacity
                     key={tab.id}
                     onPress={() => {
-                      if (tab.id === 'new') deliberateTapRef.current = true
+                      if (tab.id === 'new') {
+                        deliberateTapRef.current = true
+                        composerEntryKindRef.current = 'tab_visit'
+                      }
                       setActiveTab(tab.id)
                     }}
                     activeOpacity={0.85}
@@ -1229,6 +1239,7 @@ export function PostingsScreen({ onBack, initialTab, activeScreen, setActiveScre
               <View className="flex-1">
                 <CreateBountyFlow
                   entryPoint="postings_new_tab"
+                  entryKind={composerEntryKindRef.current}
                   deliberateTap={deliberateTapRef.current}
                   onComplete={(bountyId) => {
                     // After creation, go to main feed and refresh publicly visible list
@@ -1488,6 +1499,7 @@ export function PostingsScreen({ onBack, initialTab, activeScreen, setActiveScre
                         actionLabel="Post a Bounty"
                         onAction={() => {
                           deliberateTapRef.current = true
+                          composerEntryKindRef.current = 'cta'
                           setActiveTab('new')
                         }}
                       />

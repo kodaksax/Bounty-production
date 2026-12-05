@@ -66,8 +66,8 @@ import {
 import { useAccessibleAnimation } from '../../hooks/use-accessible-animation';
 import { useAuthProfile } from '../../hooks/useAuthProfile';
 import { useCompleteOnboarding } from '../../hooks/useCompleteOnboarding';
+import { composerLinkPath } from '../../lib/analytics/composer-entry';
 import { useOnboarding } from '../../lib/context/onboarding-context';
-import { bountyAppTabPath } from '../../lib/navigation/bounty-app-tab';
 import { hapticFeedback } from '../../lib/haptic-feedback';
 import { analyticsService } from '../../lib/services/analytics-service';
 import { founderNoteStrings } from '../../lib/strings/founderNote';
@@ -121,7 +121,7 @@ export default function FounderNoteScreen() {
   // right away, so the first screen after onboarding should be the one they
   // post from. Hunters (and an unset intent) still land on the feed.
   const { complete, isLoading: isCompleting } = useCompleteOnboarding(
-    onboardingData.intent === 'poster' ? bountyAppTabPath('postings') : '/tabs/bounty-app'
+    onboardingData.intent === 'poster' ? composerLinkPath('post_onboarding') : '/tabs/bounty-app'
   );
   const { prefersReducedMotion } = useAccessibleAnimation();
   const { theme } = useAppThemeContext();

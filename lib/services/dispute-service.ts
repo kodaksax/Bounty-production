@@ -376,7 +376,7 @@ async function settleDisputeEscrow(
             bountyId,
             architecture,
             stage: 'dispute_release',
-            ...failureEventProps(releaseErr),
+            ...failureEventProps(releaseErr, { flow: 'dispute' }),
           });
           return settlementErrorOutcome(releaseErr);
         }
@@ -413,7 +413,7 @@ async function settleDisputeEscrow(
           bountyId,
           architecture,
           stage: 'dispute_cancel',
-          ...failureEventProps(refundErr),
+          ...failureEventProps(refundErr, { flow: 'dispute' }),
         });
         return settlementErrorOutcome(refundErr);
       }

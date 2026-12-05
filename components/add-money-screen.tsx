@@ -5,7 +5,7 @@ import { BrandingLogo } from "components/ui/branding-logo"
 import { useMemo, useState } from "react"
 import { ActivityIndicator, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, useWindowDimensions, View } from "react-native"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
-import { buildDepositSuccessMessage, useWalletDeposit } from '../hooks/use-wallet-deposit'
+import { buildDepositSuccessMessage, isBlockedCardFailure, useWalletDeposit } from '../hooks/use-wallet-deposit'
 import { SIZING, SPACING, TYPOGRAPHY } from '../lib/constants/accessibility'
 import { getBottomNavBaseClearance } from '../lib/constants/navigation'
 import { hapticFeedback } from '../lib/haptic-feedback'
@@ -79,7 +79,7 @@ export function AddMoneyScreen({ onBack, onAddMoney, initialAmount, headerLabel,
     showPaymentMethodsModal, setShowPaymentMethodsModal,
     primaryCardPaymentMethod, stripeLoading, stripeError, loadPaymentMethods,
     payWithCard, payWithApplePay,
-  } = useWalletDeposit()
+  } = useWalletDeposit({ flow: 'wallet_deposit' })
   const { theme } = useAppThemeContext()
   const insets = useSafeAreaInsets()
   const { width: windowWidth, height: windowHeight } = useWindowDimensions()
@@ -189,7 +189,9 @@ export function AddMoneyScreen({ onBack, onAddMoney, initialAmount, headerLabel,
                 setError(null)
                 if (stripeError) loadPaymentMethods().catch(() => { })
               }}
-              onAction={error?.type === 'payment' ? () => payWithCard(numericAmount) : (stripeError ? () => loadPaymentMethods() : undefined)}
+              onAction={error?.type === 'payment'
+                ? (isBlockedCardFailure(error.failure) ? undefined : () => payWithCard(numericAmount))
+                : (stripeError ? () => loadPaymentMethods() : undefined)}
             />
           </View>
         )}

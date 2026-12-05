@@ -541,7 +541,9 @@ class PaymentMethodsService {
     } catch (error) {
       logger.error('[StripeService] Error creating setup intent:', { error });
 
-      const failure = failureEventProps(error);
+      // Saving a card is not itself a money flow; the cards saved here are the
+      // ones wallet top-ups charge, so it reports as wallet_deposit.
+      const failure = failureEventProps(error, { flow: 'wallet_deposit' });
       await analyticsService.trackEvent('setup_intent_failed', failure);
 
       await performanceService.endMeasurement('setup_intent_create', {
@@ -810,7 +812,7 @@ class PaymentMethodsService {
       const isUserCancellation = errorCode === 'Canceled';
       if (!isUserCancellation) {
         analyticsService
-          .trackEvent('ach_link_failed', failureEventProps(error))
+          .trackEvent('ach_link_failed', failureEventProps(error, { flow: 'wallet_deposit' }))
           .catch(() => {
             /* fire-and-forget */
           });
@@ -923,7 +925,7 @@ class PaymentMethodsService {
       logger.error('[StripeService] Error creating ACH deposit:', { error });
 
       analyticsService
-        .trackEvent('ach_deposit_failed', failureEventProps(error))
+        .trackEvent('ach_deposit_failed', failureEventProps(error, { flow: 'wallet_deposit' }))
         .catch(() => {
           /* fire-and-forget */
         });

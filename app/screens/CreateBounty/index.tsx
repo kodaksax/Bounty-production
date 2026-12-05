@@ -29,7 +29,9 @@ import { EmailVerificationBanner } from 'components/ui/email-verification-banner
 import { useAuthContext } from 'hooks/use-auth-context';
 import { useEmailVerification } from 'hooks/use-email-verification';
 import { useBackHandler } from 'hooks/useBackHandler';
+import type { ComposerEntryKind } from 'lib/analytics/composer-entry';
 import { markPosterActivated } from 'lib/analytics/lifecycle';
+import { authProfileService } from 'lib/services/auth-profile-service';
 import { notifyBountyPublished } from 'lib/moments/publishSignal';
 import { analyticsService } from 'lib/services/analytics-service';
 import { markDraftAbandoned } from 'lib/storage/abandoned-draft';
@@ -61,6 +63,12 @@ interface CreateBountyFlowProps {
    * Defaults to 'unknown' rather than being required, since a couple of
    * older/test call sites don't pass it. */
   entryPoint?: string;
+  /**
+   * How the poster got here: `composer_opened.entry_kind`. Required so every
+   * call site has to say (see lib/analytics/composer-entry.ts). Like
+   * `entryPoint`, it is read when the flow opens, not at mount.
+   */
+  entryKind: ComposerEntryKind;
   /**
    * Attests that THIS mount was caused by an explicit "Post a bounty" tap
    * (a bottom-nav press, a segmented-control tab press, an empty-state CTA
@@ -137,6 +145,7 @@ export function CreateBountyFlow({
   onCancel,
   onStepChange,
   entryPoint = 'unknown',
+  entryKind,
   deliberateTap = false,
   topInset = 0,
   isActive = true,
@@ -280,6 +289,8 @@ export function CreateBountyFlow({
   // The Post tab is preloaded, so this instance exists before anyone says why
   // the poster is coming. The entry point is only fixed once the flow opens.
   if (!flowMountedRef.current) entryPointRef.current = entryPoint;
+  const entryKindRef = useRef(entryKind);
+  if (!flowMountedRef.current) entryKindRef.current = entryKind;
   // Guards post_field_focused against firing more than once per flow
   // instance — the composer-engagement signal only cares about the FIRST
   // real interaction.
@@ -659,10 +670,15 @@ export function CreateBountyFlow({
     backgroundedAtRef.current = appStateRef.current === 'active' ? null : getMonotonicNow();
     if (deliberateTapRef.current) {
       analyticsService.trackEvent('composer_opened', {
+        // Always 'poster': it names the composer's side of the marketplace,
+        // not the person. Saved insights filter on it, so it stays. The
+        // person's own role is `user_role`.
         role: 'poster',
+        user_role: authProfileService.getPrimaryRoleForAnalytics() ?? 'none',
         composer_screen: composerScreenForStep(currentStepRef.current),
         variant: POST_FLOW_VARIANT,
         entry_point: entryPoint,
+        entry_kind: entryKindRef.current,
         deliberate_entry: true,
       });
     }

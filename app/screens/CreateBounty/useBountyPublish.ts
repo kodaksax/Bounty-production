@@ -6,7 +6,12 @@ import {
 } from 'app/services/bountyPublishErrors';
 import { bountyService } from 'app/services/bountyService';
 import { useFormSubmission } from 'hooks/useFormSubmission';
-import { analyticsService } from 'lib/services/analytics-service';
+import {
+  analyticsService,
+  type AnalyticsEvent,
+  type AnalyticsProperties,
+  type PaymentFailedProperties,
+} from 'lib/services/analytics-service';
 import { failureEventProps } from 'lib/utils/stripe-error';
 import { amountBucket, canDeferBountyFunding } from 'lib/services/bounty-funding-service';
 import { bountyPaymentsService } from 'lib/services/bounty-payments-service';
@@ -22,13 +27,20 @@ import { useEffect, useRef, useState } from 'react';
 import { Alert, Platform } from 'react-native';
 import { composerScreenForStep } from './composerTelemetry';
 
-// Publishing only ever starts from the composer's last step.
-const trackPublishEvent: typeof analyticsService.trackEvent = (event, properties, options) =>
-  analyticsService.trackEvent(
-    event,
-    { ...properties, composer_screen: composerScreenForStep(3) },
-    options
-  );
+// Publishing only ever starts from the composer's last step. Overloaded like
+// analyticsService.trackEvent, so a payment_failed here still needs `flow`.
+function trackPublishEvent(event: 'payment_failed', properties: PaymentFailedProperties): Promise<void>;
+function trackPublishEvent(
+  event: Exclude<AnalyticsEvent, 'payment_failed'>,
+  properties?: AnalyticsProperties
+): Promise<void>;
+function trackPublishEvent(event: AnalyticsEvent, properties: AnalyticsProperties = {}): Promise<void> {
+  // The overloads above already required `flow` for payment_failed.
+  const withScreen: AnalyticsProperties = { ...properties, composer_screen: composerScreenForStep(3) };
+  return event === 'payment_failed'
+    ? analyticsService.trackEvent(event, withScreen as PaymentFailedProperties)
+    : analyticsService.trackEvent(event, withScreen);
+}
 
 /** Opens the poster's page for a bounty. Required lazily, as in present-error.ts. */
 function openBounty(bountyId: string) {
@@ -386,7 +398,7 @@ export function useBountyPublish(params: UseBountyPublishParams) {
               paymentResult.clientSecret,
               paymentMethodId,
               undefined,
-              { userId: sessionUserId }
+              { userId: sessionUserId, flow: 'bounty_publish' }
             );
             // v2 captures immediately, so a confirmed intent lands on
             // 'succeeded'. v3 authorizes without capturing, so a *successful*
@@ -416,7 +428,7 @@ export function useBountyPublish(params: UseBountyPublishParams) {
                 bountyId: String(createdBounty.id),
                 architecture: 'v2',
                 stage: 'create_or_confirm',
-                ...failureEventProps(escrowError),
+                ...failureEventProps(escrowError, { flow: 'bounty_publish' }),
               });
             } catch {
               /* analytics is best-effort */
@@ -467,7 +479,7 @@ export function useBountyPublish(params: UseBountyPublishParams) {
                 bountyId: String(createdBounty.id),
                 architecture: 'v1',
                 stage: 'create_escrow',
-                ...failureEventProps(escrowError),
+                ...failureEventProps(escrowError, { flow: 'bounty_publish' }),
               });
             } catch {
               /* analytics is best-effort */

@@ -324,6 +324,17 @@ export function getUserFriendlyError(input: any): UserFriendlyError {
   const errorMessage = error?.message || '';
   const errorCode = error?.code || '';
 
+  // Wallet top-up under $0.50, caught before any network call
+  // (hooks/use-wallet-deposit.ts). Its message is already the copy to show.
+  if (errorCode === 'amount_below_minimum' && errorMessage) {
+    return {
+      type: 'validation',
+      title: 'Amount too low',
+      message: errorMessage,
+      retryable: false,
+    };
+  }
+
   if (isClosedBountyApplicationError(error)) {
     return {
       type: 'state_conflict',
