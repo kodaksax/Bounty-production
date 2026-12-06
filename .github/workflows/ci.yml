@@ -85,7 +85,7 @@ jobs:
       # real STRIPE_SECRET_KEY / STRIPE_WEBHOOK_SECRET used to be handed to PR
       # code here for nothing.
       - name: Run the full Jest suite (unit, component, integration, e2e) with coverage
-        run: npm run test:ci -- --json --outputFile=jest-results.json
+        run: npm run test:ci -- --json --testLocationInResults --outputFile=jest-results.json
         env:
           NODE_ENV: test
 
@@ -114,14 +114,19 @@ jobs:
             jest-results.json
           retention-days: 30
 
+      # Reads the report from the run above. Its inputs used to be lcov-file,
+      # title and update-comment, which this action does not have, so it
+      # ignored them and ran `npx jest` itself, twice (PR head and base),
+      # ~4.5 min per leg. Its "Tests annotations" check then came from a
+      # different run than the one that gates. One leg is enough.
       - name: Comment coverage on PR
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && matrix.node-version == '20.x'
         uses: ArtiomTr/jest-coverage-report-action@v2
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          lcov-file: ./coverage/lcov.info
-          title: Coverage Report
-          update-comment: true
+          coverage-file: jest-results.json
+          skip-step: all
+          custom-title: Coverage Report
         continue-on-error: true
 
   build:
