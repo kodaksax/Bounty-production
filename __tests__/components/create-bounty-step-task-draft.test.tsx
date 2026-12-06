@@ -105,7 +105,7 @@ beforeEach(() => {
 
 describe('step 1 details in the composer draft', () => {
   it('a template tap stays on step 1; the details persist through Next, Back and a remount', async () => {
-    const first = render(<CreateBountyFlow entryPoint="test" />);
+    const first = render(<CreateBountyFlow entryPoint="test" entryKind="tab_visit" />);
     await waitFor(() => expect(screen.getByLabelText('Walk my dog, suggested $20')).toBeTruthy());
 
     fireEvent.press(screen.getByLabelText('Walk my dog, suggested $20'));
@@ -132,7 +132,7 @@ describe('step 1 details in the composer draft', () => {
 
     // Leave the composer and come back: the draft resumes with the details.
     first.unmount();
-    render(<CreateBountyFlow entryPoint="test" />);
+    render(<CreateBountyFlow entryPoint="test" entryKind="tab_visit" />);
     await waitFor(() => expect(screen.getByLabelText(DETAIL_LABEL).props.value).toBe(DETAIL));
     expect(screen.getByLabelText('What do you need done?').props.value).toBe('Walk my dog');
   });
@@ -140,7 +140,7 @@ describe('step 1 details in the composer draft', () => {
 
 describe('"When do you need it?" chips in the composer draft', () => {
   it('a resumed draft keeps the chip text, and the next chip still replaces it', async () => {
-    const first = render(<CreateBountyFlow entryPoint="test" />);
+    const first = render(<CreateBountyFlow entryPoint="test" entryKind="tab_visit" />);
     await waitFor(() => expect(screen.getByLabelText('What do you need done?')).toBeTruthy());
 
     await act(async () => {
@@ -152,7 +152,7 @@ describe('"When do you need it?" chips in the composer draft', () => {
     expect(screen.getByLabelText('Next').props.accessibilityState).toEqual({ disabled: false });
 
     first.unmount();
-    render(<CreateBountyFlow entryPoint="test" />);
+    render(<CreateBountyFlow entryPoint="test" entryKind="tab_visit" />);
     await waitFor(() =>
       expect(screen.getByLabelText(DETAIL_LABEL).props.value).toBe('Take trash to dump, tomorrow.')
     );
@@ -168,9 +168,9 @@ describe("Search's \"Post this\" (entry_point search_fallback)", () => {
     // What Search's "Post this" writes (components/search/post-from-search.ts).
     await seedBountyDraftTitle('poster-1', 'Take trash to dump');
     const focused: string[] = [];
-    render(<CreateBountyFlow entryPoint="search_fallback" />, {
-      createNodeMock: (element: { props: { accessibilityLabel?: string } }) => ({
-        focus: () => focused.push(element.props.accessibilityLabel ?? ''),
+    render(<CreateBountyFlow entryPoint="search_fallback" entryKind="cta" />, {
+      createNodeMock: (element: React.ReactElement) => ({
+        focus: () => focused.push((element.props as { accessibilityLabel?: string }).accessibilityLabel ?? ''),
         scrollTo: () => {},
       }),
     });
@@ -190,9 +190,9 @@ describe("Search's \"Post this\" (entry_point search_fallback)", () => {
     // What Search's "Post this" writes (components/search/post-from-search.ts).
     await seedBountyDraftTitle('poster-1', 'Take trash to dump');
     const focused: string[] = [];
-    render(<CreateBountyFlow entryPoint="need_help_tab" />, {
-      createNodeMock: (element: { props: { accessibilityLabel?: string } }) => ({
-        focus: () => focused.push(element.props.accessibilityLabel ?? ''),
+    render(<CreateBountyFlow entryPoint="need_help_tab" entryKind="tab_visit" />, {
+      createNodeMock: (element: React.ReactElement) => ({
+        focus: () => focused.push((element.props as { accessibilityLabel?: string }).accessibilityLabel ?? ''),
         scrollTo: () => {},
       }),
     });

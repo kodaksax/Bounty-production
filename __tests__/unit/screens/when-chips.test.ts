@@ -22,7 +22,7 @@ describe('applyWhenChip', () => {
     expect(validateTaskDetail({ title, description: '' })).not.toBeNull();
     const description = applyWhenChip(chip('tomorrow'), { title, detail: '' });
     expect(description).toBe('Take trash to dump, tomorrow.');
-    expect(validateTaskDetail({ title, description })).toBeNull();
+    expect(validateTaskDetail({ title, description: description ?? undefined })).toBeNull();
   });
 
   it('with no title yet writes only the chosen time', () => {
@@ -90,7 +90,7 @@ describe('applyWhenChip', () => {
   it('never pads short details to 20: a 3-letter answer plus a time still fails', () => {
     const description = applyWhenChip(chip('today'), { title: 'Take trash to dump', detail: 'abc' });
     expect(description).toBe('abc, today.');
-    expect(validateTaskDetail({ title: 'Take trash to dump', description })).not.toBeNull();
+    expect(validateTaskDetail({ title: 'Take trash to dump', description: description ?? undefined })).not.toBeNull();
   });
 });
 

@@ -1,6 +1,6 @@
 {
   "_comment": "Type errors in test files that existed when the gate was added (2026-12-05). CI fails on any error not listed here. Shrink this by fixing tests and running `node scripts/ci/tsc-tests-ratchet.mjs --update`; never grow it to get a green check.",
-  "total": 252,
+  "total": 249,
   "errors": {
     "__tests__/components/bounty-feed-realtime-remount.test.tsx | TS2769": 1,
     "__tests__/components/chat-composer-blur-layering.test.tsx | TS7006": 1,
@@ -14,7 +14,6 @@
     "__tests__/components/create-bounty-flow-timing-analytics.test.tsx | TS2741": 56,
     "__tests__/components/create-bounty-post-publish-details.test.tsx | TS2741": 1,
     "__tests__/components/create-bounty-resume-prompt.test.tsx | TS2741": 12,
-    "__tests__/components/create-bounty-step-task-draft.test.tsx | TS2741": 2,
     "__tests__/components/floating-tab-bar-large-text.test.tsx | TS7006": 1,
     "__tests__/components/job-chat-plain-words.test.tsx | TS2339": 2,
     "__tests__/components/messenger-screen.test.tsx | TS2739": 15,
@@ -58,7 +57,6 @@
     "__tests__/unit/hooks/waitForAuthEvent.test.ts | TS2349": 1,
     "__tests__/unit/interaction/single-flight.test.tsx | TS18046": 1,
     "__tests__/unit/interaction/single-flight.test.tsx | TS2345": 1,
-    "__tests__/unit/launch/launch-contract.test.ts | TS7016": 1,
     "__tests__/unit/lib/auth-fetch.test.ts | TS2339": 3,
     "__tests__/unit/lib/moments/moments-provider.test.tsx | TS2339": 1,
     "__tests__/unit/lib/moments/moments-service-enqueue.test.ts | TS2322": 1,
