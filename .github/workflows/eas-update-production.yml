@@ -19,6 +19,15 @@ on:
         description: 'What changed and why (recorded as the update message; shows up in `eas update:list`).'
         required: true
         type: string
+      platform:
+        description: 'Platforms to publish to. Pick one when only that platform''s latest production build matches this commit''s fingerprint (the guardrail says which); the other platform then needs a native build first.'
+        required: true
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - ios
+          - android
       rollout_percentage:
         description: 'Percentage of users to receive this update immediately (1-100). Use less than 100 to stage the rollout; see docs/deployment/EAS_UPDATE_POLICY.md.'
         required: false
@@ -36,6 +45,8 @@ concurrency:
 
 permissions:
   contents: read
+  # Read CI's run history for the commit being published.
+  actions: read
 
 jobs:
   publish:
@@ -50,9 +61,13 @@ jobs:
           echo "::error::confirm_production must be checked to publish to production. Aborting."
           exit 1
 
+      # Inputs reach the shell through env, never through ${{ }} inside a
+      # script: a message containing a double quote used to break the
+      # `eas update` command line, and any input could inject shell.
       - name: Validate rollout percentage
+        env:
+          pct: ${{ inputs.rollout_percentage }}
         run: |
-          pct="${{ inputs.rollout_percentage }}"
           if ! [[ "$pct" =~ ^[0-9]+$ ]] || [ "$pct" -lt 1 ] || [ "$pct" -gt 100 ]; then
             echo "::error::rollout_percentage must be an integer between 1 and 100, got: '$pct'"
             exit 1
@@ -60,10 +75,23 @@ jobs:
 
       - uses: actions/checkout@v4
 
+      # An OTA update reaches users within minutes, so the exact commit must
+      # have passed CI - Tests and Linting (type check, Jest, lint, Expo
+      # export, PGlite money-path harnesses). Nothing checked this before:
+      # any branch could be published. For a branch with no PR, dispatch CI
+      # on it first (CI has workflow_dispatch), then retry.
+      - name: Require a successful CI run for this exact commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/ci/require-ci-success.sh "$GITHUB_SHA"
+
+      # Node 20, not 18: `eas update` bundles locally with Metro, and
+      # react-native/metro 0.83 require Node >= 20.19.4. Same major as CI's
+      # Build Validation job, which runs the same Metro export.
       - name: Use Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '18'
+          node-version: '20.x'
           cache: 'npm'
 
       - name: Install dependencies
@@ -96,6 +124,10 @@ jobs:
         run: eas whoami
 
       - name: Record publish metadata
+        env:
+          MESSAGE: ${{ inputs.message }}
+          PCT: ${{ inputs.rollout_percentage }}
+          PLATFORM: ${{ inputs.platform }}
         run: |
           {
             echo "### 🚀 Production OTA publish"
@@ -107,8 +139,9 @@ jobs:
             echo "| Branch/ref | \`${{ github.ref_name }}\` |"
             echo "| Timestamp (UTC) | $(date -u +'%Y-%m-%dT%H:%M:%SZ') |"
             echo "| Channel | \`production\` |"
-            echo "| Rollout | ${{ inputs.rollout_percentage }}% |"
-            echo "| Message | ${{ inputs.message }} |"
+            echo "| Platform | $PLATFORM |"
+            echo "| Rollout | $PCT% |"
+            echo "| Message | $MESSAGE |"
           } >> "$GITHUB_STEP_SUMMARY"
 
       # This is the guardrail that would have caught the 2026-08-11 incident:
@@ -117,23 +150,37 @@ jobs:
       # platform. A mismatch means the JS about to be published relies on
       # native code/config the shipped binary doesn't have — that needs a
       # new native build, not an OTA update, and the job stops here.
+      # Checks only the platforms being published. A platform left out gets
+      # no update: devices only take updates whose runtime version (the
+      # fingerprint) matches their binary.
       - name: Guardrails — verify OTA compatibility with the latest production build
-        run: node scripts/eas-update-guardrails.js --channel=production --environment=production --platforms=ios,android
+        run: |
+          case "$PLATFORM" in
+            all) PLATFORMS=ios,android ;;
+            ios|android) PLATFORMS="$PLATFORM" ;;
+            *) echo "::error::Unknown platform '$PLATFORM'"; exit 1 ;;
+          esac
+          node scripts/eas-update-guardrails.js --channel=production --environment=production --platforms="$PLATFORMS"
         env:
           APP_ENV: production
+          PLATFORM: ${{ inputs.platform }}
 
       - name: Publish update
         run: |
           eas update \
             --branch production \
             --environment production \
-            --message "${{ inputs.message }}" \
-            --rollout-percentage "${{ inputs.rollout_percentage }}" \
+            --platform "$PLATFORM" \
+            --message "$MESSAGE" \
+            --rollout-percentage "$PCT" \
             --non-interactive \
             --json > update-result.json
           cat update-result.json
         env:
           APP_ENV: production
+          PLATFORM: ${{ inputs.platform }}
+          MESSAGE: ${{ inputs.message }}
+          PCT: ${{ inputs.rollout_percentage }}
 
       - name: Record publish result
         if: always()

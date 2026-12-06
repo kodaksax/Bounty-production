@@ -79,6 +79,9 @@ Production OTA updates are published **only** through the
 2. Fill in:
    - **message** — what changed and why. This becomes the update's permanent label in
      `eas update:list` and the job summary; write it like a commit message, not "Update".
+   - **platform** — `all` (default), `ios` or `android`. Pick one platform when only that
+     platform's latest production build matches this commit (see "When the two stores hold
+     different builds" below).
    - **rollout_percentage** — defaults to `100`. Use a smaller number (see below) for anything
      that isn't a trivial, low-risk fix.
    - **confirm_production** — must be checked. This is the "I meant to do this" gate; the job
@@ -90,6 +93,10 @@ The job:
 
 - Fails closed if `confirm_production` isn't checked, or if `rollout_percentage` isn't an integer
   1–100.
+- Fails unless **CI - Tests and Linting** has a successful run for the exact commit being
+  published (`scripts/ci/require-ci-success.sh`). For a branch with no PR (e.g. a backport branch),
+  run CI on it first from **Actions → CI - Tests and Linting → Run workflow**, wait for it to pass,
+  then publish.
 - Sets `APP_ENV=production` and passes `--environment production` to every `eas` call, so the
   publish always resolves EAS's `production` environment secrets — not whatever happens to be in
   a runner's ambient env.
@@ -100,7 +107,9 @@ The job:
   mismatch means the code being published relies on native code/config the shipped binary doesn't
   have — the fix is a new native build, not a smaller OTA update, and no amount of rollout-percentage
   tuning makes that safe.
-- Publishes with `eas update --branch production --environment production --message "..." --rollout-percentage N --non-interactive --json`.
+- Checks only the selected platforms, then publishes with `eas update --branch production --environment production --platform <platform> --message "..." --rollout-percentage N --non-interactive --json`.
+- Runs on Node 20: `eas update` bundles locally with Metro, and react-native/metro 0.83 require
+  Node >= 20.19.4.
 - Records triggering actor, commit SHA, branch, timestamp, channel, rollout percentage, and message
   in the job summary _before_ publishing, and the resulting update group JSON (update IDs, resolved
   runtime version, manifest links) in the summary and as a 90-day-retention build artifact
@@ -116,11 +125,16 @@ The guardrail checks every platform and fails if any one of them mismatches. If 
 build and the latest Android build came from different commits, no working tree is compatible with
 both and every publish is blocked until the lagging platform is rebuilt.
 
-Narrow the publish instead of reaching for `update:production:raw`:
+Narrow the publish instead of reaching for `update:production:raw`: run the workflow with
+**platform** set to the platform whose build matches (the guardrail output of a blocked `all` run
+says which). The local equivalent, for when Actions is unavailable, is:
 
 ```bash
 npm run update:production -- --platforms=ios
 ```
+
+Until 2026-12-05 the workflow had no platform input, so it blocked every publish while one store
+lagged, and the 2026-12-02 iOS-only update was published from a developer machine instead.
 
 The selected platforms are passed to *both* the guardrail and `eas update`, so an unverified
 platform is never published. That restriction matters: an update published for a platform whose

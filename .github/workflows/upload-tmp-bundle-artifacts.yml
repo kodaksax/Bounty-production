@@ -1,9 +1,13 @@
 name: Upload tmp_bundle artifacts
 
+# Manual only. It also ran on every push to main, duplicating CI's Build
+# Validation job, which runs the same bundle-size check and uploads an
+# artifact of the same name (tmp_bundle-artifacts) on every PR and push.
 on:
   workflow_dispatch: {}
-  push:
-    branches: [ main ]
+
+permissions:
+  contents: read
 
 jobs:
   bundle-and-upload:
@@ -19,7 +23,7 @@ jobs:
           node-version: '20'
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --legacy-peer-deps
 
       - name: Run bundle size check (generate tmp_bundle)
         run: node scripts/check-bundle-size.js
