@@ -44,8 +44,11 @@ jest.mock('../../lib/services/bounty-service', () => ({
 jest.mock('../../lib/services/bounty-request-service', () => ({
   bountyRequestService: { getAll: jest.fn().mockResolvedValue([]) },
 }));
-jest.mock('../../lib/services/profile-service', () => ({
-  profileService: { getById: jest.fn().mockResolvedValue({ id: 'hunter-1', username: 'ana_hunts' }) },
+// The hunter's card reads public_profiles (POS-03: the legacy profileService
+// REST route doesn't exist, so approval used to be blocked forever).
+const mockGetProfileById = jest.fn();
+jest.mock('../../lib/services/auth-profile-service', () => ({
+  authProfileService: { getProfileById: (...a: unknown[]) => mockGetProfileById(...a) },
 }));
 jest.mock('../../lib/services/ratings', () => ({
   ratingsService: { getAggregatedStats: jest.fn().mockResolvedValue({ averageRating: 0, ratingCount: 0 }) },
@@ -80,6 +83,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   mockApproveAndRelease.mockResolvedValue(true);
+  mockGetProfileById.mockResolvedValue({ id: 'hunter-1', username: 'ana_hunts', avatar: undefined });
 });
 
 describe('review-and-verify approval', () => {
@@ -168,5 +172,58 @@ describe('review-and-verify approval', () => {
     await waitFor(() => expect(mockApproveAndRelease).toHaveBeenCalledTimes(1));
     fireEvent.press(screen.getByText('Approve and continue to payment'));
     expect(Alert.alert).toHaveBeenCalledTimes(4);
+  });
+});
+
+describe('review-and-verify approval errors', () => {
+  async function confirmRelease(waitForName = true) {
+    render(<ReviewAndVerifyScreen />);
+    const button = await screen.findByText('Approve and continue to payment');
+    if (waitForName) await waitFor(() => expect(screen.getByText('ana_hunts')).toBeTruthy());
+    await waitFor(() => expect(button.parent?.parent?.props.disabled ?? false).toBe(false));
+    await act(async () => {
+      fireEvent.press(button);
+    });
+    const go = lastAlert().buttons.find((b: any) => b.text === 'Release payment');
+    await act(async () => {
+      go.onPress();
+    });
+  }
+
+  it('approves with the accepted hunter id even when the profile lookup fails (POS-03)', async () => {
+    mockGetProfileById.mockResolvedValue(null);
+    await confirmRelease(false);
+    await waitFor(() => expect(mockApproveAndRelease).toHaveBeenCalledTimes(1));
+    expect(mockApproveAndRelease.mock.calls[0][0]).toEqual(expect.objectContaining({ hunterId: 'hunter-1' }));
+    expect((Alert.alert as jest.Mock).mock.calls.map((c) => c[0])).not.toContain('Submission Required');
+  });
+
+  it('a raw database error never reaches the poster (POS-15)', async () => {
+    mockApproveAndRelease.mockRejectedValue(
+      Object.assign(new Error('new row violates row-level security policy for table "completion_submissions"'), {
+        code: '42501',
+      })
+    );
+    await confirmRelease();
+    await waitFor(() => expect(lastAlert().title).toBe('Something went wrong'));
+    expect(lastAlert().message).not.toMatch(/row-level security|completion_submissions/);
+  });
+
+  it('release went through but approval did not record: says the payment was sent', async () => {
+    const err = new Error(
+      "The payment was released, but we couldn't mark the work approved. Refresh the job to check before trying again."
+    );
+    err.name = 'ApprovalNotRecordedError';
+    mockApproveAndRelease.mockRejectedValue(err);
+    await confirmRelease();
+    await waitFor(() => expect(lastAlert().title).toBe('Payment sent'));
+    expect(lastAlert().message).toMatch(/payment was released/);
+  });
+
+  it('a release that is not confirmed is not called a failure', async () => {
+    mockApproveAndRelease.mockResolvedValue(false);
+    await confirmRelease();
+    await waitFor(() => expect(lastAlert().title).toBe('Payment not confirmed'));
+    expect(lastAlert().message).not.toMatch(/Failed to release/);
   });
 });

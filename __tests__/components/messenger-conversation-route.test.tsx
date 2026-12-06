@@ -9,7 +9,7 @@
  */
 
 import React from 'react';
-import { render, waitFor } from '@testing-library/react-native';
+import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import { Text } from 'react-native';
 import type { Conversation } from '../../lib/types';
 
@@ -76,4 +76,27 @@ it('contains a chat-screen crash in its own boundary instead of rethrowing', asy
   const { findByText } = render(<ConversationRoute />);
 
   expect(await findByText('Something Went Wrong')).toBeTruthy();
+});
+
+it('says the conversation was not found, with a way back, when the list loads without it', async () => {
+  mockRefresh.mockResolvedValue([]);
+  const { findByText, getByText } = render(<ConversationRoute />);
+
+  expect(await findByText('Conversation not found')).toBeTruthy();
+  expect(getByText('Back to messages')).toBeTruthy();
+  expect(getByText('Try again')).toBeTruthy();
+});
+
+it('shows a load failure with Try again when the list itself fails, and recovers', async () => {
+  // refresh() resolves null when the conversation list could not be read.
+  mockRefresh.mockResolvedValueOnce(null);
+  const { findByText, getByText } = render(<ConversationRoute />);
+
+  expect(await findByText('Unable to load conversation')).toBeTruthy();
+
+  mockRefresh.mockResolvedValueOnce([conversation]);
+  fireEvent.press(getByText('Try again'));
+
+  expect(await findByText('chat:conv-1')).toBeTruthy();
+  expect(mockRefresh).toHaveBeenCalledTimes(2);
 });

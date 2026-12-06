@@ -101,6 +101,9 @@ import { formatPublicLocation } from '../lib/utils/public-location';
 import { isBountyDeadlinePassed } from '../lib/utils/schedule-utils';
 import { coarseRegionFromLocationText, getDeviceServiceabilityContext } from '../lib/utils/serviceable-region';
 import { withTimeout } from '../lib/utils/withTimeout';
+import { normalizeReadError } from '../lib/utils/read-error';
+import { presentError } from '../lib/utils/present-error';
+import { reportError } from '../lib/services/monitoring';
 import { withAlpha } from '../lib/utils';
 import { runNavigationPress } from '../lib/navigation/navigation-guard';
 
@@ -654,8 +657,10 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
       // `applicationsLoaded`, so an un-timed hang here (stalled network, auth
       // lock deadlock, unresolved Supabase deferred proxy) would otherwise keep
       // the feed on the skeleton screen forever.
+      // throwOnError: getAll otherwise resolves a failed fetch as `[]`,
+      // which cleared the filter below instead of keeping the last set.
       const requests = await withTimeout(
-        bountyRequestService.getAll({ userId: uid }),
+        bountyRequestService.getAll({ userId: uid, throwOnError: true }),
         API_TIMEOUTS.DEFAULT
       );
       const ids = new Set<string>(
@@ -676,7 +681,8 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
       // bounties reappear → count jumps up), then a later success would re-apply
       // it (count drops). Keeping the last-known set makes the feed count stable
       // across refreshes regardless of whether this fetch succeeded.
-      const message = error instanceof Error ? error.message : String(error);
+      // supabase-js rejects with plain objects, so read `message` off anything.
+      const message = (error as { message?: string } | null)?.message ?? String(error);
       logger.warning('feed.applications.request_failed', {
         userId: uid,
         durationMs: Date.now() - startedAt,
@@ -932,6 +938,9 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
                   includeTest: includeTestBounties,
                   // A radius limits in-person work only (SBA-02).
                   includeOnline: includeOnlineFor(distanceFilter),
+                  // Without it a dropped connection resolves `[]` and reads
+                  // as "No bounties within 25 miles of you".
+                  throwOnError: true,
                 }).then(rows => rows.map(nearbyToBounty)),
                 API_TIMEOUTS.DEFAULT
               )
@@ -983,7 +992,7 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
           success: true,
         });
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
+        const message = (error as { message?: string } | null)?.message ?? String(error);
         logger.error('feed.bounties.request_failed', {
           reset,
           durationMs: Date.now() - startedAt,
@@ -994,6 +1003,22 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
           setLoadError(error instanceof Error ? error : new Error(message));
           setBounties(prev => (prev.length === 0 ? [] : prev));
           setHasMore(false);
+          // With nothing on screen the list renders the load-error state.
+          // With cards showing, that state never renders, so a failed refresh
+          // was silent: keep the cards and say the refresh didn't work.
+          const appError = normalizeReadError(error, {
+            operation: 'feed.refresh',
+            workflow: 'bounty',
+            userMessage: "Couldn't refresh bounties. Check your connection and try again.",
+          });
+          if (bountiesRef.current.length > 0) {
+            presentError(appError, {
+              screen: 'bounty_feed',
+              onRetry: () => void loadBountiesRef.current({ reset: true }),
+            });
+          } else {
+            reportError(appError, { screen: 'bounty_feed', recovery: 'retry_offered' });
+          }
         }
       } finally {
         // Guaranteed exit: both loading flags are always cleared so the skeleton

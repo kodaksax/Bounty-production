@@ -3,7 +3,8 @@
 // when rpc_create_conversation fails and the "Retry Messaging Setup" button.
 // The pair-keyed open (messageService.getOrCreateConversation →
 // rpc_get_or_create_dm_conversation) returned whichever conversation the two
-// already had, often another job's.
+// already had, often another job's. The fallback is the job's thread on
+// Supabase, never a device-only conversation the hunter could not see.
 
 import { act, renderHook } from '@testing-library/react-native';
 import { Alert } from 'react-native';
@@ -12,6 +13,7 @@ const mockAcceptRequest = jest.fn();
 const mockRpc = jest.fn();
 const mockJobConversation = jest.fn();
 const mockPairConversation = jest.fn();
+const mockDeviceConversation = jest.fn();
 const mockPush = jest.fn();
 
 jest.mock('lib/services/bounty-request-service', () => ({
@@ -20,7 +22,7 @@ jest.mock('lib/services/bounty-request-service', () => ({
 jest.mock('lib/services/bounty-service', () => ({ bountyService: { getById: jest.fn() } }));
 jest.mock('lib/services/message-service', () => ({
   messageService: {
-    getOrCreateJobConversation: (...a: unknown[]) => mockJobConversation(...a),
+    getOrCreateJobConversation: (...a: unknown[]) => mockDeviceConversation(...a),
     getOrCreateConversation: (...a: unknown[]) => mockPairConversation(...a),
     sendMessage: jest.fn().mockResolvedValue(undefined),
   },
@@ -30,7 +32,10 @@ jest.mock('lib/services/monitoring', () => ({ logClientError: jest.fn(), logClie
 jest.mock('lib/services/navigation-intent', () => ({
   navigationIntent: { setPendingConversationId: jest.fn().mockResolvedValue(undefined) },
 }));
-jest.mock('lib/services/supabase-messaging', () => ({ sendMessage: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('lib/services/supabase-messaging', () => ({
+  sendMessage: jest.fn().mockResolvedValue(undefined),
+  getOrCreateJobThread: (...a: unknown[]) => mockJobConversation(...a),
+}));
 jest.mock('lib/supabase', () => ({
   isSupabaseConfigured: true,
   supabase: { rpc: (...a: unknown[]) => mockRpc(...a) },
@@ -90,8 +95,9 @@ it('the fallback opens this job’s thread with them, never the pair’s convers
   await act(async () => {
     await result.current.handleAcceptRequest('req-1');
   });
-  expect(mockJobConversation).toHaveBeenCalledWith('hunter-1', 'Ada', 'b1');
+  expect(mockJobConversation).toHaveBeenCalledWith('poster-1', 'hunter-1', 'b1');
   expect(mockPairConversation).not.toHaveBeenCalled();
+  expect(mockDeviceConversation).not.toHaveBeenCalled();
 });
 
 it('"Retry Messaging Setup" opens this job’s thread too', async () => {
@@ -107,7 +113,18 @@ it('"Retry Messaging Setup" opens this job’s thread too', async () => {
   await act(async () => {
     await retry.onPress();
   });
-  expect(mockJobConversation).toHaveBeenLastCalledWith('hunter-1', 'Ada', 'b1');
+  expect(mockJobConversation).toHaveBeenLastCalledWith('poster-1', 'hunter-1', 'b1');
   expect(mockPairConversation).not.toHaveBeenCalled();
+  expect(mockDeviceConversation).not.toHaveBeenCalled();
   expect(mockPush).toHaveBeenCalledWith('/tabs/messenger/job-thread');
+});
+
+it('tells the poster messaging still needs setting up when the job thread cannot be opened', async () => {
+  mockJobConversation.mockRejectedValue(new Error('offline'));
+  const result = setup();
+  await act(async () => {
+    await result.current.handleAcceptRequest('req-1');
+  });
+  expect((Alert.alert as jest.Mock).mock.calls.some((c) => c[0] === 'Bounty Accepted - Messaging Setup Needed')).toBe(true);
+  expect(mockDeviceConversation).not.toHaveBeenCalled();
 });

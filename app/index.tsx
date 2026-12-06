@@ -8,6 +8,7 @@ import { press } from '../lib/motion';
 import { useAppThemeContext } from '../lib/themes/AppThemeContext';
 import { useAuthContext } from '../hooks/use-auth-context';
 import { useAppBootstrap } from '../hooks/useAppBootstrap';
+import { MFA_CHALLENGE_ROUTE, useMfaChallengeRequired } from '../lib/auth/mfa-gate';
 import { bountyAppTabPath, type BountyAppTab } from '../lib/navigation/bounty-app-tab';
 import { safeManageRedirect } from '../lib/navigation/manage-route';
 import { holdDeepLinks, takeDeferredTabLink } from '../lib/navigation/deferred-deep-link';
@@ -64,6 +65,9 @@ export default function Index() {
     isAuthStale,
     attemptRefresh,
   } = useAuthContext();
+  // A restored or new aal1 session of an account with a second factor
+  // (lib/auth/mfa-gate.ts, kept current by AuthProvider).
+  const mfaChallengeRequired = useMfaChallengeRequired();
   const router = useRouter();
   const authGateCorrelationRef = useRef(generateCorrelationId('root_auth_gate'));
   // The destination this gate last navigated to, NOT a one-shot boolean.
@@ -295,6 +299,12 @@ export default function Index() {
       });
     };
 
+    // Two-factor accounts finish the challenge before anything else in the
+    // app, onboarding included.
+    if (mfaChallengeRequired) {
+      routeTo(MFA_CHALLENGE_ROUTE);
+      return;
+    }
     if (!bootstrap.onboardingComplete) {
       routeTo('/onboarding');
       return;
@@ -345,6 +355,7 @@ export default function Index() {
     accountBlockedReason,
     environmentError,
     isAuthStale,
+    mfaChallengeRequired,
     router,
     confirmedReturningUser,
     redirectToParam,

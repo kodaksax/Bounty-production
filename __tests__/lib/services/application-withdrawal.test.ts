@@ -27,6 +27,7 @@ import { withdrawApplication, discardApplication } from '../../../lib/services/a
 import { analyticsService } from '../../../lib/services/analytics-service';
 import { bountyRequestService } from '../../../lib/services/bounty-request-service';
 import { hideBountyForHunter } from '../../../lib/utils/hunter-hidden-bounties';
+import { COPY } from '../../../lib/utils/app-error';
 
 const mockGetAll = bountyRequestService.getAll as jest.Mock;
 const mockDelete = bountyRequestService.delete as jest.Mock;
@@ -52,6 +53,7 @@ describe('withdrawApplication', () => {
       bountyId: '7',
       userId: 'hunter-1',
       status: 'pending',
+      throwOnError: true,
     });
     expect(mockDelete).toHaveBeenCalledWith('req-42');
     expect(result).toEqual({ applicationId: 'req-42' });
@@ -149,6 +151,37 @@ describe('withdrawApplication', () => {
     expect(mockTrack).not.toHaveBeenCalled();
   });
 
+  // HUN-13: offline used to read as "No application found" while the offer
+  // was still live.
+  it('a failed lookup is a connection error, never "No application found"', async () => {
+    mockGetAll.mockRejectedValue({
+      message: 'TypeError: Network request failed',
+      details: 'TypeError: Network request failed',
+      hint: '',
+      code: '',
+    });
+
+    const err = await withdrawApplication({ bountyId: 7, currentUserId: 'hunter-1', surface: 'inbox' }).catch(
+      (e: unknown) => e
+    );
+
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).message).toBe(COPY.network);
+    expect((err as Error).message).not.toMatch(/No application found/);
+    expect(err).toMatchObject({ name: 'AppError', category: 'network', retryable: true });
+    expect(mockDelete).not.toHaveBeenCalled();
+    expect(mockTrack).not.toHaveBeenCalled();
+  });
+
+  it('a failed second lookup is a connection error too', async () => {
+    mockGetAll.mockResolvedValueOnce([]).mockRejectedValueOnce(new Error('Network request timed out after 15000ms'));
+
+    await expect(
+      withdrawApplication({ bountyId: 7, currentUserId: 'hunter-1', surface: 'inbox' })
+    ).rejects.toThrow(COPY.timeout);
+    expect(mockDelete).not.toHaveBeenCalled();
+  });
+
   it('does not reject the caller if the analytics emit rejects', async () => {
     mockGetAll.mockResolvedValue([{ id: 'req-9' }]);
     mockDelete.mockResolvedValue(true);
@@ -173,6 +206,7 @@ describe('discardApplication', () => {
     expect(mockGetAll).toHaveBeenCalledWith({
       bountyId: '7',
       userId: 'hunter-1',
+      throwOnError: true,
     });
     // Rejected rows feed the request-outcome metrics, so they must survive.
     expect(mockDelete).not.toHaveBeenCalled();
@@ -192,6 +226,16 @@ describe('discardApplication', () => {
     ).rejects.toThrow('signed in');
 
     expect(mockGetAll).not.toHaveBeenCalled();
+    expect(mockHide).not.toHaveBeenCalled();
+    expect(mockTrack).not.toHaveBeenCalled();
+  });
+
+  it('a failed lookup is a connection error, never "No rejected application found"', async () => {
+    mockGetAll.mockRejectedValue(new Error('Network request failed'));
+
+    await expect(
+      discardApplication({ bountyId: 7, currentUserId: 'hunter-1', surface: 'inbox' })
+    ).rejects.toThrow(COPY.network);
     expect(mockHide).not.toHaveBeenCalled();
     expect(mockTrack).not.toHaveBeenCalled();
   });

@@ -14,6 +14,7 @@
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { signOutOnThisDevice } from '../auth/sign-out';
 import { getApiBaseUrl } from '../config/api';
 import { storageKeyFor as onboardingDraftKeyFor } from '../context/onboarding-context';
 import {
@@ -22,6 +23,33 @@ import {
   ONBOARDING_COMPLETED_KEY_PREFIX,
 } from '../storage/onboarding';
 import { supabase } from '../supabase';
+
+/**
+ * What the user is told when deletion does not complete. Fixed copy: server
+ * and network error text is logged, never shown.
+ */
+export const ACCOUNT_DELETION_COPY = {
+  unreachable:
+    "We couldn't reach the server — your account was not deleted. Check your connection and try again.",
+  timeout:
+    "The server didn't answer in time, so we couldn't confirm your account was deleted. Check your connection and try again.",
+  notConfirmed:
+    "We couldn't confirm your account was deleted. Please try again, or contact support if this keeps happening.",
+  sessionEnded: 'Your session has ended. Sign in again, then delete your account from Settings.',
+  rateLimited: 'Too many attempts. Please wait a moment and try again.',
+  server:
+    'Something went wrong on our side and your account was not deleted. Please try again, or contact support if this keeps happening.',
+  unexpected: 'Something went wrong and your account was not deleted. Please try again.',
+} as const;
+
+/** Copy for a non-2xx answer from the delete-account endpoint. */
+function messageForStatus(status: number): { message: string; retryable: boolean } {
+  if (status === 401 || status === 403) return { message: ACCOUNT_DELETION_COPY.sessionEnded, retryable: false };
+  if (status === 429) return { message: ACCOUNT_DELETION_COPY.rateLimited, retryable: true };
+  // A gateway timeout can arrive while the function keeps running.
+  if (status === 502 || status === 504) return { message: ACCOUNT_DELETION_COPY.notConfirmed, retryable: true };
+  return { message: ACCOUNT_DELETION_COPY.server, retryable: true };
+}
 
 /**
  * Clear all local storage data for the deleted account so a later sign-up on
@@ -175,11 +203,18 @@ async function getAccountDeletionInfo(userId: string): Promise<{
  * - Rejecting pending applications
  * - Cleaning up notifications and personal data
  * 
+ * Deletion is performed only by the server endpoint. When it can't be
+ * reached or doesn't confirm, the result is `success: false` with fixed copy
+ * and `retryable` set when trying again makes sense; nothing is deleted from
+ * the client.
+ *
  * @returns Promise that resolves when deletion completes
  */
-export async function deleteUserAccount(): Promise<{ 
-  success: boolean; 
+export async function deleteUserAccount(): Promise<{
+  success: boolean;
   message: string;
+  /** The user can try again (network, timeout, server error). */
+  retryable?: boolean;
   info?: {
     activeBounties: number;
     workingOnBounties: number;
@@ -241,8 +276,12 @@ export async function deleteUserAccount(): Promise<{
       }
     }, 30000);
 
+    // Deletion happens only on the server. If the request fails, nothing is
+    // deleted from this device either: the user is told what happened and can
+    // try again.
+    let response: Response;
     try {
-      const response = await fetch(`${apiBaseUrl}/auth/delete-account`, {
+      response = await fetch(`${apiBaseUrl}/auth/delete-account`, {
         method: 'DELETE',
         headers: {
           'Authorization': `Bearer ${accessToken}`,
@@ -251,203 +290,80 @@ export async function deleteUserAccount(): Promise<{
         // No body needed; server only relies on auth token. If you later need meta, send body: '{}'
         signal: controller.signal,
       });
-
-      clearTimeout(timeoutId);
-
-      if (!response.ok) {
-        const errorText = await response.text();
-        let errorMessage;
-        try {
-          const errorJson = JSON.parse(errorText);
-          errorMessage = errorJson.message || errorJson.error || 'Failed to delete account';
-        } catch {
-          errorMessage = errorText || 'Failed to delete account';
-        }
-        
-        console.error('[AccountDeletion] API deletion failed:', {
-          status: response.status,
-          statusText: response.statusText,
-          error: errorMessage
-        });
-        
-        return {
-          success: false,
-          message: `Failed to delete account: ${errorMessage}`,
-          info,
-        };
-      }
-
-      const result = await response.json();
-
-      if (!result.success) {
-        console.error('[AccountDeletion] API deletion failed:', result);
-        return {
-          success: false,
-          message: result.message || 'Failed to delete account',
-          info,
-        };
-      }
-
-      // The backend's admin.deleteUser can itself fail and fall back to a
-      // profile-only deletion (supabase/functions/auth/index.ts) — the auth
-      // identity survives, so this email can never be re-registered and,
-      // more importantly, the account can still authenticate. Surface this
-      // loudly instead of reporting a silent full success: this is what a
-      // later "email already registered" on an email the user believes was
-      // deleted traces back to.
-      if (result.warning === 'partial_deletion_auth_identity_retained') {
-        console.error(
-          '[AccountDeletion] PARTIAL DELETION: profile removed but auth identity retained for user',
-          userId
-        );
-      }
-
-      // Clear all local user data before signing out
-      await clearLocalUserData(userId);
-
-      // Sign out the user after successful deletion
-      // Note: supabase.auth.signOut() calls the storage adapter's removeItem,
-      // which clears session data from secure storage automatically
-      await supabase.auth.signOut();
-
+    } catch (fetchError: any) {
+      const timedOut = fetchError?.name === 'AbortError';
+      console.error('[AccountDeletion] Delete request failed:', timedOut ? 'timeout' : 'network');
       return {
-        success: true,
-        message: 'Account deleted successfully.\n\n' +
-                 (cleanupDetails.length > 0 ? 'The following actions were taken:\n- ' + cleanupDetails.join('\n- ') : '') +
-                 (result.warning === 'partial_deletion_auth_identity_retained'
-                   ? '\n\nNote: some account data could not be fully removed. Contact support if you plan to sign up again with the same email.'
-                   : ''),
+        success: false,
+        retryable: true,
+        message: timedOut ? ACCOUNT_DELETION_COPY.timeout : ACCOUNT_DELETION_COPY.unreachable,
         info,
       };
-    } catch (fetchError: any) {
+    } finally {
       clearTimeout(timeoutId);
-      console.error('[AccountDeletion] Network error:', fetchError);
-      
-      // Provide more helpful error messages based on error type
-      let errorMessage = 'Unable to connect to the server. Please check your internet connection and try again.';
-      
-      if (fetchError.name === 'AbortError') {
-        errorMessage = 'Request timed out. Please check your internet connection and try again.';
-      } else if (fetchError.message?.includes('Network request failed')) {
-        errorMessage = 'Network error. Please ensure you have an active internet connection and the server is running.';
-      }
-      
-      // Fallback: Try to delete profile directly if API is not available
-      console.error('[AccountDeletion] API not available, attempting fallback...');
-      
-      try {
-        // Pre-fallback cleanup sequence (best-effort, each step non-fatal):
-        // 1. Delete completion submissions by this user (hunter)
-        try {
-          const { error: compErr } = await supabase
-            .from('completion_submissions')
-            .delete()
-            .eq('hunter_id', userId);
-          if (compErr) console.error('[AccountDeletion] Fallback completion_submissions cleanup failed (continuing):', compErr);
-        } catch (e) {
-          console.error('[AccountDeletion] Fallback completion_submissions cleanup threw (continuing):', e);
-        }
-        // 2. Delete bounty requests by this user (hunter applications)
-        try {
-          const { error: reqErr } = await supabase
-            .from('bounty_requests')
-            .delete()
-            .eq('user_id', userId);
-          if (reqErr) console.error('[AccountDeletion] Fallback bounty_requests cleanup failed (continuing):', reqErr);
-        } catch (e) {
-          console.error('[AccountDeletion] Fallback bounty_requests cleanup threw (continuing):', e);
-        }
-        // 3. Delete bounties created by this user to avoid NOT NULL poster_id violation
-        try {
-          const { error: bntyErr } = await supabase
-            .from('bounties')
-            .delete()
-            .eq('poster_id', userId);
-          if (bntyErr) console.error('[AccountDeletion] Fallback bounties cleanup failed (continuing):', bntyErr);
-        } catch (e) {
-          console.error('[AccountDeletion] Fallback bounties cleanup threw (continuing):', e);
-        }
-        // 4. Delete conversations created by this user, ensuring children removed first
-        try {
-          // Fetch conversation ids
-          const { data: convs, error: convListErr } = await supabase
-            .from('conversations')
-            .select('id')
-            .eq('created_by', userId);
-          if (convListErr) {
-            console.error('[AccountDeletion] Fallback conversations list failed (continuing):', convListErr);
-          } else if (convs && convs.length > 0) {
-            const ids = convs.map((c: any) => c.id);
-            // Delete messages first
-            const { error: msgErr } = await supabase
-              .from('messages')
-              .delete()
-              .in('conversation_id', ids);
-            if (msgErr) console.error('[AccountDeletion] Fallback messages deletion failed (continuing):', msgErr);
-            // Delete participants
-            const { error: partErr } = await supabase
-              .from('conversation_participants')
-              .delete()
-              .in('conversation_id', ids);
-            if (partErr) console.error('[AccountDeletion] Fallback participants deletion failed (continuing):', partErr);
-            // Delete conversations
-            const { error: convDelErr } = await supabase
-              .from('conversations')
-              .delete()
-              .in('id', ids);
-            if (convDelErr) console.error('[AccountDeletion] Fallback conversations deletion failed (continuing):', convDelErr);
-          }
-          // Remove any participant rows for this user in other conversations
-          const { error: partUserErr } = await supabase
-            .from('conversation_participants')
-            .delete()
-            .eq('user_id', userId);
-          if (partUserErr) console.error('[AccountDeletion] Fallback participant rows for user deletion failed (continuing):', partUserErr);
-        } catch (e) {
-          console.error('[AccountDeletion] Fallback conversations cascade deletion threw (continuing):', e);
-        }
-        const { error: profileError } = await supabase
-          .from('profiles')
-          .delete()
-          .eq('id', userId);
-        
-        if (profileError) {
-          console.error('[AccountDeletion] Fallback profile deletion failed:', profileError);
-          return {
-            success: false,
-            message: `${errorMessage}\n\nFallback deletion also failed: ${profileError.message}`,
-            info,
-          };
-        }
-
-        // Clear all local user data before signing out
-        await clearLocalUserData(userId);
-
-        // Sign out the user
-        // Note: supabase.auth.signOut() calls the storage adapter's removeItem,
-        // which clears session data from secure storage automatically
-        await supabase.auth.signOut();
-
-        return {
-          success: true,
-          message: 'Account data deleted successfully.\n\nNote: Complete deletion requires the backend API to be running. An admin may need to complete the deletion from Supabase Dashboard.\n\n' + 
-                   (cleanupDetails.length > 0 ? 'The following actions were taken:\n- ' + cleanupDetails.join('\n- ') : ''),
-          info,
-        };
-      } catch (profileError: any) {
-        console.error('[AccountDeletion] Fallback failed:', profileError);
-        return {
-          success: false,
-          message: `${errorMessage}\n\nFallback deletion failed: ${profileError.message}. Please contact support for assistance.`,
-          info,
-        };
-      }
     }
+
+    if (!response.ok) {
+      console.error('[AccountDeletion] API deletion failed:', { status: response.status });
+      return { success: false, ...messageForStatus(response.status), info };
+    }
+
+    let result: any = null;
+    try {
+      result = await response.json();
+    } catch {
+      result = null;
+    }
+
+    // Only an explicit success from the server counts. A 2xx without it (an
+    // unreadable body, e.g. a captive portal page) is not a confirmation.
+    if (!result || result.success !== true) {
+      console.error('[AccountDeletion] API deletion not confirmed:', { status: response.status });
+      return {
+        success: false,
+        retryable: true,
+        message: result ? ACCOUNT_DELETION_COPY.server : ACCOUNT_DELETION_COPY.notConfirmed,
+        info,
+      };
+    }
+
+    // The backend's admin.deleteUser can itself fail and fall back to a
+    // profile-only deletion (supabase/functions/auth/index.ts) — the auth
+    // identity survives, so this email can never be re-registered and,
+    // more importantly, the account can still authenticate. Surface this
+    // loudly instead of reporting a silent full success: this is what a
+    // later "email already registered" on an email the user believes was
+    // deleted traces back to.
+    if (result.warning === 'partial_deletion_auth_identity_retained') {
+      console.error(
+        '[AccountDeletion] PARTIAL DELETION: profile removed but auth identity retained for user',
+        userId
+      );
+    }
+
+    // Clear all local user data before signing out
+    await clearLocalUserData(userId);
+
+    // Sign out after the server confirmed the deletion. If the sign-out
+    // request itself fails, the session is still removed from this device.
+    await signOutOnThisDevice({ scope: 'global' });
+
+    return {
+      success: true,
+      message: 'Account deleted successfully.\n\n' +
+               (cleanupDetails.length > 0 ? 'The following actions were taken:\n- ' + cleanupDetails.join('\n- ') : '') +
+               (result.warning === 'partial_deletion_auth_identity_retained'
+                 ? '\n\nNote: some account data could not be fully removed. Contact support if you plan to sign up again with the same email.'
+                 : ''),
+      info,
+    };
   } catch (error: any) {
+    // Reached only before the delete request was sent.
     console.error('[AccountDeletion] Unexpected error:', error);
     return {
       success: false,
-      message: error.message || 'Failed to delete account',
+      retryable: true,
+      message: ACCOUNT_DELETION_COPY.unexpected,
     };
   }
 }

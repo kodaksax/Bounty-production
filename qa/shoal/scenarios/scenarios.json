@@ -1125,6 +1125,72 @@
         ]
       },
       "notes": "Senior-inclusive E2E audit 2026-11-24. Staging state: qa/shoal/repro/e2e-audit-fixture.mjs --slots 8,9,10,11,12 --link 8:16,9:17 --open-poster 7. Web build stubs Stripe: card and payout steps cannot complete on web."
+    },
+    {
+      "id": "error-resilience-poster",
+      "title": "Error handling 2026-12-04 -- poster: provoke failures and judge every error",
+      "phase": 6,
+      "task": "Your job in this session is to find out how this app behaves when things go wrong for someone who posts jobs, and to judge every error it shows you. Work through these, in any order, using only the app: (1) start posting a job and try to continue with things missing or wrong -- an empty title, a description of one word, a price of 0, a negative price, a price with letters in it, a ridiculously large price, and a very long description pasted several times over; (2) when you can post, tap the final post/publish button twice very quickly, then check how many jobs you now have; (3) start posting again and, while it is working, use the browser Back button or reload the page, then come back and check whether your typed information survived and whether a job was created anyway; (4) open one of your jobs and edit it, then try to save with a field cleared; (5) open your messages, send a message, then send the same short message twice very quickly and check whether it arrived once or twice and whether anything says it failed; (6) leave a screen in the middle of loading by tapping to another tab, then come back. For EVERY error, warning or failure you see, write down: the exact on-screen wording; whether you understood what went wrong; whether it told you what to do next and gave you a button for it (Try again, Sign in, Check status...); whether anything you had typed was lost; whether it showed technical text (codes, SQL, 'Request failed (500)', 'Edge Function', stack traces); and whether it ever said something succeeded that then turned out not to have. Also report any button that did nothing, any spinner that never stopped, anything that happened twice, and any screen you could not get out of. Do not enter real payment details; if a payment screen appears, describe it and stop there. This is a test environment: listings whose titles start with \"[shoal]\" are test jobs and names like \"shoal_hunter_08\" are test people. Your account is a disposable test account, so you are authorised to post, edit, delete and message. Finish with a numbered list of every error you saw, each marked CLEAR or UNCLEAR and RECOVERABLE or STUCK.",
+      "strategy": [
+        "state-breaker",
+        "adversarial-input"
+      ],
+      "personas": [
+        "chaos-cathy",
+        "bounty-returning-poster",
+        "distracted-dee"
+      ],
+      "swarm": 3,
+      "poolOffset": 3,
+      "maxSteps": 45,
+      "path": "/tabs/bounty-app",
+      "requiresAuth": true,
+      "oracle": "duplicate-bounties",
+      "tags": {
+        "funnel": [
+          "funnel:post",
+          "funnel:chat"
+        ],
+        "area": [
+          "area:web",
+          "area:supabase",
+          "area:ux"
+        ]
+      },
+      "notes": "Error-handling initiative 2026-12-04, Phase 6. Network loss and server failures cannot be produced by Shoal agents; those are covered by the Playwright fault-injection run (qa/fault-injection). Web build stubs Stripe."
+    },
+    {
+      "id": "error-resilience-hunter",
+      "title": "Error handling 2026-12-04 -- hunter: provoke failures and judge every error",
+      "phase": 6,
+      "task": "Your job in this session is to find out how this app behaves when things go wrong for someone who does jobs for money, and to judge every error it shows you. Work through these, in any order, using only the app: (1) search for jobs with odd searches -- a single letter, a long sentence, symbols like %%% or <script>, and something that cannot exist -- and say whether 'no results' and 'something went wrong' are clearly different; (2) open a job and offer to do it, then tap the offer/apply button twice very quickly and check whether you applied once or twice; (3) try to offer with an empty message, and with a very long one; (4) withdraw an offer you made and then try to offer again; (5) start an offer and, while it is sending, use the browser Back button or reload, then come back and check whether you know if the offer went through; (6) open your messages, send the same short message twice very quickly and check whether it arrived once or twice; (7) if you have a job in progress, try to mark it done without attaching anything, and then with a photo, and say what happens; (8) leave a screen in the middle of loading by tapping to another tab, then come back. For EVERY error, warning or failure you see, write down: the exact on-screen wording; whether you understood what went wrong; whether it told you what to do next and gave you a button for it; whether anything you had typed was lost; whether it showed technical text (codes, SQL, 'Request failed (500)', 'Edge Function', stack traces); and whether it ever said something succeeded that then turned out not to have. Also report any button that did nothing, any spinner that never stopped, anything that happened twice, and any screen you could not get out of. Do not enter real bank or card details; if a payment or payout screen appears, describe it and stop there. This is a test environment: listings whose titles start with \"[shoal]\" are test jobs and names like \"shoal_poster_08\" are test people. Your account is a disposable test account, so you are authorised to apply, withdraw, message and submit work. Finish with a numbered list of every error you saw, each marked CLEAR or UNCLEAR and RECOVERABLE or STUCK.",
+      "strategy": [
+        "state-breaker",
+        "adversarial-input"
+      ],
+      "personas": [
+        "chaos-cathy",
+        "bounty-student-sid",
+        "bounty-cash-cam"
+      ],
+      "swarm": 3,
+      "poolOffset": 3,
+      "maxSteps": 45,
+      "path": "/tabs/bounty-app",
+      "requiresAuth": true,
+      "tags": {
+        "funnel": [
+          "funnel:apply",
+          "funnel:chat",
+          "funnel:completion"
+        ],
+        "area": [
+          "area:web",
+          "area:supabase",
+          "area:ux"
+        ]
+      },
+      "notes": "Error-handling initiative 2026-12-04, Phase 6. Network loss and server failures cannot be produced by Shoal agents; those are covered by the Playwright fault-injection run (qa/fault-injection). Web build stubs Stripe."
     }
   ]
 }

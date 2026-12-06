@@ -26,7 +26,11 @@ import { describeTakeDown, readOpenJobMoney } from '../lib/my-jobs/take-down'
 import type { MyJob, MyOffer } from '../lib/my-jobs/types'
 import { saveStructuredBountyEdit } from '../lib/services/bounty-requirements-service'
 import { BountyRefundFailedError, cancelAndRefundBounty } from '../lib/services/bounty-cancel-refund'
-import { describeBountyUpdateError, toBountyUpdateError } from '../lib/services/bounty-update-error'
+import {
+  BountyUpdateError,
+  describeBountyUpdateError,
+  toBountyUpdateError,
+} from '../lib/services/bounty-update-error'
 import { showToast } from '../lib/toast'
 import { getUserFriendlyError } from '../lib/utils/error-messages'
 import { useWallet } from '../lib/wallet-context'
@@ -64,23 +68,26 @@ export function useJobManagement(deps: Deps) {
       }
 
       // Someone may have offered while the poster was editing: terms lock then.
+      // Both refusals throw, so the edit modal shows why inline and stays open
+      // with the poster's edits. Returning here closed it as if it had saved.
+      let pending: unknown[] | null = null
       try {
-        const pending = await bountyRequestService.getAll({ bountyId: editing.id, status: 'pending' })
-        if (pending && pending.length > 0) {
-          Alert.alert(
-            'Details are locked',
-            'Someone offered to do this job while you were editing, so its details can no longer change.'
-          )
-          return
-        }
+        pending = await bountyRequestService.getAll({ bountyId: editing.id, status: 'pending' })
       } catch (checkErr) {
         // Can't verify: block the update to be safe.
         console.error('Failed to re-check offers before saving an edit:', checkErr)
-        Alert.alert(
-          "Couldn't save your changes",
-          "We couldn't check whether anyone offered while you were editing. Check your connection and try again."
+        throw new BountyUpdateError(
+          "Your changes weren't saved. We couldn't check whether anyone offered while you were editing. Check your connection and try again.",
+          'offer_check_failed',
+          String((checkErr as Error)?.message ?? checkErr)
         )
-        return
+      }
+      if (pending && pending.length > 0) {
+        throw new BountyUpdateError(
+          "Someone offered to do this job while you were editing, so its details can no longer change. Your changes weren't saved.",
+          'terms_locked',
+          'pending offer exists'
+        )
       }
 
       setMyBounties((prev) => prev.map((b) => (b.id === editing.id ? { ...editing, ...updates } : b)))
@@ -94,13 +101,14 @@ export function useJobManagement(deps: Deps) {
         try {
           const pendingAfter = await bountyRequestService.getAll({ bountyId: editing.id, status: 'pending' })
           if (pendingAfter && pendingAfter.length > 0) {
-            Alert.alert(
-              'Details are locked',
-              'Someone offered to do this job while you were saving. Your changes were not saved.'
+            throw new BountyUpdateError(
+              'Someone offered to do this job while you were saving. Your changes were not saved.',
+              'terms_locked',
+              String((err as Error)?.message ?? err)
             )
-            return
           }
         } catch (checkErr) {
+          if (checkErr instanceof BountyUpdateError) throw checkErr
           console.error('Failed to re-check offers after a failed edit:', checkErr)
         }
         console.error('Error saving job edit:', err)

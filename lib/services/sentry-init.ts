@@ -8,6 +8,20 @@ import { isSentryInitSafe } from '../utils/sentry-gate';
 // Sentry configuration
 const SENTRY_DSN = process.env.EXPO_PUBLIC_SENTRY_DSN;
 const ENVIRONMENT = process.env.NODE_ENV || 'development';
+// The build's own environment (development | preview | staging | production).
+// NODE_ENV is 'production' for every release bundle, so preview builds used to
+// report as production. Gating below still uses NODE_ENV.
+const REPORTED_ENVIRONMENT = process.env.EXPO_PUBLIC_ENVIRONMENT || ENVIRONMENT;
+
+/** Header names are case-insensitive; strip every spelling of the credential headers. */
+function withoutCredentialHeaders(headers: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(headers)) {
+    if (/^(authorization|apikey|cookie|x-api-key)$/i.test(key)) continue;
+    out[key] = value;
+  }
+  return out;
+}
 
 /**
  * Returns true when the native Sentry SDK should be enabled.
@@ -103,7 +117,7 @@ export function initializeSentry() {
 
     Sentry.init({
       dsn: SENTRY_DSN,
-      environment: ENVIRONMENT,
+      environment: REPORTED_ENVIRONMENT,
       // Enable tracing
       tracesSampleRate: ENVIRONMENT === 'production' ? 0.2 : 1.0,
       // Set release version
@@ -136,8 +150,7 @@ export function initializeSentry() {
           event.breadcrumbs = event.breadcrumbs.map((breadcrumb: any) => {
             // Remove Authorization headers
             if (breadcrumb.data?.headers) {
-              const { Authorization, ...otherHeaders } = breadcrumb.data.headers;
-              breadcrumb.data.headers = otherHeaders;
+              breadcrumb.data.headers = withoutCredentialHeaders(breadcrumb.data.headers);
             }
             return breadcrumb;
           });
@@ -145,8 +158,7 @@ export function initializeSentry() {
 
         // Remove sensitive data from request
         if (event.request?.headers) {
-          const { Authorization, ...otherHeaders } = event.request.headers;
-          event.request.headers = otherHeaders;
+          event.request.headers = withoutCredentialHeaders(event.request.headers);
         }
 
         return event;

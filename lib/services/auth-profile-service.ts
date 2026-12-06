@@ -918,6 +918,18 @@ export class AuthProfileService {
     );
   }
 
+  // Why the last updateProfile() for a user resolved null. updateProfile's
+  // contract (AuthProfile | null) can't carry it, and many callers rely on
+  // that; a screen that can act on the reason (a taken username) reads it here.
+  private lastUpdateFailure: { userId: string; error: unknown } | null = null;
+
+  /** The reason the last profile update failed, once; null if it didn't. */
+  takeLastUpdateError(): unknown {
+    const failure = this.lastUpdateFailure;
+    this.lastUpdateFailure = null;
+    return failure && failure.userId === this.getAuthUserId() ? failure.error : null;
+  }
+
   private async serializeProfileUpdate<T>(userId: string, operation: () => Promise<T>): Promise<T> {
     const previous = this.profileUpdateTails.get(userId) ?? Promise.resolve();
     let release!: () => void;
@@ -941,6 +953,7 @@ export class AuthProfileService {
     updates: Partial<Omit<AuthProfile, 'id' | 'created_at'>>,
     options?: { roleChangeSource?: RoleChangeSource }
   ): Promise<AuthProfile | null> {
+    this.lastUpdateFailure = null;
     try {
       // Use Supabase SDK's built-in network handling and timeouts
       // Use update() with an equality filter so unit tests that mock
@@ -1047,6 +1060,7 @@ export class AuthProfileService {
       // the narrow mid-session-ban race -- logged generically like any other
       // update failure.
       logger.error('Error updating profile', { userId, updates, error });
+      this.lastUpdateFailure = { userId, error };
       return null;
     }
   }

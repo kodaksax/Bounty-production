@@ -4,7 +4,8 @@ import { MaterialIcons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { useAuthProfile } from "hooks/useAuthProfile";
 import { useNormalizedProfile } from "hooks/useNormalizedProfile";
-import { AuthProfile } from "lib/services/auth-profile-service";
+import { AuthProfile, authProfileService } from "lib/services/auth-profile-service";
+import { describeProfileSaveError } from "../../lib/utils/profile-save-error";
 import { getCurrentUserId } from "lib/utils/data-utils";
 import React, { useRef, useState, useMemo } from 'react';
 import {
@@ -323,7 +324,10 @@ export default function EditProfileScreen() {
       const authUpdated = await updateAuthProfile(authUpdateData);
 
       if (!authUpdated) {
-        throw new Error("Failed to update profile");
+        // updateProfile resolves null on failure; its reason says whether the
+        // person can fix it (a taken username) or should just retry.
+        setSaveError(describeProfileSaveError(authProfileService.takeLastUpdateError()));
+        return;
       }
 
       // `portfolio` has no backing column on `profiles` yet (pre-existing
@@ -344,7 +348,7 @@ export default function EditProfileScreen() {
       hapticFeedback.success();
       router.back();
     } catch (err) {
-      setSaveError(err instanceof Error ? err.message : "Failed to save profile");
+      setSaveError(describeProfileSaveError(err));
     } finally {
       setSaving(false);
     }

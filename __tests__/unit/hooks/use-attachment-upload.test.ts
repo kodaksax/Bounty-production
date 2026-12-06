@@ -821,6 +821,50 @@ describe('useAttachmentUpload', () => {
       );
     });
 
+    it('rejects a device-only cache key by default, so it is never shared', async () => {
+      // Proofs, dispute evidence, avatars and banners all come through here
+      // without requireRemote; a local key is a dead link for anyone else.
+      const mockImagePicker = ImagePicker as jest.Mocked<typeof ImagePicker>;
+      mockImagePicker.requestMediaLibraryPermissionsAsync.mockResolvedValue({
+        status: 'granted',
+        granted: true,
+        canAskAgain: true,
+        expires: 'never',
+      } as any);
+      mockImagePicker.launchImageLibraryAsync.mockResolvedValue({
+        canceled: false,
+        assets: [{ uri: mockFile.uri, width: 800, height: 600, type: 'image', mimeType: mockFile.mimeType }],
+      } as any);
+      (getFileInfo as jest.Mock).mockResolvedValue({ exists: true, size: mockFile.size });
+      (storageService.uploadFile as jest.Mock).mockResolvedValue({
+        success: true,
+        url: 'attachment-cache-uploads/123-test.jpg',
+        fallbackToLocal: true,
+      });
+
+      const onUploaded = jest.fn();
+      const { result } = renderHook(() => useAttachmentUpload({ onUploaded }));
+
+      let uploadPromise: Promise<any>;
+      await act(async () => {
+        uploadPromise = result.current.pickAttachment('photos');
+      });
+      await act(async () => {
+        jest.advanceTimersByTime(1000);
+      });
+      await act(async () => {
+        jest.advanceTimersByTime(2000);
+      });
+      await act(async () => {
+        jest.advanceTimersByTime(4000);
+      });
+      const uploaded = await uploadPromise!;
+
+      expect(uploaded).toBeNull();
+      expect(onUploaded).not.toHaveBeenCalled();
+      expect(Alert.alert).toHaveBeenCalledWith('Upload Failed', expect.stringContaining('could not be uploaded'));
+    });
+
     it('should allow clearing error state', async () => {
       const mockImagePicker = ImagePicker as jest.Mocked<typeof ImagePicker>;
       const mockStorageService = storageService as jest.Mocked<typeof storageService>;

@@ -19,7 +19,9 @@ export type PaymentFailureAction =
   /** Another card or wallet is the way forward. */
   | 'another_method'
   /** Transient; the same method may well work in a moment. */
-  | 'retry';
+  | 'retry'
+  /** The charge may have gone through; check the wallet before paying again. */
+  | 'check_status';
 
 export interface PaymentFailureMessage {
   title: string;
@@ -47,6 +49,14 @@ const SESSION_AUTH = new Set(['authentication_required']);
 const LIMIT = new Set(['card_velocity_exceeded', 'withdrawal_count_limit_exceeded']);
 const TRANSIENT = new Set(['processing_error', 'try_again_later', 'rate_limit']);
 const TRANSIENT_TYPES = new Set(['api_connection_error', 'rate_limit_error']);
+/** Connection failures: Stripe's answer never arrived, so nothing is known. */
+const CONNECTION_TYPES = new Set(['api_connection_error']);
+/**
+ * Not a failure: the result is unknown. payment_intent_unexpected_state is
+ * what confirming an intent that already succeeded returns.
+ */
+const UNCONFIRMED = new Set(['payment_intent_unexpected_state', 'payment_outcome_unknown']);
+const NO_SDK = new Set(['sdk_unavailable']);
 
 export function describePaymentFailure(
   failure: FailureEventProps | null | undefined,
@@ -133,10 +143,29 @@ export function describePaymentFailure(
       action: 'another_method',
     };
   }
+  if (has(UNCONFIRMED)) {
+    return {
+      title: "We couldn't confirm this payment yet.",
+      message: 'Check your wallet before trying again.',
+      action: 'check_status',
+    };
+  }
+  if (has(NO_SDK)) {
+    // Refused on the device before anything was sent to Stripe.
+    return {
+      title: "Card payments aren't available here right now.",
+      message: 'Nothing was charged. Please try again later.',
+      action: 'retry',
+    };
+  }
   if (has(TRANSIENT) || (type && TRANSIENT_TYPES.has(type))) {
     return {
       title: "We couldn't reach your bank.",
-      message: 'Nothing was charged. Wait a moment and try again.',
+      // A dropped connection says nothing about whether money moved.
+      message:
+        type && CONNECTION_TYPES.has(type) && !has(TRANSIENT)
+          ? 'Check your connection, then try again.'
+          : 'Nothing was charged. Wait a moment and try again.',
       action: 'retry',
     };
   }

@@ -69,6 +69,13 @@ const NAV_GROUPS: NavGroup[] = [
         route: ROUTES.ADMIN.ANOMALIES,
       },
       {
+        id: 'app-errors',
+        title: 'App Errors',
+        description: 'Failures people hit in the app, grouped, P0 first, with triage',
+        icon: 'report-problem',
+        route: ROUTES.ADMIN.APP_ERRORS,
+      },
+      {
         id: 'liquidity-board',
         title: 'Liquidity Board',
         description: 'Open demand that is stuck: no location, no applications, unopened, no hire, gone-dark posters',

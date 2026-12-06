@@ -21,7 +21,14 @@ import { analyticsService } from '../lib/services/analytics-service';
 import { authProfileService } from '../lib/services/auth-profile-service';
 import { Profile } from '../lib/services/database.types';
 import { notificationService } from '../lib/services/notification-service';
-import { getOnboardingCompleteKey } from '../lib/storage/onboarding';
+import {
+  clearPendingOnboardingProfile,
+  getOnboardingCompleteKey,
+  savePendingOnboardingProfile,
+} from '../lib/storage/onboarding';
+import { reportError } from '../lib/services/monitoring';
+import { normalizeError } from '../lib/utils/app-error';
+import { showToast } from '../lib/toast';
 
 /**
  * Maximum time to wait for pre-navigation work (e.g. profile sync, push registration)
@@ -122,11 +129,19 @@ export function useCompleteOnboarding(destination: OnboardingDestination = '/tab
     // AuthContext listeners — so bounty-app.tsx sees onboarding_completed: true on
     // its very first render and never redirects back. Doing this here (not on mount)
     // guarantees the DB write is complete before we navigate.
+    //
+    // profileSaved: the write was confirmed (updateProfile returned the row, or
+    // a re-read shows onboarding_completed). When it wasn't, the answers are
+    // kept for app/tabs/bounty-app.tsx to write later instead of being lost
+    // with the cleared draft.
+    let profileSaved = false;
+    let writeError: unknown = null;
+    const profileUpdate: Partial<Profile> = {};
     try {
-      const profileUpdate: Partial<Profile> = {
+      Object.assign(profileUpdate, {
         onboarding_completed: true,
         onboarding_version: CURRENT_ONBOARDING_VERSION,
-      };
+      });
       // Persist the marketplace persona picked on welcome.tsx — previously
       // this was held only in local AsyncStorage and discarded here, so the
       // backend never learned whether someone onboarded as a poster or a
@@ -150,7 +165,9 @@ export function useCompleteOnboarding(destination: OnboardingDestination = '/tab
         PRE_NAV_TIMEOUT_MS,
         'updateProfile'
       );
-      if (!updated) {
+      if (updated) {
+        profileSaved = true;
+      } else {
         console.error('[Onboarding] updateProfile returned null (timeout or empty response); running refresh fallback');
         // updateProfile returned null (in-memory profile was not refreshed); force a
         // refresh so the DB's onboarding_completed=true is pulled into the AuthContext
@@ -163,9 +180,11 @@ export function useCompleteOnboarding(destination: OnboardingDestination = '/tab
         if (fallbackProfile === null) {
           console.error('[Onboarding] refreshProfile fallback returned null (likely timeout); proceeding to avoid blocking navigation');
         }
+        profileSaved = fallbackProfile?.onboarding_completed === true;
       }
-      console.log('[Onboarding] Profile written to Supabase + AuthContext updated');
+      if (profileSaved) console.log('[Onboarding] Profile written to Supabase + AuthContext updated');
     } catch (e) {
+      writeError = e;
       console.error('[Onboarding] updateProfile failed:', e);
       // Even if the Supabase write failed, try refreshing the profile — the DB may have
       // partially succeeded or a prior write may have set onboarding_completed.
@@ -176,6 +195,36 @@ export function useCompleteOnboarding(destination: OnboardingDestination = '/tab
       );
       if (refreshAfterError === null) {
         console.error('[Onboarding] refreshProfile after update error returned null (likely timeout); navigation may rely on AsyncStorage fallback');
+      }
+      profileSaved = refreshAfterError?.onboarding_completed === true;
+    }
+
+    if (resolvedUserId) {
+      if (profileSaved) {
+        await clearPendingOnboardingProfile(resolvedUserId);
+      } else {
+        let kept = false;
+        try {
+          await savePendingOnboardingProfile(resolvedUserId, profileUpdate as Record<string, unknown>);
+          kept = true;
+        } catch (e) {
+          console.error('[Onboarding] Could not keep the unsaved profile answers:', e);
+        }
+        reportError(
+          normalizeError(writeError ?? 'onboarding profile write not confirmed', {
+            operation: 'onboarding.complete',
+            workflow: 'onboarding',
+            kind: 'write',
+            metadata: { answers_kept: kept },
+          }),
+          { screen: 'onboarding/founder-note', recovery: kept ? 'auto_retry' : 'gave_up' }
+        );
+        showToast({
+          message: kept
+            ? "We couldn't save your profile yet. Your answers are kept and we'll try again when you're connected."
+            : "We couldn't save your profile. You can add your details from your profile page.",
+          tone: 'info',
+        });
       }
     }
 
@@ -262,6 +311,9 @@ export function useCompleteOnboarding(destination: OnboardingDestination = '/tab
         ? { role: onboardingData.intent }
         : {}),
       lifecycle_stage: 'onboarded',
+      // false: the finish was reached but the profile write wasn't confirmed
+      // (its answers are retried from app/tabs/bounty-app.tsx).
+      profile_saved: profileSaved,
       hasAvatar: !!onboardingData.avatarUri,
       hasBio: !!onboardingData.bio,
       skillCount: onboardingData.skills?.length ?? 0,

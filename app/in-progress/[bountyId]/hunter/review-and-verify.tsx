@@ -1,5 +1,3 @@
-import { sanitizeErrorMessage } from '../../../../lib/utils/error-messages';
-import { MaterialIcons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { FEED_FALLBACK, useSafeBack } from '../../../../hooks/useSafeBack';
 import React, { useEffect, useState } from 'react';
@@ -8,19 +6,29 @@ import {
   StyleSheet,
   Text,
   TextInput,
-  TouchableOpacity,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { DisputeFrozenBanner } from '../../../../components/ui/dispute-frozen-banner';
+import { ErrorState } from '../../../../components/ui/error-state';
 import { HunterDashboardSkeleton } from '../../../../components/ui/skeleton-loaders';
 import { WorkflowDisputeModal } from '../../../../components/workflow-dispute-modal';
 import { useAttachmentUpload } from '../../../../hooks/use-attachment-upload';
+import { useSingleFlight } from '../../../../hooks/useSingleFlight';
 import { bountyRequestService } from '../../../../lib/services/bounty-request-service';
 import { bountyService } from '../../../../lib/services/bounty-service';
 import { completionService, type ProofItem } from '../../../../lib/services/completion-service';
 import type { Bounty, BountyRequest } from '../../../../lib/services/database.types';
 import { disputeService } from '../../../../lib/services/dispute-service';
+import { reportError } from '../../../../lib/services/monitoring';
+import { normalizeError, type AppError } from '../../../../lib/utils/app-error';
+import { presentError } from '../../../../lib/utils/present-error';
+import {
+  describeSubmissionRefusal,
+  notUploadedProofCopy,
+  partialUploadCopy,
+  proofItemsNotUploaded,
+} from '../../../../lib/utils/work-submission';
 import { getCurrentUserId } from '../../../../lib/utils/data-utils';
 import { useAppThemeContext } from '../../../../lib/themes/AppThemeContext';
 import type { AppTheme } from '../../../../lib/themes/types';
@@ -30,6 +38,8 @@ import { useAuthContext } from '../../../../hooks/use-auth-context';
 import { useBountyLifecycle } from '../../../../hooks/useBountyLifecycle';
 import { firstName } from '../../../../lib/my-jobs/format';
 import { hunterMoney } from '../../../../lib/utils/hunter-stage-copy';
+
+const LOAD_CONTEXT = { operation: 'hunter.send_work.load', workflow: 'bounty', kind: 'read' } as const;
 
 export default function HunterReviewAndVerifyScreen() {
   const { theme } = useAppThemeContext();
@@ -47,17 +57,24 @@ export default function HunterReviewAndVerifyScreen() {
   const [bounty, setBounty] = useState<Bounty | null>(null);
   const [request, setRequest] = useState<BountyRequest | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<AppError | null>(null);
   const [messageText, setMessageText] = useState('');
   const [proofItems, setProofItems] = useState<ProofItem[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  // The send itself runs once however many times it's tapped or confirmed.
+  const submitFlight = useSingleFlight();
   const [timeElapsed, setTimeElapsed] = useState(0); // in seconds
   const [startTime] = useState(Date.now());
   const [showDisputeModal, setShowDisputeModal] = useState(false);
   const [hasActiveDispute, setHasActiveDispute] = useState(false);
   const [activeDisputeId, setActiveDisputeId] = useState<string | null>(null);
+  // Upload failures from the pick in progress. The upload hook alerts by
+  // itself when nothing in a pick uploaded, so this screen speaks only when
+  // some files made it and some didn't: one message, not one per file.
+  const uploadFailuresRef = React.useRef(0);
 
-  // Attachment upload hook
+  // Attachment upload hook. requireRemote: a photo that only reached this
+  // device's cache is a failed upload, never proof the poster can't open.
   const {
     pickAttachment,
     isUploading: isUploadingProof,
@@ -67,6 +84,7 @@ export default function HunterReviewAndVerifyScreen() {
     folder: 'proofs',
     maxSizeMB: 10,
     allowsMultiple: true,
+    requireRemote: true,
     onUploaded: (attachment) => {
       const proofItem: ProofItem = {
         id: attachment.id,
@@ -79,8 +97,8 @@ export default function HunterReviewAndVerifyScreen() {
       };
       setProofItems((prev) => [...prev, proofItem]);
     },
-    onError: (error) => {
-      Alert.alert("Couldn't upload that file", sanitizeErrorMessage(error));
+    onError: () => {
+      uploadFailuresRef.current += 1;
     },
   });
 
@@ -117,7 +135,7 @@ export default function HunterReviewAndVerifyScreen() {
 
   useEffect(() => {
     if (!routeBountyId) {
-      setError('Invalid bounty id');
+      setError(normalizeError(new Error('Invalid bounty id'), LOAD_CONTEXT));
       setIsLoading(false);
       return;
     }
@@ -157,15 +175,19 @@ export default function HunterReviewAndVerifyScreen() {
       // Load bounty
       const bountyData = await bountyService.getById(id);
       if (!bountyData) {
-        throw new Error('Bounty not found');
+        // getById also answers null when the read failed, so this is shown
+        // as a load that didn't work, never as "not found".
+        throw new Error('Job could not be loaded');
       }
 
       setBounty(bountyData);
 
-      // Check if hunter has an accepted request for this bounty
+      // Check if hunter has an accepted request for this bounty. A failed
+      // lookup is an error to retry, not "no application".
       const requests = await bountyRequestService.getAll({
         bountyId: id,
         userId: currentUserId,
+        throwOnError: true,
       });
 
       if (requests.length === 0) {
@@ -189,7 +211,9 @@ export default function HunterReviewAndVerifyScreen() {
       }
     } catch (err) {
       console.error('Error loading data:', err);
-      setError(err instanceof Error ? err.message : 'Failed to load data');
+      const appError = normalizeError(err, LOAD_CONTEXT);
+      reportError(appError, { screen: 'hunter/review-and-verify', recovery: 'retry_offered' });
+      setError(appError);
     } finally {
       setIsLoading(false);
     }
@@ -224,14 +248,28 @@ export default function HunterReviewAndVerifyScreen() {
   };
 
   const handleAddProof = async () => {
-    await pickAttachment();
+    uploadFailuresRef.current = 0;
+    const uploaded = await pickAttachment();
+    const failed = uploadFailuresRef.current;
+    uploadFailuresRef.current = 0;
+    if (failed > 0 && uploaded && uploaded.length > 0) {
+      const copy = partialUploadCopy(failed);
+      Alert.alert(copy.title, copy.message);
+    }
   };
 
   const handleRemoveProof = (id: string) => {
     setProofItems((prev) => prev.filter((item) => item.id !== id));
   };
 
+  // The job as it stands now: the hub forwards to the step that fits it.
+  const openJob = () => {
+    if (!routeBountyId) return;
+    router.replace({ pathname: '/in-progress/[bountyId]/hunter', params: { bountyId: routeBountyId } });
+  };
+
   const handleRequestReview = async () => {
+    if (submitFlight.busy) return;
     if (hasActiveDispute) {
       Alert.alert(
         'Submission Locked',
@@ -263,15 +301,31 @@ export default function HunterReviewAndVerifyScreen() {
       return;
     }
 
+    // Proof the poster couldn't open (only on this device, e.g. carried over
+    // from an earlier send) is never sent as if it were uploaded.
+    const notUploaded = proofItemsNotUploaded(proofItems);
+    if (notUploaded.length > 0) {
+      const copy = notUploadedProofCopy(notUploaded.length, Poster);
+      Alert.alert(copy.title, copy.message, [
+        { text: 'Keep editing', style: 'cancel' },
+        {
+          text: notUploaded.length === 1 ? 'Remove it' : 'Remove them',
+          style: 'destructive',
+          onPress: () => setProofItems((prev) => prev.filter((item) => !notUploaded.includes(item))),
+        },
+      ]);
+      return;
+    }
+
     // Helper for pluralization
     const proofCount = proofItems.length;
     const proofLabel = proofCount === 1 ? '1 proof item' : `${proofCount} proof items`;
 
     // Define the actual submission logic
-    const performSubmission = async () => {
+    const performSubmission: () => Promise<void> = () => submitFlight.run(async () => {
       try {
         setIsSubmitting(true);
-        
+
         // Submit completion via service
         await completionService.submitCompletion({
           bounty_id: String(bounty?.id),
@@ -292,11 +346,34 @@ export default function HunterReviewAndVerifyScreen() {
         }
       } catch (err) {
         console.error('Error requesting review:', err);
-        Alert.alert("Couldn't request review", "Please try again.");
+        // Refused for a reason sending again won't fix (the job was
+        // cancelled, or isn't theirs any more): say which, and read the job
+        // again. The note and photos stay unless they leave.
+        const refusal = describeSubmissionRefusal(err);
+        if (refusal) {
+          void lifecycle.refresh();
+          Alert.alert(refusal.title, refusal.message, [
+            { text: 'OK', style: 'cancel' },
+            { text: 'See the job', onPress: openJob },
+          ]);
+          return;
+        }
+        // A retry is safe: an existing pending submission is returned, not duplicated.
+        presentError(
+          normalizeError(err, {
+            operation: 'completion.submit',
+            workflow: 'bounty',
+            kind: 'write',
+            idempotent: true,
+            userMessage: "Your work wasn't sent. Please try again.",
+            unknownOutcomeMessage: "We couldn't confirm your work was sent. Check the job before sending it again.",
+          }),
+          { screen: 'hunter/review-and-verify', onRetry: () => void performSubmission(), onCheckStatus: openJob }
+        );
       } finally {
         setIsSubmitting(false);
       }
-    };
+    });
 
     // Show different confirmation dialogs based on whether proof is attached
     if (proofItems.length === 0) {
@@ -355,19 +432,25 @@ export default function HunterReviewAndVerifyScreen() {
   }
 
   if (error || !bounty || !request) {
+    if (!error) {
+      // On the way to the step that fits this job (see loadData).
+      return (
+        <View style={[styles.loadingContainer, { paddingTop: insets.top }]}>
+          <HunterDashboardSkeleton />
+        </View>
+      );
+    }
+    // A failed read says so and offers Try again; never "not found".
     return (
       <View style={[styles.errorContainer, { paddingTop: insets.top }]}>
-        <MaterialIcons name="error-outline" size={48} color={theme.errorText} />
-        <Text style={styles.errorText}>{error || 'Data not found'}</Text>
-        <TouchableOpacity accessibilityRole="button"
-          style={styles.retryButton}
-          onPress={() => routeBountyId && loadData(routeBountyId)}
-        >
-          <Text style={styles.retryButtonText}>Try again</Text>
-        </TouchableOpacity>
-        <TouchableOpacity accessibilityRole="button" style={styles.backButton} onPress={goBack}>
-          <Text style={styles.backButtonText}>Go back</Text>
-        </TouchableOpacity>
+        <ErrorState
+          error={error}
+          title="We couldn't load this job"
+          onRetry={routeBountyId ? () => void loadData(routeBountyId) : undefined}
+          secondaryActionLabel="Go back"
+          onSecondaryAction={goBack}
+          style={styles.errorState}
+        />
       </View>
     );
   }
@@ -512,6 +595,9 @@ function makeStyles(theme: AppTheme) {
     alignItems: 'center',
     padding: 24,
     gap: 16,
+  },
+  errorState: {
+    alignSelf: 'stretch',
   },
   errorText: {
     color: theme.errorText,

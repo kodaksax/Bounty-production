@@ -107,6 +107,9 @@ function newIdempotencyKey(): string {
   return `payout_${Date.now()}_${random}`;
 }
 
+/** A payout request that stalls ends here instead of showing "processing" forever. */
+const PAYOUT_REQUEST_TIMEOUT_MS = 30_000;
+
 export function useConnectPayout(): UseConnectPayoutResult {
   const { session } = useAuthContext();
   const [phase, setPhase] = useState<PayoutPhase>('idle');
@@ -162,6 +165,8 @@ export function useConnectPayout(): UseConnectPayoutResult {
           /* analytics is best-effort */
         });
 
+      const abort = new AbortController();
+      const timer = setTimeout(() => abort.abort(), PAYOUT_REQUEST_TIMEOUT_MS);
       try {
         const response = await fetch(`${API_BASE_URL}${endpoint}`, {
           method: 'POST',
@@ -177,6 +182,7 @@ export function useConnectPayout(): UseConnectPayoutResult {
             idempotencyKey: idempotencyKeyRef.current,
             ...(input.destinationId ? { destinationId: input.destinationId } : {}),
           }),
+          signal: abort.signal,
         });
 
         const data = await response.json().catch(() => ({}));
@@ -201,8 +207,11 @@ export function useConnectPayout(): UseConnectPayoutResult {
           const stripeAttempted = data?.stripeAttempted === true;
           const payoutError: PayoutError = {
             code,
+            // The server's sentence only when it is one of its coded, written
+            // answers; anything else (a proxy page, a raw provider error) gets
+            // plain copy.
             message:
-              typeof data?.error === 'string'
+              rawCode && typeof data?.error === 'string'
                 ? data.error
                 : 'We could not complete your withdrawal. Please try again.',
             retryable: !NON_RETRYABLE_CODES.has(code),
@@ -352,6 +361,7 @@ export function useConnectPayout(): UseConnectPayoutResult {
         return payoutResult;
       } catch (networkError) {
         console.error('[use-connect-payout] withdrawal request failed:', networkError);
+        const timedOut = (networkError as { name?: string } | null)?.name === 'AbortError';
         // The request may or may not have reached Stripe, so whether a
         // payout was actually attempted is genuinely unknown — this stays
         // payout_failed rather than being downgraded to a rejection.
@@ -360,23 +370,34 @@ export function useConnectPayout(): UseConnectPayoutResult {
             amount: input.amountCents / 100,
             currency: 'usd',
             method: input.method === 'instant' ? 'stripe_connect_instant' : 'stripe_connect_native',
-            code: 'network_error',
-            reason: 'network_error',
+            code: timedOut ? 'timeout' : 'network_error',
+            reason: timedOut ? 'timeout' : 'network_error',
           })
           .catch(() => {
             /* analytics is best-effort */
           });
         // The idempotency key is deliberately RETAINED so a retry replays
         // rather than double-pays.
-        setError({
-          code: 'network_error',
-          message:
-            'We could not reach the server. If your withdrawal already went through, retrying is safe — it will not send twice.',
-          retryable: true,
-        });
+        setError(
+          timedOut
+            ? {
+                // Sent, but no answer: shown as "Verifying", not as a failure.
+                code: 'unknown_payout_state',
+                message:
+                  'Your withdrawal status is being verified. Do not submit it again — retrying will safely check the same request.',
+                retryable: true,
+              }
+            : {
+                code: 'network_error',
+                message:
+                  'We could not reach the server. If your withdrawal already went through, retrying is safe — it will not send twice.',
+                retryable: true,
+              }
+        );
         setPhase('failed');
         return null;
       } finally {
+        clearTimeout(timer);
         inFlightRef.current = false;
       }
     },

@@ -23,7 +23,9 @@ import { ratingsService } from '../lib/services/ratings';
 import { useAppThemeContext } from '../lib/themes/AppThemeContext';
 import type { AppTheme } from '../lib/themes/types';
 import type { Attachment } from '../lib/types';
+import { isTransportFailure } from '../lib/utils/app-error';
 import { getCurrentUserId } from '../lib/utils/data-utils';
+import { getUserFriendlyError } from '../lib/utils/error-messages';
 import { useWallet } from '../lib/wallet-context';
 import { ConsequenceList, FlowTitle, NoteBox } from './poster/blocks';
 import { ProofPhotos } from './poster/media';
@@ -292,9 +294,17 @@ export function PosterReviewModal({
       return true;
     } catch (err) {
       console.error('Error approving completion:', err);
+      if ((err as { name?: unknown } | null)?.name === 'ApprovalNotRecordedError') {
+        // The money moved; only recording the approval failed. Approving
+        // again is safe (the release is idempotent), so the button stays.
+        Alert.alert('Payment sent', (err as Error).message);
+        return false;
+      }
       // approveAndRelease re-throws errors that carry a reason the poster can
-      // act on (no payout account, session expired), so show it.
-      const reason = err instanceof Error && err.message ? `${err.message}\n\n` : '';
+      // act on (no payout account, session expired), so show it, as a plain
+      // sentence: raw database text never reaches the poster. A lost
+      // connection adds nothing the "not confirmed" copy doesn't already say.
+      const reason = isTransportFailure(err) ? '' : `${getUserFriendlyError(err).message}\n\n`;
       Alert.alert(paymentNotConfirmedTitle(isForHonor), `${reason}${paymentNotConfirmedMessage(isForHonor)}`);
       return false;
     } finally {

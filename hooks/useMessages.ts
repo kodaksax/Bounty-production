@@ -1,10 +1,16 @@
 import * as Clipboard from 'expo-clipboard';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { analyticsService } from '../lib/services/analytics-service';
 import { messageService } from '../lib/services/message-service';
+import { reportError } from '../lib/services/monitoring';
 import * as supabaseMessaging from '../lib/services/supabase-messaging';
+import { showToast } from '../lib/toast';
 import type { Message } from '../lib/types';
+import { getAccountStatusCopyByMessage } from '../lib/utils/account-status-errors';
+import { normalizeError, type AppError } from '../lib/utils/app-error';
+import { newClientMessageId } from '../lib/utils/client-message-id';
 import { getCurrentUserId } from '../lib/utils/data-utils';
+import { useForegroundRefresh } from './useForegroundRefresh';
 
 // Module-level counter so concurrent sendMessage calls always get unique IDs,
 // even when Date.now() returns the same millisecond value.
@@ -13,7 +19,14 @@ let _tempCounter = 0;
 interface UseMessagesResult {
   messages: Message[];
   loading: boolean;
+  /** Plain-language problem to show above the thread (dismissible). */
   error: string | null;
+  /**
+   * The thread could not be loaded and there is nothing to show: render an
+   * error with Try again (refresh) instead of an empty conversation.
+   */
+  loadError: AppError | null;
+  dismissError: () => void;
   pinnedMessage: Message | null;
   /** `replyTo` is the id of the message being quoted, when this is a reply. */
   sendMessage: (text: string, mediaUrl?: string | null, replyTo?: string | null) => Promise<boolean>;
@@ -25,11 +38,60 @@ interface UseMessagesResult {
   refresh: () => Promise<void>;
 }
 
+/**
+ * The fetched thread plus this device's messages the server doesn't have
+ * yet (still sending, or failed and waiting for Try again), so a refresh
+ * can't wipe them. One whose insert did land — its client id is among the
+ * fetched rows — is dropped: it was sent.
+ */
+function withUnsentMessages(
+  fetched: Message[],
+  prev: Message[],
+  conversationId: string,
+  clientIds: Map<string, string>
+): Message[] {
+  const fetchedIds = new Set(fetched.map(m => m.id));
+  const unsent = prev.filter(
+    m =>
+      m.conversationId === conversationId &&
+      (m.status === 'sending' || m.status === 'failed') &&
+      !fetchedIds.has(m.id) &&
+      !fetchedIds.has(clientIds.get(m.id) ?? '')
+  );
+  return unsent.length > 0 ? [...fetched, ...unsent] : fetched;
+}
+
+/** What to tell the sender when a message didn't go. */
+function sendErrorMessage(err: unknown): string {
+  const raw = err instanceof Error ? err.message : '';
+  // Suspended/banned copy is already written for the user.
+  if (getAccountStatusCopyByMessage(raw)) return raw;
+  return normalizeError(err, {
+    operation: 'message.send',
+    workflow: 'messaging',
+    kind: 'write',
+    // Retries reuse the message's client id (supabase-messaging sendMessage).
+    idempotent: true,
+    category: 'messaging',
+    userMessage: "Your message wasn't sent. Tap Try again under it to resend.",
+    unknownOutcomeMessage:
+      "We couldn't confirm your message was sent. Tap Try again under it; it won't be sent twice.",
+  }).message;
+}
+
 export function useMessages(conversationId: string): UseMessagesResult {
   const [messages, setMessages] = useState<Message[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<AppError | null>(null);
   const [pinnedMessage, setPinnedMessage] = useState<Message | null>(null);
+  // Optimistic (temp-*) message id → the id its insert carries.
+  const clientIdsRef = useRef(new Map<string, string>());
+  // The conversation the list holds. Refreshing that same conversation (a
+  // realtime update, coming back to the app) updates it in place; only the
+  // first load of a conversation shows the loading state, which replaces
+  // the thread and composer on screen.
+  const loadedForRef = useRef<string | null>(null);
   const currentUserId = getCurrentUserId();
 
   const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -40,17 +102,55 @@ export function useMessages(conversationId: string): UseMessagesResult {
       setLoading(false);
       return;
     }
+    const firstLoad = loadedForRef.current !== conversationId;
     try {
-      setLoading(true);
+      if (firstLoad) setLoading(true);
+      const data = await supabaseMessaging.fetchMessages(conversationId, { throwOnError: true });
+      loadedForRef.current = conversationId;
       setError(null);
-      const data = await supabaseMessaging.fetchMessages(conversationId);
-      setMessages(data);
+      setLoadError(null);
+      setMessages(prev => withUnsentMessages(data, prev, conversationId, clientIdsRef.current));
 
       // Find pinned message
       const pinned = data.find(m => m.isPinned);
       setPinnedMessage(pinned || null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load messages');
+      const appError = normalizeError(err, {
+        operation: 'messages.load',
+        workflow: 'messaging',
+        kind: 'read',
+        category: 'messaging',
+        userMessage: "We couldn't load this chat. Check your connection and try again.",
+      });
+      if (!firstLoad) {
+        // Keep the thread on screen; say it may be out of date.
+        reportError({ ...appError, severity: 'warning' }, { screen: 'chat', recovery: 'none' });
+        setError("We couldn't refresh this chat. New messages may be missing.");
+        return;
+      }
+      reportError(appError, { screen: 'chat', recovery: 'retry_offered' });
+      let cached: Message[] = [];
+      try {
+        const saved = await supabaseMessaging.getCachedMessages(conversationId);
+        if (Array.isArray(saved)) cached = saved;
+      } catch {
+        // no saved copy
+      }
+      if (cached.length > 0) {
+        loadedForRef.current = conversationId;
+        setMessages(prev => withUnsentMessages(cached, prev, conversationId, clientIdsRef.current));
+        setPinnedMessage(cached.find(m => m.isPinned) || null);
+        setError("Showing saved messages. We couldn't refresh this chat.");
+      } else {
+        // Nothing to show: an error with Try again, never an empty chat.
+        setMessages(prev =>
+          prev.filter(
+            m => m.conversationId === conversationId && (m.status === 'sending' || m.status === 'failed')
+          )
+        );
+        setError(null);
+        setLoadError(appError);
+      }
     } finally {
       setLoading(false);
     }
@@ -62,10 +162,11 @@ export function useMessages(conversationId: string): UseMessagesResult {
   // (MessageBubble); an unstable function here silently busts that memo on
   // every render, forcing every visible message bubble to re-render (e.g. on
   // every keystroke in the composer).
-  const sendMessage = useCallback(async (
+  const send = useCallback(async (
     text: string,
     mediaUrl?: string | null,
-    replyTo?: string | null
+    replyTo?: string | null,
+    clientMessageId: string = newClientMessageId()
   ) => {
     let tempMessage: Message | undefined;
     try {
@@ -82,6 +183,9 @@ export function useMessages(conversationId: string): UseMessagesResult {
         createdAt: new Date().toISOString(),
         status: 'sending',
       };
+      // Kept until the server confirms, so "Try again" on a failed bubble
+      // resends with the same id and can't store the message twice.
+      clientIdsRef.current.set(tempMessage.id, clientMessageId);
 
       setMessages(prev => [...prev, tempMessage!]);
 
@@ -89,6 +193,9 @@ export function useMessages(conversationId: string): UseMessagesResult {
       // avoid calling Supabase (which expects a UUID) and use the
       // local `messageService` instead to persist the message locally.
       if (!UUID_RE.test(conversationId)) {
+        // The service's own reason for refusing it (empty, too long): already
+        // written for the user.
+        let rejection: string | null = null;
         try {
           const result = await messageService.sendMessage(
             conversationId,
@@ -102,16 +209,18 @@ export function useMessages(conversationId: string): UseMessagesResult {
           // throwing; without this check the temp message was replaced by an
           // empty object and vanished from the thread with no explanation.
           if (result && (result as any).error) {
-            throw new Error((result as any).error);
+            rejection = String((result as any).error);
+            throw new Error(rejection);
           }
           // `messageService.sendMessage` returns an object with `message`
           // but also some call sites may return the Message directly; handle both.
           const sentMessage: Message =
             result && (result as any).message ? (result as any).message : (result as any);
+          clientIdsRef.current.delete(tempMessage.id);
           setMessages(prev => prev.map(m => (m.id === tempMessage!.id ? sentMessage : m)));
           return true;
         } catch (err) {
-          setError(err instanceof Error ? err.message : 'Failed to send message (local)');
+          setError(rejection ?? sendErrorMessage(err));
           // Keep the message in the list marked as failed (instead of removing
           // it) so the user's typed text isn't lost and MessageBubble's retry
           // affordance (which only renders when status === 'failed') appears.
@@ -131,11 +240,21 @@ export function useMessages(conversationId: string): UseMessagesResult {
         text,
         currentUserId,
         mediaUrl ?? null,
-        replyTo ?? null
+        replyTo ?? null,
+        { clientMessageId }
       );
+      clientIdsRef.current.delete(tempMessage.id);
 
-      // Replace temp message with real one
-      setMessages(prev => prev.map(m => (m.id === tempMessage!.id ? message : m)));
+      // Replace temp message with real one (dropping a copy a refetch may
+      // already have added). A refetch that already brought the stored row
+      // in removed the temp copy itself (withUnsentMessages).
+      const tempId = tempMessage.id;
+      setMessages(prev => {
+        if (prev.some(m => m.id === tempId)) {
+          return prev.filter(m => m.id !== message.id).map(m => (m.id === tempId ? message : m));
+        }
+        return prev.some(m => m.id === message.id) ? prev : [...prev, message];
+      });
 
       // This call bypasses lib/services/message-service.ts (the only other
       // place `message_sent` was emitted), so without this the vast majority
@@ -152,7 +271,7 @@ export function useMessages(conversationId: string): UseMessagesResult {
         });
       return true;
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to send message');
+      setError(sendErrorMessage(err));
       // Mark the specific temp message as failed rather than deleting it, so
       // the user's typed text is preserved and the retry button can appear.
       if (tempMessage) {
@@ -164,6 +283,12 @@ export function useMessages(conversationId: string): UseMessagesResult {
       return false;
     }
   }, [conversationId, currentUserId]);
+
+  const sendMessage = useCallback(
+    (text: string, mediaUrl?: string | null, replyTo?: string | null) =>
+      send(text, mediaUrl, replyTo),
+    [send]
+  );
 
   const retryMessage = useCallback(async (messageId: string) => {
     // Actually resend the failed message's original content, rather than
@@ -179,24 +304,25 @@ export function useMessages(conversationId: string): UseMessagesResult {
       }
       return;
     }
+    const clientMessageId = clientIdsRef.current.get(messageId);
+    clientIdsRef.current.delete(messageId);
     setMessages(prev => prev.filter(m => m.id !== messageId));
-    await sendMessage(
+    await send(
       failedMessage.text,
       failedMessage.mediaUrl ?? null,
-      failedMessage.replyTo ?? null
+      failedMessage.replyTo ?? null,
+      clientMessageId
     );
-  }, [messages, fetchMessages, sendMessage]);
+  }, [messages, fetchMessages, send]);
 
-  const pinMessage = useCallback(async (messageId: string) => {
-    // Pin/unpin is not implemented in Supabase service yet
-    // For now, just show error
-    setError('Pin message feature not yet implemented');
+  // Pinning has no server support yet. Saying so is not an error, and must
+  // not take over the chat's error banner.
+  const pinMessage = useCallback(async (_messageId: string) => {
+    showToast({ message: "Pinning messages isn't available yet.", tone: 'info' });
   }, []);
 
-  const unpinMessage = useCallback(async (messageId: string) => {
-    // Pin/unpin is not implemented in Supabase service yet
-    // For now, just show error
-    setError('Unpin message feature not yet implemented');
+  const unpinMessage = useCallback(async (_messageId: string) => {
+    showToast({ message: "Unpinning messages isn't available yet.", tone: 'info' });
   }, []);
 
   const copyMessage = useCallback(async (messageId: string) => {
@@ -207,8 +333,8 @@ export function useMessages(conversationId: string): UseMessagesResult {
         // of putting an empty string on the clipboard.
         await Clipboard.setStringAsync(message.text || message.mediaUrl || '');
       }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to copy message');
+    } catch {
+      setError("Couldn't copy that message. Try again.");
     }
   }, [messages]);
 
@@ -224,13 +350,24 @@ export function useMessages(conversationId: string): UseMessagesResult {
     await fetchMessages();
   }, [fetchMessages]);
 
+  const dismissError = useCallback(() => setError(null), []);
+
+  // Realtime doesn't replay what arrived while the app was in the
+  // background; catch up when it comes back (in place, no spinner).
+  useForegroundRefresh(() => {
+    void fetchMessages();
+  });
+
   useEffect(() => {
     let unsubscribe: (() => void) | null = null;
+    let cancelled = false;
 
     const init = async () => {
       // Initial fetch
       await fetchMessages();
-
+      // Left before the first load finished: subscribing now would leave a
+      // listener behind that nothing removes.
+      if (cancelled) return;
       // Subscribe to Realtime updates. The returned function is scoped to
       // this listener alone — it won't tear down the shared channel out from
       // under another mounted screen subscribed to the same conversation.
@@ -256,6 +393,7 @@ export function useMessages(conversationId: string): UseMessagesResult {
     init();
 
     return () => {
+      cancelled = true;
       unsubscribe?.();
     };
   }, [conversationId, currentUserId, fetchMessages]);
@@ -264,6 +402,8 @@ export function useMessages(conversationId: string): UseMessagesResult {
     messages,
     loading,
     error,
+    loadError,
+    dismissError,
     pinnedMessage,
     sendMessage,
     retryMessage,
