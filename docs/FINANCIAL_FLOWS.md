@@ -82,9 +82,10 @@ signal fires.
 
 **Payment velocity.** `payment_intent.payment_failed` calls
 `record_payment_failure`: 2 or more fraud declines (`decline_code`
-fraudulent / merchant_blacklist / stolen_card / lost_card), or 3 or more
+fraudulent / merchant_blacklist / stolen_card / lost_card), or 5 or more
 failed wallet top-ups, in 24 h move an active account to `suspended` and
-open a `payment_velocity` review row.
+open a `payment_velocity` review row. (The top-up threshold was 3 in
+20261203120000; 20261206120000 raised it to 5.)
 
 **Return unspent money to my card.** `POST /wallet/refund-to-card` (wallet
 function). Up to `balance − withdrawable_balance − balance_on_hold −

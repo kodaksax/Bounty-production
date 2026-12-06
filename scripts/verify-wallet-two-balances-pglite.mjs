@@ -46,6 +46,8 @@ const BACKFILL = read('supabase/migrations/20261203120100_wallet_withdrawable_ba
 const ROLLBACK = read('supabase/rollbacks/production/20261203120000_wallet_two_balances.down.sql');
 const VERIFY_SQL = read('supabase/ops/wallet_two_balances_verify.sql');
 const BACKFILL_ROLLBACK = read('supabase/rollbacks/production/20261203120100_wallet_withdrawable_backfill.down.sql');
+const VELOCITY = read('supabase/migrations/20261206120000_wallet_velocity_five_topups.sql');
+const VELOCITY_ROLLBACK = read('supabase/rollbacks/production/20261206120000_wallet_velocity_five_topups.down.sql');
 
 const db = await PGlite.create();
 let pass = 0, fail = 0;
@@ -311,6 +313,10 @@ const gateSchemaOnly = await gateErrors();
 check('deploy gate still FAILS with only the schema migration (backfill functions missing)',
   gateSchemaOnly.length > 0 && gateSchemaOnly.every((e) => /wallet_withdrawable_(backfill|reconciliation)|wallet_withdrawable_backfill: protected/.test(e)), gateSchemaOnly);
 await db.exec(BACKFILL);
+// The velocity threshold change (5 failed top-ups) follows both.
+await db.exec(VELOCITY);
+await db.exec(VELOCITY);
+check('velocity migration applies twice (idempotent)', true);
 const gateAfter = await gateErrors();
 check('deploy gate PASSES once both migrations are applied', gateAfter.length === 0, gateAfter);
 
@@ -613,10 +619,18 @@ check('velocity review row', (await sup(`SELECT count(*)::int n FROM public.trus
 await svc(`SELECT * FROM public.record_payment_failure($1,'evt_3','pi_v3','wallet_deposit','card_declined','fraudulent',true)`, [V]);
 check('still one open velocity row', (await sup(`SELECT count(*)::int n FROM public.trust_review_queue WHERE kind='payment_velocity' AND poster_id=$1`, [V]))[0].n === 1);
 const T = await user(81, { name: 'topups' });
-for (const e of ['t1', 't2']) await svc(`SELECT * FROM public.record_payment_failure($1,$2,'pi','wallet_deposit','card_declined','insufficient_funds',false)`, [T, e]);
-check('2 failed top-ups: still active', (await prof(T)).account_status === 'active');
-await svc(`SELECT * FROM public.record_payment_failure($1,'t3','pi','wallet_deposit','card_declined','insufficient_funds',false)`, [T]);
-check('3 failed top-ups in 24 h: suspended', (await prof(T)).account_status === 'suspended');
+for (const e of ['t1', 't2', 't3', 't4']) await svc(`SELECT * FROM public.record_payment_failure($1,$2,'pi','wallet_deposit','card_declined','insufficient_funds',false)`, [T, e]);
+check('4 failed top-ups: still active', (await prof(T)).account_status === 'active');
+check('4 failed top-ups: no velocity review row', (await sup(`SELECT count(*)::int n FROM public.trust_review_queue WHERE kind='payment_velocity' AND poster_id=$1`, [T]))[0].n === 0);
+const t5 = await svc1(`SELECT * FROM public.record_payment_failure($1,'t5','pi','wallet_deposit','card_declined','insufficient_funds',false)`, [T]);
+check('5 failed top-ups in 24 h: suspended', t5.suspended === true && t5.top_up_failures === 5 && (await prof(T)).account_status === 'suspended', t5);
+check('5 failed top-ups: review row says top_up_failures', (await sup(`SELECT reason_code FROM public.trust_review_queue WHERE kind='payment_velocity' AND poster_id=$1`, [T]))[0]?.reason_code === 'top_up_failures');
+const TP = await user(84, { name: 'posting_failures' });
+for (const e of ['p1', 'p2', 'p3', 'p4', 'p5']) await svc(`SELECT * FROM public.record_payment_failure($1,$2,'pi','bounty_escrow','card_declined','insufficient_funds',false)`, [TP, e]);
+check('5 failed non-top-up (posting) charges do not suspend', (await prof(TP)).account_status === 'active');
+const TR = await user(85, { name: 'redelivered' });
+for (const e of ['r1', 'r2', 'r3', 'r4', 'r4']) await svc(`SELECT * FROM public.record_payment_failure($1,$2,'pi','wallet_deposit','card_declined','insufficient_funds',false)`, [TR, e]);
+check('a redelivered event is counted once (4 distinct: still active)', (await prof(TR)).account_status === 'active');
 const OLDF = await user(82, { name: 'old_failures' });
 await sup(`INSERT INTO public.wallet_payment_failures (user_id, stripe_event_id, purpose, is_fraud, created_at) VALUES ($1,'o1','wallet_deposit',true, now()-interval '25 hours'),($1,'o2','wallet_deposit',true, now()-interval '26 hours')`, [OLDF]);
 await svc(`SELECT * FROM public.record_payment_failure($1,'o3','pi','wallet_deposit','card_declined','fraudulent',true)`, [OLDF]);
@@ -722,6 +736,10 @@ await sup(`DELETE FROM public.wallet_transactions WHERE id IN ($1, $2)`, [badWd,
 
 // ═══ 4. ROLLBACK ═════════════════════════════════════════════════════════════
 console.log('\n4. Rollback');
+await db.exec(VELOCITY_ROLLBACK);
+const T3 = await user(99, { name: 'velocity_rolled_back' });
+for (const e of ['vr1', 'vr2', 'vr3']) await svc(`SELECT * FROM public.record_payment_failure($1,$2,'pi','wallet_deposit','card_declined','insufficient_funds',false)`, [T3, e]);
+check('velocity rollback: 3 failed top-ups suspend again', (await prof(T3)).account_status === 'suspended');
 await db.exec(BACKFILL_ROLLBACK);
 await db.exec(ROLLBACK);
 const gone = await sup(`SELECT count(*)::int n FROM information_schema.columns WHERE table_name IN ('profiles','wallet_transactions') AND column_name IN ('withdrawable_balance','withdrawable_delta')`);

@@ -2176,7 +2176,7 @@ Deno.serve(async (req: Request) => {
         console.log(`[webhooks] PaymentIntent failed: ${paymentIntent.id} for user ${userId}`);
         console.log(`[webhooks] Failure reason: ${error?.code} - ${error?.message}`);
 
-        // Velocity: 2+ fraud declines or 3+ failed wallet top-ups in 24 h
+        // Velocity: 2+ fraud declines or 5+ failed wallet top-ups in 24 h
         // suspend the account and open a review row (record_payment_failure).
         // Idempotent on the event id; an error makes Stripe redeliver.
         if (isUuid(userId)) {

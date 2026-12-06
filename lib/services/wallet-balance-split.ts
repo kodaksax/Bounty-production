@@ -200,7 +200,8 @@ export async function refundUnspentToCard(amount?: number): Promise<RefundToCard
 
   // One event name per call: payment_failed must be a literal emit with its
   // flow (payment-failed-flow-contract rejects a name chosen at runtime).
-  const sentAmount = result.refundedAmount + result.pendingAmount;
+  // Rounded to cents: 15 + 5.01 is 20.009999999999998 in floating point.
+  const sentAmount = Math.round((result.refundedAmount + result.pendingAmount) * 100) / 100;
   const outcomeProps = {
     amount: sentAmount,
     failed_amount: result.failedAmount,

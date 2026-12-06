@@ -40,6 +40,7 @@ const ROOT = path.resolve(__dirname, '../..');
 const read = (p: string) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 const MIGRATION = read('supabase/migrations/20261203120000_wallet_two_balances.sql');
 const BACKFILL = read('supabase/migrations/20261203120100_wallet_withdrawable_backfill.sql');
+const VELOCITY = read('supabase/migrations/20261206120000_wallet_velocity_five_topups.sql');
 const WEBHOOKS = read('supabase/functions/webhooks/index.ts');
 const WALLET = read('supabase/functions/wallet/index.ts');
 const CONNECT = read('supabase/functions/connect/index.ts');
@@ -227,10 +228,10 @@ describe('migration contract', () => {
     expect(fnBody(MIGRATION, 'wallet_credit_release')).toContain("'wallet_earnings_hold'");
   });
 
-  it('velocity: 2 fraud declines or 3 failed top-ups in 24 h suspend', () => {
-    const body = fnBody(MIGRATION, 'record_payment_failure');
+  it('velocity: 2 fraud declines or 5 failed top-ups in 24 h suspend (latest definition)', () => {
+    const body = fnBody(VELOCITY, 'record_payment_failure');
     expect(body).toContain("interval '24 hours'");
-    expect(body).toContain('v_fraud >= 2 OR v_topups >= 3');
+    expect(body).toContain('v_fraud >= 2 OR v_topups >= 5');
     expect(body).toContain("SET account_status = 'suspended'");
     expect(body).toContain("'payment_velocity'");
   });

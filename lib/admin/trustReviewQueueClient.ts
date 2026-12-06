@@ -80,9 +80,13 @@ export function describeTrustReviewItem(item: TrustReviewItem): string {
     return `Earnings held${words ? ` (${words})` : ''}`;
   }
   if (item.kind === 'payment_velocity') {
-    return item.reasonCode === 'fraud_declines'
-      ? 'Suspended: 2+ fraud declines in 24h'
-      : 'Suspended: 3+ failed top-ups in 24h';
+    if (item.reasonCode === 'fraud_declines') return 'Suspended: 2+ fraud declines in 24h';
+    // The count the rule saw, from the row: the threshold was 3 before
+    // 20261206120000 and is 5 now, so a fixed number would be wrong for one of them.
+    const n = Number(item.facts?.top_up_failures_24h);
+    return Number.isFinite(n) && n > 0
+      ? `Suspended: ${n} failed top-ups in 24h`
+      : 'Suspended: repeated failed top-ups in 24h';
   }
   switch (item.reasonCode) {
     case 'hunter_unresponsive':
