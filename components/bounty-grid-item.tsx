@@ -294,8 +294,8 @@ function BountyGridItemComponent({
               maxFontSizeMultiplier={CARD_MAX_FONT_SCALE}
             >
               {work_type === 'online'
-                ? 'Remote'
-                : formatBountyWhere(distance, location) ?? 'In Person'}
+                ? 'Online'
+                : formatBountyWhere(distance, location) ?? 'In person'}
             </Text>
             <View style={s.metaRow}>
               {isForHonor ? (

@@ -126,11 +126,12 @@ export function SyncStatusBadge({ style }: { style?: any }) {
   }
 
   const count = failedCount > 0 ? failedCount : pendingCount;
-  const backgroundColor = failedCount > 0 ? '#dc2626' : '#f59e0b';
+  const backgroundColor = failedCount > 0 ? theme.errorTint : theme.warningTint;
+  const foreground = failedCount > 0 ? theme.errorText : theme.warningText;
 
   return (
     <View style={[badgeStyles.badge, { backgroundColor }, style]}>
-      <Text style={badgeStyles.badgeText}>{count}</Text>
+      <Text style={[badgeStyles.badgeText, { color: foreground }]}>{count}</Text>
     </View>
   );
 }

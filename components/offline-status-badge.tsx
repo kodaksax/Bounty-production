@@ -22,7 +22,9 @@ export function OfflineStatusBadge({ onPress }: OfflineStatusBadgeProps) {
   }
 
   const hasFailures = failedCount > 0;
-  const backgroundColor = hasFailures ? '#dc2626' : '#f59e0b';
+  // Text on its tone's tint: white on amber was ~2:1.
+  const backgroundColor = hasFailures ? theme.errorTint : theme.warningTint;
+  const foreground = hasFailures ? theme.errorText : theme.warningText;
   const icon = hasFailures ? 'error-outline' : isOnline ? 'sync' : 'cloud-off';
 
   return (
@@ -33,8 +35,8 @@ export function OfflineStatusBadge({ onPress }: OfflineStatusBadgeProps) {
         activeOpacity={0.7}
       >
         <View style={s.content}>
-          <MaterialIcons name={icon} size={16} color="#fff" style={s.icon} />
-          <Text style={s.text}>
+          <MaterialIcons name={icon} size={16} color={foreground} style={s.icon} />
+          <Text style={[s.text, { color: foreground }]}>
             {hasFailures 
               ? `${failedCount} failed`
               : isOnline 
@@ -117,9 +119,7 @@ function makeStyles(t: AppTheme) {
       alignItems: 'center',
       gap: 6,
     },
-    // White text on semantic-colored (red/amber) badge — always white
     text: {
-      color: '#ffffff',
       fontSize: 12,
       fontWeight: '600',
     },

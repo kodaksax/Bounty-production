@@ -700,7 +700,7 @@ export default function PublicBountyDetail() {
                     <MaterialIcons name={bounty.work_type === 'online' ? 'computer' : 'directions-walk'} size={20} color={theme.primary} />
                   </View>
                   <Text style={s.infoBoxLabel}>Type</Text>
-                  <Text style={s.infoBoxValue}>{bounty.work_type === 'online' ? 'Remote' : 'In Person'}</Text>
+                  <Text style={s.infoBoxValue}>{bounty.work_type === 'online' ? 'Online' : 'In person'}</Text>
                 </View>
               ) : null}
             </View>

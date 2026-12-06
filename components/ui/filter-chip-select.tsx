@@ -217,9 +217,7 @@ function makeStyles(t: AppTheme) {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      backgroundColor: t.surface,
-      borderWidth: 1,
-      borderColor: t.border,
+      backgroundColor: t.surfaceSecondary,
       borderRadius: 12,
       paddingHorizontal: SPACING.CARD_PADDING,
       paddingVertical: 12,
@@ -227,8 +225,7 @@ function makeStyles(t: AppTheme) {
       minHeight: SIZING.MIN_TOUCH_TARGET,
     },
     optionSelected: {
-      borderColor: t.primary,
-      backgroundColor: t.surfaceSecondary,
+      backgroundColor: t.primaryTint,
     },
     optionText: { flex: 1, marginRight: SPACING.COMPACT_GAP },
     optionLabel: {

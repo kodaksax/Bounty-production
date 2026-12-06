@@ -1193,11 +1193,13 @@ function makeStyles(theme: AppTheme) {
     alignItems: 'center',
     justifyContent: 'space-between',
     padding: 16,
-    backgroundColor: theme.background,
+    // One continuous sheet: the header shares the sheet's surface and is set
+    // off by a hairline, not a second colour band.
+    backgroundColor: theme.surface,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
-    borderBottomWidth: 1,
-    borderBottomColor: theme.border,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: theme.borderSubtle,
   },
   headerLeft: {
     flexDirection: 'row',
@@ -1228,16 +1230,16 @@ function makeStyles(theme: AppTheme) {
   scrollContent: {
     padding: 16,
   },
+  // The job sits directly on the sheet. It used to be a tinted, outlined
+  // card inside the sheet with the pay breakdown as a third card inside
+  // that; the radius stays so photos keep their rounded corners.
   bountyCard: {
-    backgroundColor: theme.surfaceSecondary,
     borderRadius: 12,
     overflow: 'hidden',
-    marginBottom: 16,
-    borderWidth: 1,
-    ...theme.insetBorder, // pressed-in edge: dark top → light bottom
+    marginBottom: 8,
   },
   cardContent: {
-    padding: 16,
+    paddingTop: 4,
   },
   userInfo: {
     flexDirection: 'row',
@@ -1262,8 +1264,6 @@ function makeStyles(theme: AppTheme) {
   avatar: {
     width: 40,
     height: 40,
-    borderWidth: 1,
-    borderColor: theme.border,
   },
   avatarFallback: {
     backgroundColor: theme.surfaceSecondary,
@@ -1275,7 +1275,8 @@ function makeStyles(theme: AppTheme) {
     fontSize: 12,
   },
   username: {
-    fontSize: 14,
+    fontSize: 15,
+    fontWeight: '600',
     color: theme.text,
   },
   postTime: {
@@ -1283,8 +1284,7 @@ function makeStyles(theme: AppTheme) {
     color: theme.textSecondary,
   },
   title: {
-    fontSize: 20,
-    fontWeight: 'bold',
+    ...theme.textStyles.title,
     color: theme.text,
     marginBottom: 12,
   },
@@ -1300,17 +1300,18 @@ function makeStyles(theme: AppTheme) {
   onlineText: {
     fontSize: 12,
     fontWeight: '600',
-    color: theme.isDark ? '#ffffff' : theme.primary,
+    color: theme.primaryLight,
   },
   priceContainer: {
-    backgroundColor: theme.isDark ? '#00571A80' : withAlpha(theme.primary, 0.08),
+    backgroundColor: theme.primaryTint,
     paddingHorizontal: 12,
     paddingVertical: 6,
-    borderRadius: 8,
+    borderRadius: 999,
   },
   priceText: {
-    color: theme.isDark ? theme.primaryLight : theme.primary,
-    fontWeight: 'bold',
+    color: theme.primaryLight,
+    fontSize: 17,
+    fontWeight: '800',
   },
   distanceText: {
     fontSize: 14,
@@ -1319,10 +1320,10 @@ function makeStyles(theme: AppTheme) {
   onlineBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: theme.isDark ? theme.surfaceSecondary : withAlpha(theme.primary, 0.08),
+    backgroundColor: theme.primaryTint,
     paddingHorizontal: 10,
     paddingVertical: 4,
-    borderRadius: 12,
+    borderRadius: 999,
     gap: 4,
   },
   categoryPill: {
@@ -1358,10 +1359,8 @@ function makeStyles(theme: AppTheme) {
   additionalDetailsContainer: {
     marginBottom: 16,
     backgroundColor: theme.surfaceSecondary,
-    borderWidth: 1,
-    borderColor: theme.border,
     padding: 12,
-    borderRadius: 8,
+    borderRadius: 12,
   },
   detailRow: {
     flexDirection: 'row',
@@ -1492,9 +1491,9 @@ function makeStyles(theme: AppTheme) {
   actionContainer: {
     padding: 16,
     paddingTop: 16,
-    backgroundColor: theme.background,
-    borderTopWidth: 1,
-    borderTopColor: theme.border,
+    backgroundColor: theme.surface,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: theme.borderSubtle,
   },
   acceptButton: {
     width: '100%',
@@ -1504,18 +1503,13 @@ function makeStyles(theme: AppTheme) {
     borderRadius: 12,
     justifyContent: 'center',
     alignItems: 'center',
-    shadowColor: '#008E2A',
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.3,
-    shadowRadius: 12,
-    elevation: 6,
   },
   acceptButtonDisabled: {
     backgroundColor: theme.primary,
     opacity: 0.6,
   },
   acceptButtonText: {
-    color: '#ffffff',
+    color: theme.onPrimary,
     fontWeight: '700',
     fontSize: 17,
   },

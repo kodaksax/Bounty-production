@@ -8,6 +8,7 @@ import {
     FlatList,
     Keyboard,
     Modal,
+    Platform,
     ScrollView,
     StyleSheet,
     Text,
@@ -672,9 +673,12 @@ export default function EnhancedSearchScreen() {
               <Text style={s.amount}>${item.amount}</Text>
             )}
             {item.location && (
-              <Text style={s.location} numberOfLines={1}>
-                📍 {item.location}
-              </Text>
+              <View style={s.locationWrap}>
+                <MaterialIcons name="place" size={14} color={theme.textSecondary} accessibilityElementsHidden />
+                <Text style={s.location} numberOfLines={1}>
+                  {item.location}
+                </Text>
+              </View>
             )}
             {item.created_at && <Text style={s.time}>{timeAgo(item.created_at)}</Text>}
           </View>
@@ -1302,7 +1306,7 @@ export default function EnhancedSearchScreen() {
                 {[
                   { value: undefined, label: 'All' },
                   { value: 'online', label: 'Online' },
-                  { value: 'in_person', label: 'In Person' },
+                  { value: 'in_person', label: 'In person' },
                 ].map(option => (
                   <TouchableOpacity accessibilityRole="button"
                     key={option.label}
@@ -1411,18 +1415,18 @@ function makeStyles(t: AppTheme) {
       gap: 4,
       flexShrink: 0,
     },
+    // Same fill language as the feed's chips: tint for selected, quiet
+    // secondary surface otherwise, no outlines.
     tab: {
       flex: 1,
-      paddingVertical: SPACING.COMPACT_GAP,
+      minHeight: 44,
+      justifyContent: 'center',
       alignItems: 'center',
-      backgroundColor: t.surface,
-      borderRadius: 12,
-      borderWidth: 1,
-      borderColor: t.border,
+      backgroundColor: t.surfaceSecondary,
+      borderRadius: 999,
     },
     tabActive: {
-      backgroundColor: t.surfaceSecondary,
-      borderColor: t.primary,
+      backgroundColor: t.primaryTint,
     },
     tabText: {
       color: t.textSecondary,
@@ -1456,6 +1460,9 @@ function makeStyles(t: AppTheme) {
       // the two land on the same line; the 44pt field leaves plenty of room
       // for tall glyphs without it.
       includeFontPadding: false,
+      // The field already draws its focused state (the emphasis edge), so the
+      // browser's own focus outline only added a second box inside it.
+      ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as object) : null),
     },
     smallPadding: {
       padding: 4,
@@ -1474,14 +1481,12 @@ function makeStyles(t: AppTheme) {
       paddingBottom: 100,
     },
     actionBtn: {
-      width: 36,
-      height: 36,
+      width: 44,
+      height: 44,
       alignItems: 'center',
       justifyContent: 'center',
       borderRadius: 999,
-      backgroundColor: t.surface,
-      borderWidth: 1,
-      borderColor: t.border,
+      backgroundColor: t.surfaceSecondary,
       position: 'relative',
     },
     filterDot: {
@@ -1495,16 +1500,12 @@ function makeStyles(t: AppTheme) {
     },
     card: {
       backgroundColor: t.surface,
-      borderRadius: 12,
-      padding: SPACING.ELEMENT_GAP,
+      borderRadius: 16,
+      padding: SPACING.CARD_PADDING,
       marginBottom: 10,
       borderWidth: 1,
-      ...t.insetBorder, // pressed-in edge: dark top → light bottom
-      shadowColor: '#000',
-      shadowOpacity: t.isDark ? 0.3 : 0.06,
-      shadowRadius: 8,
-      shadowOffset: { width: 0, height: 3 },
-      elevation: 2,
+      ...t.insetBorder,
+      ...t.shadows.sm,
     },
     cardHeader: {
       flexDirection: 'row',
@@ -1551,12 +1552,10 @@ function makeStyles(t: AppTheme) {
       paddingVertical: 3,
       borderRadius: 999,
       marginBottom: 6,
-      backgroundColor: t.isDark ? withAlpha(t.warning, 0.14) : withAlpha(t.warning, 0.12),
-      borderWidth: 1,
-      borderColor: t.isDark ? withAlpha(t.warning, 0.32) : withAlpha(t.warning, 0.28),
+      backgroundColor: t.warningTint,
     },
     limitedBadgeText: {
-      color: t.textSecondary,
+      color: t.warningText,
       fontSize: 12,
       fontWeight: '600',
       flexShrink: 1,
@@ -1572,10 +1571,17 @@ function makeStyles(t: AppTheme) {
       fontWeight: '700',
       fontSize: 13,
     },
+    locationWrap: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 2,
+      flex: 1,
+      minWidth: 0,
+    },
     location: {
       color: t.textSecondary,
-      fontSize: 12,
-      flex: 1,
+      fontSize: 13,
+      flexShrink: 1,
     },
     time: {
       color: t.textDisabled,
@@ -1583,12 +1589,10 @@ function makeStyles(t: AppTheme) {
     },
     // Semantic amber — preserved across themes
     honorBadge: {
-      backgroundColor: withAlpha(t.warning, 0.12),
+      backgroundColor: t.warningTint,
       paddingHorizontal: SPACING.COMPACT_GAP,
       paddingVertical: 2,
-      borderRadius: 8,
-      borderWidth: 1,
-      borderColor: withAlpha(t.warning, 0.25),
+      borderRadius: 999,
     },
     honorText: {
       color: t.warningText,
@@ -1600,10 +1604,8 @@ function makeStyles(t: AppTheme) {
       alignSelf: 'flex-start',
       paddingHorizontal: SPACING.COMPACT_GAP,
       paddingVertical: 2,
-      backgroundColor: t.surfaceSecondary,
-      borderRadius: 8,
-      borderWidth: 1,
-      borderColor: t.border,
+      backgroundColor: t.neutralTint,
+      borderRadius: 999,
     },
     statusText: {
       color: t.textSecondary,
@@ -1861,7 +1863,8 @@ function makeStyles(t: AppTheme) {
       fontSize: 15,
       fontWeight: '600',
     },
-    // Gold border/amount kept as decorative accent for trending cards
+    // Trending cards are ordinary job cards: the brand's money green carries
+    // the reward. The gold edge and glow they had came from no token.
     trendingCard: {
       width: 200,
       // Fixed height with the two rows pushed apart, rather than a gap sized
@@ -1869,29 +1872,26 @@ function makeStyles(t: AppTheme) {
       // and the real card (a title of one or two lines plus a price) then
       // occupy exactly the same box, so the swap when trending resolves can't
       // jog the results list below it.
-      height: 150,
+      height: 116,
       justifyContent: 'space-between',
       backgroundColor: t.surface,
-      borderRadius: 12,
-      padding: 16,
+      borderRadius: 16,
+      padding: 14,
       marginRight: 10,
-      borderWidth: 1.5,
-      borderColor: '#D4AF37',
-      shadowColor: '#D4AF37',
-      shadowOpacity: 0.25,
-      shadowRadius: 10,
-      shadowOffset: { width: 0, height: 2 },
-      elevation: 3,
+      borderWidth: 1,
+      ...t.insetBorder,
+      ...t.shadows.sm,
     },
     trendingCardTitle: {
       color: t.text,
-      fontSize: 13,
+      fontSize: 14,
+      lineHeight: 19,
       fontWeight: '600',
     },
     trendingAmount: {
-      color: '#D4AF37',
-      fontSize: 14,
-      fontWeight: '700',
+      color: t.primaryLight,
+      fontSize: 17,
+      fontWeight: '800',
     },
     trendingSkeletonLine: {
       width: '85%',
@@ -1905,13 +1905,11 @@ function makeStyles(t: AppTheme) {
     },
     // Semantic amber — preserved
     trendingHonorBadge: {
-      backgroundColor: withAlpha(t.warning, 0.12),
+      backgroundColor: t.warningTint,
       paddingHorizontal: 8,
       paddingVertical: 2,
-      borderRadius: 8,
+      borderRadius: 999,
       alignSelf: 'flex-start',
-      borderWidth: 1,
-      borderColor: withAlpha(t.warning, 0.25),
     },
     trendingHonorText: {
       color: t.warningText,

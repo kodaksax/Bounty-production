@@ -11,12 +11,15 @@ import { withAlpha } from '../../lib/utils';
 // Type for MaterialIcons icon names
 type MaterialIconName = ComponentProps<typeof MaterialIcons>['name'];
 
+/**
+ * A trust badge. Every badge renders in the theme's primary colours (the
+ * 2026-12 polish pass), so there is no per-badge colour.
+ */
 export interface TrustBadge {
   id: string;
   icon: MaterialIconName;
   title: string;
   description: string;
-  color: string;
 }
 
 interface TrustBadgesProps {
@@ -32,42 +35,36 @@ const PLATFORM_BADGES: TrustBadge[] = [
     icon: 'lock',
     title: 'In-App Escrow',
     description: 'Funds handled through Bounty may be authorized or captured at posting or acceptance. An open listing does not prove funding. Releases depend on bounty state and any dispute review.',
-    color: '#008E2A', // emerald-500
   },
   {
     id: 'secure-payments',
     icon: 'credit-card',
     title: 'In-App Payments',
     description: `In-app payments are processed through Stripe. ${trustSafetyStrings.paymentProtection}`,
-    color: '#3b82f6', // blue-500
   },
   {
     id: 'dispute-resolution',
     icon: 'gavel',
     title: 'Dispute Review',
     description: 'Report problems in Bounty for review. Refunds and releases depend on bounty state and the review outcome; no particular outcome is guaranteed.',
-    color: '#8b5cf6', // violet-500
   },
   {
     id: 'verified-users',
     icon: 'verified-user',
     title: 'Verified Users',
     description: 'Stripe identity checks support payout setup. They are not background checks or guarantees of a user’s skills or conduct.',
-    color: '#06b6d4', // cyan-500
   },
   {
     id: 'encrypted-messaging',
     icon: 'security',
     title: 'In-App Messaging',
     description: 'Keep job agreements and updates in Bounty so they can support a dispute review. Do not move payment or the agreement outside the app.',
-    color: '#14b8a6', // teal-500
   },
   {
     id: 'refund-guarantee',
     icon: 'replay',
     title: 'Refund Review',
     description: trustSafetyStrings.escrowLimits,
-    color: '#f59e0b', // amber-500
   },
 ];
 
@@ -90,14 +87,16 @@ export function TrustBadges({
   
   const allBadges = showPlatformBadges ? [...PLATFORM_BADGES, ...badges] : badges;
 
-  if (allBadges.length === 0) {
-    return null;
-  }
-
+  // Every hook runs before the early return (rules-of-hooks): returning first
+  // would change the hook order if the badge list ever went from empty to not.
   const handleBadgePress = useCallback((badge: TrustBadge) => {
     triggerHaptic('light');
     setSelectedBadge(badge);
   }, [triggerHaptic]);
+
+  if (allBadges.length === 0) {
+    return null;
+  }
 
   return (
     <View style={styles.container}>
@@ -120,8 +119,8 @@ export function TrustBadges({
             accessibilityLabel={badge.title}
             accessibilityHint={`Learn more about ${badge.title}`}
           >
-            <View style={[styles.badgeIconCircle, { backgroundColor: `${badge.color}20` }]}>
-              <MaterialIcons name={badge.icon} size={compact ? 20 : 24} color={badge.color} />
+            <View style={[styles.badgeIconCircle, { backgroundColor: theme.primaryTint }]}>
+              <MaterialIcons name={badge.icon} size={compact ? 20 : 24} color={theme.primaryLight} />
             </View>
             {!compact && (
               <View style={styles.badgeTextContainer}>
@@ -155,11 +154,11 @@ export function TrustBadges({
             {selectedBadge && (
               <>
                 <View style={styles.modalHeader}>
-                  <View style={[styles.modalIconCircle, { backgroundColor: `${selectedBadge.color}20` }]}>
+                  <View style={[styles.modalIconCircle, { backgroundColor: theme.primaryTint }]}>
                     <MaterialIcons 
                       name={selectedBadge.icon} 
                       size={40} 
-                      color={selectedBadge.color} 
+                      color={theme.primaryLight} 
                     />
                   </View>
                   <Text style={styles.modalTitle}>{selectedBadge.title}</Text>
@@ -168,7 +167,7 @@ export function TrustBadges({
                 <Text style={styles.modalDescription}>{selectedBadge.description}</Text>
 
                 <TouchableOpacity 
-                  style={[styles.closeButton, { backgroundColor: selectedBadge.color }]}
+                  style={[styles.closeButton, { backgroundColor: theme.primary }]}
                   onPress={() => setSelectedBadge(null)}
                   accessibilityRole="button"
                   accessibilityLabel="Close"
@@ -215,7 +214,7 @@ export function TrustBadgesCompact() {
             accessibilityLabel={badge.title}
             accessibilityHint={`Learn more about ${badge.title}`}
           >
-            <MaterialIcons name={badge.icon} size={16} color={badge.color} />
+            <MaterialIcons name={badge.icon} size={16} color={theme.primaryLight} />
             <Text style={styles.compactBadgeText}>{badge.title}</Text>
           </TouchableOpacity>
         ))}
@@ -238,11 +237,11 @@ export function TrustBadgesCompact() {
             {selectedBadge && (
               <>
                 <View style={styles.modalHeader}>
-                  <View style={[styles.modalIconCircle, { backgroundColor: `${selectedBadge.color}20` }]}>
+                  <View style={[styles.modalIconCircle, { backgroundColor: theme.primaryTint }]}>
                     <MaterialIcons 
                       name={selectedBadge.icon} 
                       size={40} 
-                      color={selectedBadge.color} 
+                      color={theme.primaryLight} 
                     />
                   </View>
                   <Text style={styles.modalTitle}>{selectedBadge.title}</Text>
@@ -251,7 +250,7 @@ export function TrustBadgesCompact() {
                 <Text style={styles.modalDescription}>{selectedBadge.description}</Text>
 
                 <TouchableOpacity 
-                  style={[styles.closeButton, { backgroundColor: selectedBadge.color }]}
+                  style={[styles.closeButton, { backgroundColor: theme.primary }]}
                   onPress={() => setSelectedBadge(null)}
                   accessibilityRole="button"
                   accessibilityLabel="Close"
