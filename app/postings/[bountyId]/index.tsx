@@ -77,6 +77,7 @@ import { firstName, formatJobAmount, formatJobDay, getBountyCategoryIcon, getBou
 import { describeTakeDown, readOpenJobMoney } from '../../../lib/my-jobs/take-down';
 import { useWorksBothSides } from '../../../lib/my-jobs/side-labels-store';
 import type { IconName } from '../../../lib/my-jobs/types';
+import { composerLinkPath } from '../../../lib/analytics/composer-entry';
 import { bountyAppTabPath } from '../../../lib/navigation/bounty-app-tab';
 import type { BountyRequestWithDetails } from '../../../lib/services/bounty-request-service';
 import { bountyRequestService } from '../../../lib/services/bounty-request-service';
@@ -115,8 +116,8 @@ import { useWallet } from '../../../lib/wallet-context';
 
 /** My Jobs (the tab that replaced the Inbox). */
 const MY_JOBS_ROUTE = bountyAppTabPath('messages', 'myPostings');
-/** The post-a-bounty flow. */
-const POST_BOUNTY_ROUTE = bountyAppTabPath('postings');
+/** The post-a-bounty flow, opened from a button here (entry_kind 'cta'). */
+const POST_BOUNTY_ROUTE = composerLinkPath('cta');
 const noop = () => {};
 
 export default function BountyDashboard() {

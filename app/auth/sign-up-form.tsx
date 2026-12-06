@@ -27,7 +27,7 @@ import {
   OnboardingProgressDots,
 } from '../../components/onboarding/OnboardingProgressDots';
 import {
-  emailCodeWaitMessage,
+  emailCodeSendErrorMessage,
   requestEmailSignInCode,
   setEmailCodeHandoff,
 } from '../../lib/auth/email-code-sign-in';
@@ -232,7 +232,7 @@ export function SignUpForm() {
   const {
     isAppleAvailable,
     isGoogleConfigured,
-    googleRequest,
+    googleReady,
     promptGoogleSignIn,
     googleSessionReady,
     signInWithApple,
@@ -674,7 +674,7 @@ export function SignUpForm() {
       }
       router.replace(ROUTES.AUTH.SIGN_IN as Href);
     } catch (err) {
-      setEmailCodeSendError(emailCodeWaitMessage(err) ?? parseAuthError(err).userMessage);
+      setEmailCodeSendError(emailCodeSendErrorMessage(err) ?? parseAuthError(err).userMessage);
     } finally {
       setEmailCodeSending(false);
     }
@@ -866,12 +866,12 @@ export function SignUpForm() {
               button as actionable. */}
           <TouchableOpacity
             onPress={handleGooglePress}
-            disabled={!isGoogleConfigured || !googleRequest || socialLoading}
+            disabled={!isGoogleConfigured || !googleReady || socialLoading}
             style={[styles.googleButton, !isGoogleConfigured && styles.buttonUnavailable]}
             accessibilityRole="button"
             accessibilityLabel="Continue with Google"
             accessibilityState={{
-              disabled: !isGoogleConfigured || !googleRequest || socialLoading,
+              disabled: !isGoogleConfigured || !googleReady || socialLoading,
               busy: socialLoading,
             }}
           >

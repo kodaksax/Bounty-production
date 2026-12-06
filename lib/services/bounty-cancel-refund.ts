@@ -201,7 +201,7 @@ export async function cancelAndRefundBounty(
           bountyId: String(bounty.id),
           architecture,
           stage: 'cancel',
-          ...failureEventProps(refundError),
+          ...failureEventProps(refundError, { flow: 'cancel_refund' }),
         });
       } catch {
         /* analytics is best-effort */

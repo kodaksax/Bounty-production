@@ -161,7 +161,7 @@ describe('Stripe Service', () => {
       const amount = 100;
       const currency = 'usd';
 
-      const paymentIntent = await stripeService.createPaymentIntent(amount, currency);
+      const paymentIntent = await stripeService.createPaymentIntent(amount, currency, undefined, undefined, { flow: 'wallet_deposit' });
 
       expect(paymentIntent).toHaveProperty('id');
       expect(paymentIntent.id).toBe('pi_mock_67890');
@@ -172,7 +172,7 @@ describe('Stripe Service', () => {
     });
 
     it('should track analytics event on success', async () => {
-      await stripeService.createPaymentIntent(50, 'usd');
+      await stripeService.createPaymentIntent(50, 'usd', undefined, undefined, { flow: 'wallet_deposit' });
 
       expect(analyticsService.trackEvent).toHaveBeenCalledWith('payment_initiated', {
         amount: 50,
@@ -183,7 +183,7 @@ describe('Stripe Service', () => {
     });
 
     it('should measure performance', async () => {
-      await stripeService.createPaymentIntent(75, 'usd');
+      await stripeService.createPaymentIntent(75, 'usd', undefined, undefined, { flow: 'wallet_deposit' });
 
       expect(performanceService.startMeasurement).toHaveBeenCalledWith(
         'payment_initiate',
@@ -198,20 +198,20 @@ describe('Stripe Service', () => {
     });
 
     it('should use USD as default currency', async () => {
-      const paymentIntent = await stripeService.createPaymentIntent(100);
+      const paymentIntent = await stripeService.createPaymentIntent(100, 'usd', undefined, undefined, { flow: 'wallet_deposit' });
 
       expect(paymentIntent.currency).toBe('usd');
     });
 
     it('should handle different currencies', async () => {
-      const paymentIntent = await stripeService.createPaymentIntent(100, 'eur');
+      const paymentIntent = await stripeService.createPaymentIntent(100, 'eur', undefined, undefined, { flow: 'wallet_deposit' });
 
       expect(paymentIntent.currency).toBe('eur');
     });
 
     it('should pass authToken as Authorization header when provided', async () => {
       const authToken = 'my-test-token';
-      await stripeService.createPaymentIntent(50, 'usd', authToken);
+      await stripeService.createPaymentIntent(50, 'usd', authToken, undefined, { flow: 'wallet_deposit' });
 
       expect(global.fetch).toHaveBeenCalledWith(
         expect.stringContaining('payments/create-payment-intent'),
@@ -222,7 +222,7 @@ describe('Stripe Service', () => {
     });
 
     it('should not include Authorization header when authToken is not provided', async () => {
-      await stripeService.createPaymentIntent(50, 'usd');
+      await stripeService.createPaymentIntent(50, 'usd', undefined, undefined, { flow: 'wallet_deposit' });
 
       const callArgs = (global.fetch as jest.Mock).mock.calls[0];
       const fetchOptions = callArgs?.[1] ?? {};
@@ -230,7 +230,7 @@ describe('Stripe Service', () => {
     });
 
     it('should send amountCents as a number (no type cast)', async () => {
-      await stripeService.createPaymentIntent(12.5, 'usd');
+      await stripeService.createPaymentIntent(12.5, 'usd', undefined, undefined, { flow: 'wallet_deposit' });
 
       const callArgs = (global.fetch as jest.Mock).mock.calls[0];
       const fetchOptions = callArgs?.[1] ?? {};
@@ -1085,7 +1085,7 @@ describe('Stripe Service', () => {
     it('throws a network_error when fetch resolves to null', async () => {
       (global.fetch as jest.Mock).mockResolvedValue(null);
 
-      await expect(stripeService.createPaymentIntent(50, 'usd', 'tok_test')).rejects.toMatchObject({
+      await expect(stripeService.createPaymentIntent(50, 'usd', 'tok_test', undefined, { flow: 'wallet_deposit' })).rejects.toMatchObject({
         type: 'network_error',
         code: 'NETWORK_ERROR',
       });
@@ -1095,7 +1095,7 @@ describe('Stripe Service', () => {
       // Minimal response shape with no .text — triggers the guard added in this PR
       (global.fetch as jest.Mock).mockResolvedValue({ ok: true, status: 200 });
 
-      await expect(stripeService.createPaymentIntent(50, 'usd', 'tok_test')).rejects.toMatchObject({
+      await expect(stripeService.createPaymentIntent(50, 'usd', 'tok_test', undefined, { flow: 'wallet_deposit' })).rejects.toMatchObject({
         type: 'network_error',
         code: 'NETWORK_ERROR',
       });
@@ -1113,7 +1113,7 @@ describe('Stripe Service', () => {
         },
       });
 
-      const result = await stripeService.createPaymentIntent(50, 'usd', 'tok_test');
+      const result = await stripeService.createPaymentIntent(50, 'usd', 'tok_test', undefined, { flow: 'wallet_deposit' });
       expect(result.id).toBe('pi_dep_01');
       expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('X-Deprecated'));
       warnSpy.mockRestore();
@@ -1145,7 +1145,7 @@ describe('Stripe Service', () => {
       });
 
       // Request without a pre-obtained accessToken forces the getSession() path
-      const result = await stripeService.createPaymentIntent(50, 'usd' /* no authToken */);
+      const result = await stripeService.createPaymentIntent(50, 'usd', undefined /* no authToken */, undefined, { flow: 'wallet_deposit' });
       expect(result.id).toBe('pi_timeout_01');
 
       supabaseMock.auth = originalAuth;

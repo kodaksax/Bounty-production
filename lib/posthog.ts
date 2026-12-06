@@ -180,8 +180,11 @@ try {
         // relax these to make recordings easier to read; use
         // `PostHogMaskView` from posthog-react-native to mask *more*.
         sessionReplayConfig: {
-          // Limit local replay recordings so analytics cannot consume excessive device storage.
-          sampleRate: 0.1,
+          // Record every session. This was 0.1 from 2026-11-06 (#968) after one
+          // "Failed to write manifest file … out of space" report (#952), which
+          // is AsyncStorage failing on a full phone, not a replay write. Replay
+          // coverage fell from about 93% of sessions to under 30%.
+          sampleRate: 1,
           // Masks all text input fields (emails, addresses, phone numbers, payment fields).
           // Static <Text> content is not guaranteed to be masked — wrap sensitive UI in PostHogMaskView.
           maskAllTextInputs: true,
