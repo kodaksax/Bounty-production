@@ -221,3 +221,43 @@ export async function buildWebBountyCompletedEvent(args: {
     },
   }
 }
+
+// ── web_checkout_expired ─────────────────────────────────────────────────────
+
+/**
+ * A website post whose Stripe Checkout ran out (30 minutes) without a card or
+ * a payment: the abandonment the browser can't report, since the visitor is
+ * gone. Only when the webhook itself moved the row from pending_payment to
+ * expired (`expiredByThisCall`), so a redelivery sends nothing.
+ *
+ * A signed-out poster has no user id to attribute it to, so the event is
+ * personless and keyed by the pending id; the website's own web_post_* events
+ * carry the same pending_bounty_id, which is how the two are joined.
+ */
+export async function buildWebCheckoutExpiredEvent(args: {
+  expiredByThisCall: boolean
+  pendingBountyId: string
+  userId?: string | null
+  checkoutMode?: string | null
+  amount?: unknown
+  /** Unix seconds: the session's expires_at. */
+  expiredAt?: number | null
+}): Promise<ServerEvent | null> {
+  const { expiredByThisCall, pendingBountyId, userId, checkoutMode, amount, expiredAt } = args
+  if (!expiredByThisCall || !pendingBountyId) return null
+  return {
+    event: 'web_checkout_expired',
+    distinct_id: userId || pendingBountyId,
+    uuid: await deterministicEventUuid(`web_checkout_expired:${pendingBountyId}`),
+    timestamp: typeof expiredAt === 'number' && expiredAt > 0 ? new Date(expiredAt * 1000).toISOString() : undefined,
+    properties: {
+      pending_bounty_id: pendingBountyId,
+      checkout_mode: checkoutMode === 'setup' || checkoutMode === 'payment' ? checkoutMode : null,
+      amount: amountOf(amount),
+      signed_in: !!userId,
+      surface: WEB_CHECKOUT_SURFACE,
+      source: 'webhooks',
+      ...(userId ? {} : { $process_person_profile: false }),
+    },
+  }
+}
