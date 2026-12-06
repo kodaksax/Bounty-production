@@ -133,12 +133,13 @@ jobs:
           DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}
           RLS_CHECK_ENV: production
           NODE_PATH: ${{ runner.temp }}/rls/node_modules
+          SKIP_RLS_CHECK: ${{ github.event.inputs.skip_rls_check }}
         run: |
           if [ -z "$DATABASE_URL" ]; then
             # Fail closed: without this check, functions that depend on
             # database objects (wallet /refund -> fn_owner_refund_block_reason)
             # could deploy before their migrations and return 503s.
-            if [ "${{ github.event.inputs.skip_rls_check }}" = "true" ]; then
+            if [ "$SKIP_RLS_CHECK" = "true" ]; then
               echo "::warning::PRODUCTION_DATABASE_URL is not configured; skipping the pre-deploy RLS check (skip_rls_check=true)"
               exit 0
             fi
@@ -147,7 +148,7 @@ jobs:
           fi
           npm install --prefix "$RUNNER_TEMP/rls" --no-audit --no-fund pg@8
           if ! node scripts/check-rls-policies.js; then
-            if [ "${{ github.event.inputs.skip_rls_check }}" = "true" ]; then
+            if [ "$SKIP_RLS_CHECK" = "true" ]; then
               echo "::warning::Production RLS check failed; deploying anyway (skip_rls_check=true)"
             else
               echo "::error::Production database does not match supabase/security/rls-manifest.json. Apply the pending migrations to production first."
@@ -162,11 +163,22 @@ jobs:
           # supabase/config.toml ([inbucket] is no longer supported).
           version: 2.93.1
 
+      # The dispatch input reaches the shell through env, and each name must
+      # be a discovered function: it is later used in a CLI call and a URL.
       - name: Determine which functions to deploy
         id: targets
+        env:
+          REQUESTED: ${{ github.event.inputs.functions }}
         run: |
-          if [ -n "${{ github.event.inputs.functions }}" ]; then
-            TARGETS="${{ github.event.inputs.functions }}"
+          if [ -n "$REQUESTED" ]; then
+            TARGETS=""
+            for fn in $REQUESTED; do
+              case " ${{ needs.verify.outputs.functions }} " in
+                *" $fn "*) TARGETS="$TARGETS $fn" ;;
+                *) echo "::error::'$fn' is not a function directory under supabase/functions"; exit 1 ;;
+              esac
+            done
+            TARGETS=$(echo $TARGETS)
             echo "Manual dispatch: deploying explicitly requested functions: $TARGETS"
           elif [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             TARGETS="${{ needs.verify.outputs.functions }}"
