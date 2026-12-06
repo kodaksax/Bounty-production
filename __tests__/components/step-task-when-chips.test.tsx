@@ -32,8 +32,8 @@ const eventsNamed = (name: string) =>
 function nodeRecorder() {
   const focused: string[] = [];
   const selections: [number, number][] = [];
-  const createNodeMock = (element: { props: { accessibilityLabel?: string } }) => ({
-    focus: () => focused.push(element.props.accessibilityLabel ?? ''),
+  const createNodeMock = (element: React.ReactElement) => ({
+    focus: () => focused.push((element.props as { accessibilityLabel?: string }).accessibilityLabel ?? ''),
     scrollTo: () => {},
     setSelection: (start: number, end: number) => selections.push([start, end]),
   });
