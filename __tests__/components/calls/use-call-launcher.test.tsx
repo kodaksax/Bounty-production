@@ -1,7 +1,8 @@
 /**
  * When the Call button shows (components/calls/use-call-launcher.tsx).
  * Hidden: flag off, website, still loading, and reasons nobody can act on
- * (before the hire, job closed, not the two people on the job). Shown, and
+ * (before the hire, money not held, job closed, not the two people on the
+ * job). Shown, and
  * a tap explains: add your phone, quiet hours, a report is open, ...
  */
 import * as React from 'react';
@@ -55,7 +56,7 @@ it('hidden without the other person', () => {
   expect(canShow({ other: null })).toBe('false');
 });
 
-it.each(['not_hired', 'job_closed', 'not_participants', 'not_signed_in'])('hidden for %s', (reason) => {
+it.each(['not_hired', 'job_closed', 'not_funded', 'not_participants', 'not_signed_in'])('hidden for %s', (reason) => {
   mockAvailability = { allowed: false, reason, callerRole: null };
   expect(canShow()).toBe('false');
 });

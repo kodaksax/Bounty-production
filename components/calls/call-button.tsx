@@ -9,7 +9,7 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext';
 import { PosterButton } from '../poster/poster-button';
 
-const HINT = "Calls through a Bounty phone number. Neither of you sees the other's number.";
+const HINT = "Opens your phone app. They'll see your phone number.";
 
 export function CallButton({
   variant,

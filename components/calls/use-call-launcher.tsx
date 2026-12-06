@@ -7,8 +7,9 @@
  *
  * canShow is false when the PostHog flag is off, on the website, while the
  * server's answer is loading, and for reasons nobody can act on (no calls
- * before hiring, after the job closed, not the two people on the job). For
- * reasons someone can act on (add your phone, quiet hours, a report is open)
+ * before hiring or before the job's money is held, after the job closed, not
+ * the two people on the job). For reasons someone can act on (verify your
+ * phone, quiet hours, a report is open)
  * the button shows, and a tap explains.
  */
 import * as React from 'react';

@@ -56,9 +56,7 @@ export function fallbackNeedsBounty(type: string): boolean {
 // email used to be suppressed by sharing that application's dedupe key.
 // The poster chose someone else (offer_not_chosen, Whole-Job Test prompt 7):
 // one in-app row and one push per helper per job, as asked; no email.
-// Calls (20261201120000): "is calling you" only matters while the phone
-// rings, and a missed call is answered by calling back, not by email.
-export const NO_EMAIL_TYPES = new Set(['application_pending_reminder', 'offer_not_chosen', 'call_incoming', 'call_missed'])
+export const NO_EMAIL_TYPES = new Set(['application_pending_reminder', 'offer_not_chosen'])
 
 export function isEmailSuppressedType(type: string): boolean {
   return NO_EMAIL_TYPES.has(type)

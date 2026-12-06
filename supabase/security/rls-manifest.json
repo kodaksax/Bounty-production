@@ -28,24 +28,11 @@
     "ratings": "trg_ratings_guard"
   },
   "protected": {
-    "call_sessions": {
-      "policies": [
-        {
-          "policyname": "call_sessions_participant_read",
-          "cmd": "SELECT",
-          "permissive": "PERMISSIVE",
-          "roles": ["authenticated"],
-          "qual": "((( SELECT auth.uid() AS uid) = caller_id) OR (( SELECT auth.uid() AS uid) = recipient_id))",
-          "with_check": null
-        }
-      ],
-      "grants": { "anon": [], "authenticated": ["SELECT"] }
-    },
-    "user_call_numbers": {
+    "user_call_settings": {
       "policies": [],
       "grants": { "anon": [], "authenticated": [] }
     },
-    "call_provider_events": {
+    "call_number_reveals": {
       "policies": [],
       "grants": { "anon": [], "authenticated": [] }
     },
@@ -500,22 +487,13 @@
     }
   },
   "functions": [
-    { "signature": "fn_call_after_completion_window()", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
-    { "signature": "fn_call_apply_event(uuid,text,text,text,integer,text)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
-    { "signature": "fn_call_cancel(uuid,uuid)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
-    { "signature": "fn_call_claim_inbound(text,text)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "fn_call_eligibility(uuid,uuid,uuid)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "fn_call_enabled(uuid)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "fn_call_in_quiet_hours(uuid)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
-    { "signature": "fn_call_lock_people(uuid,uuid)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
-    { "signature": "fn_call_notify_incoming(uuid)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
-    { "signature": "fn_call_notify_missed(uuid)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
-    { "signature": "fn_call_number_upsert(uuid,text)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
-    { "signature": "fn_call_start(uuid,uuid,uuid,text)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
-    { "signature": "fn_call_sweep()", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
-    { "signature": "fn_call_user_has_callable_job(uuid)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "fn_call_verified_phone(uuid)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "rpc_call_availability(uuid,uuid)", "forbid_execute": ["anon", "PUBLIC"] },
+    { "signature": "rpc_call_reveal_number(uuid,uuid,text)", "forbid_execute": ["anon", "PUBLIC"] },
     { "signature": "rpc_my_call_number()", "forbid_execute": ["anon", "PUBLIC"] },
-    { "signature": "rpc_remove_call_number()", "forbid_execute": ["anon", "PUBLIC"] },
     { "signature": "rpc_set_calls_enabled(boolean)", "forbid_execute": ["anon", "PUBLIC"] },
     { "signature": "reserve_withdrawal_attempt(uuid,text,text,integer,integer,integer,integer,integer,integer,integer,integer,integer)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "fn_score_and_dispatch_bounty_notification(uuid,uuid[],smallint,text,text,jsonb)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },

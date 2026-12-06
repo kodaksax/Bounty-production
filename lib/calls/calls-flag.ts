@@ -6,9 +6,10 @@ import { useFeatureFlag } from '../posthog';
  * the Call button: a missing or unresolved flag keeps today's app. The
  * website never shows it (calls use the phone's own dialer).
  *
- * The server has its own switch (CALLS_ENABLED on the `calls` function), so
- * turning this flag on without the server ready only ever shows "Calls aren't
- * available right now".
+ * The server still decides every call (rpc_call_availability, then
+ * rpc_call_reveal_number at the tap). Turning this flag on before the
+ * migration is applied shows no Call button: the availability check fails,
+ * and an unknown answer never shows the button.
  */
 export const CALLS_FLAG = 'poster-hunter-calls';
 

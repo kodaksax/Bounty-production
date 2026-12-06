@@ -688,10 +688,6 @@ export type NotificationType =
   | 'application_closure_digest'
   /** Hunter-facing: the poster chose someone else, so this pending offer closed (fn_notify_offer_not_chosen, from the hire's own transaction). One unread in-app row and one push per helper per job; never emailed. data.bountyId opens the job; data.applicationId is the closed offer (never requestId, which would show the poster's Accept / Decline). */
   | 'offer_not_chosen'
-  /** Either side of a hired job: the other person called through Bounty and the call wasn't answered (fn_call_notify_missed, 20261201120000). One unread in-app row and one push per call; never emailed. data.bountyId + data.role + data.otherUserId open the job chat, where "Call back" is. */
-  | 'call_missed'
-  /** Push only, never stored: "Maria is calling you" while the phone rings (fn_call_notify_incoming). Same data as call_missed. */
-  | 'call_incoming'
   /** Poster-facing: they approved a hunter's work 24h ago and still haven't rated them. Fires once per completion_submissions row. */
   | 'rating_reminder'
   /** Poster-facing, local only (lib/services/draft-reminder.ts): their unfinished post has sat untouched for 24h. Scheduled on the device that holds the draft, never sent by the server or stored in notifications; data.stepsLeft is how many composer steps remain. */

@@ -355,14 +355,3 @@ verify_jwt = true
 
 [functions.send-notification-email]
 verify_jwt = true
-
-# calls: poster <-> hired-helper phone calls. Checks the bearer token itself
-# via supabaseAdmin.auth.getUser(token), like payments/completion.
-[functions.calls]
-verify_jwt = false
-
-# calls-webhook: Twilio Voice callbacks. No user JWT exists; every request is
-# authenticated by its X-Twilio-Signature instead. Must stay false, or Twilio
-# gets 401 and every call fails.
-[functions.calls-webhook]
-verify_jwt = false

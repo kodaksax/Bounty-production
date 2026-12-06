@@ -870,8 +870,8 @@ export default function BountyDashboard() {
     [bounty, routeBountyId, openThread, helperId, router, lifecycleHandlers]
   );
 
-  // Call the hired helper through a Bounty number. The server decides when
-  // (hired, working, a week after it's done); no button before the hire.
+  // Call the hired helper from the phone's own dialer. The server decides
+  // when (hired, working, money held); no button before that.
   const call = useCallLauncher({
     bountyId: routeBountyId,
     otherUserId: helperId,

@@ -1,28 +1,30 @@
 /**
- * Add (and verify) the phone number Bounty calls use. Two steps: the number,
- * then the code Twilio texts to it. Content only, so it can sit inside the
- * call sheet (one sheet, no modal stacked on a modal) or AddPhoneSheet.
- *
- * The number goes to the `calls` edge function and is never stored on the
- * device or shown back in full; afterwards the app only knows its last 4.
+ * Verify the phone number Bounty calls use. Two steps: the number, then the
+ * code texted to it. Uses the app's own phone verification
+ * (lib/services/phone-verification-service.ts, Supabase Auth), so the number
+ * that ends up verified is the account's phone everywhere in Bounty.
+ * Content only, so it can sit inside the call sheet (one sheet, no modal
+ * stacked on a modal).
  */
 import * as React from 'react';
 import { useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext';
 import type { PosterPalette } from '../../lib/themes/poster-palette';
-import { describePhoneVerifyError } from '../../lib/calls/call-copy';
-import { callService, type MyCallNumber } from '../../lib/services/call-service';
+import { numberSharingLine } from '../../lib/calls/call-copy';
+import { sendPhoneOTP, verifyPhoneOTP } from '../../lib/services/phone-verification-service';
 import { PosterButton } from '../poster/poster-button';
+
+const CODE_LENGTH = 6;
 
 export function AddPhoneForm({
   otherName,
   onVerified,
   onCancel,
 }: {
-  /** First name of the person they're about to call, for the privacy line. */
+  /** First name of the person they're about to call, for the sharing line. */
   otherName?: string | null;
-  onVerified: (number: MyCallNumber) => void;
+  onVerified: () => void;
   onCancel: () => void;
 }) {
   const { theme } = useAppThemeContext();
@@ -39,15 +41,15 @@ export function AddPhoneForm({
   const send = async () => {
     if (busy) return;
     if (digits.length < 10) {
-      setError(describePhoneVerifyError('invalid_phone'));
+      setError("That doesn't look like a phone number. Check it and try again.");
       return;
     }
     setBusy(true);
     setError(null);
-    const res = await callService.sendPhoneCode(phone);
+    const res = await sendPhoneOTP(phone);
     setBusy(false);
-    if (!res.ok) {
-      setError(describePhoneVerifyError(res.reason));
+    if (!res.success) {
+      setError(res.message || 'Something went wrong. Please try again.');
       return;
     }
     setCode('');
@@ -59,23 +61,20 @@ export function AddPhoneForm({
     if (busy) return;
     setBusy(true);
     setError(null);
-    const res = await callService.confirmPhoneCode(phone, code);
+    const res = await verifyPhoneOTP(phone, code);
     setBusy(false);
-    if (!res.ok || !res.number) {
-      setError(describePhoneVerifyError(res.reason));
+    if (!res.success) {
+      setError(res.message || "That code isn't right. Check the text message and try again.");
       return;
     }
-    onVerified(res.number);
+    onVerified();
   };
 
-  const who = otherName || 'The other person';
   return (
     <View style={s.wrap} testID="add-phone-form">
       {step === 'phone' ? (
         <>
-          <Text style={s.body}>
-            {`Bounty calls come from a Bounty phone number. ${who} never sees your number, and you never see theirs.`}
-          </Text>
+          <Text style={s.body}>{numberSharingLine(otherName)}</Text>
           <Text style={s.label} nativeID="add-phone-label">
             Your mobile number
           </Text>
@@ -99,7 +98,7 @@ export function AddPhoneForm({
             onSubmitEditing={() => void send()}
             testID="add-phone-number"
           />
-          <Text style={s.muted}>{"We'll text you a code to check it's your phone. US numbers only."}</Text>
+          <Text style={s.muted}>{"We'll text you a code to check it's your phone."}</Text>
         </>
       ) : (
         <>
@@ -119,7 +118,7 @@ export function AddPhoneForm({
             keyboardType="number-pad"
             textContentType="oneTimeCode"
             autoComplete="sms-otp"
-            maxLength={8}
+            maxLength={CODE_LENGTH}
             style={[s.input, s.code]}
             accessibilityLabel="Code from the text message"
             accessibilityLabelledBy="add-phone-code-label"
@@ -159,7 +158,7 @@ export function AddPhoneForm({
               onPress={() => void confirm()}
               loading={busy}
               loadingLabel="Checking the code"
-              disabled={code.length < 4}
+              disabled={code.length !== CODE_LENGTH}
               testID="add-phone-confirm"
             />
             <PosterButton kind="text" label="Send a new code" onPress={() => void send()} disabled={busy} testID="add-phone-resend" />

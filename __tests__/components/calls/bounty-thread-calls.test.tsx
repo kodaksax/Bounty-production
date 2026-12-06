@@ -1,7 +1,7 @@
 /**
  * Calls in the job chat (app/tabs/bounty-thread/[bountyId].tsx): the phone
- * icon in the header and the call cards in the timeline, for a hired job.
- * The chat itself is mocked to draw only its header and timeline items.
+ * icon in the header, for a hired job. The chat itself is mocked to draw
+ * only its header and timeline items.
  */
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import React from 'react';
@@ -11,9 +11,7 @@ let mockThread: any;
 let mockRole = 'poster';
 let mockFlag = true;
 let mockAvailability: any = { allowed: true, reason: null, callerRole: 'poster' };
-let mockCalls: any[] = [];
 const mockSheetProps: any[] = [];
-const mockThreadCallsArgs: unknown[][] = [];
 
 jest.mock('expo-router', () => ({
   useLocalSearchParams: () => (mockRole === 'poster' ? { bountyId: 'b1', role: 'poster', with: 'h1' } : { bountyId: 'b1', role: 'hunter' }),
@@ -58,7 +56,7 @@ jest.mock('../../../app/tabs/chat-detail-screen', () => ({
   ),
 }));
 
-// Calls: the flag, the server's answer and the call history are the inputs.
+// Calls: the flag and the server's answer are the inputs.
 jest.mock('../../../lib/calls/calls-flag', () => ({ useCallsEnabled: () => mockFlag }));
 jest.mock('../../../hooks/useCallAvailability', () => ({
   useCallAvailability: (b: string | null, o: string | null) => ({
@@ -66,12 +64,6 @@ jest.mock('../../../hooks/useCallAvailability', () => ({
     loading: false,
     refresh: jest.fn(),
   }),
-}));
-jest.mock('../../../hooks/useThreadCalls', () => ({
-  useThreadCalls: (...args: unknown[]) => {
-    mockThreadCallsArgs.push(args);
-    return mockCalls;
-  },
 }));
 jest.mock('../../../components/calls/call-sheet', () => ({
   CallSheet: (props: any) => {
@@ -103,19 +95,11 @@ function hiredThread() {
   };
 }
 
-const call = (over: Partial<any>) => ({
-  id: 'k1', bounty_id: 'b1', caller_id: 'h1', recipient_id: 'poster-1', caller_role: 'hunter', status: 'missed',
-  ended_reason: 'no_answer', ringing_at: '2026-11-30T15:00:00Z', answered_at: null, ended_at: '2026-11-30T15:00:30Z',
-  duration_seconds: null, created_at: '2026-11-30T15:00:00Z', ...over,
-});
-
 beforeEach(() => {
   mockRole = 'poster';
   mockFlag = true;
   mockAvailability = { allowed: true, reason: null, callerRole: 'poster' };
-  mockCalls = [];
   mockSheetProps.length = 0;
-  mockThreadCallsArgs.length = 0;
   mockThread = hiredThread();
 });
 
@@ -143,23 +127,12 @@ it('no icon before the hire, or with the flag off', () => {
   first.unmount();
   mockAvailability = { allowed: true, reason: null, callerRole: 'poster' };
   mockFlag = false;
-  mockThreadCallsArgs.length = 0;
   render(<BountyThreadRoute />);
   expect(screen.queryByTestId('thread-call-button')).toBeNull();
-  expect(mockThreadCallsArgs.every((a) => a[3] === false)).toBe(true);
 });
 
-it('missed and finished calls appear in the chat; Call back opens the call', () => {
-  mockCalls = [
-    call({ id: 'k1' }),
-    call({ id: 'k2', caller_id: 'poster-1', recipient_id: 'h1', caller_role: 'poster', status: 'completed', answered_at: 'x', duration_seconds: 240 }),
-    // Tapped and abandoned: never rang, so not shown.
-    call({ id: 'k3', caller_id: 'poster-1', recipient_id: 'h1', status: 'failed', ended_reason: 'not_dialed', ringing_at: null }),
-  ];
+it("no icon before the job's money is held", () => {
+  mockAvailability = { allowed: false, reason: 'not_funded', callerRole: 'poster' };
   render(<BountyThreadRoute />);
-  expect(screen.getByText('Missed call from Ana')).toBeTruthy();
-  expect(screen.getByText('You called Ana · 4 min')).toBeTruthy();
-  expect(screen.getAllByTestId('call-timeline-card')).toHaveLength(2);
-  fireEvent.press(screen.getByTestId('call-timeline-call-back'));
-  expect(mockSheetProps[mockSheetProps.length - 1]).toMatchObject({ visible: true, entryPoint: 'call_back' });
+  expect(screen.queryByTestId('thread-call-button')).toBeNull();
 });

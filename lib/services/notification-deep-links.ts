@@ -54,10 +54,6 @@ export function supportsActionSheet(ctx: NotificationDeepLinkContext, notificati
   if (ctx.type === 'offer_not_chosen') {
     return false;
   }
-  // A call has no Reply / Accept sheet: tapping it opens the job chat.
-  if (ctx.type === 'call_missed' || ctx.type === 'call_incoming') {
-    return false;
-  }
   const category = ctx.category ?? categoryForNotificationType(ctx.type);
   return category === 'marketplace' || category === 'messages' || category === 'payments';
 }
@@ -67,16 +63,6 @@ export function resolveNotificationDeepLink(ctx: NotificationDeepLinkContext): D
   const data = ctx.data ?? {};
   // Accept both nearby-bounty payload keys.
   const bountyId = getNotificationBountyId(data);
-
-  // A call (missed, or ringing now) opens the job chat with that person,
-  // where "Call back" is. data.role is the recipient's side of the job.
-  if ((ctx.type === 'call_missed' || ctx.type === 'call_incoming') && bountyId) {
-    const raw = data as Record<string, unknown>;
-    const role = raw.role === 'poster' ? 'poster' : 'hunter';
-    const other = typeof raw.otherUserId === 'string' ? raw.otherUserId : null;
-    const withParam = role === 'poster' && other ? `&with=${encodeURIComponent(other)}` : '';
-    return { kind: 'route', path: `/tabs/bounty-thread/${bountyId}?role=${role}${withParam}` };
-  }
 
   switch (category) {
     case 'marketplace': {

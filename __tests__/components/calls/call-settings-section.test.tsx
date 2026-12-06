@@ -3,7 +3,6 @@
  */
 import * as React from 'react';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
-import { Alert } from 'react-native';
 import { lightTheme } from '../../../lib/themes/lightTheme';
 
 jest.mock('lib/themes/AppThemeContext', () => ({ useAppThemeContext: () => ({ theme: lightTheme }) }));
@@ -12,12 +11,10 @@ let mockEnabled = true;
 jest.mock('../../../lib/calls/calls-flag', () => ({ useCallsEnabled: () => mockEnabled }));
 const mockGet = jest.fn();
 const mockSet = jest.fn();
-const mockRemove = jest.fn();
 jest.mock('../../../lib/services/call-service', () => ({
   callService: {
     getMyNumber: () => mockGet(),
     setCallsEnabled: (v: boolean) => mockSet(v),
-    removeMyNumber: () => mockRemove(),
   },
 }));
 
@@ -41,27 +38,24 @@ it('shows nothing while calls are not rolled out', () => {
   expect(mockGet).not.toHaveBeenCalled();
 });
 
-it('without a number: says where to add one', async () => {
-  mockGet.mockResolvedValue({ hasPhone: false, last4: null, callsEnabled: false });
+it('without a verified number: says where to verify one', async () => {
+  mockGet.mockResolvedValue({ hasPhone: false, last4: null, callsEnabled: true });
   const { findByText } = render(<CallSettingsSection />);
-  expect(await findByText('No phone number added')).toBeTruthy();
+  expect(await findByText('No verified phone number')).toBeTruthy();
 });
 
 it('with a number: only the last 4 digits, and calls can be turned off', async () => {
   mockGet.mockResolvedValue({ hasPhone: true, last4: '0101', callsEnabled: true });
   mockSet.mockResolvedValue({ hasPhone: true, last4: '0101', callsEnabled: false });
   const { findByText, getByLabelText } = render(<CallSettingsSection />);
-  expect(await findByText('Calls ring your phone ending in 0101.')).toBeTruthy();
+  expect(await findByText('They can call your number ending in 0101.')).toBeTruthy();
   fireEvent(getByLabelText("Let people I'm working with call me"), 'valueChange', false);
   await waitFor(() => expect(mockSet).toHaveBeenCalledWith(false));
-  expect(await findByText('Nobody can call you. You can still call them.')).toBeTruthy();
+  expect(await findByText("Bounty won't give anyone your number. You can still call them.")).toBeTruthy();
 });
 
-it('removing the number asks first', async () => {
+it('says plainly that the number is shared', async () => {
   mockGet.mockResolvedValue({ hasPhone: true, last4: '0101', callsEnabled: true });
-  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   const { findByText } = render(<CallSettingsSection />);
-  fireEvent.press(await findByText('Remove my phone number'));
-  expect(alert).toHaveBeenCalledWith('Remove your number?', expect.any(String), expect.any(Array));
-  expect(mockRemove).not.toHaveBeenCalled();
+  expect(await findByText(/They see your phone number, and you see theirs/)).toBeTruthy();
 });

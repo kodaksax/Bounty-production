@@ -118,9 +118,6 @@ const TYPE_CATEGORY: Record<string, Category> = {
   offer_not_chosen: 'marketplace',
   rating_reminder: 'marketplace',
   message: 'messages',
-  // Calls between a poster and their hired helper (20261201120000). Same
-  // switches as chat messages; not urgent: a call isn't placed in quiet hours.
-  call_incoming: 'messages', call_missed: 'messages',
   payment: 'payments', payout_paid: 'payments', payout_failed: 'payments', payout_canceled: 'payments',
   withdrawal_reversed: 'payments', bank_disconnected: 'payments', payout_method_changed: 'payments',
   payout_setup_required: 'payments', release_waiting_on_hunter: 'payments',

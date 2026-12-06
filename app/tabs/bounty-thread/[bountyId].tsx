@@ -43,7 +43,7 @@ import { FOCUS_POLICY } from '../../../lib/constants/focus-policy';
 import { lastPersonMessageAt, resolveHiredPhase } from '../../../lib/utils/hired-phase';
 import { HUNTER_THREAD_COPY, hunterThreadPoster } from '../../../lib/utils/hunter-stage-copy';
 import { jobStage } from '../../../lib/utils/job-stage';
-import { POSTER_THREAD_COPY, formatClock, posterThreadHelper } from '../../../lib/utils/poster-stage-copy';
+import { POSTER_THREAD_COPY, posterThreadHelper } from '../../../lib/utils/poster-stage-copy';
 import { SHARED_THREAD_SCREEN } from '../../../lib/utils/shared-job-copy';
 import { useRejectRequest } from '../../../hooks/useRejectRequest';
 import { useValidUserId } from '../../../hooks/useValidUserId';
@@ -75,10 +75,7 @@ import { bountyService } from '../../../lib/services/bounty-service';
 import { inferThreadRole, parseThreadRole } from '../../../lib/utils/bounty-thread-role';
 import { jobPagePopCount, popAction } from '../../../lib/navigation/job-page-below';
 import { PosterButton } from '../../../components/poster/poster-button';
-import { CallButton, CallTimelineCard, useCallLauncher } from '../../../components/calls';
-import { useThreadCalls } from '../../../hooks/useThreadCalls';
-import { describeCallCard } from '../../../lib/calls/call-copy';
-import { useCallsEnabled } from '../../../lib/calls/calls-flag';
+import { CallButton, useCallLauncher } from '../../../components/calls';
 
 export default function BountyThreadRoute() {
   return (
@@ -588,42 +585,14 @@ function BountyThreadScreen() {
     }).view;
   }, [bounty, lifecycle, thread.loading, hiredReady, role, hiredHelperName, posterOfferCount, submission, hasActiveDispute, disputeOpenedByViewer, openCancellation, hiredPhase, hiredAt, closedOffers.names, otherName, request]);
 
-  // ---- Calls (poster <-> hired helper, through a Bounty number) ----
+  // ---- Calls (poster <-> hired helper, phone to phone) ----
   // Whether calling is possible is the server's call (rpc_call_availability):
-  // before the hire, with an applicant, or after the job closed, no button.
+  // before the hire, before the job's money is held, with an applicant, or
+  // after the job closed, no button.
   // "Send a message" from the call sheet just closes it: the chat is here.
   const callOtherId = role === 'poster' ? (counterpart?.id ? String(counterpart.id) : params.with ?? null) : posterId;
   const callName = firstName(otherName) ?? other.name;
   const call = useCallLauncher({ bountyId, otherUserId: callOtherId, otherName: callName, onMessage: () => {} });
-  const callsOn = useCallsEnabled();
-  const threadCalls = useThreadCalls(bountyId || null, viewerId ?? null, callOtherId, callsOn);
-  const { canShow: callCanShow, open: openCall } = call;
-  const threadItems: ChatTimelineItem[] = useMemo(() => {
-    const cards: ChatTimelineItem[] = [];
-    for (const c of threadCalls) {
-      const copy = describeCallCard(
-        { status: c.status, callerId: c.caller_id, ringingAt: c.ringing_at, durationSeconds: c.duration_seconds },
-        viewerId ?? null,
-        callName
-      );
-      if (!copy) continue;
-      const at = c.ended_at ?? c.created_at;
-      cards.push({
-        id: `call:${c.id}`,
-        createdAt: at,
-        render: () => (
-          <CallTimelineCard
-            key={c.id}
-            text={copy.text}
-            missed={copy.missed}
-            time={formatClock(at)}
-            onCallBack={callCanShow ? () => openCall('call_back') : undefined}
-          />
-        ),
-      });
-    }
-    return cards.length ? [...timelineItems, ...cards] : timelineItems;
-  }, [threadCalls, timelineItems, viewerId, callName, callCanShow, openCall]);
 
   // The pay-at-accept gate takes over the screen while open, exactly as on
   // the old Requests list.
@@ -821,7 +790,7 @@ function BountyThreadScreen() {
           </View>
         }
         topBanner={topBanner}
-        timelineItems={threadItems}
+        timelineItems={timelineItems}
         composerOverride={composerOverride}
         aboveComposer={aboveComposer}
         onMessageSent={() => markEngaged('message')}
