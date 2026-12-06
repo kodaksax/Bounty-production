@@ -95,4 +95,17 @@ describe('resumeStepForDraft', () => {
   it('still reopens on Compensation for a draft that only lacks an amount', () => {
     expect(resumeStepForDraft(draft({ ...pinned, amount: 0 }))).toBe(3);
   });
+  it("treats a template's unedited example as an unfinished task", () => {
+    const example = 'One 30-minute walk for a friendly lab, Saturday morning';
+    const untouched = draft({ ...pinned, description: example, detailExampleId: 'walk_dog' });
+    expect(resumeStepForDraft(untouched)).toBe(1);
+    expect(incompleteFieldsForStep('Task', untouched)).toEqual(['description']);
+  });
+
+  it('moves past Task once the example was edited, even to under 20 letters', () => {
+    const edited = draft({ ...pinned, description: 'Sunday 8am', detailExampleId: 'walk_dog' });
+    expect(resumeStepForDraft(edited)).toBe(3);
+    // A typed title keeps the minimum.
+    expect(resumeStepForDraft({ ...edited, title: 'Walk my two beagles' })).toBe(1);
+  });
 });

@@ -1,9 +1,11 @@
 /**
  * Step 1's hint and blocked-tap wording (app/screens/CreateBounty/quick/stepTaskCopy.ts).
  *
- * The 20-character floor itself is pinned here too: the server refuses a
- * shorter in-person description (20261019230000_posting_quality_rules), so the
- * composer must never ask for less.
+ * The 20-character floor itself is pinned here too: the server can refuse a
+ * shorter in-person description (20261019230000_posting_quality_rules, behind
+ * require_in_person_description), so the composer never asks for less for
+ * typed details. The one exception, an edited template example, is in
+ * __tests__/unit/screens/task-details.test.ts.
  */
 import {
   MIN_DETAIL_LENGTH,

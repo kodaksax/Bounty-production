@@ -1,8 +1,10 @@
 import type { MissingField } from '../composerTelemetry';
 
-// Mirrors lib/utils/bounty-validation.ts validateDescription, which the server
-// also enforces for in-person bounties (20261019230000_posting_quality_rules).
-// Do not lower it here: a shorter description is refused at publish.
+// Mirrors lib/utils/bounty-validation.ts validateDescription. The server can
+// enforce it for in-person bounties (20261019230000_posting_quality_rules,
+// behind posting_policy_config.require_in_person_description, off in
+// production). An edited template example is exempt on the client; see
+// quick/taskDetails.ts before turning the server switch on.
 export const MIN_DETAIL_LENGTH = 20;
 
 // Mirrors validateTitle's minimum.
@@ -21,6 +23,10 @@ export interface StepTaskCopyInput {
   detail: string;
   /** The first thing still stopping Next, or null when Next is enabled. */
   missingField: MissingField | null;
+  /** The details are still exactly a template's example. Default false. */
+  uneditedExample?: boolean;
+  /** The 20-letter minimum applies (see detailNeedsMinLength). Default true. */
+  needsMinLength?: boolean;
 }
 
 const plural = (n: number, word: string) => `${n} more ${word}${n === 1 ? '' : 's'}`;
@@ -35,11 +41,18 @@ export function detailRemaining(detail: string): number {
  * card. Plain words ("letters"), because the people stuck here were not
  * counting characters.
  */
-export function stepTaskHint({ title, detail, missingField }: StepTaskCopyInput): string {
+export function stepTaskHint({
+  title,
+  detail,
+  missingField,
+  uneditedExample = false,
+  needsMinLength = true,
+}: StepTaskCopyInput): string {
   if (title.length > TITLE_COUNTER_FROM) return `${title.length}/${MAX_TITLE_LENGTH}`;
   const detailLength = detail.trim().length;
   if (detailLength === 0) return 'Add what and when to continue';
-  if (detailLength < MIN_DETAIL_LENGTH) return plural(detailRemaining(detail), 'letter');
+  if (uneditedExample) return 'Change the example to continue';
+  if (needsMinLength && detailLength < MIN_DETAIL_LENGTH) return plural(detailRemaining(detail), 'letter');
   if (missingField === 'title') return 'Name the job to continue';
   if (missingField === 'contact') return 'Remove contact details to continue';
   return 'Location and reward come next';
@@ -49,7 +62,13 @@ export function stepTaskHint({ title, detail, missingField }: StepTaskCopyInput)
  * What a tap on the disabled Next says, naming the field it just moved the
  * poster to and how much is left.
  */
-export function stepTaskBlockedNotice({ title, detail, missingField }: StepTaskCopyInput): string | null {
+export function stepTaskBlockedNotice({
+  title,
+  detail,
+  missingField,
+  uneditedExample = false,
+  needsMinLength = true,
+}: StepTaskCopyInput): string | null {
   switch (missingField) {
     case 'title': {
       const length = title.trim().length;
@@ -57,6 +76,8 @@ export function stepTaskBlockedNotice({ title, detail, missingField }: StepTaskC
       return `Name the job in a few words — ${plural(MIN_TITLE_LENGTH - length, 'letter')}`;
     }
     case 'description':
+      if (uneditedExample) return 'Change the example to what you need, and when';
+      if (!needsMinLength) return 'Add a few words about what and when';
       return `Add a few words about what and when — ${plural(detailRemaining(detail), 'letter')}`;
     case 'contact':
       return 'Take out the phone number, email or link to continue';

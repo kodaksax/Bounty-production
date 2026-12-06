@@ -752,3 +752,56 @@ also fires on `account_status`, so a suspension, ban or reinstatement
 re-syncs the person. Exclude `account_flagged = true` from "external users"
 alongside `is_internal`. A person whose profile was deleted keeps the last
 value PostHog was sent.
+
+# Composer template details — 2026-12-03
+
+Flag `composer-template-details`, default ON (an unloaded or missing flag
+counts as on; set it to `false` to switch off). Code:
+`app/screens/CreateBounty/quick/taskDetails.ts`,
+`lib/experiments/composer-template-details.ts`.
+
+A task-template tap into an empty details field ("What exactly, and when?")
+now writes the template's example in as draft text and selects it. Next stays
+disabled while the details are still exactly an example. Any edit passes,
+even under 20 characters, while the title is a template title. Typed titles
+keep the 20-character minimum.
+
+## `post_validation_shown` fires only for messages on screen
+
+Before: the Task step fired `{field: 'description', rule: 'min_length'}`
+whenever the title was filled and the details were under 20 characters. That
+counted the grey hint beside Next ("Add what and when to continue"), which is
+on screen from the first render. A template tap fills the title, so the event
+fired about 40 ms after every template tap, before the poster did anything.
+There was no red line or error at that moment.
+
+Now, for the details field, it fires only when the poster can see a message:
+- the red line under the field, after it loses focus; or
+- the bold notice after a tap on the disabled Next.
+
+New `rule` value: `template_example` (details still exactly an example).
+`min_length` covers empty and short typed details. Title and contact rules
+are unchanged. Counts before and after this release are not comparable:
+split by `$app_version`.
+
+## `details_source`, `example_edited`
+
+| Property | Events | Values |
+| --- | --- | --- |
+| `details_source` | `post_next_tapped` (every step), `post_step_completed` (every step), `bounty_published` | `typed`: no example was written in. `template_example`: still exactly an example. `template_edited`: an example was written in and changed (any change, including clearing it and typing). |
+| `example_edited` | `post_step_completed` with `step_index` 1 only | `details_source = 'template_edited'`. False for typed details. |
+
+`template_example` can appear on a blocked `post_next_tapped`, but not on
+`post_step_completed` step 1 or `bounty_published`: the gate refuses it.
+`bounty_published` reads the draft snapshot taken at publish; `null` only if
+that snapshot is missing.
+
+`post_detail_typed` still fires on the first keystroke in the details field.
+With the flag on, that includes the first edit of a written-in example.
+
+## Done-when query
+
+`scripts/ops/composer-template-details-14d.sql`: every external template tap
+in the 14 days after release, and whether the same person and session reached
+`post_step_completed` step 1. Baseline 2026-11-26..12-02: 0 of 4 people
+(7 taps).
