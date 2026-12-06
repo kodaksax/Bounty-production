@@ -144,6 +144,24 @@ describe('a tap on the disabled Next', () => {
     expect(scrolls).toContainEqual({ y: 352 - 300, animated: true });
   });
 
+  it('keeps the details input in view, not the "when" chips, when the block is taller than the space', () => {
+    const { getByTestId, getByLabelText, scrolls } = renderStep({ title: 'Walk my dog', description: 'Saturday' });
+    // Largest text: 150pt left above the keyboard. The details block (label,
+    // input, chips) is 400pt tall, 120pt into a card that starts 150pt down;
+    // the input is 30–110pt into the block.
+    fireEvent(getByTestId('step-task-scroll'), 'layout', layout(150));
+    fireEvent(getByTestId('step-task-card'), 'layout', layout(700, 150));
+    fireEvent(getByTestId('step-task-detail-block'), 'layout', layout(400, 120));
+    fireEvent(getByLabelText(DETAIL_LABEL), 'layout', layout(80, 30));
+
+    fireEvent(getByLabelText(DETAIL_LABEL), 'focus');
+    act(() => jest.runOnlyPendingTimers());
+
+    // Input bottom (150 + 120 + 110) plus the 12pt margin, less the viewport,
+    // not the chips' bottom (150 + 520 + 12 - 150 = 532).
+    expect(scrolls[scrolls.length - 1]).toEqual({ y: 392 - 150, animated: true });
+  });
+
   it('keeps the notice current while the poster types, and drops it once Next enables', () => {
     const { getByTestId, getByLabelText } = renderStep({ title: 'Walk my dog', description: 'Saturday' });
     fireEvent.press(getByTestId(BLOCKED_TAP));
@@ -219,6 +237,7 @@ describe('a template tap', () => {
     fireEvent(getByLabelText(DETAIL_LABEL), 'focus');
     const pinned = getByTestId(PINNED);
     expect(within(pinned).getByLabelText('Next')).toBeTruthy();
-    expect(within(pinned).getByTestId('step-task-hint')).toHaveTextContent('Add what and when to continue');
+    // The template's example is in the field, so the hint asks for a change.
+    expect(within(pinned).getByTestId('step-task-hint')).toHaveTextContent('Change the example to continue');
   });
 });

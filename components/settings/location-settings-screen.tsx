@@ -25,6 +25,10 @@ import {
   type HunterServiceArea,
 } from '../../lib/services/hunter-service-area-service';
 import { getCurrentUserId } from '../../lib/utils/data-utils';
+import { normalizeError, type AppError } from '../../lib/utils/app-error';
+import { reportError } from '../../lib/services/monitoring';
+import { showToast } from '../../lib/toast';
+import { ErrorState } from '../ui/error-state';
 import { KeyboardAwareScrollView } from '../ui/keyboard-avoiding';
 
 const RADIUS_PRESETS: Array<{ label: string; value: number | null }> = [
@@ -69,6 +73,9 @@ export function LocationSettingsScreen({ onBack }: LocationSettingsScreenProps) 
   // Work radius (hunter_service_areas)
   const [serviceAreas, setServiceAreas] = useState<HunterServiceArea[]>([]);
   const [areasLoading, setAreasLoading] = useState(true);
+  // A failed read is not "no work radius yet": saving over it would insert a
+  // second primary area, which the server refuses every time.
+  const [areasError, setAreasError] = useState<AppError | null>(null);
   const [areasSaving, setAreasSaving] = useState(false);
   const [primaryPin, setPrimaryPin] = useState<{ latitude?: number; longitude?: number; address: string }>({
     address: '',
@@ -81,14 +88,19 @@ export function LocationSettingsScreen({ onBack }: LocationSettingsScreenProps) 
 
   const loadServiceAreas = useCallback(async () => {
     setAreasLoading(true);
+    setAreasError(null);
     try {
-      const areas = await hunterServiceAreaService.getAll();
+      const areas = await hunterServiceAreaService.getAll({ throwOnError: true });
       setServiceAreas(areas);
       const primary = areas.find((a) => a.isPrimary);
       if (primary) {
         setPrimaryPin({ latitude: primary.latitude, longitude: primary.longitude, address: primary.label });
         setPrimaryRadius(primary.radiusMiles);
       }
+    } catch (err) {
+      const appError = normalizeError(err, { operation: 'service_area.load', workflow: 'settings', kind: 'read' });
+      reportError(appError, { screen: 'settings/location', recovery: 'retry_offered' });
+      setAreasError(appError);
     } finally {
       setAreasLoading(false);
     }
@@ -119,14 +131,16 @@ export function LocationSettingsScreen({ onBack }: LocationSettingsScreenProps) 
         existingPrimaryId: primaryArea?.id,
       });
       if (saved) {
-        await loadServiceAreas();
+        // The saved row is the server's own answer: show it rather than
+        // re-reading, so a failed re-read can't hide a save that worked.
+        setServiceAreas((prev) => [saved, ...prev.filter((a) => !a.isPrimary && a.id !== saved.id)]);
       } else {
         Alert.alert('Could not save', 'Something went wrong saving your work radius. Please try again.');
       }
     } finally {
       setAreasSaving(false);
     }
-  }, [primaryPin, primaryRadius, primaryArea, loadServiceAreas]);
+  }, [primaryPin, primaryRadius, primaryArea]);
 
   const handleAddExtraArea = useCallback(
     async (value: LocationPickerValue) => {
@@ -141,6 +155,8 @@ export function LocationSettingsScreen({ onBack }: LocationSettingsScreenProps) 
       if (added) {
         setServiceAreas((prev) => [...prev, added]);
         setShowAddArea(false);
+      } else {
+        showToast({ message: "Couldn't add that service area. Check your connection and try again.", tone: 'error' });
       }
     },
     []
@@ -155,6 +171,7 @@ export function LocationSettingsScreen({ onBack }: LocationSettingsScreenProps) 
         onPress: async () => {
           const ok = await hunterServiceAreaService.remove(area.id);
           if (ok) setServiceAreas((prev) => prev.filter((a) => a.id !== area.id));
+          else showToast({ message: `Couldn't remove "${area.label}". Check your connection and try again.`, tone: 'error' });
         },
       },
     ]);
@@ -290,6 +307,13 @@ export function LocationSettingsScreen({ onBack }: LocationSettingsScreenProps) 
           <View style={s.permissionBlock}>
             {areasLoading ? (
               <ActivityIndicator color={theme.primary} />
+            ) : areasError ? (
+              <ErrorState
+                error={areasError}
+                title="We couldn't load your work radius"
+                onRetry={loadServiceAreas}
+                variant="compact"
+              />
             ) : (
               <>
                 <Text style={s.permissionFootnote}>

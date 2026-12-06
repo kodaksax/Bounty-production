@@ -1,5 +1,6 @@
 import type { BountyDraft } from 'app/hooks/useBountyDraft';
 import { analyticsService } from 'lib/services/analytics-service';
+import { detailsSourceFor } from './quick/taskDetails';
 import { findTaskTemplateByTitle } from './quick/taskTemplates';
 
 export type ComposerScreen = 'composer_task' | 'composer_location' | 'composer_pay';
@@ -21,13 +22,15 @@ export type MissingField = 'title' | 'description' | 'contact' | 'location' | 'a
 
 export type ValidationRule =
   | 'min_length'
+  // The details are still exactly a template's example (quick/taskDetails.ts).
+  | 'template_example'
   | 'contact_info'
   | 'title'
   | 'location_required'
   | 'address_unresolved'
   | 'min_amount';
 
-type DraftText = Pick<BountyDraft, 'title' | 'description'>;
+type DraftText = Pick<BountyDraft, 'title' | 'description'> & Partial<Pick<BountyDraft, 'detailExampleId'>>;
 
 // 'typed' also covers a still-empty title; `missing_field: 'title'` tells the
 // two apart.
@@ -49,6 +52,8 @@ export interface ComposerTelemetry {
   /** Call before the keystroke is applied, with the draft as it stood. */
   titleFirstTyped(step: number, draft: DraftText): void;
   detailFirstTyped(step: number, draft: DraftText): void;
+  /** Call only once the message is on screen: a red line, or the notice after
+   * a tap on a disabled button. Not for neutral hints shown from the start. */
   validationShown(args: {
     step: number;
     title: string | undefined;
@@ -74,6 +79,7 @@ export function createComposerTelemetry(): ComposerTelemetry {
         blocked,
         missing_field: missingField,
         detail_length: (draft.description || '').trim().length,
+        details_source: detailsSourceFor(draft),
         ...titleAttribution(draft.title),
         composer_screen: composerScreenForStep(step),
       });

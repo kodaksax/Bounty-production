@@ -32,7 +32,7 @@ import { bountyRequestService } from '../../../../lib/services/bounty-request-se
 import { trackWorkspacePrimaryTapped } from '../../../../lib/services/focus-analytics';
 import { useAppThemeContext } from '../../../../lib/themes/AppThemeContext';
 import { getUserFriendlyError } from '../../../../lib/utils/error-messages';
-import { type HunterActionKey } from '../../../../lib/utils/hunter-stage-copy';
+import { HUNTER_THREAD_COPY, type HunterActionKey } from '../../../../lib/utils/hunter-stage-copy';
 import { jobStage } from '../../../../lib/utils/job-stage';
 
 const FEED_ROUTE = `${ROUTES.TABS.BOUNTY_APP}?tab=bounty`;
@@ -157,7 +157,8 @@ export default function HunterFlowIndex() {
           await withdrawApplication({ bountyId: routeBountyId, currentUserId: currentUserId ?? undefined, surface: 'hunter_detail' });
           router.replace(MY_JOBS_ROUTE as never);
         } catch (err: any) {
-          Alert.alert('Could not withdraw', err?.message || 'Please try again.');
+          // The job thread's words for the same failure.
+          Alert.alert(HUNTER_THREAD_COPY.withdrawFailed, err?.message || HUNTER_THREAD_COPY.tryAgain);
         } finally {
           setBusyAction(null);
         }
@@ -193,6 +194,21 @@ export default function HunterFlowIndex() {
       { cancelable: true }
     );
   }, [routeBountyId, currentUserId, router]);
+
+  // "I can't do this job any more": the same cancellation request the work
+  // screen makes, with its guards.
+  const handleCantDo = useCallback(() => {
+    if (!routeBountyId) return;
+    if (cancellation || bounty?.status === 'cancellation_requested') {
+      setToast(HUNTER_THREAD_COPY.waitingOnReply(posterFirst ?? 'the poster'));
+      return;
+    }
+    if (hasDispute) {
+      Alert.alert('Dispute open', 'A dispute is open for this bounty, so it will be settled there instead.');
+      return;
+    }
+    router.push({ pathname: '/bounty/[id]/cancel', params: { id: routeBountyId } } as never);
+  }, [routeBountyId, cancellation, bounty?.status, hasDispute, posterFirst, router]);
 
   // The lifecycle's actions that still have a home here.
   const handlers = useMemo(() => {
@@ -275,6 +291,17 @@ export default function HunterFlowIndex() {
         case 'message':
           openThread();
           return;
+        // The work steps have their own screens; a stage shown here (when the
+        // forward above couldn't be decided) still has to lead to them.
+        case 'tell_done':
+          router.push({ pathname: '/in-progress/[bountyId]/hunter/review-and-verify', params: { bountyId: routeBountyId } } as never);
+          return;
+        case 'cant_do':
+          handleCantDo();
+          return;
+        case 'see_wallet':
+          router.push(bountyAppTabPath('wallet') as never);
+          return;
         case 'see_report':
         case 'add_info':
           handlers.view_dispute?.();
@@ -286,7 +313,7 @@ export default function HunterFlowIndex() {
           return;
       }
     },
-    [routeBountyId, view, goBack, handleWithdraw, handlers, handleDiscardApplication, openThread, router]
+    [routeBountyId, view, goBack, handleWithdraw, handlers, handleDiscardApplication, openThread, handleCantDo, router]
   );
 
   if (isAuthLoading || isLoading || forwardTarget) {

@@ -24,7 +24,12 @@ function toServiceArea(row: any): HunterServiceArea {
 }
 
 class HunterServiceAreaService {
-  async getAll(): Promise<HunterServiceArea[]> {
+  /**
+   * `throwOnError` rethrows a failed read instead of resolving `[]`, so a
+   * caller can tell "no areas yet" from "couldn't load them" (and doesn't
+   * insert a second primary over one it failed to read).
+   */
+  async getAll(options?: { throwOnError?: boolean }): Promise<HunterServiceArea[]> {
     if (!isSupabaseConfigured) return [];
     try {
       const { data, error } = await supabase
@@ -32,13 +37,11 @@ class HunterServiceAreaService {
         .select('id, label, latitude, longitude, radius_miles, is_primary, created_at')
         .order('is_primary', { ascending: false })
         .order('created_at', { ascending: true });
-      if (error) {
-        logger.error('hunter-service-area getAll error', { error });
-        return [];
-      }
+      if (error) throw error;
       return (data || []).map(toServiceArea);
     } catch (error) {
-      logger.error('hunter-service-area getAll threw', { error });
+      logger.error('hunter-service-area getAll failed', { error });
+      if (options?.throwOnError) throw error;
       return [];
     }
   }

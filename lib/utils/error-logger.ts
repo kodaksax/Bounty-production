@@ -59,22 +59,18 @@ class ErrorLogger {
   }
 
   private async loadOfflineQueue() {
+  // Entries used to be persisted here while offline, unredacted, and then
+  // discarded unsent. Remote reporting now goes through
+  // lib/services/monitoring.ts, so just clear anything an older build left.
   try {
-    const storedQueue = await AsyncStorage.getItem("error_log_queue")
-    if (storedQueue) {
-      this.offlineQueue = JSON.parse(storedQueue)
-    }
+    await AsyncStorage.removeItem("error_log_queue")
   } catch (e) {
-    console.error("Failed to load offline error log queue", e)
+    console.error("Failed to clear offline error log queue", e)
   }
 }
 
   private async saveOfflineQueue() {
-    try {
-      await AsyncStorage.setItem("error_log_queue", JSON.stringify(this.offlineQueue))
-    } catch (e) {
-      console.error("Failed to save offline error log queue", e)
-    }
+    // Kept for the online/offline bookkeeping; nothing is written to disk.
   }
 
   private processOfflineQueue() {
@@ -103,10 +99,10 @@ class ErrorLogger {
       this.logs.shift() // Remove oldest log
     }
 
-    // If offline, queue for later processing
+    // If offline, keep the in-memory backlog bounded
     if (!this.isOnline) {
       this.offlineQueue.push(entry)
-      this.saveOfflineQueue()
+      if (this.offlineQueue.length > this.maxLogSize) this.offlineQueue.shift()
     }
 
     // Normalize any Error objects in context so React Native developer overlay
@@ -150,7 +146,18 @@ class ErrorLogger {
         break
     }
 
-    // In a real app, you might send this to a logging service if online
+    // Errors also become structured, redacted, deduplicated rows in
+    // client_logs (lib/services/monitoring.ts). Required lazily: monitoring
+    // imports the Supabase client, which may itself log through here.
+    if (level === "error" || level === "critical") {
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-var-requires, global-require
+        const { reportLoggedError } = require("../services/monitoring")
+        reportLoggedError(level, message, context)
+      } catch {
+        // monitoring must never break logging
+      }
+    }
   }
 
   info(message: string, context?: Record<string, any>) {

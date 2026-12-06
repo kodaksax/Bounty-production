@@ -1,9 +1,14 @@
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { decode } from 'base64-arraybuffer'
 import { supabase as supabaseClient } from '../supabase'
+import { normalizeError } from '../utils/app-error'
 import { cacheDirectory, copyTo, readAsBase64, writeBase64ToFile } from '../utils/fs-utils'
+import { reportError } from './monitoring'
 
 const STORAGE_PREFIX = 'attachment-cache-'
+
+const UPLOAD_FAILED = "We couldn't upload this file."
+const UPLOAD_TIMEOUT_MESSAGE = 'Supabase upload timeout'
 
 const MIME_TYPE_EXTENSIONS: Record<string, string> = {
   'image/jpeg': '.jpg',
@@ -49,6 +54,14 @@ export interface UploadOptions {
    * fall back to application/octet-stream, which breaks image previews.
    */
   contentType?: string
+  /**
+   * Keep the file on this device when the remote upload fails, returning an
+   * `attachment-cache-*` key with `fallbackToLocal: true`. Off by default: such
+   * a key only opens on this device, so it must never be used for anything
+   * another person sees (chat attachments, proof of work, dispute evidence,
+   * avatars, banners, bounty photos). Without it a failed upload is a failure.
+   */
+  allowLocalFallback?: boolean
 }
 
 export interface UploadResult {
@@ -59,32 +72,51 @@ export interface UploadResult {
 }
 
 /**
- * Storage service that uses Supabase Storage as primary and AsyncStorage as fallback.
- * Handles file uploads, downloads, and caching.
+ * Storage service backed by Supabase Storage. A file is only "uploaded" once
+ * it is in the bucket; the on-device AsyncStorage copy is an explicit opt-in
+ * (`allowLocalFallback`) for files that never leave the device.
  */
 export const storageService = {
   /**
-   * Upload a file to Supabase Storage or fall back to AsyncStorage
+   * Upload a file to Supabase Storage.
    * @param fileUri - Local file URI (file://, content://, or data URI)
    * @param options - Upload options including bucket and path
-   * @returns Upload result with public URL or local cache key
+   * @returns The public URL on success; `success: false` with user-facing
+   *   copy in `error` when the file did not reach the bucket. Only with
+   *   `allowLocalFallback` can it return a local cache key instead.
    */
   async uploadFile(fileUri: string, options: UploadOptions): Promise<UploadResult> {
-    const { bucket, path, onProgress, contentType } = options
+    const { bucket, path, onProgress, contentType, allowLocalFallback = false } = options
     const uploadPath = withMimeExtension(path, contentType)
 
     try {
       // If Supabase is configured, try uploading there first
       if (supabaseClient) {
         return await this._uploadToSupabase(fileUri, bucket, uploadPath, onProgress, contentType)
-      } else {
+      } else if (allowLocalFallback) {
         console.error('[StorageService] Supabase not configured, using AsyncStorage fallback')
         return await this._saveToAsyncStorage(fileUri, uploadPath)
       }
+      throw new Error('Supabase storage is not configured')
     } catch (error) {
-      console.error('[StorageService] Upload failed, trying AsyncStorage fallback:', error)
-      // Fallback to AsyncStorage if Supabase upload fails
-      return await this._saveToAsyncStorage(fileUri, uploadPath)
+      const appError = normalizeError(error, {
+        operation: 'storage.upload',
+        workflow: 'storage',
+        // upsert to the same path: sending it again is safe
+        kind: 'write',
+        idempotent: true,
+        category: 'storage',
+        userMessage: UPLOAD_FAILED,
+        unknownOutcomeMessage: UPLOAD_FAILED,
+        metadata: { bucket },
+      })
+      reportError(appError, { recovery: allowLocalFallback ? 'none' : 'retry_offered' })
+      if (allowLocalFallback) {
+        console.error('[StorageService] Upload failed, keeping a local copy:', error)
+        return await this._saveToAsyncStorage(fileUri, uploadPath)
+      }
+      console.error('[StorageService] Upload failed:', error)
+      return { success: false, error: appError.message }
     }
   },
 
@@ -349,16 +381,17 @@ export const storageService = {
     }
 
     // Upload to Supabase Storage (ArrayBuffer upload) with timeout protection
+    const uploadRequest = supabaseClient.storage
+      .from(bucket)
+      .upload(path, arrayBuffer as any, {
+        contentType,
+        upsert: true,
+      })
     try {
       const { error } = await withTimeout(
-        supabaseClient.storage
-          .from(bucket)
-          .upload(path, arrayBuffer as any, {
-            contentType,
-            upsert: true,
-          }),
+        uploadRequest,
         30000, // 30 second timeout for upload
-        'Supabase upload timeout'
+        UPLOAD_TIMEOUT_MESSAGE
       )
 
       onProgress?.(0.9)
@@ -381,6 +414,21 @@ export const storageService = {
       }
     } catch (uploadError) {
       console.error('[StorageService] Supabase upload failed:', uploadError)
+      if (uploadError instanceof Error && uploadError.message === UPLOAD_TIMEOUT_MESSAGE) {
+        // The caller is told this upload failed. If it was only slow it can
+        // still land afterwards; remove it then, so the bucket isn't left
+        // holding a file nothing points at. Every caller builds a new
+        // timestamped path per attempt, so this never removes a retry's file.
+        const client = supabaseClient
+        uploadRequest
+          .then(result => {
+            if (!result?.error) {
+              return client.storage.from(bucket).remove([path]).then(() => undefined)
+            }
+            return undefined
+          })
+          .catch(() => {})
+      }
       throw new Error(`Upload to Supabase failed: ${uploadError instanceof Error ? uploadError.message : 'Unknown error'}`)
     }
   },

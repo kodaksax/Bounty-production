@@ -162,10 +162,9 @@ export function EmptyState({
             width: config.iconContainerSize,
             height: config.iconContainerSize,
             borderRadius: config.iconContainerSize / 2,
+            // A quiet tinted disc. The ring and the zero-offset glow it used
+            // to carry read as decoration, not depth.
             backgroundColor: withAlpha(toneColor, theme.isDark ? 0.14 : 0.1),
-            borderColor: withAlpha(toneColor, theme.isDark ? 0.35 : 0.25),
-            shadowColor: toneColor,
-            shadowOpacity: theme.isDark ? 0.4 : 0.18,
             transform: [{ scale: iconScale }],
           },
         ]}
@@ -262,10 +261,6 @@ function makeStyles(theme: AppTheme) {
       justifyContent: 'center',
       alignItems: 'center',
       marginBottom: SPACING.SECTION_GAP,
-      borderWidth: 2,
-      shadowOffset: { width: 0, height: 0 },
-      shadowRadius: 16,
-      elevation: 6,
     },
     title: {
       fontSize: TYPOGRAPHY.SIZE_LARGE,
@@ -286,8 +281,6 @@ function makeStyles(theme: AppTheme) {
       alignSelf: 'stretch',
       backgroundColor: theme.surfaceSecondary,
       borderRadius: 12,
-      borderWidth: 1,
-      borderColor: theme.border,
       paddingVertical: 12,
       paddingHorizontal: 14,
       marginBottom: SPACING.SECTION_GAP,

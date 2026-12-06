@@ -1,8 +1,10 @@
 import { useRef, useState } from 'react'
 import { Alert, Animated } from 'react-native'
+import { BountyRefundFailedError, cancelAndRefundBounty } from 'lib/services/bounty-cancel-refund'
+import { getBountyFundingRequirement } from 'lib/services/bounty-funding-service'
 import { bountyService } from 'lib/services/bounty-service'
-import { bountyPaymentsService } from 'lib/services/bounty-payments-service'
-import { stripeService } from 'lib/services/stripe-service'
+import { BountyPaymentError, bountyPaymentsService } from 'lib/services/bounty-payments-service'
+import { isPaymentOutcomeUnknown, paymentOutcomeUnknownError, stripeService } from 'lib/services/stripe-service'
 import { useStripe } from 'lib/stripe-context'
 import type { Bounty } from 'lib/services/database.types'
 import { logger } from 'lib/utils/error-logger'
@@ -37,6 +39,27 @@ export interface BountyFormData {
 
 const AMOUNT_PRESETS = [5, 10, 25, 50, 100]
 
+/** Shown when a posted bounty's money could be held, or not, and we can't tell. */
+const UNCONFIRMED_TITLE = "We couldn't confirm this bounty"
+const UNCONFIRMED_MESSAGE =
+  "It may already be posted with its money held. Check My Postings and your wallet before posting it again."
+
+/**
+ * Whether the server holds money for this bounty. 'unknown' when it can't be
+ * read: the caller must then neither delete the bounty nor say it is unfunded.
+ */
+async function readEscrowFunding(bountyId: string | number): Promise<'funded' | 'not_funded' | 'unknown'> {
+  try {
+    const { alreadyFunded, known } = await getBountyFundingRequirement(bountyId)
+    // A read the server didn't answer comes back as "already funded"; that is
+    // a fallback, not a reading.
+    if (known === false) return 'unknown'
+    return alreadyFunded ? 'funded' : 'not_funded'
+  } catch {
+    return 'unknown'
+  }
+}
+
 const defaultFormData: BountyFormData = {
   title: '',
   description: '',
@@ -55,6 +78,10 @@ interface UseBountyFormParams {
   currentUserId?: string
   balance: number
   createEscrow: (bountyId: string | number, amount: number, title: string, posterId: string) => Promise<WalletTransactionRecord>
+  /** WalletContext.refundEscrow: undoes a bounty that was posted but not funded. */
+  refundEscrow: (bountyId: string | number, title: string, refundPercentage: number) => Promise<boolean>
+  /** Re-reads the wallet balance from the server after a funding call failed. */
+  refreshWallet?: () => unknown
   isEmailVerified: boolean
   onBountyPosted?: () => void
   setActiveScreen: (screen: string) => void
@@ -66,6 +93,8 @@ export function useBountyForm({
   currentUserId,
   balance,
   createEscrow,
+  refundEscrow,
+  refreshWallet,
   isEmailVerified,
   onBountyPosted,
   setActiveScreen,
@@ -253,7 +282,12 @@ export function useBountyForm({
               ? ['requires_capture', 'succeeded']
               : ['succeeded']
             if (!acceptableStatuses.includes(confirmedIntent.status)) {
-              throw new Error('Payment was not completed. Please try again.')
+              // A decline means nothing was charged. Any other status
+              // (processing, a hold, a bank check not finished) may still
+              // become a charge, so it is not treated as a failure.
+              throw ['requires_payment_method', 'canceled'].includes(confirmedIntent.status)
+                ? new Error('Payment was not completed. Please try again.')
+                : paymentOutcomeUnknownError(confirmedIntent.id)
             }
 
             try {
@@ -267,25 +301,42 @@ export function useBountyForm({
             }
           } catch (escrowError) {
             console.error('Error charging card for bounty:', escrowError)
-            try {
-              await analyticsService.trackEvent('payment_failed', {
-                bountyId: String(bounty.id),
-                architecture: paymentArchitectureVersion === 3 ? 'v3' : 'v2',
-                stage: 'create_or_confirm',
-                ...failureEventProps(escrowError, { flow: 'bounty_publish' }),
-              })
-            } catch {
-              /* analytics is best-effort */
+            // The charge may have gone through and its result been lost.
+            const chargeUnknown = isPaymentOutcomeUnknown(escrowError)
+            if (!chargeUnknown) {
+              try {
+                await analyticsService.trackEvent('payment_failed', {
+                  bountyId: String(bounty.id),
+                  architecture: paymentArchitectureVersion === 3 ? 'v3' : 'v2',
+                  stage: 'create_or_confirm',
+                  ...failureEventProps(escrowError, { flow: 'bounty_publish' }),
+                })
+              } catch {
+                /* analytics is best-effort */
+              }
             }
+            // Cancels the PaymentIntent, or refunds it if it was captured.
+            let paymentReleased = false
             try {
-              await bountyPaymentsService.cancelBountyPayment(String(bounty.id))
-            } catch {
-              /* best-effort — the bounty delete below is the real safety net */
+              await bountyPaymentsService.cancelBountyPayment(String(bounty.id), { allowRefundPending: true })
+              paymentReleased = true
+            } catch (cancelError) {
+              // No payment row: nothing was ever charged for this bounty.
+              paymentReleased = cancelError instanceof BountyPaymentError && cancelError.code === 'no_payment'
+            }
+            if (chargeUnknown && !paymentReleased) {
+              // The card may have been charged and nothing was undone: deleting
+              // the bounty now would leave that money attached to nothing.
+              Alert.alert(UNCONFIRMED_TITLE, UNCONFIRMED_MESSAGE, [{ text: 'OK' }])
+              setIsSubmitting(false)
+              return
             }
             await bountyService.delete(bounty.id)
             Alert.alert(
-              'Payment Failed',
-              'Failed to charge your card for this bounty. The bounty has been removed.',
+              chargeUnknown ? 'Bounty Not Posted' : 'Payment Failed',
+              chargeUnknown
+                ? "We couldn't confirm your payment, so the bounty was removed. If your card was charged, that charge has been cancelled or refunded."
+                : 'Failed to charge your card for this bounty. The bounty has been removed.',
               [{ text: 'OK' }]
             )
             setIsSubmitting(false)
@@ -310,25 +361,53 @@ export function useBountyForm({
             }
           } catch (escrowError) {
             console.error('Error creating escrow:', escrowError)
-            try {
-              await analyticsService.trackEvent('payment_failed', {
-                bountyId: String(bounty.id),
-                architecture: 'v1',
-                stage: 'create_escrow',
-                ...failureEventProps(escrowError, { flow: 'bounty_publish' }),
-              })
-            } catch {
-              /* analytics is best-effort */
+            // The bounty INSERT trigger (20260518) holds the escrow in the same
+            // transaction as the bounty row, so a failed or timed-out escrow
+            // call does not mean the money is still in the wallet. Deleting the
+            // bounty then would strand the held funds. Ask the server first.
+            const funding = await readEscrowFunding(bounty.id)
+            if (funding !== 'funded') {
+              try {
+                await analyticsService.trackEvent('payment_failed', {
+                  bountyId: String(bounty.id),
+                  architecture: 'v1',
+                  stage: 'create_escrow',
+                  ...failureEventProps(escrowError, { flow: 'bounty_publish' }),
+                })
+              } catch {
+                /* analytics is best-effort */
+              }
             }
-            // If escrow creation fails, delete the bounty to maintain consistency
-            await bountyService.delete(bounty.id)
-            Alert.alert(
-              'Escrow Failed',
-              'Failed to create escrow for this bounty. The bounty has been removed.',
-              [{ text: 'OK' }]
-            )
-            setIsSubmitting(false)
-            return
+            if (funding === 'not_funded') {
+              // Nothing is held: undo the post through the same path as a
+              // poster's own cancel, which refunds anything it finds first.
+              try {
+                await cancelAndRefundBounty(bounty, { refundEscrow })
+                Alert.alert(
+                  'Escrow Failed',
+                  'Failed to create escrow for this bounty. The bounty has been removed.',
+                  [{ text: 'OK' }]
+                )
+                setIsSubmitting(false)
+                return
+              } catch (rollbackError) {
+                // Left in place (a refund that did not complete keeps it on
+                // purpose); the poster is told to check below.
+                console.error(
+                  rollbackError instanceof BountyRefundFailedError
+                    ? 'Escrow refund did not complete; bounty kept:'
+                    : 'Could not remove the unfunded bounty:',
+                  rollbackError
+                )
+              }
+            }
+            void refreshWallet?.()
+            if (funding !== 'funded') {
+              Alert.alert(UNCONFIRMED_TITLE, UNCONFIRMED_MESSAGE, [{ text: 'OK' }])
+              setIsSubmitting(false)
+              return
+            }
+            // Funded after all: the money is held, so the bounty is posted.
           }
         }
       }

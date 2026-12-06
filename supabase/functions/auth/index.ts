@@ -179,7 +179,20 @@ Deno.serve(async (req: Request): Promise<Response> => {
         if (msg.includes('already registered') || msg.includes('already exists')) {
           return jsonResponse({ error: 'Email already registered' }, 409);
         }
-        return jsonResponse({ error: error.message || 'Failed to create account' }, 400);
+        // GoTrue's text goes to the log above, not to the app: only its
+        // password-policy sentences are written for the person signing up.
+        const code = String((error as any).code ?? '');
+        if (code === 'weak_password' || msg.startsWith('password')) {
+          return jsonResponse({ error: error.message, code: 'weak_password' }, 400);
+        }
+        if (code === 'email_address_invalid' || code === 'validation_failed' || msg.includes('invalid email')) {
+          return jsonResponse({ error: 'Enter a valid email address.', code: 'invalid_email' }, 400);
+        }
+        const status = typeof error.status === 'number' && error.status >= 500 ? 502 : 400;
+        return jsonResponse(
+          { error: "We couldn't create your account. Please try again.", code: code || 'create_user_failed' },
+          status
+        );
       }
 
       if (!data?.user?.id) {
@@ -314,7 +327,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       const err = error as { message?: string };
       console.error('[auth] Unexpected error:', err);
       return jsonResponse(
-        { success: false, message: err.message ?? 'Unexpected error deleting account.' },
+        { success: false, message: "We couldn't delete your account. Please try again or contact support." },
         500
       );
     }

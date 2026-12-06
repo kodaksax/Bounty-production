@@ -26,6 +26,7 @@ describe('cancellationService.acceptCancellation refund gating', () => {
     requesterId: 'u1',
     requesterType: 'poster' as const,
     refundPercentage: 100,
+    status: 'pending' as const,
   };
 
   beforeEach(() => {
@@ -33,8 +34,13 @@ describe('cancellationService.acceptCancellation refund gating', () => {
     jest.spyOn(cancellationService, 'getCancellationById').mockResolvedValue(cancellation as any);
     jest.spyOn(cancellationService, 'updateUserStats').mockResolvedValue(undefined as any);
     (bountyService.getById as jest.Mock).mockResolvedValue({ id: 'b1', amount: 50, title: 't' });
+    // update(...).eq('id').eq('status', 'pending').select('id')
     (supabase.from as jest.Mock).mockReturnValue({
-      update: jest.fn(() => ({ eq: jest.fn(() => Promise.resolve({ error: null })) })),
+      update: jest.fn(() => ({
+        eq: jest.fn(() => ({
+          eq: jest.fn(() => ({ select: jest.fn(() => Promise.resolve({ data: [{ id: 'c1' }], error: null })) })),
+        })),
+      })),
     });
   });
 

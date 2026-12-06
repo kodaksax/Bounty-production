@@ -7,7 +7,7 @@ jest.mock('../../../lib/services/analytics-service', () => ({
   analyticsService: { trackEvent: jest.fn(() => Promise.resolve()) },
 }));
 
-import { approveAndRelease } from '../../../lib/services/completion-approval';
+import { ApprovalNotRecordedError, approveAndRelease } from '../../../lib/services/completion-approval';
 import { analyticsService } from '../../../lib/services/analytics-service';
 
 const trackEvent = analyticsService.trackEvent as jest.Mock;
@@ -261,5 +261,56 @@ describe('approveAndRelease duplicate protection', () => {
     await expect(approveAndRelease(opts)).resolves.toBe(false);
     await expect(approveAndRelease(opts)).resolves.toBe(true);
     expect(releaseFn).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('approveAndRelease after the money moved (POS-15)', () => {
+  test('an approval error after a release says the payment was released, without the raw error', async () => {
+    const pgError = Object.assign(new Error('new row violates row-level security policy for table "completion_submissions"'), {
+      code: '42501',
+    });
+    const outcome = approveAndRelease({
+      bountyId: 'nr-1',
+      hunterId: 'h',
+      title: 't',
+      isForHonor: false,
+      releaseFn: jest.fn(async () => true),
+      approveFn: jest.fn(async () => {
+        throw pgError;
+      }),
+    });
+    await expect(outcome).rejects.toBeInstanceOf(ApprovalNotRecordedError);
+    await expect(outcome).rejects.toMatchObject({ name: 'ApprovalNotRecordedError', released: true });
+    await expect(outcome).rejects.not.toThrow(/row-level security/);
+  });
+
+  test('a non-Error approval failure after a release is not reported as "not confirmed"', async () => {
+    await expect(
+      approveAndRelease({
+        bountyId: 'nr-2',
+        hunterId: 'h',
+        title: 't',
+        isForHonor: false,
+        releaseFn: jest.fn(async () => true),
+        approveFn: jest.fn(async () => {
+          throw { code: '42501', message: 'permission denied' };
+        }),
+      })
+    ).rejects.toBeInstanceOf(ApprovalNotRecordedError);
+  });
+
+  test('a release error is still passed on unchanged (nothing moved)', async () => {
+    await expect(
+      approveAndRelease({
+        bountyId: 'nr-3',
+        hunterId: 'h',
+        title: 't',
+        isForHonor: false,
+        releaseFn: jest.fn(async () => {
+          throw new Error('The hunter has not set up their payout account.');
+        }),
+        approveFn: jest.fn(async () => true),
+      })
+    ).rejects.toThrow('The hunter has not set up their payout account.');
   });
 });

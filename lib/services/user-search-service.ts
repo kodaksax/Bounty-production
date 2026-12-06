@@ -5,9 +5,16 @@ import { logger } from '../utils/error-logger';
 
 export const userSearchService = {
   /**
-   * Search users with advanced filtering and sorting
+   * Search users with advanced filtering and sorting.
+   *
+   * A failed search resolves as an empty page by default; `throwOnError`
+   * rethrows it so the caller can show "search failed" instead of "No users
+   * found".
    */
-  async searchUsers(filters: UserSearchFilters): Promise<SearchResult<UserProfile>> {
+  async searchUsers(
+    filters: UserSearchFilters,
+    opts?: { throwOnError?: boolean }
+  ): Promise<SearchResult<UserProfile>> {
     try {
       if (!isSupabaseConfigured) {
         // Return mock data when Supabase is not configured
@@ -112,6 +119,7 @@ export const userSearchService = {
       };
     } catch (error) {
       logger.error('searchUsers failed', { error, filters });
+      if (opts?.throwOnError) throw error;
       return {
         results: [],
         total: 0,

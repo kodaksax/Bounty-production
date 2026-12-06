@@ -32,6 +32,7 @@ jest.mock('../../../lib/posthog', () => ({
 }));
 
 import {
+    AUTH_FETCH_MAX_ATTEMPTS,
     AUTH_FETCH_TIMEOUT_MS,
     authFetchWithTimeout,
     isAuthUrl,
@@ -206,6 +207,48 @@ describe('authFetchWithTimeout — auth URLs (timeout path)', () => {
 
     await rejection;
     expect(injectedSignal?.aborted).toBe(true);
+  });
+
+  function hangingFetch() {
+    return jest.fn().mockImplementation((_input: any, init: any) => {
+      return new Promise<Response>((_, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          reject(new DOMException('The operation was aborted.', 'AbortError'));
+        });
+      });
+    });
+  }
+
+  it.each([
+    ['otp', 'https://abcdef.supabase.co/auth/v1/otp'],
+    ['signup', 'https://abcdef.supabase.co/auth/v1/signup'],
+    ['verify', 'https://abcdef.supabase.co/auth/v1/verify'],
+    ['password grant', 'https://abcdef.supabase.co/auth/v1/token?grant_type=password'],
+  ])('sends a timed-out %s POST only once (it may already have been handled)', async (_name, url) => {
+    const mockFetch = hangingFetch();
+    global.fetch = mockFetch;
+
+    const promise = authFetchWithTimeout(url, { method: 'POST' });
+    const rejection = expect(promise).rejects.toMatchObject({ name: 'AbortError' });
+    await jest.advanceTimersByTimeAsync(AUTH_FETCH_TIMEOUT_MS * 2 + 100);
+    await rejection;
+
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['refresh grant POST', 'https://abcdef.supabase.co/auth/v1/token?grant_type=refresh_token', 'POST'],
+    ['user GET', 'https://abcdef.supabase.co/auth/v1/user', 'GET'],
+  ])('retries a timed-out %s once', async (_name, url, method) => {
+    const mockFetch = hangingFetch();
+    global.fetch = mockFetch;
+
+    const promise = authFetchWithTimeout(url, { method });
+    const rejection = expect(promise).rejects.toMatchObject({ name: 'AbortError' });
+    await jest.advanceTimersByTimeAsync(AUTH_FETCH_TIMEOUT_MS * 2 + 100);
+    await rejection;
+
+    expect(mockFetch).toHaveBeenCalledTimes(AUTH_FETCH_MAX_ATTEMPTS);
   });
 
   it('does NOT abort non-auth requests when the same timer fires', async () => {

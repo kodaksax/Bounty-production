@@ -3,6 +3,8 @@ import { logger } from 'lib/utils/error-logger';
 import { isPhase2Bounty, isStripeNativeBounty, isV3Bounty } from 'lib/utils/payment-architecture';
 import type { BountyDispute, DisputeEvidence, LocalDisputeEvidence } from '../types';
 import { analyticsService } from './analytics-service';
+import { reportError } from './monitoring';
+import { isTransportFailure, normalizeError } from '../utils/app-error';
 import { failureEventProps } from '../utils/stripe-error';
 import { bountyPaymentsService } from './bounty-payments-service';
 import { bountyService } from './bounty-service';
@@ -110,6 +112,104 @@ function normalizeDisputeIdParam(id: string | number): number | string {
     if (Number.isInteger(n)) return n;
   }
   return id;
+}
+
+/**
+ * A dispute this client just opened, plus what didn't fully happen with it.
+ */
+export type CreatedDispute = BountyDispute & {
+  /**
+   * false: the dispute exists but its hold could not be placed (only on the
+   * fallback path for a database without create_cancellation_dispute). The
+   * failure has been reported for support.
+   */
+  holdPlaced?: boolean;
+  /** Evidence items that did not save (createWorkflowDispute). */
+  failedEvidence?: LocalDisputeEvidence[];
+};
+
+/**
+ * createWorkflowDispute found an open or under-review dispute on the bounty,
+ * often opened by the other party. Trying again can never succeed: take the
+ * user to `existingDisputeId` instead.
+ */
+export class DisputeAlreadyActiveError extends Error {
+  readonly code = 'dispute_already_active';
+  readonly status = 409;
+  readonly existingDisputeId: string;
+
+  constructor(existingDisputeId: string) {
+    super('A dispute is already active for this bounty');
+    this.name = 'DisputeAlreadyActiveError';
+    this.existingDisputeId = existingDisputeId;
+  }
+}
+
+/** PostgREST could not find the RPC (not deployed to this database yet). */
+function isMissingFunction(error: unknown): boolean {
+  const code = String((error as { code?: unknown } | null)?.code ?? '');
+  return code === 'PGRST202' || code === '42883';
+}
+
+/**
+ * The pre-20261204140000 way to open a cancellation dispute: insert, then
+ * place the hold in a second request. Kept as the fallback while
+ * create_cancellation_dispute is not deployed.
+ *
+ * Participants can't delete disputes (no DELETE grant or policy since
+ * 20261001120000, and fn_bounty_disputes_guard refuses it), so a failed hold
+ * can't be undone from here. The delete is still attempted for databases
+ * that allow it, and its result is checked rather than assumed.
+ */
+async function insertDisputeThenHold(
+  disputeData: Record<string, unknown>,
+  cancellationId: string
+): Promise<{ row: any; holdPlaced: boolean } | null> {
+  const { data, error } = await supabase
+    .from('bounty_disputes')
+    .insert(disputeData)
+    .select('*')
+    .single();
+
+  if (error || !data) {
+    logger.error('Error creating dispute', { error, disputeData, data });
+    return null;
+  }
+
+  const { error: holdError } = await supabase.rpc('fn_open_dispute_hold', {
+    p_dispute_id: normalizeDisputeIdParam(data.id),
+  });
+  if (!holdError) return { row: data, holdPlaced: true };
+
+  const { data: deleted, error: deleteError } = await supabase
+    .from('bounty_disputes')
+    .delete()
+    .eq('id', data.id)
+    .select('id');
+  if (!deleteError && Array.isArray(deleted) && deleted.length > 0) {
+    logger.error('Dispute hold failed; dispute rolled back', { error: holdError, disputeId: data.id });
+    return null;
+  }
+
+  // The dispute is open and stays open. Say so, and get it to support.
+  logger.error('Dispute hold failed and the dispute could not be rolled back', {
+    error: holdError,
+    deleteError,
+    disputeId: data.id,
+  });
+  reportError(
+    {
+      ...normalizeError(holdError, {
+        operation: 'dispute.open_hold',
+        workflow: 'dispute',
+        kind: 'write',
+        metadata: { dispute_id: String(data.id), cancellation_id: String(cancellationId) },
+      }),
+      severity: 'critical',
+    },
+    { screen: 'dispute-service', recovery: 'none' }
+  );
+  return { row: data, holdPlaced: false };
 }
 
 /**
@@ -419,7 +519,7 @@ export const disputeService = {
     initiatorId: string,
     reason: string,
     evidence?: LocalDisputeEvidence[]
-  ): Promise<BountyDispute | null> {
+  ): Promise<CreatedDispute | null> {
     try {
       if (!isSupabaseConfigured) {
         throw new Error('Supabase not configured');
@@ -446,32 +546,44 @@ export const disputeService = {
         status: 'open',
       };
 
-      // Create the dispute record first. If this fails, do not touch the cancellation.
-      const { data, error } = await supabase
-        .from('bounty_disputes')
-        .insert(disputeData)
-        .select('*')
-        .single();
+      // Insert the dispute and place its hold (freezing the poster's wallet
+      // balance) in one transaction: if the hold fails, no dispute is left
+      // behind, so a failure here means nothing was created and trying again
+      // is safe. See 20261204140000_create_cancellation_dispute.sql.
+      let data: any = null;
+      let holdPlaced = true;
+      const { data: created, error: createError } = await (supabase as any).rpc(
+        'create_cancellation_dispute',
+        { p_cancellation_id: cancellationId, p_initiator_id: initiatorId, p_reason: reason }
+      );
+      const createdRow = Array.isArray(created) ? created[0] : created;
 
-      if (error || !data) {
-        logger.error('Error creating dispute', { error, disputeData, data });
-        return null;
-      }
-
-      // Explicitly call fn_open_dispute_hold to freeze the poster's wallet balance.
-      // If the hold cannot be placed, roll back by deleting the dispute and return null
-      // so the caller is not left with an orphaned dispute that has no escrow hold.
-      const _pDisputeId = normalizeDisputeIdParam(data.id);
-      const { error: holdError } = await supabase.rpc('fn_open_dispute_hold', {
-        p_dispute_id: _pDisputeId,
-      });
-
-      if (holdError) {
-        logger.error('Error placing dispute hold; rolling back dispute', {
-          error: holdError,
-          disputeId: data.id,
-        });
-        await supabase.from('bounty_disputes').delete().eq('id', data.id);
+      if (!createError && createdRow) {
+        data = createdRow;
+      } else if (createError && isMissingFunction(createError)) {
+        const legacy = await insertDisputeThenHold(disputeData, cancellationId);
+        if (!legacy) return null;
+        data = legacy.row;
+        holdPlaced = legacy.holdPlaced;
+      } else if (createError && isTransportFailure(createError)) {
+        // The call may have landed before the connection dropped. Look before
+        // reporting a failure, so trying again doesn't open a second dispute.
+        const { data: landed } = await supabase
+          .from('bounty_disputes')
+          .select('*')
+          .eq('cancellation_id', cancellationId)
+          .eq('initiator_id', initiatorId)
+          .in('status', ['open', 'under_review'])
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (!landed) {
+          logger.error('Error creating dispute', { error: createError, cancellationId });
+          return null;
+        }
+        data = landed;
+      } else {
+        logger.error('Error creating dispute', { error: createError, cancellationId });
         return null;
       }
 
@@ -506,9 +618,9 @@ export const disputeService = {
         updatedAt: data.updated_at,
       };
 
-      // Funnel: dispute opened. Emit after the wallet hold has been placed
-      // and the cancellation has been linked, so we only count fully-formed
-      // disputes (not rolled-back orphan inserts).
+      // Funnel: dispute opened. Emit once the dispute exists for good and
+      // the cancellation has been linked, so we only count real disputes
+      // (not rolled-back inserts).
       try {
         await analyticsService.trackEvent('dispute_started', {
           dispute_id: String(data.id),
@@ -566,7 +678,7 @@ export const disputeService = {
         logger.error('Error sending dispute creation notifications', { error: notifError });
       }
 
-      return dispute;
+      return holdPlaced ? dispute : { ...dispute, holdPlaced: false };
     } catch (err) {
       const error = err instanceof Error ? err : new Error('Unknown error');
       logger.error('Error in createDispute', {
@@ -1954,6 +2066,10 @@ export const disputeService = {
   /**
    * Create a workflow-stage dispute (no cancellation required).
    * Can be initiated by either poster or hunter during 'in_progress' or 'review_verify' stages.
+   *
+   * Returns null when the dispute could not be created. Throws
+   * DisputeAlreadyActiveError when the bounty already has one. Evidence that
+   * did not save is returned in `failedEvidence`: the dispute exists either way.
    */
   async createWorkflowDispute(
     bountyId: string,
@@ -1963,7 +2079,7 @@ export const disputeService = {
     reason: string,
     evidence?: LocalDisputeEvidence[],
     reasonCode?: DisputeReasonCode
-  ): Promise<BountyDispute | null> {
+  ): Promise<CreatedDispute | null> {
     try {
       if (!isSupabaseConfigured) {
         throw new Error('Supabase not configured');
@@ -1976,7 +2092,7 @@ export const disputeService = {
           bountyId,
           existingId: existing.id,
         });
-        throw new Error('A dispute is already active for this bounty');
+        throw new DisputeAlreadyActiveError(String(existing.id));
       }
 
       const disputeData: Record<string, unknown> = {
@@ -2051,14 +2167,17 @@ export const disputeService = {
         /* analytics is best-effort */
       }
 
-      // Upload evidence items if provided
+      // Upload evidence items if provided. uploadEvidence reports failure by
+      // returning false; keep what didn't save so the caller can say so.
+      const failedEvidence: LocalDisputeEvidence[] = [];
       if (evidence && evidence.length > 0) {
         for (const ev of evidence) {
-          await this.uploadEvidence(dispute.id, initiatorId, {
+          const saved = await this.uploadEvidence(dispute.id, initiatorId, {
             type: ev.type,
             content: ev.content,
             description: ev.description,
           });
+          if (!saved) failedEvidence.push(ev);
         }
       }
 
@@ -2089,8 +2208,10 @@ export const disputeService = {
         respondentId,
       });
 
-      return dispute;
+      return failedEvidence.length > 0 ? { ...dispute, failedEvidence } : dispute;
     } catch (err) {
+      // Not a failure to retry: the caller routes to the existing dispute.
+      if (err instanceof DisputeAlreadyActiveError) throw err;
       const error = err instanceof Error ? err : new Error('Unknown error');
       logger.error('Error in createWorkflowDispute', {
         bountyId,

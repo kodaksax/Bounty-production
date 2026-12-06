@@ -18,14 +18,11 @@ import {
 import { useIsScreenFocused } from '../../../../hooks/useRouteFocus';
 import { DEFAULT_OVERLAY_KEY, useTopInsetOverlay } from '../../../../lib/context/TopInsetOverlayContext';
 import { pageTranslateX, useTabPager } from '../../../../components/ui/tab-pager';
+import { useComposerTemplateDetails } from '../../../../lib/experiments/composer-template-details';
 import { usePaymentPromiseCopy } from '../../../../lib/experiments/payment-promise-copy';
 import { analyticsService } from '../../../../lib/services/analytics-service';
 import { paymentPromiseStrings } from '../../../../lib/strings/payment-promise';
-import {
-  validateContactInfo,
-  validateDescription,
-  validateTitle,
-} from '../../../../lib/utils/bounty-validation';
+import { validateContactInfo, validateTitle } from '../../../../lib/utils/bounty-validation';
 import { useAppThemeContext } from '../../../../lib/themes/AppThemeContext';
 import type { AppTheme } from '../../../../lib/themes/types';
 import { InfoTooltip } from '../../../../components/ui/tooltip';
@@ -36,6 +33,8 @@ import { StepProgressRow, useStepEntrance } from './QuickStepLayout';
 import { SuggestionPlaceholder } from './SuggestionPlaceholder';
 import { withAlpha } from '../../../../lib/utils';
 import { findTaskTemplateByTitle, TASK_TEMPLATES, type TaskTemplate } from './taskTemplates';
+import { detailNeedsMinLength, isTemplateExample, validateTaskDetail } from './taskDetails';
+import { applyWhenChip, selectedWhenChip, WHEN_CHIPS, type WhenChip } from './whenChips';
 import {
   MAX_TITLE_LENGTH as MAX_LENGTH,
   MIN_DETAIL_LENGTH,
@@ -66,6 +65,13 @@ const FIELD_MARGIN = 12;
 // re-pin the footer for a frame in between.
 const BLUR_SETTLE_MS = 120;
 
+// How long after the composer opens from Search the details are focused.
+const OPEN_FOCUS_DELAY_MS = 300;
+
+// A details focus this soon after the focus asked for on open is that focus,
+// not a tap: it isn't reported as the poster's first interaction.
+const OPEN_FOCUS_WINDOW_MS = 1000;
+
 interface Box {
   y: number;
   height: number;
@@ -90,6 +96,11 @@ interface StepTaskProps {
   topInset?: number;
   /** Drop-off events. Omitted while the flow is preloaded off-screen. */
   telemetry?: ComposerTelemetry;
+  /** Focus the details field once, as the step opens: the title is already
+   * filled (Search's "Post this"), so the details are what's left. */
+  focusDetailOnOpen?: boolean;
+  /** Called once that focus has been asked for. */
+  onFocusDetailOnOpenDone?: () => void;
   step: number;
   totalSteps: number;
 }
@@ -100,9 +111,19 @@ interface StepTaskProps {
  * description) and the Next button, and a list of concrete task templates
  * below. Tapping a template prefills title, category and a suggested price,
  * then stays here and focuses the details field: a template alone used to be
- * a four-tap path to a title-only listing (SBA-03). Next stays disabled until
- * the details have at least 20 characters, for templates and typed titles
- * alike.
+ * a four-tap path to a title-only listing (SBA-03).
+ *
+ * With the composer-template-details flag on (the default), a template tap
+ * into an empty details field writes the template's example there as real
+ * text and selects it, so the first keystroke replaces it. Next stays
+ * disabled while the details are still exactly an example; any edit passes,
+ * even under 20 characters. A typed title keeps the 20-character minimum
+ * (quick/taskDetails.ts).
+ *
+ * Under the details, "When do you need it?" chips (Today, Tomorrow, ...)
+ * write the chosen time into the details as an editable sentence ("Take
+ * trash to dump, tomorrow."), so a short request in the poster's own words
+ * can reach the 20 letters with a real answer (quick/whenChips.ts).
  *
  * Unlike the later steps this doesn't use QuickStepLayout: at rest the CTA
  * lives in the card next to the fields. While a field is focused it moves to
@@ -114,9 +135,10 @@ interface StepTaskProps {
  * A tap on the disabled Next moves focus to the first field still missing
  * and says, in words, what it needs.
  */
-export function StepTask({ draft, onUpdate, onNext, onFieldFocus, onClose, tintStatusBar = true, topInset = 0, telemetry, step, totalSteps }: StepTaskProps) {
+export function StepTask({ draft, onUpdate, onNext, onFieldFocus, onClose, tintStatusBar = true, topInset = 0, telemetry, focusDetailOnOpen = false, onFocusDetailOnOpenDone, step, totalSteps }: StepTaskProps) {
   const { theme } = useAppThemeContext();
   const showPaymentPromise = usePaymentPromiseCopy();
+  const templateDetailsOn = useComposerTemplateDetails();
   // Scales off the viewport width so the headline stays proportionate from
   // small phones up to tablets. 375 is the reference width.
   const { width } = useWindowDimensions();
@@ -131,6 +153,8 @@ export function StepTask({ draft, onUpdate, onNext, onFieldFocus, onClose, tintS
   const [focusedField, setFocusedField] = useState<Field | null>(null);
   const focusedFieldRef = useRef<Field | null>(null);
   const blurTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // When the focus asked for on open (focusDetailOnOpen) was requested.
+  const openFocusAtRef = useRef(0);
   // Set by a tap on the disabled Next; cleared once Next is enabled.
   const [blockedTapped, setBlockedTapped] = useState(false);
 
@@ -166,7 +190,11 @@ export function StepTask({ draft, onUpdate, onNext, onFieldFocus, onClose, tintS
   const isEmpty = length === 0;
   const detail = draft.description || '';
   const detailLength = detail.trim().length;
-  const detailError = validateDescription(detail);
+  const detailError = validateTaskDetail(draft);
+  // Still exactly a template's example: shown with its "Example" label and
+  // selected on focus, and Next stays disabled.
+  const uneditedExample = isTemplateExample(detail);
+  const needsMinLength = detailNeedsMinLength(draft);
   // Checked here rather than only at publish, where it surfaces as a generic
   // failure after the poster has already picked a location and price.
   const contactError = validateContactInfo(draft.title, detail);
@@ -206,9 +234,11 @@ export function StepTask({ draft, onUpdate, onNext, onFieldFocus, onClose, tintS
     cardY: number;
     title: Box | null;
     description: Box | null;
+    // The details input inside the description block, relative to it.
+    detailInput: Box | null;
     viewport: number;
     scrollY: number;
-  }>({ cardY: 0, title: null, description: null, viewport: 0, scrollY: 0 });
+  }>({ cardY: 0, title: null, description: null, detailInput: null, viewport: 0, scrollY: 0 });
 
   // Scrolls only as far as needed. A field taller than the space left above
   // the keyboard keeps its end (where the caret is) in view.
@@ -217,7 +247,13 @@ export function StepTask({ draft, onUpdate, onNext, onFieldFocus, onClose, tintS
     const box = g[field];
     if (!box || g.viewport <= 0) return;
     const top = g.cardY + box.y - FIELD_MARGIN;
-    const bottom = g.cardY + box.y + box.height + FIELD_MARGIN;
+    let bottom = g.cardY + box.y + box.height + FIELD_MARGIN;
+    // The details block also holds the "when" chips. When it can't all fit
+    // (large text, small screen), keep the input itself in view, not the
+    // chips below it.
+    if (field === 'description' && bottom - top > g.viewport && g.detailInput) {
+      bottom = g.cardY + box.y + g.detailInput.y + g.detailInput.height + FIELD_MARGIN;
+    }
     let target: number | null = null;
     if (bottom - top > g.viewport) target = bottom - g.viewport;
     else if (top < g.scrollY) target = top;
@@ -242,6 +278,11 @@ export function StepTask({ draft, onUpdate, onNext, onFieldFocus, onClose, tintS
   const handleCardLayout = (e: LayoutChangeEvent) => {
     geometryRef.current.cardY = e.nativeEvent.layout.y;
   };
+  const handleDetailInputLayout = (e: LayoutChangeEvent) => {
+    const { y, height } = e.nativeEvent.layout;
+    geometryRef.current.detailInput = { y, height };
+    if (focusedFieldRef.current === 'description') ensureFieldVisible('description');
+  };
   const fieldLayout = (field: Field) => (e: LayoutChangeEvent) => {
     const { y, height } = e.nativeEvent.layout;
     geometryRef.current[field] = { y, height };
@@ -255,7 +296,11 @@ export function StepTask({ draft, onUpdate, onNext, onFieldFocus, onClose, tintS
     }
     focusedFieldRef.current = field;
     setFocusedField(field);
-    onFieldFocus?.(field);
+    const openFocus = field === 'description' && Date.now() - openFocusAtRef.current < OPEN_FOCUS_WINDOW_MS;
+    openFocusAtRef.current = 0;
+    // post_field_focused / post_started mean the poster did something; a
+    // focus the app made on open is not that.
+    if (!openFocus) onFieldFocus?.(field);
     setTimeout(() => ensureFieldVisible(field), 0);
   };
 
@@ -295,7 +340,7 @@ export function StepTask({ draft, onUpdate, onNext, onFieldFocus, onClose, tintS
         : missingField === 'contact'
           ? contactField
           : null;
-  const copyInput = { title: draft.title || '', detail, missingField };
+  const copyInput = { title: draft.title || '', detail, missingField, uneditedExample, needsMinLength };
   const blockedNotice = blockedTapped && !canContinue ? stepTaskBlockedNotice(copyInput) : null;
 
   useEffect(() => {
@@ -312,20 +357,24 @@ export function StepTask({ draft, onUpdate, onNext, onFieldFocus, onClose, tintS
 
   const titleErrorShown = touched && !!error && !isEmpty;
   const contactErrorShown = !!contactError;
-  // The card's "Add what and when" / "N more characters" hint, or the red line
-  // under the field. The hint gives way to the character counter on long titles.
-  const detailLengthShown =
-    !contactError &&
-    ((length <= 90 && detailLength < MIN_DETAIL_LENGTH) ||
-      (detailTouched && !!detailError && detailLength > 0));
+  // The red line under the details, which waits for the field to lose focus.
+  const detailErrorShown = !contactError && detailTouched && !!detailError && detailLength > 0;
+  // A message about the details the poster can actually see: the red line, or
+  // the bold notice after a tap on the disabled Next. Not the grey hint beside
+  // Next ("Add what and when to continue"), which is there from the first
+  // render: counting it made post_validation_shown fire ~40 ms after every
+  // template tap, before the poster had done anything.
+  const detailMessageShown =
+    detailErrorShown || (!!blockedNotice && missingField === 'description');
+  const detailRule = uneditedExample ? 'template_example' : 'min_length';
 
   useEffect(() => {
     if (!telemetry) return;
     const title = draft.title;
     if (titleErrorShown) telemetry.validationShown({ step, title, field: 'title', rule: 'title' });
     if (contactErrorShown) telemetry.validationShown({ step, title, field: 'contact', rule: 'contact_info' });
-    if (detailLengthShown) telemetry.validationShown({ step, title, field: 'description', rule: 'min_length' });
-  }, [telemetry, step, draft.title, titleErrorShown, contactErrorShown, detailLengthShown]);
+    if (detailMessageShown) telemetry.validationShown({ step, title, field: 'description', rule: detailRule });
+  }, [telemetry, step, draft.title, titleErrorShown, contactErrorShown, detailMessageShown, detailRule]);
 
   const cardHint = blockedNotice ?? stepTaskHint(copyInput);
   // While a field is focused the footer is pinned to the bottom of the step,
@@ -346,14 +395,43 @@ export function StepTask({ draft, onUpdate, onNext, onFieldFocus, onClose, tintS
     trackTrustContentViewed('how_it_works', composerScreen, { composer_screen: composerScreen, term });
   };
 
+  // ---- text written into the details for the poster ----
+  // Set by a template tap that wrote its example into the details (select it
+  // all, so the first keystroke replaces it) or by a "when" chip (caret at
+  // the end, to keep typing). Applied once that text reaches the field: the
+  // draft update lands a render later.
+  const pendingSelectionRef = useRef<{ text: string; start: number; end: number } | null>(null);
+  useEffect(() => {
+    const pending = pendingSelectionRef.current;
+    if (!pending || detail !== pending.text) return;
+    pendingSelectionRef.current = null;
+    const timer = setTimeout(() => {
+      // Native TextInput has setSelection; on web the ref is the <textarea>.
+      const node = detailInputRef.current as unknown as {
+        setSelection?: (start: number, end: number) => void;
+        setSelectionRange?: (start: number, end: number) => void;
+      } | null;
+      if (node?.setSelection) node.setSelection(pending.start, pending.end);
+      else node?.setSelectionRange?.(pending.start, pending.end);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [detail]);
+
   const handleTemplate = (template: TaskTemplate) => {
     onFieldFocus?.('template');
+    // Only into an empty field, or over another template's untouched example:
+    // anything the poster wrote is kept.
+    const writeExample = templateDetailsOn && (detailLength === 0 || uneditedExample);
+    if (writeExample) {
+      pendingSelectionRef.current = { text: template.detailExample, start: 0, end: template.detailExample.length };
+    }
     onUpdate({
       title: template.title,
       category: template.category,
       requirements: undefined,
       amount: template.amount,
       isForHonor: false,
+      ...(writeExample ? { description: template.detailExample, detailExampleId: template.id } : {}),
     });
     analyticsService.trackEvent('category_selected', {
       surface: 'create_flow',
@@ -375,6 +453,44 @@ export function StepTask({ draft, onUpdate, onNext, onFieldFocus, onClose, tintS
     // field, and focusing it pins Next above the keyboard.
     focusDetail();
   };
+
+  // ---- "When do you need it?" ----
+  const selectedWhen = selectedWhenChip(detail, draft.whenChipId);
+
+  const handleWhenChip = (chip: WhenChip) => {
+    const next = applyWhenChip(chip, {
+      title: draft.title || '',
+      detail,
+      previousChipId: draft.whenChipId,
+      detailIsExample: uneditedExample,
+    });
+    if (next !== null && next !== detail) {
+      pendingSelectionRef.current = { text: next, start: next.length, end: next.length };
+      onUpdate({ description: next, whenChipId: chip.id });
+    }
+    // Lengths only: the details can hold an address or a phone number.
+    analyticsService.trackEvent('post_when_chip_tapped', {
+      surface: 'create_flow',
+      chip: chip.id,
+      details_length_after: (next ?? detail).trim().length,
+      composer_screen: composerScreen,
+    });
+    focusDetail();
+  };
+
+  // Once per open, a beat after the tab switch so the keyboard doesn't open
+  // while the shell is still laying out the Post tab.
+  useEffect(() => {
+    if (!focusDetailOnOpen) return;
+    const timer = setTimeout(() => {
+      openFocusAtRef.current = Date.now();
+      focusDetail();
+      onFocusDetailOnOpenDone?.();
+    }, OPEN_FOCUS_DELAY_MS);
+    return () => clearTimeout(timer);
+    // focusDetail reads only refs; the open is what this waits for.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusDetailOnOpen]);
 
   const footer = (
     <>
@@ -481,29 +597,71 @@ export function StepTask({ draft, onUpdate, onNext, onFieldFocus, onClose, tintS
             <Text style={styles.detailLabel}>
               What exactly, and when?
             </Text>
+            {uneditedExample ? (
+              <Text style={styles.exampleLabel} testID="step-task-example-label">
+                Example — change it to your task
+              </Text>
+            ) : null}
             <TextInput
               ref={detailInputRef}
               value={detail}
               onChangeText={handleDetailChange}
               onFocus={() => handleFieldFocus('description')}
               onBlur={() => handleFieldBlur('description')}
+              onLayout={handleDetailInputLayout}
               onSubmitEditing={canContinue ? onNext : undefined}
               placeholder={detailExample}
               placeholderTextColor={theme.textDisabled}
+              // Coming back to an untouched example selects it again.
+              selectTextOnFocus={uneditedExample}
               multiline
               submitBehavior="blurAndSubmit"
               textAlignVertical="top"
               style={styles.detailInput}
               accessibilityLabel="What exactly, and when?"
-              accessibilityHint={`Required, at least ${MIN_DETAIL_LENGTH} characters. For example: ${detailExample}`}
+              accessibilityHint={
+                uneditedExample
+                  ? 'Required. This is an example: change it to your task and when.'
+                  : needsMinLength
+                    ? `Required, at least ${MIN_DETAIL_LENGTH} characters. For example: ${detailExample}`
+                    : 'Required. Say what you need and when.'
+              }
             />
+            {contactError ? (
+              <Text style={styles.error}>{contactError}</Text>
+            ) : detailErrorShown ? (
+              <Text style={styles.error}>{detailError}</Text>
+            ) : null}
+            {/* Inside the details block, so keeping the focused details in
+                view keeps these above the keyboard too. */}
+            <Text style={styles.whenLabel}>
+              When do you need it?
+            </Text>
+            <View style={styles.whenChips} testID="step-task-when-chips">
+              {WHEN_CHIPS.map((chip) => {
+                const selected = selectedWhen === chip.id;
+                return (
+                  <TouchableOpacity
+                    key={chip.id}
+                    onPress={() => handleWhenChip(chip)}
+                    activeOpacity={0.7}
+                    style={[styles.whenChip, selected ? styles.whenChipSelected : null]}
+                    accessibilityRole="button"
+                    accessibilityLabel={chip.label}
+                    accessibilityHint={
+                      chip.phrase ? 'Adds this to what you need. You can still change it.' : 'Type the time yourself'
+                    }
+                    accessibilityState={{ selected }}
+                    testID={`step-task-when-${chip.id}`}
+                  >
+                    <Text style={[styles.whenChipLabel, selected ? styles.whenChipLabelSelected : null]}>
+                      {chip.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
           </View>
-
-          {contactError ? (
-            <Text style={styles.error}>{contactError}</Text>
-          ) : detailTouched && detailError && detailLength > 0 ? (
-            <Text style={styles.error}>{detailError}</Text>
-          ) : null}
 
           {footerPinned ? null : <View style={styles.cardFooter}>{footer}</View>}
         </View>
@@ -639,6 +797,12 @@ function makeStyles(theme: AppTheme, scale: number) {
       color: theme.textSecondary,
       marginBottom: 6,
     },
+    exampleLabel: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: theme.primaryLight,
+      marginBottom: 4,
+    },
     detailInput: {
       minHeight: 48,
       padding: 0,
@@ -646,6 +810,37 @@ function makeStyles(theme: AppTheme, scale: number) {
       fontSize: 16,
       lineHeight: 22,
     },
+    whenLabel: {
+      marginTop: 14,
+      marginBottom: 8,
+      fontSize: 15,
+      fontWeight: '700',
+      color: theme.text,
+    },
+    // Wraps onto more lines rather than scrolling sideways, and grows with
+    // the system text size (minHeight, no line cap).
+    whenChips: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 8,
+    },
+    whenChip: {
+      minHeight: 48,
+      paddingHorizontal: 16,
+      paddingVertical: 10,
+      borderRadius: 24,
+      borderWidth: 1.5,
+      borderColor: theme.border,
+      backgroundColor: theme.surface,
+      justifyContent: 'center',
+      maxWidth: '100%',
+    },
+    whenChipSelected: {
+      borderColor: theme.primary,
+      backgroundColor: theme.primary,
+    },
+    whenChipLabel: { flexShrink: 1, fontSize: 16, fontWeight: '600', color: theme.text },
+    whenChipLabelSelected: { color: '#ffffff' },
     cardFooter: {
       marginTop: 14,
       flexDirection: 'row',

@@ -21,18 +21,24 @@ export function EmailVerificationBanner({ email, onDismiss }: EmailVerificationB
   const styles = React.useMemo(() => makeStyles(theme), [theme]);
   const [isResending, setIsResending] = useState(false);
   const [resendSuccess, setResendSuccess] = useState(false);
+  const [resendFailed, setResendFailed] = useState(false);
   const [isDismissed, setIsDismissed] = useState(false);
 
   const handleResend = async () => {
     if (!email || isResending) return;
 
     setIsResending(true);
+    setResendFailed(false);
     const result = await resendVerification(email);
     setIsResending(false);
 
     if (result.success) {
       setResendSuccess(true);
       setTimeout(() => setResendSuccess(false), 3000);
+    } else {
+      // The link stays available to try again; the reason is logged by
+      // resendVerification, not shown.
+      setResendFailed(true);
     }
   };
 
@@ -57,17 +63,24 @@ export function EmailVerificationBanner({ email, onDismiss }: EmailVerificationB
           {resendSuccess ? (
             <Text style={styles.successText}>✓ Verification email sent!</Text>
           ) : (
-            <TouchableOpacity accessibilityRole="button" 
-              onPress={handleResend} 
-              disabled={isResending}
-              style={styles.resendButton}
-            >
-              {isResending ? (
-                <ActivityIndicator size="small" color={theme.warningText} />
-              ) : (
-                <Text style={styles.resendText}>Resend verification email</Text>
+            <>
+              {resendFailed && (
+                <Text style={styles.errorText} accessibilityRole="alert">
+                  We couldn&apos;t send the email. Check your connection and try again in a minute.
+                </Text>
               )}
-            </TouchableOpacity>
+              <TouchableOpacity accessibilityRole="button"
+                onPress={handleResend}
+                disabled={isResending}
+                style={styles.resendButton}
+              >
+                {isResending ? (
+                  <ActivityIndicator size="small" color={theme.warningText} />
+                ) : (
+                  <Text style={styles.resendText}>Resend verification email</Text>
+                )}
+              </TouchableOpacity>
+            </>
           )}
         </View>
       </View>
@@ -134,6 +147,12 @@ function makeStyles(theme: AppTheme) {
     fontSize: 13,
     color: theme.primaryLight,
     fontWeight: '600',
+  },
+  errorText: {
+    fontSize: 13,
+    color: theme.errorText,
+    lineHeight: 18,
+    marginBottom: 4,
   },
   dismissButton: {
     padding: 4,

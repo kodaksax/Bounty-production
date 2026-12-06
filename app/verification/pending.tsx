@@ -24,6 +24,12 @@ import type { AppTheme } from '../../lib/themes/types';
 type IdentityStatus = 'unstarted' | 'requires_input' | 'processing' | 'verified' | 'canceled';
 
 const POLL_INTERVAL_MS = 4000;
+// identity-create-session stores requires_input when it creates the session,
+// before anything is submitted, and Stripe's "processing" webhook usually
+// lands a few seconds after the sheet closes -- often after the first poll.
+// requires_input without a rejection reason is therefore "nothing to review
+// yet", not a rejection. If it stays that way this long, say so.
+const NOT_RECEIVED_AFTER_MS = 60_000;
 
 // Keep in step with app/verification/launch.tsx.
 const IDENTITY_SOURCE = 'stripe_identity_verification';
@@ -37,6 +43,8 @@ export default function VerificationPendingScreen() {
 
   const [status, setStatus] = useState<IdentityStatus | null>(null);
   const [checkFailed, setCheckFailed] = useState(false);
+  const [notReceived, setNotReceived] = useState(false);
+  const waitingSinceRef = useRef<number | null>(null);
   const pollTimer = useRef<ReturnType<typeof setInterval> | null>(null);
   // The poll fires every few seconds; emit the terminal funnel event only on the
   // first status that resolves the flow, so one attempt reports one outcome.
@@ -63,6 +71,9 @@ export default function VerificationPendingScreen() {
         });
       }
       router.replace('/verification/verified');
+    } else if (data.status === 'requires_input' && !data.rejectionReason) {
+      if (waitingSinceRef.current === null) waitingSinceRef.current = Date.now();
+      setNotReceived(Date.now() - waitingSinceRef.current >= NOT_RECEIVED_AFTER_MS);
     } else if (data.status === 'requires_input' || data.status === 'canceled') {
       if (!terminalFiredRef.current) {
         terminalFiredRef.current = true;
@@ -72,6 +83,9 @@ export default function VerificationPendingScreen() {
         });
       }
       router.replace('/verification/rejected');
+    } else {
+      waitingSinceRef.current = null;
+      setNotReceived(false);
     }
   }, [session?.access_token, router]);
 
@@ -105,11 +119,17 @@ export default function VerificationPendingScreen() {
             )}
           </View>
           <Text style={styles.title} accessibilityRole="header">
-            {checkFailed ? "You're offline" : 'Reviewing your verification'}
+            {checkFailed
+              ? "You're offline"
+              : notReceived
+                ? "We haven't received your submission"
+                : 'Reviewing your verification'}
           </Text>
           <Text style={styles.subtitle}>
             {checkFailed
               ? "We couldn't reach Bounty to check your status. We'll keep your progress and retry automatically."
+              : notReceived
+                ? "If you closed verification before finishing, start again. Otherwise this screen updates as soon as it arrives."
               : status === 'processing'
                 ? "Stripe is finishing up your document and selfie checks. This usually takes less than a minute."
                 : "We're confirming your submission. Hang tight — this screen updates automatically."}
@@ -125,6 +145,18 @@ export default function VerificationPendingScreen() {
           >
             <MaterialIcons name="refresh" size={20} color={theme.primary} accessibilityElementsHidden />
             <Text style={styles.retryButtonText}>Check again</Text>
+          </TouchableOpacity>
+        )}
+
+        {!checkFailed && notReceived && (
+          <TouchableOpacity
+            style={styles.retryButton}
+            onPress={() => router.replace('/verification/launch')}
+            accessibilityRole="button"
+            accessibilityLabel="Start verification again"
+          >
+            <MaterialIcons name="replay" size={20} color={theme.primary} accessibilityElementsHidden />
+            <Text style={styles.retryButtonText}>Start again</Text>
           </TouchableOpacity>
         )}
       </ScrollView>

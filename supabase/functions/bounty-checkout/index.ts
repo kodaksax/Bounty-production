@@ -792,7 +792,18 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ error: 'Service temporarily unavailable. Please try again shortly.' }, 503, corsHeaders)
     }
     console.error('[bounty-checkout] Unhandled error', { subPath, message: err?.message, type: err?.type })
-    const message = err?.type?.startsWith?.('Stripe') && err?.message ? err.message : 'An unexpected error occurred. Please try again.'
-    return jsonResponse({ error: message }, 500, corsHeaders)
+    // This endpoint is public: Stripe's own messages (which can describe the
+    // platform's account or keys) stay in the log. A transient Stripe failure
+    // is worth retrying; anything else gets fixed copy.
+    const transient =
+      err?.type === 'StripeConnectionError' || err?.type === 'StripeAPIError' || err?.type === 'StripeRateLimitError'
+    if (transient) {
+      return jsonResponse(
+        { error: 'Payments are busy right now. Please try again in a moment.', code: 'payment_service_unavailable', retryable: true },
+        503,
+        corsHeaders
+      )
+    }
+    return jsonResponse({ error: 'An unexpected error occurred. Please try again.', code: 'internal_error' }, 500, corsHeaders)
   }
 })

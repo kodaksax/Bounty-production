@@ -1,4 +1,9 @@
 import type { BountyDraft } from 'app/hooks/useBountyDraft';
+import {
+  BountyRollbackFailedError,
+  describePublishError,
+  isBountyRollbackFailedError,
+} from 'app/services/bountyPublishErrors';
 import { bountyService } from 'app/services/bountyService';
 import { useFormSubmission } from 'hooks/useFormSubmission';
 import {
@@ -10,7 +15,6 @@ import {
 import { failureEventProps } from 'lib/utils/stripe-error';
 import { amountBucket, canDeferBountyFunding } from 'lib/services/bounty-funding-service';
 import { bountyPaymentsService } from 'lib/services/bounty-payments-service';
-import { offlineQueueService } from 'lib/services/offline-queue-service';
 import { stripeService } from 'lib/services/stripe-service';
 import {
   getAmountNeeded,
@@ -18,7 +22,6 @@ import {
   toCents,
   validateBalance,
 } from 'lib/utils/bounty-validation';
-import { getBountyPublishError } from 'lib/utils/bounty-publish-error';
 import { shouldUseStripeNativeFunding } from 'lib/utils/payment-architecture';
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Platform } from 'react-native';
@@ -37,6 +40,19 @@ function trackPublishEvent(event: AnalyticsEvent, properties: AnalyticsPropertie
   return event === 'payment_failed'
     ? analyticsService.trackEvent(event, withScreen as PaymentFailedProperties)
     : analyticsService.trackEvent(event, withScreen);
+}
+
+/** Opens the poster's page for a bounty. Required lazily, as in present-error.ts. */
+function openBounty(bountyId: string) {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires, global-require
+    const { router } = require('expo-router');
+    // eslint-disable-next-line @typescript-eslint/no-var-requires, global-require
+    const { ROUTES } = require('lib/routes');
+    router.push(ROUTES.BOUNTY.DASHBOARD(bountyId));
+  } catch {
+    // navigation unavailable: the message already told the poster where to look
+  }
 }
 
 /**
@@ -264,7 +280,7 @@ export function useBountyPublish(params: UseBountyPublishParams) {
         throw new Error(getInsufficientBalanceMessage(publishDraft.amount, balance));
       }
 
-      const { bounty: createdBounty, created } = await bountyService.createBounty(publishDraft, {
+      const { bounty: createdBounty, created, queued } = await bountyService.createBounty(publishDraft, {
         fundingMode: deferFunding ? 'at_accept' : 'at_post',
       });
       let paymentArchitectureVersion: 1 | 2 | 3 = 1;
@@ -272,6 +288,20 @@ export function useBountyPublish(params: UseBountyPublishParams) {
 
       if (!createdBounty) {
         throw new Error('Failed to create bounty');
+      }
+
+      if (queued) {
+        // Offline: saved to post when the connection is back. Nothing is live
+        // and nothing was charged, so no "posted" screen and no published
+        // event. The draft stays until the queue has actually posted it
+        // (bountyService clears it then), and leaving now is not an abandon.
+        publishedRef.current = true;
+        Alert.alert(
+          'Saved to post',
+          "You're offline, so your bounty isn't posted yet. We'll post it when you're back online and keep your draft until then.",
+          [{ text: 'OK', onPress: () => onCancelGate?.() }]
+        );
+        return;
       }
 
       // Read back what the server actually stored, not what the draft asked
@@ -403,20 +433,27 @@ export function useBountyPublish(params: UseBountyPublishParams) {
             } catch {
               /* analytics is best-effort */
             }
+            // Undo the payment first. If that can't be confirmed, the card may
+            // have been charged: deleting the bounty would leave that charge
+            // with nothing to show for it and invite a second one on retry, so
+            // the bounty is kept and the poster sent to check it.
+            let paymentUndone = true;
             try {
               await bountyPaymentsService.cancelBountyPayment(String(createdBounty.id));
-            } catch {
-              /* best-effort — the bounty delete below is the real safety net */
+            } catch (cancelErr) {
+              // 'no_payment': no payment was ever created, so nothing to undo.
+              paymentUndone = (cancelErr as { code?: unknown } | null)?.code === 'no_payment';
             }
-            try {
-              await bountyService.deleteBounty(createdBounty.id);
-              console.error('Bounty creation rolled back due to failed Stripe payment:', escrowError);
-            } catch (deleteErr) {
-              console.error('Failed to delete bounty after payment failure:', deleteErr);
-              throw new Error(
-                'Failed to charge your card and could not roll back the bounty. Please contact support.'
-              );
+            if (!paymentUndone) {
+              bountyService.keepUnresolvedBounty(createdBounty.id);
+              console.error('Payment could not be undone after a failed Stripe payment; bounty kept:', escrowError);
+              throw new BountyRollbackFailedError(createdBounty.id);
             }
+            if (!(await bountyService.deleteBounty(createdBounty.id))) {
+              console.error('Bounty could not be rolled back after a failed Stripe payment:', escrowError);
+              throw new BountyRollbackFailedError(createdBounty.id);
+            }
+            console.error('Bounty creation rolled back due to failed Stripe payment:', escrowError);
             throw new Error('Failed to charge your card for this bounty. Your bounty was not posted.');
           }
         } else {
@@ -447,22 +484,22 @@ export function useBountyPublish(params: UseBountyPublishParams) {
             } catch {
               /* analytics is best-effort */
             }
-            try {
-              await bountyService.deleteBounty(createdBounty.id);
-              console.error('Bounty creation rolled back due to failed escrow:', escrowError);
-            } catch (deleteErr) {
-              console.error('Failed to delete bounty after escrow failure:', deleteErr);
-              throw new Error(
-                'Failed to create escrow and could not roll back bounty. Please contact support.'
-              );
+            // deleteBounty resolves false (it never throws) when the bounty is
+            // still there. It may then be live and already funded, so the
+            // poster must not be told it wasn't posted.
+            if (!(await bountyService.deleteBounty(createdBounty.id))) {
+              console.error('Bounty could not be rolled back after failed escrow:', escrowError);
+              throw new BountyRollbackFailedError(createdBounty.id);
             }
+            console.error('Bounty creation rolled back due to failed escrow:', escrowError);
             throw new Error('Failed to create escrow for this bounty. Your bounty was not posted.');
           }
         }
       }
 
-      const isOnline = offlineQueueService.getOnlineStatus();
-
+      // Everything from here on is a real bounty (a queued one returned above).
+      // The connection is not re-read: a drop after the create succeeded used
+      // to make a live bounty read as "queued".
       if (created) {
         publishedRef.current = true;
         if (postedUnfunded) {
@@ -504,7 +541,7 @@ export function useBountyPublish(params: UseBountyPublishParams) {
         isForHonor: publishDraft.isForHonor,
         funded: !publishDraft.isForHonor && publishDraft.amount > 0 && !postedUnfunded,
         workType: publishDraft.workType,
-        queuedOffline: !isOnline,
+        queuedOffline: false,
       };
       const finish = () => onPublished(createdBounty.id.toString(), meta);
 
@@ -519,17 +556,15 @@ export function useBountyPublish(params: UseBountyPublishParams) {
       // does — and the QA swarm can finally verify what the app claims at the moment of
       // posting, which is the one screen it has to take on trust otherwise.
       Alert.alert(
-        isOnline ? 'Bounty Posted! 🎉' : 'Bounty Queued! 📋',
-        !isOnline
-          ? "You're offline. Your bounty will be posted automatically when you reconnect."
-          : postedUnfunded
-            ? // Sets the expectation the whole experiment depends on, in one
-              // line, without explaining escrow mechanics.
-              "Your bounty is live. You'll only be charged when you choose someone to do it."
-            : 'Your bounty has been posted successfully. Hunters will be able to see it and apply.',
+        'Bounty Posted! 🎉',
+        postedUnfunded
+          ? // Sets the expectation the whole experiment depends on, in one
+            // line, without explaining escrow mechanics.
+            "Your bounty is live. You'll only be charged when you choose someone to do it."
+          : 'Your bounty has been posted successfully. Hunters will be able to see it and apply.',
         [
           {
-            text: isOnline ? 'View Bounty' : 'OK',
+            text: 'View Bounty',
             onPress: finish,
           },
         ]
@@ -544,23 +579,42 @@ export function useBountyPublish(params: UseBountyPublishParams) {
       onError: error => {
         // General, fixed copy only — the raw error is for the log line below,
         // never the poster (see getBountyPublishError).
-        const userError = getBountyPublishError(error);
+        const userError = describePublishError(error);
         console.error('[CreateBounty] bounty_create failed:', error?.message ?? error);
-        if (Platform.OS === 'web') {
-          // Error is already surfaced via the ErrorBanner component below
-        } else {
-          Alert.alert(
-            userError.title,
-            userError.message +
-              (userError.retryable
-                ? '\n\nYour draft has been saved. Please try again.'
-                : '\n\nYour draft has been saved.'),
-            [{ text: 'OK' }]
-          );
+        // Web shows the composer's ErrorBanner instead; native shows only
+        // this dialog (showing both put the same failure up twice).
+        if (Platform.OS === 'web') return;
+        if (isBountyRollbackFailedError(error)) {
+          Alert.alert(userError.title, `${userError.message}\n\nYour draft has been saved.`, [
+            { text: 'View bounty', onPress: () => openBounty(error.bountyId) },
+            { text: 'OK', style: 'cancel' },
+          ]);
+          return;
         }
+        Alert.alert(
+          userError.title,
+          userError.message +
+            (userError.retryable
+              ? '\n\nYour draft has been saved. Please try again.'
+              : '\n\nYour draft has been saved.'),
+          [{ text: 'OK' }]
+        );
       },
     }
   );
+
+  /**
+   * The composer banner's action. After a publish whose rollback failed it
+   * opens the bounty (its label is "View bounty"; posting the draft again is
+   * refused), otherwise it publishes again.
+   */
+  const retry = (_publishDraft?: BountyDraft) => {
+    if (isBountyRollbackFailedError(submitError)) {
+      openBounty(submitError.bountyId);
+      return;
+    }
+    void submit();
+  };
 
   // Gate at the UI boundary: check balance before ever calling submit(), so
   // an expected insufficient-balance case routes to the top-up screen
@@ -683,8 +737,9 @@ export function useBountyPublish(params: UseBountyPublishParams) {
   return {
     publish,
     /** Raw submit, bypassing the balance gate — matches the existing
-     * ErrorBanner retry action, which always called submit() directly. */
-    retry: submit,
+     * ErrorBanner retry action, which always called submit() directly.
+     * After an unresolved rollback it opens the bounty instead (see retry). */
+    retry,
     isSubmitting,
     submitError,
     resetSubmitError,

@@ -29,6 +29,7 @@ jest.mock('../../../lib/utils/fs-utils', () => ({
 }));
 
 jest.mock('@react-native-async-storage/async-storage', () => ({
+  __esModule: true,
   default: {
     setItem: jest.fn(),
     getItem: jest.fn(),
@@ -181,7 +182,10 @@ describe('storage-service - Upload Optimizations', () => {
   });
 
   describe('error handling', () => {
-    it('should fallback to AsyncStorage when Supabase fails', async () => {
+    // A device-only cache key used to come back as success:true, and proof
+    // photos, dispute evidence, avatars and banners were saved with it: the
+    // other person saw a broken file. A failed upload is now a failure.
+    it('reports a failed upload as a failure, with no local copy, by default', async () => {
       const AsyncStorage = require('@react-native-async-storage/async-storage').default;
       AsyncStorage.setItem.mockResolvedValue(undefined);
 
@@ -197,8 +201,81 @@ describe('storage-service - Upload Optimizations', () => {
         path: 'test/file.jpg',
       });
 
-      // Should still succeed with AsyncStorage fallback
+      expect(result.success).toBe(false);
+      expect(result.url).toBeUndefined();
+      expect(result.fallbackToLocal).toBeUndefined();
+      expect(result.error).toBe("We couldn't upload this file.");
+      expect(AsyncStorage.setItem).not.toHaveBeenCalled();
+    });
+
+    it('reports an upload error returned (not thrown) by Supabase as a failure', async () => {
+      supabase.storage.upload = jest
+        .fn()
+        .mockResolvedValue({ data: null, error: { message: 'new row violates row-level security policy' } });
+      global.fetch = jest.fn().mockResolvedValue({
+        arrayBuffer: jest.fn().mockResolvedValue(new ArrayBuffer(1024)),
+      });
+
+      const result = await storageService.uploadFile('file://test.jpg', {
+        bucket: 'test-bucket',
+        path: 'test/file.jpg',
+      });
+
+      expect(result.success).toBe(false);
+      expect(result.error).not.toMatch(/row-level|policy/);
+    });
+
+    it('keeps a local copy only when the caller opts in', async () => {
+      const AsyncStorage = require('@react-native-async-storage/async-storage').default;
+      AsyncStorage.setItem.mockResolvedValue(undefined);
+      supabase.storage.upload = jest.fn().mockRejectedValue(new Error('Upload failed'));
+      global.fetch = jest.fn().mockResolvedValue({
+        arrayBuffer: jest.fn().mockResolvedValue(new ArrayBuffer(1024)),
+      });
+
+      const result = await storageService.uploadFile('file://test.jpg', {
+        bucket: 'test-bucket',
+        path: 'test/file.jpg',
+        allowLocalFallback: true,
+      });
+
+      expect(result.success).toBe(true);
       expect(result.fallbackToLocal).toBe(true);
+      expect(result.url).toMatch(/^attachment-cache-/);
+    });
+
+    it('removes a file that lands after its upload timed out, so it is not orphaned', async () => {
+      jest.useFakeTimers();
+      try {
+        let finishUpload: (value: unknown) => void = () => {};
+        supabase.storage.upload = jest.fn(
+          () => new Promise(resolve => {
+            finishUpload = resolve;
+          })
+        );
+        supabase.storage.remove = jest.fn().mockResolvedValue({ data: [], error: null });
+        global.fetch = jest.fn().mockResolvedValue({
+          arrayBuffer: jest.fn().mockResolvedValue(new ArrayBuffer(1024)),
+        });
+
+        const pending = storageService.uploadFile('file://slow.jpg', {
+          bucket: 'test-bucket',
+          path: 'test/slow.jpg',
+        });
+        await jest.advanceTimersByTimeAsync(30000);
+        const result = await pending;
+
+        expect(result.success).toBe(false);
+        expect(supabase.storage.remove).not.toHaveBeenCalled();
+
+        // The slow request completes after the user was told it failed.
+        finishUpload({ data: { path: 'test/slow.jpg' }, error: null });
+        await jest.advanceTimersByTimeAsync(0);
+
+        expect(supabase.storage.remove).toHaveBeenCalledWith(['test/slow.jpg']);
+      } finally {
+        jest.useRealTimers();
+      }
     });
   });
 

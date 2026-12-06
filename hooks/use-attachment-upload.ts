@@ -25,9 +25,11 @@ export interface AttachmentUploadOptions {
   aspect?: [number, number]
   /**
    * Reject uploads that only landed in the on-device AsyncStorage fallback.
-   * Set this wherever the resulting URL is shared with someone else (chat
-   * attachments, for example): a local cache key is meaningless to the
-   * recipient, so it's better to fail loudly than to send a dead link.
+   * On by default: everything picked here is shared with someone else (chat
+   * attachments, proof of work, dispute evidence, avatars, banners, bounty
+   * photos), and a local cache key is meaningless to them, so it's better
+   * to fail loudly than to send a dead link. storage-service only falls back
+   * when asked to (allowLocalFallback), so this is a second guard.
    */
   requireRemote?: boolean
   onUploaded?: (attachment: Attachment) => void
@@ -62,7 +64,7 @@ export function useAttachmentUpload(options: AttachmentUploadOptions = {}) {
     maxSizeMB = 10,
     allowsMultiple = false,
     aspect,
-    requireRemote = false,
+    requireRemote = true,
     onUploaded,
     onError,
   } = options
@@ -174,9 +176,7 @@ export function useAttachmentUpload(options: AttachmentUploadOptions = {}) {
             const res = uploadResults[i]
             const meta = fileMetas[i]
             if (res && res.success && res.url && requireRemote && res.fallbackToLocal) {
-              const err = new Error(
-                `"${meta.name}" could not be uploaded. Check your connection and try again.`
-              )
+              const err = new Error(`"${meta.name}" could not be uploaded.`)
               failures.push(err)
               onError?.(err)
             } else if (res && res.success && res.url) {
@@ -290,9 +290,7 @@ export function useAttachmentUpload(options: AttachmentUploadOptions = {}) {
         }
 
         if (requireRemote && uploadResult.fallbackToLocal) {
-          throw new Error(
-            `"${fileName}" could not be uploaded. Check your connection and try again.`
-          )
+          throw new Error(`"${fileName}" could not be uploaded.`)
         }
 
         const attachment: Attachment = {
