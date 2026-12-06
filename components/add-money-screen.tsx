@@ -12,6 +12,7 @@ import { hapticFeedback } from '../lib/haptic-feedback'
 import { useAppThemeContext } from '../lib/themes/AppThemeContext'
 import type { AppTheme } from '../lib/themes/types'
 import { getUserFriendlyError } from '../lib/utils/error-messages'
+import { WALLET_COPY } from '../lib/services/wallet-balance-split'
 import { ErrorBanner } from './error-banner'
 import { FeedbackModal } from './ui/feedback-modal'
 import { PaymentMethodsModal } from './payment-methods-modal'
@@ -177,6 +178,11 @@ export function AddMoneyScreen({ onBack, onAddMoney, initialAmount, headerLabel,
             accessibilityLabel={`Amount, $${amount}`}
           >
             ${amount}
+          </Text>
+          {/* Two balances: added money is for posting bounties; it can go back
+              to the card, but only earned money can be cashed out. */}
+          <Text style={styles.topUpNote} testID="add-money-topup-note">
+            {WALLET_COPY.topUpNote}
           </Text>
         </View>
 
@@ -507,6 +513,13 @@ function makeStyles(theme: AppTheme, metrics: ScreenMetrics) {
       fontSize: TYPOGRAPHY.SIZE_XSMALL,
       textAlign: 'center',
       marginTop: SPACING.ELEMENT_GAP,
+      paddingHorizontal: SPACING.SECTION_GAP,
+    },
+    topUpNote: {
+      color: theme.textSecondary,
+      fontSize: TYPOGRAPHY.SIZE_SMALL,
+      textAlign: 'center',
+      marginTop: SPACING.COMPACT_GAP,
       paddingHorizontal: SPACING.SECTION_GAP,
     },
   })

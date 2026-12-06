@@ -12,6 +12,7 @@ import { shouldUseStripeNativeFunding } from 'lib/utils/payment-architecture'
 import type { WalletTransactionRecord } from 'lib/wallet-context'
 import { momentsService } from 'lib/moments/momentsService'
 import { analyticsService } from 'lib/services/analytics-service'
+import { withdrawableAfterProps } from 'lib/services/wallet-balance-split'
 import { failureEventProps } from 'lib/utils/stripe-error'
 
 export interface BountyFormData {
@@ -295,6 +296,7 @@ export function useBountyForm({
                 bountyId: String(bounty.id),
                 architecture: paymentArchitectureVersion === 3 ? 'v3' : 'v2',
                 amount: bounty.amount,
+                ...(await withdrawableAfterProps()),
               })
             } catch {
               /* analytics is best-effort */
@@ -355,6 +357,7 @@ export function useBountyForm({
                 bountyId: String(bounty.id),
                 architecture: 'v1',
                 amount: bounty.amount,
+                ...(await withdrawableAfterProps()),
               })
             } catch {
               /* analytics is best-effort */

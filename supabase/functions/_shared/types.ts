@@ -9,6 +9,8 @@ export interface Profile {
   zip_code?: string | null;
   balance?: number | null;
   balance_on_hold?: number | null;
+  /** Part of balance that may be cashed out (earned money). 20261203120000. */
+  withdrawable_balance?: number | null;
   stripe_customer_id?: string | null;
   stripe_connect_account_id?: string | null;
   stripe_connect_onboarded_at?: string | null;

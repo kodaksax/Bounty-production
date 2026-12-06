@@ -25,6 +25,7 @@
 import { Platform } from 'react-native';
 import { logger } from '../utils/error-logger';
 import { analyticsService } from './analytics-service';
+import { withdrawableAfterProps } from './wallet-balance-split';
 import {
   failureEventProps,
   failureFromLastPaymentError,
@@ -470,6 +471,7 @@ class StripeService {
           paymentMethodId,
           amount: paymentIntent.amount / 100,
           currency: paymentIntent.currency,
+          ...(await withdrawableAfterProps()),
         });
 
         // Increment user property for payments
@@ -813,6 +815,7 @@ class StripeService {
         amount,
         currency: 'usd',
         payment_method_type: 'payment_sheet',
+        ...(await withdrawableAfterProps()),
       });
       await analyticsService.incrementUserProperty('payments_completed');
       return { outcome: 'succeeded', paymentIntentId: intent.id };

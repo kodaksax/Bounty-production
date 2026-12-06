@@ -8,7 +8,16 @@
 // dispute screen and the wallet/payment functions.
 import { supabase } from '../supabase';
 
-export type TrustReviewKind = 'completion_review_overdue' | 'dispute';
+// wallet_earnings_hold / payment_velocity: 20261203120000_wallet_two_balances.sql.
+// An earnings hold is a release credited as spendable only, because the
+// poster and hunter look linked or the poster's account was new; "Allow cash
+// out" (admin_clear_earnings_hold) moves it to cash-out-able money. A
+// payment_velocity row is an account the payment-failure rule suspended.
+export type TrustReviewKind =
+  | 'completion_review_overdue'
+  | 'dispute'
+  | 'wallet_earnings_hold'
+  | 'payment_velocity';
 export type TrustReviewStatus = 'open' | 'contacted' | 'resolved';
 export type TrustReviewAdminResolution =
   | 'released_by_support'
@@ -53,9 +62,31 @@ export const TRUST_REVIEW_RESOLUTION_LABELS: Record<TrustReviewAdminResolution, 
   other: 'Other',
 };
 
+const EARNINGS_HOLD_REASONS: Record<string, string> = {
+  shared_card: 'same card',
+  shared_device: 'same device',
+  shared_signup_ip: 'same first IP',
+  poster_account_new: 'poster account under 72h',
+  same_account: 'same account',
+};
+
 export function describeTrustReviewItem(item: TrustReviewItem): string {
   if (item.kind === 'completion_review_overdue') {
     return item.facts?.legacy ? 'Review overdue (before rollout)' : 'Review overdue (72h)';
+  }
+  if (item.kind === 'wallet_earnings_hold') {
+    const reasons = Array.isArray(item.facts?.reasons) ? (item.facts.reasons as string[]) : [];
+    const words = reasons.map(r => EARNINGS_HOLD_REASONS[r] ?? r).join(', ');
+    return `Earnings held${words ? ` (${words})` : ''}`;
+  }
+  if (item.kind === 'payment_velocity') {
+    if (item.reasonCode === 'fraud_declines') return 'Suspended: 2+ fraud declines in 24h';
+    // The count the rule saw, from the row: the threshold was 3 before
+    // 20261206120000 and is 5 now, so a fixed number would be wrong for one of them.
+    const n = Number(item.facts?.top_up_failures_24h);
+    return Number.isFinite(n) && n > 0
+      ? `Suspended: ${n} failed top-ups in 24h`
+      : 'Suspended: repeated failed top-ups in 24h';
   }
   switch (item.reasonCode) {
     case 'hunter_unresponsive':
@@ -111,6 +142,21 @@ export async function fetchTrustReviewQueue(includeResolved = false): Promise<Tr
   });
   if (error) throw new Error(error.message);
   return ((data as Record<string, any>[] | null) ?? []).map(mapRow);
+}
+
+/**
+ * Lets a held release be cashed out: moves up to the held amount (never more
+ * than the hunter still holds as spendable-only money) into
+ * withdrawable_balance and resolves the item. Admin only; idempotent.
+ */
+export async function clearEarningsHold(id: string, note?: string): Promise<{ moved: number }> {
+  const { data, error } = await supabase.rpc('admin_clear_earnings_hold', {
+    p_review_id: id,
+    p_note: note ?? null,
+  });
+  if (error) throw new Error(error.message);
+  const row = Array.isArray(data) ? data[0] : data;
+  return { moved: Number(row?.moved ?? 0) };
 }
 
 export async function updateTrustReviewItem(

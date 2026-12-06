@@ -683,6 +683,59 @@ Events from `analyticsService.trackEvent` carry `user_id` and no longer
 
 A caller that still passes `userId` has it folded into `user_id`.
 
+---
+
+# Wallet: two balances — 2026-12-03
+
+Migration `20261203120000_wallet_two_balances.sql` splits the wallet into
+`balance` (everything the user can spend) and `withdrawable_balance` (money
+earned from completed bounties, the only part that can be cashed out). See
+[`docs/FINANCIAL_FLOWS.md` §0](../FINANCIAL_FLOWS.md#0-two-wallet-balances-2026-12-03).
+
+No new event names. Two property changes:
+
+## `withdrawable_balance_after`
+
+The wallet owner's `profiles.withdrawable_balance`, in dollars, read after
+the change. `null` when it could not be read within 2 s (the event is still
+sent). Added to the wallet events that move the sender's own wallet:
+
+| Event | Sent by | Whose balance |
+|---|---|---|
+| `payment_completed` (wallet top-up) | `stripe-service` (card, payment sheet), `apple-pay-service` | the payer. A top-up never changes it, so it shows how much of their wallet was already earned. |
+| `escrow_funded` | `useBountyForm` (v1, v2/v3), `useAcceptRequest` (pay-at-accept) | the poster |
+| `escrow_refunded` | `bounty-cancel-refund` | the poster |
+| `payout_success`, `payout_failed`, `payout_rejected` (app) | `withdraw-with-bank-screen` | the hunter |
+| `payout_completed`, `payout_failed` (`source = 'stripe_webhook'`) | `webhooks` | the hunter, after the ledger write or the refund to the wallet |
+| `payment_completed` / `payment_failed` with `flow = 'wallet_refund_to_card'` | `lib/services/wallet-balance-split` | the user, from the server response |
+
+Not on `escrow_released` (sent by the poster's app; the money lands in the
+hunter's wallet, which the poster's app does not read), the admin dispute
+events in `dispute-service`, or `payout_initiated` (sent before anything
+moves).
+
+## `flow` on payment events: `wallet_refund_to_card`
+
+"Return unspent money to my card" (Wallet screen → `POST
+/wallet/refund-to-card`) reuses the payment events with
+`flow: 'wallet_refund_to_card'`:
+
+| Event | When | Extra properties |
+|---|---|---|
+| `payment_initiated` | the user confirmed | `amount` only when they chose one |
+| `payment_completed` | at least part was refunded or is pending at Stripe | `amount` (refunded + pending), `failed_amount`, `support_amount`, `withdrawable_balance_after` |
+| `payment_failed` | the request failed, or nothing could be refunded | `stage: 'refund_to_card'`, `error_code` (server `code`, e.g. `nothing_to_refund`, `refund_exceeds_unspent`, `card_refund_not_available`, `network_error`, `nothing_refunded`) |
+
+Top-up and bounty payment events have no `flow` property: filter refunds
+in with `flow = 'wallet_refund_to_card'` and out with `flow is not set`.
+`support_amount` is money from deposits older than 180 days that support
+returns by hand (a `support_cases` row of kind `wallet_card_refund`).
+
+Server truth for these is the ledger: `wallet_transactions` rows with
+`type = 'refund'` and `metadata->>'purpose' = 'wallet_refund_to_card'`.
+
+---
+
 # Funnel report fixes — 2026-12-03
 
 Three gaps led the 2026-12-03 funnel report to wrong conclusions. Analytics

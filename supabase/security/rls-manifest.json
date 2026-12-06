@@ -28,6 +28,18 @@
     "ratings": "trg_ratings_guard"
   },
   "protected": {
+    "account_signup_ips": {
+      "policies": [],
+      "grants": { "anon": [], "authenticated": [] }
+    },
+    "wallet_payment_failures": {
+      "policies": [],
+      "grants": { "anon": [], "authenticated": [] }
+    },
+    "wallet_withdrawable_backfill": {
+      "policies": [],
+      "grants": { "anon": [], "authenticated": [] }
+    },
     "user_call_settings": {
       "policies": [],
       "grants": { "anon": [], "authenticated": [] }
@@ -487,6 +499,38 @@
     }
   },
   "functions": [
+    { "signature": "wallet_move(uuid,numeric,numeric)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "wallet_debit_spend(uuid,uuid,numeric)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "account_created_at(uuid)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "account_signup_ip(uuid)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "wallet_release_hold_reasons(uuid,uuid)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "wallet_credit_release(uuid,uuid,numeric)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "wallet_credit_escrow_refund(uuid,uuid,numeric)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "update_earned_balance(uuid,numeric,uuid)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "update_balance(uuid,numeric)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "withdraw_balance(uuid,numeric)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "apply_deposit(uuid,numeric,text,jsonb)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "apply_escrow(uuid,uuid,numeric,text,jsonb)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "apply_release_tx(uuid,uuid,numeric)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "apply_refund_tx(uuid,uuid,numeric)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "apply_refund(uuid,numeric,text,text,text,jsonb)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "apply_dispute_loss_transaction(uuid,numeric,text,text,text)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "admin_apply_balance_adjustment(uuid,uuid,numeric,text,text,uuid,boolean)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "begin_legacy_withdrawal(uuid,numeric,text,text,text,text,numeric,jsonb)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "fail_legacy_withdrawal(uuid,uuid,text,text,jsonb)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "retry_failed_withdrawal(uuid,uuid,numeric)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "record_payment_failure(uuid,text,text,text,text,text,boolean)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "wallet_uncleared_earnings_hold(uuid)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "begin_wallet_card_refund(uuid,numeric,integer)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "complete_wallet_card_refund(uuid,text,text)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "fn_profiles_withdrawable_follow_balance()", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "wallet_withdrawable_backfill(boolean)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "wallet_withdrawable_backfill_revert()", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "wallet_withdrawable_reconciliation()", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "admin_clear_earnings_hold(uuid,text)", "forbid_execute": ["anon", "PUBLIC"] },
+    { "signature": "admin_approve_bounty_cancellation(uuid,text)", "forbid_execute": ["anon", "PUBLIC"] },
+    { "signature": "fn_release_wallet_escrow_for_dispute(integer)", "forbid_execute": ["anon", "PUBLIC"] },
+    { "signature": "fn_refund_wallet_escrow_for_dispute(integer)", "forbid_execute": ["anon", "PUBLIC"] },
     { "signature": "fn_call_eligibility(uuid,uuid,uuid)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "fn_call_enabled(uuid)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "fn_call_in_quiet_hours(uuid)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
@@ -514,7 +558,6 @@
     { "signature": "fn_claim_geocode_batch(integer)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "fn_apply_bounty_geocode(uuid,double precision,double precision,text,text)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "fn_record_geocode_failure(uuid,text,boolean,integer)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
-    { "signature": "admin_apply_balance_adjustment(uuid,uuid,numeric,text,text,uuid)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "fn_bounty_unsettled_escrow_reason(uuid)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "record_reconciliation_finding(text,text,uuid,jsonb,boolean)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "increment_withdrawal_counter(uuid,timestamp with time zone)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },

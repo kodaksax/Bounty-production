@@ -172,14 +172,17 @@ describe('Wallet (2.1.4 layout)', () => {
   it('shows the balance card, Linked accounts and Transaction history, as in 2.1.4', () => {
     const screen = render(<WalletScreen />);
     const words = allWords(screen);
-    expect(screen.getByText('BALANCE')).toBeTruthy();
+    // Two balances (20261203120000): the big figure is the wallet balance;
+    // "Available to cash out" sits under it.
+    expect(screen.getByText('Wallet balance')).toBeTruthy();
+    expect(screen.getByTestId('wallet-cash-out-line')).toBeTruthy();
     expect(screen.getByText('$23.75')).toBeTruthy();
     expect(screen.getByText('Add money')).toBeTruthy();
     expect(screen.getByText('Withdraw')).toBeTruthy();
     expect(screen.getByText('Linked accounts')).toBeTruthy();
     expect(screen.getByText('Add payment method')).toBeTruthy();
     expect(screen.getByText('Transaction history')).toBeTruthy();
-    const order = ['BALANCE', 'Linked accounts', 'Transaction history'].map((w) => words.indexOf(w));
+    const order = ['Wallet balance', 'Linked accounts', 'Transaction history'].map((w) => words.indexOf(w));
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     // None of the Nov 29 helper-first sections.
     expect(words).not.toMatch(/On the way to you|Ready to take out|How it reaches your bank|Paying for jobs/);

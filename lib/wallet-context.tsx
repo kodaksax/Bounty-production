@@ -33,6 +33,11 @@ import {
     SupabaseAuthSubscription,
 } from './utils/supabase-subscription';
 import { PLATFORM_FEE_RATE, effectiveFeePercent } from './constants/fees';
+import {
+  EMPTY_BALANCE_SPLIT,
+  parseBalanceSplit,
+  type WalletBalanceSplit,
+} from './services/wallet-balance-split';
 
 // Platform fee configuration
 // Service fees are deducted during bounty completion (when funds are released to hunter)
@@ -104,7 +109,15 @@ export interface RefreshFromApiOptions {
 }
 
 interface WalletContextValue {
+  /** Everything the user can spend in the app (profiles.balance). */
   balance: number;
+  /**
+   * The parts of `balance` the server reports (GET /wallet/balance):
+   * withdrawableBalance (earned money), cashOutAvailable (that less any
+   * dispute hold) and refundableToCard (unspent added money). All 0 until the
+   * first server read, and from an older server.
+   */
+  balanceSplit: WalletBalanceSplit;
   isLoading: boolean;
   secureStoreAvailable: boolean;
   payoutFailed: boolean;
@@ -219,6 +232,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [transactions, setTransactions] = useState<WalletTransactionRecord[]>([]);
   const [payoutFailed, setPayoutFailed] = useState<boolean>(false);
   const [payoutFailureCode, setPayoutFailureCode] = useState<string | null>(null);
+  const [balanceSplit, setBalanceSplit] = useState<WalletBalanceSplit>(EMPTY_BALANCE_SPLIT);
   // Tracks the signed-in user id so the realtime balance subscription below
   // can be scoped to the right row and rebuilt on sign-out/sign-in.
   const [userId, setUserId] = useState<string | null>(null);
@@ -373,6 +387,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
           if (mountedRef.current) {
             setBalance(resolvedBalance);
+            setBalanceSplit(parseBalanceSplit(balanceData));
 
             // Update payout failure state from API response
             setPayoutFailed(!!balanceData.payoutFailedAt);
@@ -1433,6 +1448,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const value: WalletContextValue = useMemo(
     () => ({
       balance,
+      balanceSplit,
       isLoading,
       secureStoreAvailable,
       payoutFailed,
@@ -1458,6 +1474,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }),
     [
       balance,
+      balanceSplit,
       isLoading,
       secureStoreAvailable,
       payoutFailed,

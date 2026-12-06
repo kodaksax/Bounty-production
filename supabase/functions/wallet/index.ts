@@ -32,6 +32,14 @@ import {
 } from '../_shared/settlement-state.ts';
 import type { ApplyDepositResult, Profile, WalletTransaction } from '../_shared/types.ts';
 import { PLATFORM_FEE_REFUSAL_MESSAGE, readPlatformFeeSetting, splitPlatformFeeDollars } from '../_shared/platform-fee.ts';
+import {
+    CARD_REFUND_WINDOW_DAYS,
+    WALLET_CARD_REFUND_PURPOSE,
+    cashOutAvailable,
+    isDefinitiveRefundFailure,
+    refundableToCard,
+} from '../_shared/wallet-balances.ts';
+import { openSupportCase } from '../_shared/support-cases.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -390,7 +398,9 @@ Deno.serve(async (req: Request) => {
       if (subPath === '/balance') {
         const { data: profile, error } = await supabase
           .from('profiles')
-          .select('balance, payout_failed_at, payout_failure_code, stripe_connect_account_id')
+          .select(
+            'balance, withdrawable_balance, balance_on_hold, account_status, payout_failed_at, payout_failure_code, stripe_connect_account_id'
+          )
           .eq('id', userId)
           .maybeSingle();
 
@@ -597,6 +607,24 @@ Deno.serve(async (req: Request) => {
           }
         }
 
+        // Earnings under an uncleared hold are spendable but never go to a
+        // card. If they can't be read, offer no card refund rather than a
+        // figure the server would refuse (begin_wallet_card_refund enforces it).
+        let heldEarnings: number | null = null;
+        if (typedProfile) {
+          const { data: held, error: heldErr } = await supabase.rpc('wallet_uncleared_earnings_hold', {
+            p_user_id: userId,
+          });
+          if (heldErr) {
+            console.error('[wallet] could not read held earnings; card refund not offered', {
+              userId,
+              code: (heldErr as { code?: string }).code,
+            });
+          } else {
+            heldEarnings = Number(held ?? 0) || 0;
+          }
+        }
+
         return jsonResponse({
           balance: reportedBalance,
           currency: 'USD',
@@ -605,8 +633,204 @@ Deno.serve(async (req: Request) => {
           balanceSource,
           legacyBalance,
           stripeBalance,
+          // Two balances (20261203120000): `balance` is everything the user
+          // can spend; withdrawableBalance is the part earned from completed
+          // bounties; cashOutAvailable is that less any dispute hold;
+          // refundableToCard is unspent added money that can go back to the
+          // card (0 for suspended/banned accounts, and never earnings under
+          // an uncleared hold).
+          withdrawableBalance: Number(typedProfile?.withdrawable_balance ?? 0) || 0,
+          cashOutAvailable: cashOutAvailable(typedProfile),
+          refundableToCard: heldEarnings === null ? 0 : refundableToCard(typedProfile, heldEarnings),
           payoutFailedAt: typedProfile?.payout_failed_at ?? null,
           payoutFailureCode: typedProfile?.payout_failure_code ?? null,
+        });
+      }
+
+      // POST /wallet/refund-to-card — "Return unspent money to my card".
+      //
+      // Body: { amount?: number } (dollars; omitted = all of it). The SQL
+      // function reserves up to balance - withdrawable_balance - balance_on_hold
+      // - wallet_uncleared_earnings_hold() (unspent added money only; held
+      // earnings never go to a card)
+      // against this user's own card deposits, newest first, one pending
+      // 'refund' row per deposit, and debits the wallet for them. Each row is
+      // then refunded on its own deposit's PaymentIntent: a platform refund to
+      // the card that paid, never another card, never through Connect. Stripe
+      // idempotency keys are per row, so a retried request cannot refund twice.
+      // Deposits older than CARD_REFUND_WINDOW_DAYS are not refunded here; the
+      // response reports that amount and a support case is opened for it.
+      if (req.method === 'POST' && subPath === '/refund-to-card') {
+        let body: { amount?: unknown } = {};
+        try {
+          body = await req.json();
+        } catch {
+          body = {};
+        }
+        const requested = body.amount == null ? null : Number(body.amount);
+        if (
+          requested !== null &&
+          (!Number.isFinite(requested) || requested <= 0 || Math.abs(requested * 100 - Math.round(requested * 100)) > 1e-6)
+        ) {
+          return jsonResponse(errorPayload('Enter an amount in dollars and cents.', 'invalid_amount'), 400);
+        }
+
+        const stripeKey = Deno.env.get('STRIPE_SECRET_KEY');
+        if (!stripeKey) {
+          return jsonResponse(
+            errorPayload('Card refunds are unavailable right now. Please try again later.', 'card_refund_unavailable', true),
+            503
+          );
+        }
+
+        const { data: plan, error: planErr } = await supabase.rpc('begin_wallet_card_refund', {
+          p_user_id: userId,
+          p_amount: requested,
+          p_window_days: CARD_REFUND_WINDOW_DAYS,
+        });
+        if (planErr) {
+          const msg = String(planErr.message ?? '');
+          if (/account_not_active/.test(msg)) {
+            return jsonResponse(
+              errorPayload('Returning money to your card is not available on this account. Please contact support.', 'card_refund_not_available'),
+              403
+            );
+          }
+          if (/frozen/i.test(msg)) {
+            return jsonResponse(
+              errorPayload('Your wallet is on hold while a payment dispute is open.', 'balance_frozen'),
+              403
+            );
+          }
+          if (/nothing_to_refund/.test(msg)) {
+            return jsonResponse(errorPayload('There is no unspent added money to return.', 'nothing_to_refund'), 400);
+          }
+          if (/refund_exceeds_unspent/.test(msg)) {
+            return jsonResponse(
+              errorPayload('That is more than the unspent money you added.', 'refund_exceeds_unspent'),
+              400
+            );
+          }
+          console.error('[wallet/refund-to-card] begin_wallet_card_refund failed', { userId, error: planErr });
+          return jsonResponse(errorPayload('Could not start the refund. Nothing was charged or moved.', 'card_refund_failed', true), 500);
+        }
+
+        type Allocation = { tx_id: string; payment_intent_id: string; amount: number | string };
+        const allocations: Allocation[] = Array.isArray((plan as any)?.allocations) ? (plan as any).allocations : [];
+        const supportAmount = Number((plan as any)?.support_amount ?? 0) || 0;
+
+        const stripe = new Stripe(stripeKey, {
+          apiVersion: '2023-10-16',
+          httpClient: Stripe.createFetchHttpClient(),
+        });
+
+        const results: Array<{ transactionId: string; amount: number; status: 'completed' | 'failed' | 'pending' }> = [];
+        for (const a of allocations) {
+          const amount = Number(a.amount);
+          try {
+            const refund = await stripe.refunds.create(
+              {
+                payment_intent: a.payment_intent_id,
+                amount: Math.round(amount * 100),
+                reason: 'requested_by_customer',
+                metadata: { purpose: WALLET_CARD_REFUND_PURPOSE, wallet_tx_id: a.tx_id, user_id: userId },
+              },
+              { idempotencyKey: `wallet_card_refund_${a.tx_id}` }
+            );
+            const { data: settled, error: settleErr } = await supabase.rpc('complete_wallet_card_refund', {
+              p_tx_id: a.tx_id,
+              p_stripe_refund_id: refund.id,
+              p_status: refund.status ?? 'pending',
+            });
+            if (settleErr) {
+              // The refund exists; the charge.refunded / refund.* webhook
+              // settles the row with the same function.
+              console.error('[wallet/refund-to-card] settle failed after Stripe refund — webhook will settle', {
+                userId,
+                transactionId: a.tx_id,
+                refundId: refund.id,
+                error: settleErr,
+              });
+              results.push({ transactionId: a.tx_id, amount, status: 'pending' });
+            } else {
+              results.push({ transactionId: a.tx_id, amount, status: settled === 'failed' ? 'failed' : 'completed' });
+            }
+          } catch (refundErr) {
+            const e = refundErr as { type?: string; statusCode?: number; message?: string; code?: string };
+            if (isDefinitiveRefundFailure(e)) {
+              // Stripe did not create it: put the money back in the wallet.
+              const { error: failErr } = await supabase.rpc('complete_wallet_card_refund', {
+                p_tx_id: a.tx_id,
+                p_stripe_refund_id: null,
+                p_status: 'failed',
+              });
+              if (failErr) {
+                console.error('[wallet/refund-to-card] CRITICAL could not return a refused refund to the wallet', {
+                  userId,
+                  transactionId: a.tx_id,
+                  error: failErr,
+                });
+              }
+              console.warn('[wallet/refund-to-card] Stripe refused the refund', {
+                userId,
+                transactionId: a.tx_id,
+                type: e.type,
+                code: e.code,
+              });
+              results.push({ transactionId: a.tx_id, amount, status: 'failed' });
+            } else {
+              // Unknown outcome: the refund may exist. Leave the row pending
+              // (money stays reserved) for the webhook or reconciliation.
+              console.error('[wallet/refund-to-card] CRITICAL refund outcome unknown — row left pending', {
+                userId,
+                transactionId: a.tx_id,
+                type: e.type,
+                message: e.message,
+              });
+              results.push({ transactionId: a.tx_id, amount, status: 'pending' });
+            }
+          }
+        }
+
+        let supportCaseId: string | null = null;
+        if (supportAmount > 0) {
+          try {
+            const opened = await openSupportCase(supabase, supabaseUrl, serviceRoleKey, {
+              kind: 'wallet_card_refund',
+              channel: 'system',
+              posterId: userId,
+              bountyId: null,
+              summary:
+                `The user asked to return unspent wallet money to their card. $${supportAmount.toFixed(2)} ` +
+                `comes from deposits older than ${CARD_REFUND_WINDOW_DAYS} days (or not from a card deposit) ` +
+                'and was not refunded automatically. It is still in their wallet.',
+              metadata: { support_amount: supportAmount, requested: (plan as any)?.requested ?? null },
+              dedupeKey: `wallet_card_refund:${userId}:${new Date().toISOString().slice(0, 10)}`,
+            });
+            supportCaseId = opened.id;
+          } catch (caseErr) {
+            console.error('[wallet/refund-to-card] could not open the support case', { userId, caseErr });
+          }
+        }
+
+        const { data: after } = await supabase
+          .from('profiles')
+          .select('balance, withdrawable_balance')
+          .eq('id', userId)
+          .maybeSingle();
+
+        const sum = (status: string) =>
+          Math.round(results.filter(r => r.status === status).reduce((t, r) => t + r.amount, 0) * 100) / 100;
+
+        return jsonResponse({
+          refundedAmount: sum('completed'),
+          pendingAmount: sum('pending'),
+          failedAmount: sum('failed'),
+          supportAmount,
+          supportCaseId,
+          results,
+          newBalance: Number((after as any)?.balance ?? 0),
+          withdrawableBalance: Number((after as any)?.withdrawable_balance ?? 0),
         });
       }
 

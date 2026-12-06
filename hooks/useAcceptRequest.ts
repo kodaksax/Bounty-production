@@ -3,6 +3,7 @@ import { bountyRequestService } from 'lib/services/bounty-request-service'
 import { bountyService } from 'lib/services/bounty-service'
 import type { Bounty } from 'lib/services/database.types'
 import { analyticsService } from 'lib/services/analytics-service'
+import { withdrawableAfterProps } from 'lib/services/wallet-balance-split'
 import {
   amountBucket,
   classifyAcceptFundingError,
@@ -369,6 +370,7 @@ export function useAcceptRequest({
             ...deferredProps,
             architecture: 'v1',
             timing: 'at_accept',
+            ...(await withdrawableAfterProps()),
           })
         }
       } catch {

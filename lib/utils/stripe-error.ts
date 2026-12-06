@@ -131,6 +131,8 @@ export const PAYMENT_FLOWS = [
   'dispute',
   'payout',
   'apple_pay',
+  // Return unspent wallet money to the card it came from (#1064).
+  'wallet_refund_to_card',
 ] as const;
 
 export type PaymentFlow = (typeof PAYMENT_FLOWS)[number];

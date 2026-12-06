@@ -243,6 +243,19 @@ function mapStripeTransferError(err: { code?: string; type?: string; message?: s
   };
 }
 
+// Two balances (20261203120000_wallet_two_balances.sql): only money earned
+// from completed bounties can be cashed out. Same rule as
+// _shared/wallet-balances.ts cashOutAvailable(); kept inline like the other
+// helpers in this file.
+const CASH_OUT_LIMIT_MESSAGE =
+  'That is more than you can cash out. Only money you earn from completed bounties can be cashed out; money you add can be spent on bounties or returned to your card.';
+
+function cashOutAvailable(p: { withdrawable_balance?: number | string | null; balance_on_hold?: number | string | null } | null | undefined): number {
+  if (!p) return 0;
+  const v = Number(p.withdrawable_balance ?? 0) - Number(p.balance_on_hold ?? 0);
+  return Number.isFinite(v) ? Math.max(0, Math.round(v * 100) / 100) : 0;
+}
+
 function mapWithdrawBalanceError(message: string | undefined): {
   error: string;
   code: string;
@@ -256,6 +269,22 @@ function mapWithdrawBalanceError(message: string | undefined): {
         'Your balance is temporarily frozen due to an open payment dispute. Withdrawals will be available once the dispute is resolved.',
       code: 'balance_frozen',
       status: 403,
+    };
+  }
+
+  if (/account_too_new/i.test(msg)) {
+    return {
+      error: 'Cash out isn\'t available on this account yet. Please try again in a few days.',
+      code: 'cash_out_not_available_yet',
+      status: 403,
+    };
+  }
+
+  if (/withdrawable/i.test(msg)) {
+    return {
+      error: CASH_OUT_LIMIT_MESSAGE,
+      code: 'insufficient_withdrawable',
+      status: 400,
     };
   }
 
@@ -2340,7 +2369,7 @@ async function handleConnectRequest(req: Request, guard: WithdrawalGuardContext)
       const { data: profile } = await supabase
         .from('profiles')
         .select(
-          'balance, balance_on_hold, stripe_connect_account_id, stripe_connect_onboarded_at, stripe_connect_payouts_enabled, account_status'
+          'balance, withdrawable_balance, balance_on_hold, stripe_connect_account_id, stripe_connect_onboarded_at, stripe_connect_payouts_enabled, account_status'
         )
         .eq('id', userId)
         .single();
@@ -2490,16 +2519,17 @@ async function handleConnectRequest(req: Request, guard: WithdrawalGuardContext)
         );
       }
 
-      // Enforce hold: available = balance - balance_on_hold (pre-check; the
-      // withdraw_balance RPC re-enforces this atomically under a row lock).
-      const available = (p.balance ?? 0) - (p.balance_on_hold ?? 0);
+      // Only earned money can be cashed out: available = withdrawable_balance
+      // - balance_on_hold (pre-check; withdraw_balance re-enforces it, and the
+      // 72-hour account age, atomically under a row lock).
+      const available = cashOutAvailable(p);
       if (available < amount) {
-        console.warn('[connect/transfer] insufficient available balance', { userId, amount });
+        console.warn('[connect/transfer] above cash-out limit', { userId, amount, available });
         return jsonResponse(
           {
-            error:
-              'Insufficient available balance. Part of your balance may be on hold or already reserved.',
-            code: 'insufficient_balance',
+            error: CASH_OUT_LIMIT_MESSAGE,
+            code: 'insufficient_withdrawable',
+            available,
           },
           400
         );
@@ -2896,7 +2926,7 @@ async function handleConnectRequest(req: Request, guard: WithdrawalGuardContext)
 
       const { data: profile } = await supabase
         .from('profiles')
-        .select('stripe_connect_account_id, balance, balance_on_hold')
+        .select('stripe_connect_account_id, balance, withdrawable_balance, balance_on_hold')
         .eq('id', userId)
         .single();
 
@@ -2977,10 +3007,10 @@ async function handleConnectRequest(req: Request, guard: WithdrawalGuardContext)
         );
       }
 
-      // Enforce hold: available = balance - balance_on_hold.
-      const available = (p.balance ?? 0) - (p.balance_on_hold ?? 0);
+      // Only earned money, less any dispute hold.
+      const available = cashOutAvailable(p);
       if (available < amount) {
-        return jsonResponse({ error: 'Insufficient balance for retry' }, 400);
+        return jsonResponse({ error: CASH_OUT_LIMIT_MESSAGE, code: 'insufficient_withdrawable' }, 400);
       }
 
       const accountOperation = await reserveAccountOperation(
@@ -3498,7 +3528,7 @@ async function handleConnectRequest(req: Request, guard: WithdrawalGuardContext)
       const { data: profile } = await supabase
         .from('profiles')
         .select(
-          'balance, balance_on_hold, stripe_connect_account_id, stripe_connect_onboarded_at, stripe_connect_payouts_enabled, account_status'
+          'balance, withdrawable_balance, balance_on_hold, stripe_connect_account_id, stripe_connect_onboarded_at, stripe_connect_payouts_enabled, account_status'
         )
         .eq('id', userId)
         .single();
@@ -3734,14 +3764,14 @@ async function handleConnectRequest(req: Request, guard: WithdrawalGuardContext)
         );
       }
 
-      const available = (p.balance ?? 0) - (p.balance_on_hold ?? 0);
+      const available = cashOutAvailable(p);
       if (available < amount) {
-        console.warn('[connect/instant-payout] insufficient available balance', { userId, amount });
+        console.warn('[connect/instant-payout] above cash-out limit', { userId, amount, available });
         return jsonResponse(
           {
-            error:
-              'Insufficient available balance. Part of your balance may be on hold or already reserved.',
-            code: 'insufficient_balance',
+            error: CASH_OUT_LIMIT_MESSAGE,
+            code: 'insufficient_withdrawable',
+            available,
           },
           400
         );
@@ -4272,13 +4302,16 @@ async function handleConnectRequest(req: Request, guard: WithdrawalGuardContext)
     if (req.method === 'GET' && subPath === '/bank-accounts') {
       const { data: profile } = await supabase
         .from('profiles')
-        .select('stripe_connect_account_id, balance, balance_on_hold')
+        .select('stripe_connect_account_id, balance, withdrawable_balance, balance_on_hold')
         .eq('id', userId)
         .single();
 
       const p = profile as Profile | null;
       const accountId = p?.stripe_connect_account_id;
-      const availableBalance = (p?.balance ?? 0) - (p?.balance_on_hold ?? 0);
+      // availableBalance is what can be cashed out (earned money less any
+      // dispute hold). walletBalance is everything the user can spend.
+      const availableBalance = cashOutAvailable(p);
+      const walletBalance = Number(p?.balance ?? 0);
 
       if (!accountId) {
         return jsonResponse({
@@ -4286,6 +4319,7 @@ async function handleConnectRequest(req: Request, guard: WithdrawalGuardContext)
           minWithdrawal: MIN_WITHDRAWAL_USD,
           maxWithdrawal: MAX_WITHDRAWAL_USD,
           availableBalance,
+          walletBalance,
         });
       }
 

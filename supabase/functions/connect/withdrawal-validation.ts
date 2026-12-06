@@ -168,9 +168,14 @@ export function mapStripeTransferError(err: {
 
 /**
  * Maps a withdraw_balance RPC failure to an actionable client error.
- * The RPC raises with messages containing 'frozen' (dispute freeze) or
- * 'Insufficient available balance' (hold-aware balance check).
+ * The RPC raises with messages containing 'frozen' (dispute freeze),
+ * 'account_too_new' (account under 72 h), 'Insufficient withdrawable
+ * balance' (only earned money can be cashed out, less any hold) or
+ * 'Insufficient ...' from older paths. The copy never names the fraud rules.
  */
+export const CASH_OUT_LIMIT_MESSAGE =
+  'That is more than you can cash out. Only money you earn from completed bounties can be cashed out; money you add can be spent on bounties or returned to your card.';
+
 export function mapWithdrawBalanceError(message: string | undefined): {
   error: string;
   code: string;
@@ -184,6 +189,22 @@ export function mapWithdrawBalanceError(message: string | undefined): {
         'Your balance is temporarily frozen due to an open payment dispute. Withdrawals will be available once the dispute is resolved.',
       code: 'balance_frozen',
       status: 403,
+    };
+  }
+
+  if (/account_too_new/i.test(msg)) {
+    return {
+      error: 'Cash out isn\'t available on this account yet. Please try again in a few days.',
+      code: 'cash_out_not_available_yet',
+      status: 403,
+    };
+  }
+
+  if (/withdrawable/i.test(msg)) {
+    return {
+      error: CASH_OUT_LIMIT_MESSAGE,
+      code: 'insufficient_withdrawable',
+      status: 400,
     };
   }
 

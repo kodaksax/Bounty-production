@@ -1,6 +1,7 @@
 import Constants from 'expo-constants';
 import { API_BASE_URL } from 'lib/config/api';
 import { analyticsService } from 'lib/services/analytics-service';
+import { withdrawableAfterProps } from 'lib/services/wallet-balance-split';
 import { failureEventProps, type FailureEventProps, type PaymentFlow } from 'lib/utils/stripe-error';
 import { stripeSdk } from 'lib/services/stripe-sdk';
 import { supabase } from 'lib/supabase';
@@ -399,6 +400,7 @@ class ApplePayService {
             method: 'apple_pay',
             amount: request.amount,
             ...getDiagnosticContext(),
+            ...(await withdrawableAfterProps()),
           });
         } catch {
           /* analytics is best-effort */

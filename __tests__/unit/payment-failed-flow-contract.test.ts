@@ -141,6 +141,9 @@ const EXPECTED: Emit[] = [
   { file: 'lib/services/stripe-service.ts', flow: 'param' },
   { file: 'lib/services/stripe-service.ts', flow: 'param' },
   { file: 'lib/services/stripe-service.ts', flow: 'param' },
+  // wallet-balance-split (#1064): return unspent wallet money to the card.
+  { file: 'lib/services/wallet-balance-split.ts', flow: 'wallet_refund_to_card' },
+  { file: 'lib/services/wallet-balance-split.ts', flow: 'wallet_refund_to_card' },
 ];
 
 /**

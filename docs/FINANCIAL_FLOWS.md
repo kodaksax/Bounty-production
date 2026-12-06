@@ -7,6 +7,7 @@
 
 ## Table of Contents
 
+0. [Two wallet balances (2026-12-03)](#0-two-wallet-balances-2026-12-03)
 1. [Architecture Overview](#1-architecture-overview)
 2. [Payment Method Configuration](#2-payment-method-configuration)
 3. [Depositing Funds (Add Money Screen)](#3-depositing-funds-add-money-screen)
@@ -16,6 +17,99 @@
 7. [Security & Configuration](#7-security--configuration)
 8. [Production Readiness Analysis](#8-production-readiness-analysis)
 9. [Recommendations](#9-recommendations)
+
+---
+
+## 0. Two wallet balances (2026-12-03)
+
+Migrations: `supabase/migrations/20261203120000_wallet_two_balances.sql` and
+`20261203120100_wallet_withdrawable_backfill.sql`. Rollbacks in
+`supabase/rollbacks/{production,staging}/`. Functional checks:
+`scripts/verify-wallet-two-balances-pglite.mjs`.
+
+**Rule.** Money added by card can only be spent in the app (or returned to
+the card it came from). Only money earned from completed bounties can be
+cashed out.
+
+| Column | Meaning |
+|---|---|
+| `profiles.balance` | Everything the user can spend. Unchanged meaning; every existing screen keeps reading it. |
+| `profiles.withdrawable_balance` | The part of `balance` that can be cashed out. `CHECK (0 <= withdrawable_balance <= balance)`. |
+| `wallet_transactions.withdrawable_delta` | What this row did to `withdrawable_balance` (NULL on rows before the migration). A withdrawal that fails and is restored nets to 0. |
+
+**Per transaction type**
+
+| Type | `balance` | `withdrawable_balance` | Written by |
+|---|---|---|---|
+| deposit | + amount | unchanged | `apply_deposit` |
+| release (earned) | + amount | + amount, unless held (below) | `apply_release_tx`, `fn_release_wallet_escrow_for_dispute` → `wallet_credit_release` |
+| escrow / any spend | − amount | − max(0, amount − (balance − withdrawable)): added money first, earned last | `apply_escrow`, `fn_reserve_bounty_escrow`, `apply_dispute_loss_transaction`, `apply_refund` (charge refunds) → `wallet_debit_spend`. The escrow row records `metadata.funded_from {added, earned}`. |
+| escrow refund | + amount | + the earned part recorded on the escrow row (added first for a partial refund) | `apply_refund_tx`, `fn_refund_wallet_escrow_for_dispute`, `admin_approve_bounty_cancellation` → `wallet_credit_escrow_refund`; row records `metadata.returned_to` |
+| withdrawal | − amount | − amount; requires amount ≤ withdrawable − `balance_on_hold`, and an account at least 72 h old | `begin_legacy_withdrawal` / `retry_failed_withdrawal` → `withdraw_balance` |
+| failed withdrawal | + amount | + amount | `fail_legacy_withdrawal`, `update_earned_balance` (webhooks transfer failure, admin-withdrawals repair and external settlement) |
+| admin_adjustment | ± amount | ± amount only when `p_withdrawable` is true (default false) | `admin_apply_balance_adjustment` |
+| card refund | − amount | unchanged (only unspent added money) | `begin_wallet_card_refund` / `complete_wallet_card_refund` |
+
+`wallet_move()` is the only writer of both columns. A trigger on `profiles`
+makes any balance change that does not set `withdrawable_balance` (an
+unlisted path) follow the safe rule: credits are spendable only, debits use
+added money first. New profile rows always start at 0, and clients cannot
+write the column (`prevent_client_writes_to_protected_profile_columns`).
+`update_balance()` keeps its signature and uses the same safe rule.
+
+**Earnings hold.** A release is credited as spendable, not withdrawable, and
+opens a `trust_review_queue` row (`kind = 'wallet_earnings_hold'`) when the
+bounty's poster and the hunter share a deposit card fingerprint
+(`wallet_transactions.metadata.card_fingerprint`, written by the
+`payment_intent.succeeded` webhook for `purpose = wallet_deposit`), a
+push-token device id, or a first-seen session IP (`account_signup_ips`), or
+when the poster's account was under 72 h old when the bounty was created.
+Admins clear a hold from the Review Queue ("Allow cash out",
+`admin_clear_earnings_hold`), which also stamps
+`metadata.earnings_hold.cleared_at` on the release row. Until then the held
+amount (`wallet_uncleared_earnings_hold()`, read from the release rows) is
+spendable in the app but can be neither cashed out nor returned to a card. A
+review closed any other way leaves it held.
+
+What the hold does and does not catch: it is a first layer of heuristics,
+not proof that two accounts are unrelated. It fires only on the four signals
+above. `push_tokens.device_id` is not populated by the app yet, so the
+device signal does not fire today; card fingerprints exist only for deposits
+made after this deploy; and a poster account older than 72 h, on a different
+card, device and network, passes all four. Top-up then withdraw from one
+account is closed outright; the two-account path is closed only when a
+signal fires.
+
+**Payment velocity.** `payment_intent.payment_failed` calls
+`record_payment_failure`: 2 or more fraud declines (`decline_code`
+fraudulent / merchant_blacklist / stolen_card / lost_card), or 5 or more
+failed wallet top-ups, in 24 h move an active account to `suspended` and
+open a `payment_velocity` review row. (The top-up threshold was 3 in
+20261203120000; 20261206120000 raised it to 5.)
+
+**Return unspent money to my card.** `POST /wallet/refund-to-card` (wallet
+function). Up to `balance − withdrawable_balance − balance_on_hold −
+wallet_uncleared_earnings_hold()` (unspent added money only), against
+the user's own card deposits, newest first: one pending `refund` row per
+deposit, then one Stripe refund on that deposit's PaymentIntent (platform
+refund, the card that paid, never Connect), idempotency key
+`wallet_card_refund_<row id>`. A refund Stripe definitely refused goes back to
+the wallet; an unknown outcome stays pending for the `charge.refunded` /
+`refund.*` webhooks, which settle the row with the same function. Deposits
+older than 180 days open a `support_cases` row (`kind = 'wallet_card_refund'`)
+instead. Not offered to suspended or banned accounts.
+
+**Reconciliation.** `SELECT * FROM wallet_withdrawable_reconciliation() WHERE drift <> 0 OR NOT bounds_ok;`
+compares each `withdrawable_balance` with opening (backfill) + releases +
+withdrawable adjustments + earned money returned − earned money spent −
+withdrawals. Drift means a balance change that recorded no
+`withdrawable_delta` (for example `fn_close_dispute_hold`, which writes no
+ledger row).
+
+**Deploy order.** Schema migration → backfill (dry run, then apply) → edge
+functions `webhooks`, `wallet`, `connect`, `admin-withdrawals` → app. Between
+the migration and the backfill every `withdrawable_balance` is 0 and
+withdrawals are refused.
 
 ---
 
