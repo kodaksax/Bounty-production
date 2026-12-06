@@ -71,6 +71,7 @@ jest.mock('../../hooks/use-auth-context', () => ({
   useAuthContext: () => ({ session: { user: { id: 'user-1' } } }),
 }));
 jest.mock('../../lib/config/maps', () => ({ isNativeMapAvailable: false }));
+jest.mock('../../lib/services/monitoring', () => ({ reportError: jest.fn() }));
 jest.mock('../../components/ui/skeleton', () => ({ Skeleton: () => null }));
 jest.mock('../../components/ui/active-hunters-pill', () => ({
   ActiveHuntersPill: () => null,
@@ -115,6 +116,7 @@ jest.mock('../../lib/utils/serviceable-region', () => ({
 
 import EnhancedSearchScreen from 'app/tabs/search';
 import { subscribeComposerRequests } from 'lib/navigation/composer-request';
+import { COPY } from 'lib/utils/app-error';
 
 const QUERY = 'Remove home trash to apt.';
 const DRAFT_KEY = 'bounty-draft-v1:user-1';
@@ -249,5 +251,30 @@ describe('Search: typing-paced debounce', () => {
     // at 300 ms; after that, nothing until the sentence is done.
     expect(keywords.length).toBeLessThanOrEqual(3);
     expect(keywords[keywords.length - 1]).toBe(QUERY);
+  });
+});
+
+// HUN-08: a failed search used to resolve [] and read as "No bounties found",
+// offer to post the query as a bounty, and record had_zero_results.
+describe('Search: a failed search is not "no results"', () => {
+  it('shows the connection error with Try again, no empty state, no post card, no zero-results event', async () => {
+    mockSearchWithFilters.mockImplementation(async (args: { keywords?: string }) => {
+      if (args.keywords) throw new Error('TypeError: Network request failed');
+      return [];
+    });
+    render(<EnhancedSearchScreen />);
+    await settle();
+    mockTrackEvent.mockClear();
+    fireEvent.changeText(screen.getByPlaceholderText('Search bounties or users...'), QUERY);
+    await settle();
+
+    expect(bountySearchCalls()[0][1]).toEqual({ throwOnError: true });
+    expect(screen.getByText(`⚠ ${COPY.network}`)).toBeTruthy();
+    expect(screen.getByText('Try again')).toBeTruthy();
+    expect(screen.queryByText('No bounties found')).toBeNull();
+    expect(screen.queryByTestId('post-from-search-card-prominent')).toBeNull();
+    expect(screen.queryByText('Need this done? Post it as a bounty')).toBeNull();
+    expect(mockTrackEvent.mock.calls.filter(([name]) => name === 'bounty_search')).toEqual([]);
+    expect(mockTrackEvent.mock.calls.filter(([name]) => name === 'search_post_cta_shown')).toEqual([]);
   });
 });

@@ -169,9 +169,15 @@ export async function fetchWithTimeout(
   url: string,
   options: FetchWithTimeoutOptions = {}
 ): Promise<Response> {
+  // A write is never resent unless the caller says how often: a timed-out
+  // POST may already have run on the server, and resending it can create a
+  // second bounty, message or charge. Callers whose server dedupes the write
+  // (an idempotency key, a unique constraint) pass `retries` themselves.
+  const method = String(options.method ?? 'GET').toUpperCase();
+  const isWrite = !['GET', 'HEAD', 'OPTIONS'].includes(method);
   const {
     timeout = API_TIMEOUTS.DEFAULT,
-    retries = DEFAULT_RETRY_CONFIG.maxRetries,
+    retries = isWrite ? 0 : DEFAULT_RETRY_CONFIG.maxRetries,
     retryDelay = DEFAULT_RETRY_CONFIG.baseDelay,
     retryOn = shouldRetryDefault,
     signal: externalSignal,

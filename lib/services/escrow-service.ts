@@ -67,6 +67,31 @@ async function throwEscrowApiError(response: Response, fallbackMessage: string):
   };
 }
 
+/** Escrow calls move money; one that stalls must end rather than spin forever. */
+const ESCROW_REQUEST_TIMEOUT_MS = 30_000;
+
+async function fetchEscrow(url: string, init: RequestInit): Promise<Response> {
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), ESCROW_REQUEST_TIMEOUT_MS);
+  try {
+    return await fetch(url, { ...init, signal: abort.signal });
+  } catch (error) {
+    if ((error as { name?: string } | null)?.name === 'AbortError') {
+      // Sent, but the answer never came: whether it took effect is unknown,
+      // so this is not offered as a plain retry.
+      throw {
+        type: 'api_error',
+        code: 'TIMEOUT',
+        retryable: false,
+        message: "We couldn't confirm this went through. Check the bounty before trying again.",
+      };
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 class EscrowService {
   /**
    * Create an escrow PaymentIntent on the backend with manual capture and
@@ -101,7 +126,7 @@ class EscrowService {
         };
       }
 
-      const response = await fetch(`${API_BASE_URL}/payments/escrows`, {
+      const response = await fetchEscrow(`${API_BASE_URL}/payments/escrows`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -183,7 +208,7 @@ class EscrowService {
         throw { type: 'validation_error', code: 'invalid_params', message: 'escrowId is required' };
       }
 
-      const response = await fetch(
+      const response = await fetchEscrow(
         `${API_BASE_URL}/payments/escrows/${encodeURIComponent(escrowId)}/release`,
         {
           method: 'POST',
@@ -240,7 +265,7 @@ class EscrowService {
         throw { type: 'validation_error', code: 'invalid_params', message: 'escrowId is required' };
       }
 
-      const response = await fetch(
+      const response = await fetchEscrow(
         `${API_BASE_URL}/payments/escrows/${encodeURIComponent(escrowId)}/refund`,
         {
           method: 'POST',

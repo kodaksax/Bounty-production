@@ -220,8 +220,16 @@ Deno.serve(async (req: Request) => {
 
     return jsonResponse({ error: 'Not found' }, 404)
   } catch (error: unknown) {
-    const err = error as { message?: string }
+    const err = error as { message?: string; type?: string }
     console.error('[apple-pay edge fn] Error:', err)
-    return jsonResponse({ error: err.message ?? 'Internal server error' }, 500)
+    // The raw message (Stripe or database) stays in the log, not the response.
+    const transient =
+      err?.type === 'StripeConnectionError' || err?.type === 'StripeAPIError' || err?.type === 'StripeRateLimitError'
+    return jsonResponse(
+      transient
+        ? { error: 'Apple Pay is busy right now. Please try again in a moment.', code: 'payment_service_unavailable', retryable: true }
+        : { error: 'Apple Pay is unavailable right now. Please try again.', code: 'internal_error' },
+      transient ? 503 : 500
+    )
   }
 })

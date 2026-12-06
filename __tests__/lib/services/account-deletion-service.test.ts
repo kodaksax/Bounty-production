@@ -37,20 +37,39 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
 
 const mockGetSession = jest.fn();
 const mockSignOut = jest.fn().mockResolvedValue({ error: null });
-jest.mock('../../../lib/supabase', () => ({
-  supabase: {
-    auth: {
-      getSession: (...args: unknown[]) => mockGetSession(...args),
-      signOut: (...args: unknown[]) => mockSignOut(...args),
+// Any client-side delete is recorded here; deletion must only ever happen on
+// the server.
+const mockClientDelete = jest.fn();
+jest.mock('../../../lib/supabase', () => {
+  const chain: any = {};
+  chain.select = () => chain;
+  chain.eq = () => chain;
+  chain.in = () => chain;
+  chain.delete = (...args: unknown[]) => {
+    mockClientDelete(...args);
+    return chain;
+  };
+  chain.then = (resolve: (value: unknown) => unknown) =>
+    Promise.resolve({ data: [], count: 0, error: null }).then(resolve);
+  return {
+    supabase: {
+      auth: {
+        getSession: (...args: unknown[]) => mockGetSession(...args),
+        signOut: (...args: unknown[]) => mockSignOut(...args),
+      },
+      from: jest.fn(() => chain),
     },
-  },
-}));
+  };
+});
 
 jest.mock('../../../lib/config/api', () => ({
   getApiBaseUrl: jest.fn(() => 'http://localhost:3001'),
 }));
 
-import { deleteUserAccount } from '../../../lib/services/account-deletion-service';
+import {
+  ACCOUNT_DELETION_COPY,
+  deleteUserAccount,
+} from '../../../lib/services/account-deletion-service';
 
 const USER_ID = 'user-being-deleted';
 const OTHER_USER_ID = 'other-user-on-shared-device';
@@ -141,5 +160,111 @@ describe('deleteUserAccount local-storage cleanup', () => {
     );
 
     consoleErrorSpy.mockRestore();
+  });
+});
+
+describe('deleteUserAccount when the server does not confirm', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    store.clear();
+    store.set(`@bounty_onboarding_completed:${USER_ID}`, 'true');
+    mockGetSession.mockResolvedValue({
+      data: { session: { user: { id: USER_ID }, access_token: 'token-abc' } },
+      error: null,
+    });
+  });
+
+  function expectNothingDeleted() {
+    expect(mockClientDelete).not.toHaveBeenCalled();
+    expect(mockSignOut).not.toHaveBeenCalled();
+    expect(store.has(`@bounty_onboarding_completed:${USER_ID}`)).toBe(true);
+  }
+
+  it('reports a network failure as not deleted, offers a retry, and deletes nothing from the client', async () => {
+    (global as any).fetch = jest.fn().mockRejectedValue(new TypeError('Network request failed'));
+
+    const result = await deleteUserAccount();
+
+    expect(result.success).toBe(false);
+    expect(result.retryable).toBe(true);
+    expect(result.message).toBe(ACCOUNT_DELETION_COPY.unreachable);
+    expectNothingDeleted();
+  });
+
+  it('reports a timeout without claiming the account is gone', async () => {
+    const abort = new Error('Aborted');
+    abort.name = 'AbortError';
+    (global as any).fetch = jest.fn().mockRejectedValue(abort);
+
+    const result = await deleteUserAccount();
+
+    expect(result.success).toBe(false);
+    expect(result.retryable).toBe(true);
+    expect(result.message).toBe(ACCOUNT_DELETION_COPY.timeout);
+    expectNothingDeleted();
+  });
+
+  it('shows fixed copy for a server error, never the server text', async () => {
+    (global as any).fetch = jest.fn().mockResolvedValue({
+      ok: false,
+      status: 500,
+      json: async () => ({
+        success: false,
+        message: 'Failed to delete account: permission denied for table profiles',
+      }),
+      text: async () => 'permission denied for table profiles',
+    });
+
+    const result = await deleteUserAccount();
+
+    expect(result.success).toBe(false);
+    expect(result.message).toBe(ACCOUNT_DELETION_COPY.server);
+    expect(result.message).not.toContain('permission denied');
+    expectNothingDeleted();
+  });
+
+  it('asks the user to sign in again on 401, without a retry', async () => {
+    (global as any).fetch = jest.fn().mockResolvedValue({
+      ok: false,
+      status: 401,
+      json: async () => ({ error: 'Invalid or expired token' }),
+    });
+
+    const result = await deleteUserAccount();
+
+    expect(result.success).toBe(false);
+    expect(result.retryable).toBe(false);
+    expect(result.message).toBe(ACCOUNT_DELETION_COPY.sessionEnded);
+    expectNothingDeleted();
+  });
+
+  it('does not treat a 2xx without a readable success body as deleted', async () => {
+    (global as any).fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => {
+        throw new SyntaxError('Unexpected token <');
+      },
+    });
+
+    const result = await deleteUserAccount();
+
+    expect(result.success).toBe(false);
+    expect(result.message).toBe(ACCOUNT_DELETION_COPY.notConfirmed);
+    expectNothingDeleted();
+  });
+
+  it('signs this device out only after the server confirms', async () => {
+    (global as any).fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ success: true }),
+    });
+
+    const result = await deleteUserAccount();
+
+    expect(result.success).toBe(true);
+    expect(mockClientDelete).not.toHaveBeenCalled();
+    expect(mockSignOut).toHaveBeenCalled();
   });
 });

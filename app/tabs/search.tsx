@@ -56,6 +56,8 @@ import {
     summarizeMissingDetails,
 } from '../../lib/utils/bounty-completeness';
 import { logger } from '../../lib/utils/error-logger';
+import { normalizeReadError } from '../../lib/utils/read-error';
+import { reportError } from '../../lib/services/monitoring';
 import { formatPublicLocation } from '../../lib/utils/public-location';
 import {
     SEARCH_DEBOUNCE_BASE_MS,
@@ -121,6 +123,16 @@ function describeBountyFilters(filters: BountySearchFilters): string[] {
   if (filters.skills && filters.skills.length > 0) applied.push('skills_filtered');
   if (filters.sortBy && filters.sortBy !== 'date_desc') applied.push(`sort:${filters.sortBy}`);
   return applied;
+}
+
+/**
+ * The search box's error line: the user copy for a failed search, never the
+ * raw service text ("TypeError: Network request failed"). Reports it too.
+ */
+function searchFailedMessage(error: unknown, operation: string): string {
+  const appError = normalizeReadError(error, { operation, workflow: 'search' });
+  reportError(appError, { screen: 'search', recovery: 'retry_offered' });
+  return appError.message;
 }
 
 export default function EnhancedSearchScreen() {
@@ -427,12 +439,18 @@ export default function EnhancedSearchScreen() {
       setIsSearching(true);
       setError(null);
       try {
-        const results = await bountyService.searchWithFilters({
-          keywords: searchQuery.trim() || undefined,
-          ...searchFilters,
-          limit: 50,
-          includeTest: isInternalViewer && showTestBounties,
-        });
+        // throwOnError: a failed search must reach the catch below. Resolved
+        // as `[]` it read as "No bounties found", offered to post the query
+        // as a bounty, and recorded had_zero_results.
+        const results = await bountyService.searchWithFilters(
+          {
+            keywords: searchQuery.trim() || undefined,
+            ...searchFilters,
+            limit: 50,
+            includeTest: isInternalViewer && showTestBounties,
+          },
+          { throwOnError: true }
+        );
         if (requestId !== searchRequestIdRef.current) return; // superseded by a newer search
         // Keep the server's sort order (date/amount), then move listings that
         // are missing scope / location / timing to the end — a hunter can't
@@ -478,7 +496,7 @@ export default function EnhancedSearchScreen() {
         }
       } catch (e: any) {
         if (requestId !== searchRequestIdRef.current) return;
-        setError(e?.message || 'Search failed');
+        setError(searchFailedMessage(e, 'search.bounties'));
       } finally {
         if (requestId === searchRequestIdRef.current) setIsSearching(false);
       }
@@ -491,10 +509,14 @@ export default function EnhancedSearchScreen() {
     setIsSearching(true);
     setError(null);
     try {
-      const result = await userSearchService.searchUsers({
-        keywords: searchQuery.trim() || undefined,
-        limit: 50,
-      });
+      // throwOnError: otherwise a failed search reads as "No users found".
+      const result = await userSearchService.searchUsers(
+        {
+          keywords: searchQuery.trim() || undefined,
+          limit: 50,
+        },
+        { throwOnError: true }
+      );
       if (requestId !== searchRequestIdRef.current) return; // superseded by a newer search
       setUserResults(result.results);
 
@@ -505,7 +527,7 @@ export default function EnhancedSearchScreen() {
       }
     } catch (e: any) {
       if (requestId !== searchRequestIdRef.current) return;
-      setError(e?.message || 'Search failed');
+      setError(searchFailedMessage(e, 'search.users'));
     } finally {
       if (requestId === searchRequestIdRef.current) setIsSearching(false);
     }

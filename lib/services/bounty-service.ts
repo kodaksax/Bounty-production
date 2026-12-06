@@ -202,9 +202,14 @@ export const bountyService = {
   },
 
   /**
-   * Get a bounty by ID
+   * Get a bounty by ID.
+   *
+   * Resolves null when there is no such bounty (deleted, or hidden by RLS).
+   * By default a failed read also resolves null; pass `throwOnError` to have
+   * it rethrown instead, so a screen can tell "this bounty is gone" from
+   * "we couldn't load it" and offer a retry rather than a dead end.
    */
-  async getById(id: number | string): Promise<Bounty | null> {
+  async getById(id: number | string, opts?: { throwOnError?: boolean }): Promise<Bounty | null> {
     try {
       // Prefer Supabase when configured; Supabase can match UUID or numeric ids depending on schema
       if (isSupabaseConfigured) {
@@ -212,8 +217,8 @@ export const bountyService = {
         // table is self-only under RLS, so the embed returned a null poster for
         // every bounty the caller didn't post. Enrich via `public_profiles`.
         // maybeSingle(): a removed or RLS-hidden bounty resolves to
-        // { data: null, error: null }. We still return null either way (outer
-        // catch also maps errors to null), but this avoids a noisy PGRST116 log.
+        // { data: null, error: null }, which is the only "not found" here;
+        // an error is a failed read (null by default, thrown on throwOnError).
         const { data, error } = await supabase
           .from('bounties')
           .select('*')
@@ -221,9 +226,10 @@ export const bountyService = {
           .maybeSingle();
 
         if (error) {
-          const msg = (error as any)?.message ?? JSON.stringify(error);
           logger.error('Supabase getById error', { error });
-          throw new Error(msg);
+          // The PostgREST error itself (code/details), not a re-wrapped
+          // message, so a throwOnError caller can classify it.
+          throw error;
         }
 
         if (data) {
@@ -261,8 +267,8 @@ export const bountyService = {
       }
       return await response.json();
     } catch (err) {
-      const error = err instanceof Error ? err : new Error('Unknown error fetching bounty');
-      logger.error('Error fetching bounty by ID', { id, error });
+      if (opts?.throwOnError) throw err;
+      logger.error('Error fetching bounty by ID', { id, error: err });
       return null;
     }
   },
@@ -489,6 +495,12 @@ export const bountyService = {
     offset?: number;
     /** Internal accounts only, opt-in — see hooks/useShowTestBounties.ts. */
     includeTest?: boolean;
+  }, opts?: {
+    /**
+     * Rethrow instead of resolving `[]`, so the search screen can tell "no
+     * matches" from "the search failed" (and not offer to post the query).
+     */
+    throwOnError?: boolean;
   }): Promise<Bounty[]> {
     try {
       if (isSupabaseConfigured) {
@@ -677,6 +689,7 @@ export const bountyService = {
       return Array.isArray(json) ? (json as Bounty[]) : [];
     } catch (err) {
       logger.error('searchWithFilters failed', { filters, error: (err as any)?.message });
+      if (opts?.throwOnError) throw err;
       return [];
     }
   },

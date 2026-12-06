@@ -7,7 +7,7 @@
  */
 
 import { MaterialIcons } from '@expo/vector-icons';
-import { useStripeIdentity } from '@stripe/stripe-identity-react-native';
+import { presentIdentityVerificationSheet } from '@stripe/stripe-identity-react-native';
 import { useRouter } from 'expo-router';
 import { PROFILE_FALLBACK, useSafeBack } from '../../hooks/useSafeBack';
 import { useCallback, useMemo, useState } from 'react';
@@ -41,6 +41,8 @@ export default function VerificationLaunchScreen() {
 
   const [starting, setStarting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  // The sheet was closed before it was finished: not an error, nothing was submitted.
+  const [closedEarly, setClosedEarly] = useState(false);
 
   // Fetches a session/ephemeral-key from identity-create-session. If an
   // in-flight session already exists for this user, the edge function
@@ -61,24 +63,36 @@ export default function VerificationLaunchScreen() {
     };
   }, [session?.access_token]);
 
-  const { present, loading } = useStripeIdentity(optionsProvider);
-
   const handleStart = useCallback(async () => {
     setErrorMessage(null);
+    setClosedEarly(false);
     setStarting(true);
     // Marks the entry point of the funnel. Paired with identity_submitted (sheet
     // finished) and the terminal identity_onboarding_outcome in pending.tsx, so a
     // flow that dies inside present() is visible as a start with no submission.
     void analyticsService.trackEvent('identity_onboarding_started', { source: IDENTITY_SOURCE });
     try {
-      await present();
+      const result = await presentIdentityVerificationSheet(await optionsProvider());
+      // The sheet's own result says whether anything was submitted. It is not
+      // the verification outcome -- Stripe's webhook is, via identity-status
+      // on pending.tsx -- but a sheet the user closed, or one that failed
+      // before submitting, has nothing to review. Sending those to pending.tsx
+      // read the session's untouched requires_input as a rejection ("Let's
+      // try that again") for someone who never submitted.
+      if (result?.status === 'FlowCanceled') {
+        void analyticsService.trackEvent('identity_onboarding_outcome', {
+          source: IDENTITY_SOURCE,
+          outcome: 'cancelled',
+        });
+        setClosedEarly(true);
+        return;
+      }
+      if (result?.status === 'FlowFailed') {
+        throw Object.assign(new Error('Identity verification sheet failed'), {
+          code: result.error?.stripeErrorCode ?? result.error?.code,
+        });
+      }
       void analyticsService.trackEvent('identity_submitted', { source: IDENTITY_SOURCE });
-      // present() resolves once the sheet is dismissed one way or another.
-      // We don't trust its local status as authoritative -- Stripe's webhook
-      // is the source of truth -- so always route to pending.tsx and let it
-      // reconcile via identity-status. This also covers the "sheet errored"
-      // and "user canceled" cases without special-casing them here: pending.tsx
-      // shows a retry CTA if status comes back requires_input/canceled.
       router.replace('/verification/pending');
     } catch (err) {
       // A JS-reachable failure (session/ephemeral-key fetch, or a sheet error
@@ -93,9 +107,9 @@ export default function VerificationLaunchScreen() {
     } finally {
       setStarting(false);
     }
-  }, [present, router]);
+  }, [optionsProvider, router]);
 
-  const isBusy = starting || loading;
+  const isBusy = starting;
 
   return (
     <View style={[styles.container, { paddingTop: insets.top }]}>
@@ -142,6 +156,12 @@ export default function VerificationLaunchScreen() {
             <Text style={styles.tipText}>Be ready to smile and turn your head for the selfie check</Text>
           </View>
         </View>
+
+        {closedEarly && !errorMessage && (
+          <Text style={styles.closedEarlyText} accessibilityLiveRegion="polite">
+            Verification wasn&apos;t finished, so nothing was submitted. Start again when you&apos;re ready.
+          </Text>
+        )}
 
         {errorMessage && (
           <View style={styles.errorBox}>
@@ -229,6 +249,13 @@ function makeStyles(theme: AppTheme) {
       alignItems: 'flex-start',
     },
     errorText: { flex: 1, fontSize: 13, color: theme.errorText, lineHeight: 18 },
+    closedEarlyText: {
+      fontSize: 13.5,
+      color: theme.textSecondary,
+      lineHeight: 19,
+      textAlign: 'center',
+      marginBottom: SPACING.ELEMENT_GAP,
+    },
     primaryButton: {
       flexDirection: 'row',
       alignItems: 'center',

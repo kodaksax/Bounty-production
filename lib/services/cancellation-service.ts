@@ -1,6 +1,7 @@
 import { isSupabaseConfigured, supabase } from 'lib/supabase';
 import { logger } from 'lib/utils/error-logger';
 import type { BountyCancellation } from '../types';
+import { isTransportFailure } from '../utils/app-error';
 import { analyticsService } from './analytics-service';
 import { bountyService } from './bounty-service';
 import type { Bounty } from './database.types';
@@ -12,6 +13,52 @@ export type CancellationReasonCategory =
   | 'timeline_issue'
   | 'communication_issue'
   | 'other';
+
+/**
+ * What acceptCancellationWithOutcome did. The refund moves money before any
+ * record changes, so a screen has to tell "refund issued" apart from
+ * "nothing changed" and from "the job didn't update".
+ */
+export interface AcceptCancellationOutcome {
+  /** The request now reads 'accepted'. */
+  accepted: boolean;
+  /**
+   * - issued: the refund callback reported success (done, or on its way)
+   * - not_needed: no refund callback was given
+   * - not_attempted: stopped before the refund; nothing changed
+   * - failed: the refund reported failure; nothing was recorded
+   * - unknown: the refund request may have reached the server
+   */
+  refund: 'issued' | 'not_needed' | 'not_attempted' | 'failed' | 'unknown';
+  /** The bounty now reads 'cancelled'. */
+  bountyCancelled: boolean;
+  /** The request was already answered before anything was done here. */
+  notPending?: boolean;
+  /** The failure behind a false above, for reporting. */
+  error?: unknown;
+}
+
+export interface RejectCancellationOutcome {
+  /** The request now reads 'rejected'. */
+  rejected: boolean;
+  /** The bounty went back to in_progress (or open). */
+  bountyReverted: boolean;
+  /** The request was already answered; nothing was done here. */
+  notPending?: boolean;
+  /** The rejection may have been saved before the connection dropped. */
+  unknown?: boolean;
+  error?: unknown;
+}
+
+/**
+ * A refund call that threw without an answer from the server (timeout,
+ * dropped connection; bounty-payments reports these as code 'network_error')
+ * may still have been carried out.
+ */
+function isRefundOutcomeUnknown(error: unknown): boolean {
+  const code = String((error as { code?: unknown } | null)?.code ?? '').toLowerCase();
+  return code === 'network_error' || isTransportFailure(error);
+}
 
 /**
  * Service for handling bounty cancellation requests and responses
@@ -229,9 +276,16 @@ export const cancellationService = {
   },
 
   /**
-   * Get cancellation request for a specific bounty
+   * Get cancellation request for a specific bounty.
+   *
+   * Returns null when there is none. A failed read also returns null unless
+   * `throwOnError` is set; screens that must not show "not found" for a
+   * failed load pass it.
    */
-  async getCancellationByBountyId(bountyId: string | number): Promise<BountyCancellation | null> {
+  async getCancellationByBountyId(
+    bountyId: string | number,
+    options?: { throwOnError?: boolean }
+  ): Promise<BountyCancellation | null> {
     try {
       if (!isSupabaseConfigured) {
         throw new Error('Supabase not configured');
@@ -247,6 +301,7 @@ export const cancellationService = {
 
       if (error) {
         logger.error('Error fetching cancellation by bounty', { error, bountyId });
+        if (options?.throwOnError) throw error;
         return null;
       }
 
@@ -274,12 +329,15 @@ export const cancellationService = {
     } catch (err) {
       const error = err instanceof Error ? err : new Error('Unknown error');
       logger.error('Error in getCancellationByBountyId', { bountyId, error: { message: error.message } });
+      if (options?.throwOnError) throw err;
       return null;
     }
   },
 
   /**
-   * Accept a cancellation request
+   * Accept a cancellation request. True when the request now reads
+   * 'accepted'; use acceptCancellationWithOutcome to tell the user what
+   * happened to the refund and the bounty.
    */
   async acceptCancellation(
     cancellationId: string,
@@ -287,6 +345,26 @@ export const cancellationService = {
     responseMessage?: string,
     walletRefundCallback?: (bountyId: string, title: string, refundPercentage: number) => Promise<boolean>
   ): Promise<boolean> {
+    const outcome = await this.acceptCancellationWithOutcome(
+      cancellationId,
+      responderId,
+      responseMessage,
+      walletRefundCallback
+    );
+    return outcome.accepted;
+  },
+
+  /**
+   * Accept a cancellation request: refund first, then record the answer, then
+   * cancel the bounty. Never throws; every path says how far it got.
+   */
+  async acceptCancellationWithOutcome(
+    cancellationId: string,
+    responderId: string,
+    responseMessage?: string,
+    walletRefundCallback?: (bountyId: string, title: string, refundPercentage: number) => Promise<boolean>
+  ): Promise<AcceptCancellationOutcome> {
+    let refund: AcceptCancellationOutcome['refund'] = 'not_attempted';
     try {
       if (!isSupabaseConfigured) {
         throw new Error('Supabase not configured');
@@ -296,6 +374,13 @@ export const cancellationService = {
       const cancellation = await this.getCancellationById(cancellationId);
       if (!cancellation) {
         throw new Error('Cancellation not found');
+      }
+
+      // Only a pending request can be accepted. Without this check a second
+      // accept (another device, a stale screen) ran the refund again before
+      // finding out the request had already been answered.
+      if (cancellation.status !== 'pending') {
+        return { accepted: false, refund, bountyCancelled: false, notPending: true };
       }
 
       // Get the bounty to calculate refund amount
@@ -321,19 +406,30 @@ export const cancellationService = {
       // must stay active, or accepting the cancellation would strand the money.
       if (walletRefundCallback) {
         let refunded = false;
+        let refundError: unknown;
         try {
           refunded = await walletRefundCallback(cancellation.bountyId, bounty.title, refundPercentage);
         } catch (walletError) {
+          refundError = walletError;
           logger.error('Error processing wallet refund', { error: walletError, cancellationId });
         }
         if (!refunded) {
           logger.error('Wallet refund did not complete; leaving bounty active', { cancellationId });
-          return false;
+          return {
+            accepted: false,
+            refund: refundError !== undefined && isRefundOutcomeUnknown(refundError) ? 'unknown' : 'failed',
+            bountyCancelled: false,
+            error: refundError,
+          };
         }
+        refund = 'issued';
+      } else {
+        refund = 'not_needed';
       }
 
-      // Refund succeeded — record the accepted cancellation.
-      const { error: updateError } = await supabase
+      // Refund succeeded — record the accepted cancellation, only while it is
+      // still pending. Zero rows means someone else answered it first.
+      const { data: acceptedRows, error: updateError } = await supabase
         .from('bounty_cancellations')
         .update({
           status: 'accepted',
@@ -342,25 +438,46 @@ export const cancellationService = {
           refund_amount: refundAmount,
           resolved_at: new Date().toISOString(),
         })
-        .eq('id', cancellationId);
+        .eq('id', cancellationId)
+        .eq('status', 'pending')
+        .select('id');
 
-      if (updateError) {
-        logger.error('Error accepting cancellation', { error: updateError, cancellationId });
-        throw updateError;
+      if (updateError || !acceptedRows || acceptedRows.length === 0) {
+        logger.error('Error accepting cancellation', {
+          error: updateError,
+          cancellationId,
+          refund,
+          rowsUpdated: acceptedRows?.length ?? 0,
+        });
+        return {
+          accepted: false,
+          refund,
+          bountyCancelled: false,
+          error: updateError ?? new Error('No pending cancellation request was updated'),
+        };
       }
 
-      // Cancel the bounty. Best-effort, as it always was: the cancellation
-      // row is already accepted, so a status write refused here must not turn
-      // the response into a failure (update() now throws its reason, SBA-10).
-      await bountyService
-        .update(cancellation.bountyId, { status: 'cancelled' })
-        .catch(err => logger.error('acceptCancellation: bounty status not updated', { cancellationId, error: { message: err?.message } }));
+      // Cancel the bounty. A refusal here doesn't undo the acceptance, but the
+      // caller must not say the bounty was cancelled (update() throws its
+      // reason, SBA-10).
+      let bountyCancelled = true;
+      let bountyError: unknown;
+      try {
+        await bountyService.update(cancellation.bountyId, { status: 'cancelled' });
+      } catch (err) {
+        bountyCancelled = false;
+        bountyError = err;
+        logger.error('acceptCancellation: bounty status not updated', {
+          cancellationId,
+          error: { message: (err as { message?: string } | null)?.message },
+        });
+      }
 
       // Update requester's stats
       await this.updateUserStats(cancellation.requesterId, 
         cancellation.requesterType === 'hunter' ? 'withdrawal' : 'cancellation');
 
-      return true;
+      return { accepted: true, refund, bountyCancelled, error: bountyError };
     } catch (err) {
       const error = err instanceof Error ? err : new Error('Unknown error');
       logger.error('Error in acceptCancellation', { 
@@ -368,18 +485,32 @@ export const cancellationService = {
         responderId, 
         error: { message: error.message } 
       });
-      return false;
+      return { accepted: false, refund, bountyCancelled: false, error: err };
     }
   },
 
   /**
-   * Reject a cancellation request
+   * Reject a cancellation request. True when the request now reads
+   * 'rejected'; use rejectCancellationWithOutcome for the details.
    */
   async rejectCancellation(
     cancellationId: string,
     responderId: string,
     responseMessage: string
   ): Promise<boolean> {
+    const outcome = await this.rejectCancellationWithOutcome(cancellationId, responderId, responseMessage);
+    return outcome.rejected;
+  },
+
+  /**
+   * Reject a pending cancellation request and put the bounty back to work.
+   * Never throws.
+   */
+  async rejectCancellationWithOutcome(
+    cancellationId: string,
+    responderId: string,
+    responseMessage: string
+  ): Promise<RejectCancellationOutcome> {
     try {
       if (!isSupabaseConfigured) {
         throw new Error('Supabase not configured');
@@ -390,9 +521,12 @@ export const cancellationService = {
       if (!cancellation) {
         throw new Error('Cancellation not found');
       }
+      if (cancellation.status !== 'pending') {
+        return { rejected: false, bountyReverted: false, notPending: true };
+      }
 
-      // Update the cancellation record
-      const { error: updateError } = await supabase
+      // Update the cancellation record, only while it is still pending
+      const { data: rejectedRows, error: updateError } = await supabase
         .from('bounty_cancellations')
         .update({
           status: 'rejected',
@@ -400,24 +534,53 @@ export const cancellationService = {
           response_message: responseMessage,
           resolved_at: new Date().toISOString(),
         })
-        .eq('id', cancellationId);
+        .eq('id', cancellationId)
+        .eq('status', 'pending')
+        .select('id');
 
       if (updateError) {
         logger.error('Error rejecting cancellation', { error: updateError, cancellationId });
-        throw updateError;
+        return {
+          rejected: false,
+          bountyReverted: false,
+          unknown: isTransportFailure(updateError),
+          error: updateError,
+        };
+      }
+      if (!rejectedRows || rejectedRows.length === 0) {
+        // Either someone answered it first or the update wasn't allowed.
+        const current = await this.getCancellationById(cancellationId);
+        if (current && current.status !== 'pending') {
+          return { rejected: false, bountyReverted: false, notPending: true };
+        }
+        logger.error('Error rejecting cancellation: no row updated', { cancellationId });
+        return {
+          rejected: false,
+          bountyReverted: false,
+          error: new Error('No pending cancellation request was updated'),
+        };
       }
 
       // Revert bounty status back to 'in_progress' or 'open'
       const bounty = await bountyService.getById(cancellation.bountyId);
       const revertStatus = bounty?.accepted_by ? 'in_progress' : 'open';
-      
-      // Best-effort, as before update() threw (SBA-10): the rejection is
-      // already recorded.
-      await bountyService
-        .update(cancellation.bountyId, { status: revertStatus as any })
-        .catch(err => logger.error('rejectCancellation: bounty status not reverted', { cancellationId, error: { message: err?.message } }));
 
-      return true;
+      // The rejection is recorded either way; the caller says whether the
+      // bounty caught up (update() throws its reason, SBA-10).
+      let bountyReverted = true;
+      let bountyError: unknown;
+      try {
+        await bountyService.update(cancellation.bountyId, { status: revertStatus as any });
+      } catch (err) {
+        bountyReverted = false;
+        bountyError = err;
+        logger.error('rejectCancellation: bounty status not reverted', {
+          cancellationId,
+          error: { message: (err as { message?: string } | null)?.message },
+        });
+      }
+
+      return { rejected: true, bountyReverted, error: bountyError };
     } catch (err) {
       const error = err instanceof Error ? err : new Error('Unknown error');
       logger.error('Error in rejectCancellation', { 
@@ -425,7 +588,7 @@ export const cancellationService = {
         responderId, 
         error: { message: error.message } 
       });
-      return false;
+      return { rejected: false, bountyReverted: false, error: err };
     }
   },
 

@@ -13,8 +13,10 @@ import { useAppThemeContext } from '../../lib/themes/AppThemeContext';
 import type { AppTheme } from '../../lib/themes/types';
 import { subscribeToToasts, type ToastOptions, type ToastTone } from '../../lib/toast';
 
-function readingTime(message: string) {
-  return Math.min(6000, Math.max(2500, 1500 + message.length * 45));
+function readingTime(message: string, hasAction = false) {
+  // An action needs time to be read and reached, not just the message.
+  const base = Math.min(6000, Math.max(2500, 1500 + message.length * 45));
+  return hasAction ? Math.max(base, 7000) : base;
 }
 
 const ICONS: Record<ToastTone, keyof typeof MaterialIcons.glyphMap> = {
@@ -62,7 +64,7 @@ export function AppToastHost() {
         easing: easeOut,
         useNativeDriver: Platform.OS !== 'web',
       }).start();
-      hideTimer.current = setTimeout(dismiss, next.duration ?? readingTime(next.message));
+      hideTimer.current = setTimeout(dismiss, next.duration ?? readingTime(next.message, !!next.action));
     },
     [dismiss, progress]
   );
@@ -95,6 +97,21 @@ export function AppToastHost() {
         >
           <MaterialIcons name={ICONS[tone]} size={20} color={iconColor} />
           <Text style={styles.message}>{toast.message}</Text>
+          {toast.action ? (
+            <Pressable
+              onPress={() => {
+                const { onPress } = toast.action!;
+                dismiss();
+                onPress();
+              }}
+              hitSlop={8}
+              style={styles.action}
+              accessibilityRole="button"
+              accessibilityLabel={toast.action.label}
+            >
+              <Text style={styles.actionLabel}>{toast.action.label}</Text>
+            </Pressable>
+          ) : null}
         </Pressable>
       </Animated.View>
     </View>
@@ -132,6 +149,16 @@ function makeStyles(theme: AppTheme) {
       fontWeight: '500',
       color: theme.text,
       flex: 1,
+    },
+    action: {
+      minHeight: 44,
+      justifyContent: 'center',
+      paddingHorizontal: 4,
+    },
+    actionLabel: {
+      ...theme.textStyles.label,
+      fontWeight: '700',
+      color: theme.primaryLight,
     },
   });
 }

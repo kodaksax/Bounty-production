@@ -95,6 +95,12 @@ export interface RefreshFromApiOptions {
    * started before the write landed and would return the pre-write balance.
    */
   coalesce?: boolean;
+  /**
+   * Reject when the balance or transactions couldn't be read (non-2xx,
+   * timeout, offline) instead of quietly keeping the cached values. For a
+   * refresh the person asked for, so the screen can say it didn't update.
+   */
+  throwOnError?: boolean;
 }
 
 interface WalletContextValue {
@@ -281,6 +287,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       // mount load and explicit pull-to-refresh should surface a loading state.
       const silent = options?.silent ?? false;
       if (!silent) setIsLoading(true);
+      // First thing that kept this refresh from reading the server; rethrown
+      // after cleanup when the caller passed throwOnError.
+      let refreshFailure: unknown = null;
       try {
         // Diagnostic logging to help trace persistent 401s on wallet calls
         if (__DEV__) {
@@ -310,6 +319,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           timeout: API_TIMEOUTS.DEFAULT,
           retries: 2,
         });
+        if (!balanceResponse.ok) {
+          refreshFailure = Object.assign(new Error('Wallet balance request failed'), {
+            status: balanceResponse.status,
+          });
+        }
 
         if (balanceResponse.headers?.get?.('X-Deprecated') === 'true') {
           console.warn(
@@ -388,6 +402,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               retries: 2,
             }
           );
+          if (!txResponse.ok) {
+            refreshFailure = Object.assign(new Error('Wallet transactions request failed'), {
+              status: txResponse.status,
+            });
+          }
 
           if (txResponse.headers?.get?.('X-Deprecated') === 'true') {
             console.warn(
@@ -473,9 +492,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const errorMessage = getNetworkErrorMessage(error);
         console.error('[wallet] Error refreshing from API:', errorMessage, error);
         // Fall back to local data
+        refreshFailure = error;
       } finally {
         if (!silent && mountedRef.current) setIsLoading(false);
       }
+      if (refreshFailure && options?.throwOnError) throw refreshFailure;
     },
     [persist, persistTransactions]
   );
@@ -509,13 +530,18 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return inFlight.promise;
       }
 
-      const promise = fetchFromApi(accessToken, options).finally(() => {
-        if (inFlightRefreshRef.current?.promise === promise) {
-          inFlightRefreshRef.current = null;
-        }
-      });
+      const run = fetchFromApi(accessToken, options);
+      // What a coalescing caller joins. It never rejects: only the caller that
+      // asked for throwOnError gets this refresh's failure.
+      const promise: Promise<void> = run
+        .catch(() => undefined)
+        .finally(() => {
+          if (inFlightRefreshRef.current?.promise === promise) {
+            inFlightRefreshRef.current = null;
+          }
+        });
       inFlightRefreshRef.current = { accessToken, force, promise };
-      return promise;
+      return options?.throwOnError ? run : promise;
     },
     [fetchFromApi]
   );
