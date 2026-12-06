@@ -59,7 +59,7 @@ beforeEach(() => {
 test('a double tap on Pay confirms one payment; both taps get its outcome', async () => {
   const payment = deferred<{ success: boolean; failure?: unknown }>();
   mockProcessPaymentSecure.mockReturnValue(payment.promise);
-  const { result } = renderHook(() => useWalletDeposit());
+  const { result } = renderHook(() => useWalletDeposit({ flow: 'wallet_deposit' }));
 
   let first!: Promise<unknown>;
   let second!: Promise<unknown>;
@@ -79,7 +79,7 @@ test('a double tap on Pay confirms one payment; both taps get its outcome', asyn
 test('a second method tapped while a charge is in flight does not start another', async () => {
   const payment = deferred<{ success: boolean }>();
   mockProcessPaymentSecure.mockReturnValue(payment.promise);
-  const { result } = renderHook(() => useWalletDeposit());
+  const { result } = renderHook(() => useWalletDeposit({ flow: 'wallet_deposit' }));
 
   act(() => {
     void result.current.payWithCard(25);
@@ -97,7 +97,7 @@ test('after a failed charge the user can pay again', async () => {
   mockProcessPaymentSecure
     .mockResolvedValueOnce({ success: false, failure: { failure_code: 'card_declined' } })
     .mockResolvedValueOnce({ success: false, failure: { failure_code: 'card_declined' } });
-  const { result } = renderHook(() => useWalletDeposit());
+  const { result } = renderHook(() => useWalletDeposit({ flow: 'wallet_deposit' }));
 
   await act(async () => {
     await result.current.payWithCard(25);

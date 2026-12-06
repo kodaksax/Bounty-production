@@ -26,8 +26,10 @@ import {
 } from '../_shared/stripe-dispute.ts';
 import { writePayoutAudit } from '../_shared/payout-audit.ts';
 import { handleDeferredBountySetup } from './deferred-bounty-setup.ts';
+import { handleBountyCheckoutExpired } from './checkout-expired.ts';
 import { sendServerEvent } from '../_shared/posthog-capture.ts';
 import { sendWebBountyPublished } from '../_shared/web-marketplace-events.ts';
+import { sendPaymentBlockedEvent } from '../_shared/payment-blocked-event.ts';
 import {
   buildPayoutCompletedEvent,
   buildPayoutFailedEvent,
@@ -2172,6 +2174,15 @@ Deno.serve(async (req: Request) => {
             },
           })
           .eq('stripe_event_id', event.id);
+
+        // Radar blocks only (charge.outcome.type 'blocked'). Analytics: never
+        // throws, after the ledger work, so it cannot change the 200.
+        await sendPaymentBlockedEvent({
+          paymentIntent,
+          stripeEventCreated: event.created,
+          retrieveCharge: chargeId => stripe.charges.retrieve(chargeId),
+          send: sendServerEvent,
+        });
         break;
       }
 
@@ -4396,6 +4407,24 @@ Deno.serve(async (req: Request) => {
           source: 'webhooks',
           send: sendServerEvent,
         });
+        break;
+      }
+
+      // The same web intake, abandoned: Checkout ran out with no payment and
+      // no saved card. Marks the pending row 'expired' (no money moves); see
+      // checkout-expired.ts. Other flows' sessions only log.
+      case 'checkout.session.expired': {
+        const session = event.data.object as Stripe.Checkout.Session;
+        const outcome = await handleBountyCheckoutExpired({
+          supabase,
+          session: session as unknown as Parameters<typeof handleBountyCheckoutExpired>[0]['session'],
+          sendEvent: sendServerEvent,
+        });
+        if (outcome === 'not_a_bounty') {
+          console.log(
+            `[webhooks] checkout.session.expired ${session.id} flow_type="${session.metadata?.flow_type ?? 'none'}" — not a bounty submission, skipping`
+          );
+        }
         break;
       }
 

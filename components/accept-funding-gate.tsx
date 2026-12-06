@@ -203,7 +203,7 @@ function AcceptFundingGateContent({ gate, otherApplicantNames, quickConfirm, onL
     payWithPaymentSheet,
     isGooglePayAvailable,
     walletName,
-  } = useWalletDeposit();
+  } = useWalletDeposit({ flow: 'accept_funding' });
 
   const amount = gate.requirement?.amountRequired ?? 0;
   const shortfall = gate.requirement?.shortfall ?? 0;

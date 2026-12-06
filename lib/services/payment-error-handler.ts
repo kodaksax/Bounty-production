@@ -191,7 +191,16 @@ export function parsePaymentError(error: any): PaymentError {
 
   const userMessage = CATEGORY_MESSAGES[category];
   const recoveryAction = CATEGORY_RECOVERY_ACTIONS[category];
-  const retryable = RETRYABLE_CATEGORIES.includes(category);
+  // invokePayments reports every non-2xx response as type 'api_error', which
+  // lands in 'server' above. A 4xx means the request itself was refused
+  // (e.g. 400 invalid_amount for $0.30) and resending it gets the same
+  // answer: that is what sent one $0.30 top-up to the server four times.
+  // 401 stays retryable (a stale token can refresh between attempts), as do
+  // 408 and 429.
+  const status = typeof error?.status === 'number' ? error.status : undefined;
+  const refusedRequest =
+    status !== undefined && status >= 400 && status < 500 && ![401, 408, 429].includes(status);
+  const retryable = RETRYABLE_CATEGORIES.includes(category) && !refusedRequest;
   const retryDelayMs = RETRY_DELAYS[category];
 
   return {

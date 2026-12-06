@@ -7,6 +7,7 @@
 // `usePostHog()` hook and autocapture.
 import type { analytics as HeyCatchAnalytics } from '@heycatch/sdk';
 import { Platform } from 'react-native';
+import type { PaymentFlow } from '../utils/stripe-error';
 import {
     isPostHogReady,
     capture as posthogCapture,
@@ -415,6 +416,12 @@ export type AnalyticsEvent =
   // step that would still have blocked them. Earlier events have none of the
   // three, so split on that date.
   // Canonical: composer reached on purpose (was `post_flow_started`).
+  // "On purpose" includes every settled visit to the Post tab, so it is not
+  // intent by itself: split on `entry_kind` (tab_visit | post_onboarding |
+  // cta | resume | deep_link; lib/analytics/composer-entry.ts; added
+  // 2026-12-03). `role` is always the constant 'poster' (the composer's
+  // side, kept because saved insights filter on it); the person's own
+  // profiles.primary_role is `user_role` ('none' before the profile loads).
   | 'composer_opened'
   | 'post_field_focused'
   // Fired when a poster opens a contextual help tooltip in the composer (e.g.
@@ -653,7 +660,11 @@ export type AnalyticsEvent =
   | 'payment_completed'
   // `payment_failed` is the single payment-failure event. Every emit site
   // spreads failureEventProps() (lib/utils/stripe-error.ts), so group by
-  // `error_code` + `stage`. No `payment_error`: it fired 3ms after
+  // `flow` (which money flow: wallet_deposit, bounty_publish, accept_funding,
+  // escrow_release, cancel_refund, dispute, payout, apple_pay; required by
+  // trackEvent's types since 2026-12-03, absent before) + `error_code` +
+  // `stage`. Radar blocks also arrive server-side as `payment_blocked`
+  // (source 'stripe_webhook'; supabase/functions/_shared/payment-blocked-event.ts). No `payment_error`: it fired 3ms after
   // `payment_failed` for the same failure and double-counted every decline.
   // Retired 2026-09-25.
   | 'payment_failed'
@@ -874,6 +885,9 @@ export interface AnalyticsProperties {
   [key: string]: string | number | boolean | string[] | null | undefined;
 }
 
+/** payment_failed's properties: anything, but `flow` is required. */
+export type PaymentFailedProperties = AnalyticsProperties & { flow: PaymentFlow };
+
 // Historically this expanded every property key into both its snake_case and
 // camelCase form (so a call site passing `stepTitle` would also emit
 // `step_title` AND `steptitle` — the latter from lowercasing an
@@ -1010,6 +1024,21 @@ class AnalyticsService {
    *   them). Never forwarded to HeyCatch or Sentry; use it for the rare value
    *   that must not leave PostHog, e.g. waitlist_captured's email.
    */
+  // payment_failed must say which money flow failed: its properties are
+  // required and must carry `flow` (normally by spreading failureEventProps).
+  // There is deliberately no overload taking a wide AnalyticsEvent — it would
+  // let a `payment_failed` without `flow` through. A caller forwarding an
+  // event name it does not know must narrow it first.
+  async trackEvent(
+    event: 'payment_failed',
+    properties: PaymentFailedProperties,
+    options?: { setPersonProperties?: AnalyticsProperties }
+  ): Promise<void>;
+  async trackEvent(
+    event: Exclude<AnalyticsEvent, 'payment_failed'>,
+    properties?: AnalyticsProperties,
+    options?: { setPersonProperties?: AnalyticsProperties }
+  ): Promise<void>;
   async trackEvent(
     event: AnalyticsEvent,
     properties?: AnalyticsProperties,
