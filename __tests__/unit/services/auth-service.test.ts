@@ -202,6 +202,42 @@ describe('Auth Service', () => {
       expect(result.success).toBe(true);
     });
 
+    it('reports a request that never reached the server as a failure, not "email sent"', async () => {
+      const { AuthRetryableFetchError } = jest.requireActual('@supabase/supabase-js');
+      supabase.auth.resetPasswordForEmail.mockResolvedValue({
+        error: new AuthRetryableFetchError('Network request failed', 0),
+      });
+
+      const result = await requestPasswordReset('test@example.com');
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe('network_error');
+      expect(result.message).toMatch(/check your connection/i);
+    });
+
+    it('reports a server error as a failure', async () => {
+      const { AuthApiError } = jest.requireActual('@supabase/supabase-js');
+      supabase.auth.resetPasswordForEmail.mockResolvedValue({
+        error: new AuthApiError('Error sending recovery email', 500, 'unexpected_failure'),
+      });
+
+      const result = await requestPasswordReset('test@example.com');
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe('server_error');
+    });
+
+    it('keeps masking 4xx answers that could reveal whether an account exists', async () => {
+      const { AuthApiError } = jest.requireActual('@supabase/supabase-js');
+      supabase.auth.resetPasswordForEmail.mockResolvedValue({
+        error: new AuthApiError('User not found', 404, 'user_not_found'),
+      });
+
+      const result = await requestPasswordReset('nobody@example.com');
+
+      expect(result.success).toBe(true);
+    });
+
     it('should default to a redirect that actually reaches the app', async () => {
       // The previous default was https://bountyfinder.app/auth/callback, which
       // terminates no TLS — the link was unreachable in a browser and could not

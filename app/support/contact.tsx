@@ -1,16 +1,25 @@
 /**
- * app/support/contact — the in-app Contact Support form as its own route.
+ * app/support/contact — start a conversation with the Bounty team.
  *
- * A job's "Contact support" action (lib/utils/bounty-lifecycle.ts) used to push
- * /tabs/need-help-screen, whose default export is the Post-a-Bounty composer:
- * a poster in a dispute asking for help landed in "post a new job" with no way
- * out. This route hosts the real ContactSupportScreen (the same form Settings
- * shows) and carries the job's id and title into the message.
+ * Every "Contact support" action lands here: a job's lifecycle action, the
+ * hunter work and payout screens, dispute and cancel, Settings, and the
+ * sign-in screen (signed out). Params:
+ *   entry        where it was opened from (SupportEntryPoint), for the team
+ *                and for analytics
+ *   bountyId     the job it is about, if any; the server attaches the job's
+ *   bountyTitle  title and status to the first message, and only for a job
+ *                the person is part of
+ *
+ * It opens the support chat (PostHog Support, components/support/support-
+ * thread). When the chat is unavailable it shows the older email form, so a
+ * poster in a dispute always has a way to reach a person.
  */
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback } from 'react';
-import { ContactSupportScreen } from '../../components/settings/contact-support-screen';
+import { SupportFallback } from '../../components/support/support-fallback';
+import { SupportThread } from '../../components/support/support-thread';
 import { ROUTES } from '../../lib/routes';
+import { toEntryPoint } from '../../lib/services/support-service';
 
 function firstParam(value: string | string[] | undefined): string | null {
   const raw = Array.isArray(value) ? value[0] : value;
@@ -18,8 +27,12 @@ function firstParam(value: string | string[] | undefined): string | null {
 }
 
 export default function ContactSupportRoute() {
-  const params = useLocalSearchParams<{ bountyId?: string; bountyTitle?: string }>();
+  const params = useLocalSearchParams<{ entry?: string; bountyId?: string; bountyTitle?: string }>();
   const router = useRouter();
+  const bountyId = firstParam(params.bountyId);
+  const bountyTitle = firstParam(params.bountyTitle);
+  // Opened from a job before the entry param existed: still a job.
+  const entry = toEntryPoint(firstParam(params.entry) ?? (bountyId ? 'job_poster' : 'help_center'));
 
   const goBack = useCallback(() => {
     if (router.canGoBack()) router.back();
@@ -27,10 +40,13 @@ export default function ContactSupportRoute() {
   }, [router]);
 
   return (
-    <ContactSupportScreen
+    <SupportThread
+      ticketId={null}
+      entryPoint={entry}
+      bountyId={bountyId}
+      bountyTitle={bountyTitle}
       onBack={goBack}
-      bountyId={firstParam(params.bountyId)}
-      bountyTitle={firstParam(params.bountyTitle)}
+      fallback={<SupportFallback onBack={goBack} bountyId={bountyId} bountyTitle={bountyTitle} />}
     />
   );
 }

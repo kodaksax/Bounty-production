@@ -36,6 +36,12 @@ export interface ApplePayPaymentRequest {
 
 export interface ApplePayResult {
   success: boolean;
+  /**
+   * The payer authorized the charge but its result could not be verified
+   * (Stripe still processing it, or the status unreadable). Not a failure:
+   * the caller must not offer another charge until it is reconciled.
+   */
+  pending?: boolean;
   paymentIntentId?: string;
   error?: string;
   errorCode?: string;
@@ -58,6 +64,23 @@ const TERMINAL_FAILURE_STATUSES = new Set(['requires_payment_method', 'canceled'
 /** Bounded status poll used after an indeterminate confirm error. */
 const STATUS_POLL_MAX_ATTEMPTS = 4;
 const STATUS_POLL_DELAY_MS = 1000;
+
+/** Each backend call gives up after this long instead of spinning forever. */
+const REQUEST_TIMEOUT_MS = 15_000;
+
+/** What the intent's status says about the charge. */
+type IntentOutcome = 'succeeded' | 'failed' | 'unknown';
+
+/** fetch with a deadline; a timeout rejects like a dropped connection. */
+async function fetchWithDeadline(url: string, init: RequestInit): Promise<Response> {
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    return await fetch(url, { ...init, signal: abort.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 class ApplePayService {
   /**
@@ -112,6 +135,10 @@ class ApplePayService {
    * The user scope prevents two people on the same device (or a missing user
    * id) from ever sharing a key. Without a user id we fall back to a unique
    * per-call key: no dedup, but no cross-user collision either.
+   *
+   * Callers should pass an attemptId held until the charge's outcome is known
+   * (hooks/use-wallet-deposit does): the time bucket alone gives a retry after
+   * the minute rolls over a new key, and so a second charge.
    */
   private generateIdempotencyKey(request: ApplePayPaymentRequest, userId?: string): string {
     const amountKey = Math.round(request.amount * 100);
@@ -136,7 +163,7 @@ class ApplePayService {
     token: string,
     bountyId?: string
   ): Promise<{ succeeded: boolean; status?: string }> {
-    const response = await fetch(`${API_BASE_URL}/apple-pay/confirm`, {
+    const response = await fetchWithDeadline(`${API_BASE_URL}/apple-pay/confirm`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -154,26 +181,27 @@ class ApplePayService {
   }
 
   /**
-   * Poll the intent status after an indeterminate confirm error. A non-cancel
-   * error from the native confirm call does NOT prove the charge failed — the
-   * PaymentIntent may already be `succeeded` (for example when the key was
-   * reused and the first tap already went through). Returns true if the charge
-   * completed, so the caller never reports a false failure that invites a
-   * duplicate charge.
+   * Poll the intent status after the sheet was authorized. Neither a non-cancel
+   * error from the native confirm call nor an unreadable backend answer proves
+   * the charge failed: the PaymentIntent may already be `succeeded` (for
+   * example when the key was reused and the first tap already went through).
+   * Only a terminal status is a failure; anything still open after the last
+   * attempt is 'unknown', so the caller never reports a false failure that
+   * invites a duplicate charge.
    */
-  private async pollIntentSucceeded(
+  private async pollIntentOutcome(
     paymentIntentId: string,
     token: string,
     bountyId?: string
-  ): Promise<boolean> {
+  ): Promise<IntentOutcome> {
     for (let attempt = 1; attempt <= STATUS_POLL_MAX_ATTEMPTS; attempt++) {
       try {
         const { succeeded, status } = await this.fetchIntentStatus(paymentIntentId, token, bountyId);
         if (succeeded) {
-          return true;
+          return 'succeeded';
         }
         if (status && TERMINAL_FAILURE_STATUSES.has(status)) {
-          return false;
+          return 'failed';
         }
       } catch (error) {
         console.warn(`[ApplePay] Status poll attempt ${attempt}/${STATUS_POLL_MAX_ATTEMPTS} failed:`, error);
@@ -183,7 +211,7 @@ class ApplePayService {
         await new Promise(resolve => setTimeout(resolve, STATUS_POLL_DELAY_MS * attempt));
       }
     }
-    return false;
+    return 'unknown';
   }
 
   /**
@@ -224,6 +252,26 @@ class ApplePayService {
   }
 
   /**
+   * The charge was authorized but its result is unknown. Logged, not counted
+   * as payment_failed: it is reconciled from Stripe's record (POST
+   * /wallet/deposit credits it only once it has succeeded).
+   */
+  private pendingResult(paymentIntentId: string, errorCode?: string): ApplePayResult {
+    logger.warning('[ApplePay] Payment outcome needs reconciliation', {
+      paymentIntentId,
+      errorCode,
+      ...getDiagnosticContext(),
+    });
+    return {
+      success: false,
+      pending: true,
+      paymentIntentId,
+      error: "We couldn't confirm this payment yet. Check your wallet before trying again.",
+      errorCode: 'payment_outcome_unknown',
+    };
+  }
+
+  /**
    * Process payment with Apple Pay
    */
   async processPayment(request: ApplePayPaymentRequest, authToken?: string): Promise<ApplePayResult> {
@@ -238,14 +286,20 @@ class ApplePayService {
       /* analytics is best-effort */
     }
 
+    // Set once the sheet has been asked to confirm: from then on an exception
+    // may hide a charge, so it is read back rather than reported as failed.
+    let confirmStarted = false;
+    let intentForPoll: { paymentIntentId: string; token: string } | null = null;
+
     try {
       const { token, userId } = await getAuthContext(authToken);
       const idempotencyKey = this.generateIdempotencyKey(request, userId);
 
-      // Step 1: Create PaymentIntent on backend (with retry)
+      // Step 1: Create PaymentIntent on backend (with retry). Resending is
+      // safe: the server passes the idempotency key to Stripe.
       const { clientSecret, paymentIntentId } = await this.retryRequest(async () => {
         const endpoint = `${API_BASE_URL}/apple-pay/payment-intent`
-        const response = await fetch(endpoint, {
+        const response = await fetchWithDeadline(endpoint, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -280,6 +334,8 @@ class ApplePayService {
       // JS-visible error. Idempotent.
       await stripeSdk.initialize();
 
+      intentForPoll = { paymentIntentId, token };
+      confirmStarted = true;
       const { error: confirmError } = await confirmPlatformPayPayment(clientSecret, {
         applePay: {
           merchantCountryCode: 'US',
@@ -298,7 +354,7 @@ class ApplePayService {
         },
       });
 
-      let paymentSucceeded: boolean;
+      let outcome: IntentOutcome;
       let failureMessage: string | undefined;
       let failureCode: string | undefined;
 
@@ -325,37 +381,20 @@ class ApplePayService {
           errorCode: confirmError.code,
           ...getDiagnosticContext(),
         });
-        paymentSucceeded = await this.pollIntentSucceeded(paymentIntentId, token, request.bountyId);
+        outcome = await this.pollIntentOutcome(paymentIntentId, token, request.bountyId);
         failureMessage = confirmError.message;
         failureCode = confirmError.code;
       } else {
-        // Step 3: Verify payment on backend (with retry)
-        const confirmResult = await this.retryRequest(async () => {
-          const confirmEndpoint = `${API_BASE_URL}/apple-pay/confirm`
-          const confirmResponse = await fetch(confirmEndpoint, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': `Bearer ${token}`,
-            },
-            body: JSON.stringify({
-              paymentIntentId,
-              bountyId: request.bountyId,
-            }),
-          });
-
-          if (!confirmResponse.ok) {
-            throw new Error('Failed to confirm payment on backend');
-          }
-
-          return await confirmResponse.json();
-        }, 3, 1000);
-
-        paymentSucceeded = confirmResult.success === true;
-        failureMessage = confirmResult.error;
+        // Step 3: Verify payment on backend. A clean confirm followed by an
+        // unreadable or still-processing status is not a failure either.
+        outcome = await this.pollIntentOutcome(paymentIntentId, token, request.bountyId);
       }
 
-      if (paymentSucceeded) {
+      if (outcome === 'unknown') {
+        return this.pendingResult(paymentIntentId, failureCode);
+      }
+
+      if (outcome === 'succeeded') {
         try {
           await analyticsService.trackEvent('payment_completed', {
             method: 'apple_pay',
@@ -402,6 +441,21 @@ class ApplePayService {
       }
 
     } catch (error) {
+      // The native confirm call itself threw: the payer may have authorized
+      // the charge, so read the intent back before calling it a failure.
+      if (confirmStarted && intentForPoll) {
+        const outcome = await this.pollIntentOutcome(
+          intentForPoll.paymentIntentId,
+          intentForPoll.token,
+          request.bountyId
+        );
+        if (outcome === 'succeeded') {
+          return { success: true, paymentIntentId: intentForPoll.paymentIntentId };
+        }
+        if (outcome === 'unknown') {
+          return this.pendingResult(intentForPoll.paymentIntentId, 'confirm_threw');
+        }
+      }
       logger.error('[ApplePay] Payment error', {
         error: error instanceof Error ? error.message : String(error),
         ...getDiagnosticContext(),

@@ -29,7 +29,7 @@
     "android": "expo run:android",
     "ios": "expo run:ios",
     "web": "expo start --web",
-    "lint": "eslint \"app/**/*.{js,jsx,ts,tsx}\" \"lib/**/*.{js,jsx,ts,tsx}\" --ignore-pattern \"**/dist/**\" --ignore-pattern \"**/node_modules/**\"",
+    "lint": "cross-env ESLINT_USE_FLAT_CONFIG=false eslint \"app/**/*.{js,jsx,ts,tsx}\" \"lib/**/*.{js,jsx,ts,tsx}\" \"components/**/*.{js,jsx,ts,tsx}\" \"hooks/**/*.{js,jsx,ts,tsx}\" \"providers/**/*.{js,jsx,ts,tsx}\" --ignore-pattern \"**/dist/**\" --ignore-pattern \"**/node_modules/**\"",
     "lint:a11y": "eslint app/**/*.{tsx,jsx} components/**/*.{tsx,jsx}",
     "a11y-audit": "node scripts/a11y-audit.js",
     "test:a11y": "jest __tests__/accessibility",

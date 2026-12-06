@@ -38,6 +38,7 @@ jest.mock('../../../lib/services/offline-queue-service', () => ({
   offlineQueueService: {
     getOnlineStatus: jest.fn().mockReturnValue(true),
     enqueue: jest.fn(),
+    getQueueByType: jest.fn().mockReturnValue([]),
   },
 }));
 

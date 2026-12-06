@@ -350,3 +350,81 @@ describe('sign-up password checklist', () => {
     expect(RULES.every(id => isMet(utils, id))).toBe(true);
   });
 });
+
+// AUTH-13 / AUTH-16: no raw body on screen, and a register that never
+// answers ends with an honest "may have been created", not an endless spinner.
+describe('sign-up failure copy and timeout', () => {
+  beforeEach(() => {
+    trackEvent.mockClear();
+    mockReplace.mockClear();
+  });
+
+  it('never shows a raw non-JSON body from the gateway', async () => {
+    (global as any).fetch = jest.fn().mockResolvedValue({
+      ok: false,
+      status: 400,
+      statusText: 'Bad Request',
+      text: async () => '<html>upstream connect error or disconnect/reset before headers</html>',
+    });
+
+    const utils = render(<SignUpForm />);
+    fillValidForm(utils);
+    fireEvent.press(utils.getByLabelText('Create account'));
+
+    await waitFor(() =>
+      expect(utils.getByText("We couldn't create your account. Please try again.")).toBeTruthy()
+    );
+    expect(utils.queryByText(/upstream connect error/)).toBeNull();
+  });
+
+  it('shows the server sentence when it is written for people', async () => {
+    (global as any).fetch = jest.fn().mockResolvedValue({
+      ok: false,
+      status: 400,
+      statusText: 'Bad Request',
+      text: async () =>
+        JSON.stringify({ error: 'Password should be at least 8 characters.', code: 'weak_password' }),
+    });
+
+    const utils = render(<SignUpForm />);
+    fillValidForm(utils);
+    fireEvent.press(utils.getByLabelText('Create account'));
+
+    await waitFor(() =>
+      expect(utils.getByText('Password should be at least 8 characters.')).toBeTruthy()
+    );
+  });
+
+  it('says the account may exist when the register request times out', async () => {
+    jest.useFakeTimers();
+    try {
+      (global as any).fetch = jest.fn(
+        (_url: string, init: { signal: AbortSignal }) =>
+          new Promise((_resolve, reject) => {
+            init.signal.addEventListener('abort', () =>
+              reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }))
+            );
+          })
+      );
+
+      const utils = render(<SignUpForm />);
+      fillValidForm(utils);
+      fireEvent.press(utils.getByLabelText('Create account'));
+      await waitFor(() => expect((global as any).fetch).toHaveBeenCalledTimes(1));
+
+      jest.advanceTimersByTime(20_000);
+
+      await waitFor(() =>
+        expect(utils.getByText(/couldn't confirm whether your account was created/)).toBeTruthy()
+      );
+      // Not resent on its own.
+      expect((global as any).fetch).toHaveBeenCalledTimes(1);
+      expect(trackEvent).toHaveBeenCalledWith(
+        'auth_signup_failed',
+        expect.objectContaining({ reason: 'timeout' })
+      );
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+});

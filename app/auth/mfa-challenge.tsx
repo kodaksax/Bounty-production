@@ -24,10 +24,11 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AnimatedScreen } from '../../components/ui/animated-screen';
 import { useTwoFactorAuth } from '../../hooks/use-two-factor-auth';
 import { clearAllSessionData } from '../../lib/auth-session-storage';
+import { signOutOnThisDevice } from '../../lib/auth/sign-out';
 import useScreenBackground from '../../lib/hooks/useScreenBackground';
 import { ROUTES } from '../../lib/routes';
 import { safeManageRedirect } from '../../lib/navigation/manage-route';
-import { PROJECT_STORAGE_KEY, supabase } from '../../lib/supabase';
+import { PROJECT_STORAGE_KEY } from '../../lib/supabase';
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext';
 import { markInitialNavigationDone } from '../initial-navigation/initialNavigation';
 import { withAlpha } from '../../lib/utils';
@@ -116,11 +117,11 @@ export default function MfaChallengeScreen() {
     // session storage afterward, regardless of whether the network call
     // succeeded, is what actually guarantees this device can't reuse that
     // session — the server-side revocation alone is not enough to rely on.
-    try {
-      await supabase.auth.signOut({ scope: 'local' } as any);
-    } catch {
-      // Proceed to sign-in regardless
-    }
+    //
+    // signOutOnThisDevice() marks the sign-out as the user's own (no "Session
+    // expired" prompt) and, when revocation fails, still removes the session
+    // locally so the rest of the app sees SIGNED_OUT. Never throws.
+    await signOutOnThisDevice({ scope: 'local' });
     await Promise.all([
       clearAllSessionData(PROJECT_STORAGE_KEY).catch(() => undefined),
       SecureStore.deleteItemAsync('sb-access-token').catch(() => undefined),

@@ -69,7 +69,7 @@ jest.mock('../../lib/services/payment-service', () => ({
 }));
 
 // Import after mocking
-import { disputeService } from '../../lib/services/dispute-service';
+import { DisputeAlreadyActiveError, disputeService } from '../../lib/services/dispute-service';
 
 describe('DisputeService', () => {
   beforeEach(() => {
@@ -115,6 +115,12 @@ describe('DisputeService', () => {
           eq: jest.fn().mockResolvedValue({ error: null }),
         }),
       });
+      // The dispute and its hold are opened by one RPC (SETOF row).
+      mockRpc.mockImplementation(async (name: string) =>
+        name === 'create_cancellation_dispute'
+          ? { data: [mockDispute], error: null }
+          : { data: null, error: null }
+      );
 
       const dispute = await disputeService.createDispute(
         'cancel-123',
@@ -134,60 +140,146 @@ describe('DisputeService', () => {
       expect(dispute).toBeDefined();
       expect(dispute?.id).toBe('dispute-123');
       expect(dispute?.status).toBe('open');
+      expect(dispute?.holdPlaced).toBeUndefined();
       // Evidence is now uploaded separately via uploadEvidence, not stored during creation
       expect(dispute?.evidence).toHaveLength(0);
-      // Verify the hold RPC was called
-      expect(mockRpc).toHaveBeenCalledWith('fn_open_dispute_hold', { p_dispute_id: 'dispute-123' });
+      // One call opens the dispute and places its hold; nothing is inserted
+      // from the client and the hold is not a second request.
+      expect(mockRpc).toHaveBeenCalledWith('create_cancellation_dispute', {
+        p_cancellation_id: 'cancel-123',
+        p_initiator_id: 'user-123',
+        p_reason: 'Work was completed but poster disputes quality',
+      });
+      expect(mockRpc).not.toHaveBeenCalledWith('fn_open_dispute_hold', expect.anything());
+      expect(mockFrom).not.toHaveBeenCalledWith('bounty_disputes');
     });
 
-    it('should roll back the dispute when hold placement fails', async () => {
-      const mockDispute = {
-        id: 'dispute-456',
+    // INF-01: participants cannot DELETE disputes (20261001120000), so the old
+    // "roll back by deleting" never ran and left an open dispute behind while
+    // the user was told it failed.
+    describe('opening the dispute and its hold', () => {
+      const row = {
+        id: 456,
         cancellation_id: 'cancel-456',
         bounty_id: 'bounty-456',
         initiator_id: 'user-123',
         reason: 'Hold test',
         evidence_json: null,
         status: 'open',
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
+        created_at: '2026-12-04T10:00:00Z',
+        updated_at: '2026-12-04T10:00:00Z',
       };
+      let insert: jest.Mock;
+      let del: jest.Mock;
+      let deleteResult: { data: unknown; error: unknown };
+      let landed: unknown;
 
-      const {
-        cancellationService: mockCancellationService,
-      } = require('../../lib/services/cancellation-service');
-      (mockCancellationService.getCancellationById as jest.Mock).mockResolvedValue({
-        id: 'cancel-456',
-        bountyId: 'bounty-456',
-        requesterId: 'hunter-456',
+      beforeEach(() => {
+        const {
+          cancellationService: mockCancellationService,
+        } = require('../../lib/services/cancellation-service');
+        (mockCancellationService.getCancellationById as jest.Mock).mockResolvedValue({
+          id: 'cancel-456',
+          bountyId: 'bounty-456',
+          requesterId: 'hunter-456',
+        });
+        deleteResult = { data: null, error: { code: '42501', message: 'permission denied for table bounty_disputes' } };
+        landed = null;
+        insert = jest.fn(() => ({
+          select: () => ({ single: async () => ({ data: row, error: null }) }),
+        }));
+        del = jest.fn(() => ({ eq: () => ({ select: async () => deleteResult }) }));
+        const read: any = {};
+        for (const op of ['select', 'eq', 'in', 'order', 'limit']) read[op] = () => read;
+        read.maybeSingle = async () => ({ data: landed, error: null });
+        mockFrom.mockImplementation((table: string) =>
+          table === 'bounty_disputes'
+            ? { insert, delete: del, ...read }
+            : { update: () => ({ eq: async () => ({ error: null }) }) }
+        );
       });
 
-      const mockDelete = jest.fn().mockReturnValue({
-        eq: jest.fn().mockResolvedValue({ error: null }),
+      const missing = { code: 'PGRST202', message: 'Could not find the function public.create_cancellation_dispute' };
+
+      it('falls back to insert + hold when the RPC is not deployed yet', async () => {
+        mockRpc.mockImplementation(async (name: string) =>
+          name === 'create_cancellation_dispute' ? { data: null, error: missing } : { data: null, error: null }
+        );
+
+        const dispute = await disputeService.createDispute('cancel-456', 'user-123', 'Hold test');
+
+        expect(dispute?.id).toBe(456);
+        expect(dispute?.holdPlaced).toBeUndefined();
+        expect(insert).toHaveBeenCalledTimes(1);
+        expect(mockRpc).toHaveBeenCalledWith('fn_open_dispute_hold', { p_dispute_id: 456 });
+        expect(del).not.toHaveBeenCalled();
       });
 
-      mockFrom.mockReturnValue({
-        insert: jest.fn().mockReturnValue({
-          select: jest.fn().mockReturnValue({
-            single: jest.fn().mockResolvedValue({
-              data: mockDispute,
-              error: null,
-            }),
-          }),
-        }),
-        delete: mockDelete,
-        update: jest.fn().mockReturnValue({
-          eq: jest.fn().mockResolvedValue({ error: null }),
-        }),
+      it('fallback: a failed hold with a refused delete returns the dispute that exists, flagged', async () => {
+        mockRpc.mockImplementation(async (name: string) =>
+          name === 'create_cancellation_dispute'
+            ? { data: null, error: missing }
+            : name === 'fn_open_dispute_hold'
+            ? { data: null, error: { code: 'P0001', message: 'RPC error' } }
+            : { data: null, error: null }
+        );
+
+        const dispute = await disputeService.createDispute('cancel-456', 'user-123', 'Hold test');
+
+        // Not null: the dispute is open, so "it failed, try again" would be
+        // false and a retry would open a second one.
+        expect(del).toHaveBeenCalledTimes(1);
+        expect(dispute?.id).toBe(456);
+        expect(dispute?.holdPlaced).toBe(false);
       });
 
-      // Simulate hold failure
-      mockRpc.mockResolvedValue({ data: null, error: { message: 'RPC error', code: 'P0001' } });
+      it('fallback: when the delete really removes the row, nothing was created', async () => {
+        deleteResult = { data: [{ id: 456 }], error: null };
+        mockRpc.mockImplementation(async (name: string) =>
+          name === 'create_cancellation_dispute'
+            ? { data: null, error: missing }
+            : name === 'fn_open_dispute_hold'
+            ? { data: null, error: { code: 'P0001', message: 'RPC error' } }
+            : { data: null, error: null }
+        );
 
-      const dispute = await disputeService.createDispute('cancel-456', 'user-123', 'Hold test');
+        expect(await disputeService.createDispute('cancel-456', 'user-123', 'Hold test')).toBeNull();
+      });
 
-      expect(dispute).toBeNull();
-      expect(mockDelete).toHaveBeenCalled();
+      it('a refused RPC created nothing: null, and no client insert or delete', async () => {
+        mockRpc.mockImplementation(async (name: string) =>
+          name === 'create_cancellation_dispute'
+            ? { data: null, error: { code: '42501', message: 'dispute_requires_bounty_participant' } }
+            : { data: null, error: null }
+        );
+
+        expect(await disputeService.createDispute('cancel-456', 'user-123', 'Hold test')).toBeNull();
+        expect(insert).not.toHaveBeenCalled();
+        expect(del).not.toHaveBeenCalled();
+      });
+
+      it('a dropped connection: returns the dispute if it landed, instead of inviting a duplicate', async () => {
+        landed = row;
+        mockRpc.mockImplementation(async (name: string) =>
+          name === 'create_cancellation_dispute'
+            ? { data: null, error: { code: '', message: 'TypeError: Network request failed' } }
+            : { data: null, error: null }
+        );
+
+        const dispute = await disputeService.createDispute('cancel-456', 'user-123', 'Hold test');
+        expect(dispute?.id).toBe(456);
+        expect(insert).not.toHaveBeenCalled();
+      });
+
+      it('a dropped connection with nothing landed: null', async () => {
+        mockRpc.mockImplementation(async (name: string) =>
+          name === 'create_cancellation_dispute'
+            ? { data: null, error: { code: '', message: 'TypeError: Network request failed' } }
+            : { data: null, error: null }
+        );
+
+        expect(await disputeService.createDispute('cancel-456', 'user-123', 'Hold test')).toBeNull();
+      });
     });
 
     it('should handle errors gracefully', async () => {
@@ -1709,7 +1801,9 @@ describe('DisputeService', () => {
         }
       });
 
-      const dispute = await disputeService.createWorkflowDispute(
+      // HUN-07: a typed conflict carrying the dispute to open, not a null
+      // the screens can only turn into "Please try again" forever.
+      const attempt = disputeService.createWorkflowDispute(
         'bounty-123',
         'user-1',
         'user-2',
@@ -1717,7 +1811,59 @@ describe('DisputeService', () => {
         'Test reason'
       );
 
-      expect(dispute).toBeNull();
+      await expect(attempt).rejects.toBeInstanceOf(DisputeAlreadyActiveError);
+      await expect(attempt).rejects.toMatchObject({ existingDisputeId: 'existing-dispute', status: 409 });
+    });
+
+    it('returns the evidence that did not save, with the dispute that was created', async () => {
+      const evidenceInsert = jest
+        .fn()
+        .mockResolvedValueOnce({ error: null })
+        .mockResolvedValueOnce({ error: { code: '42501', message: 'new row violates row-level security policy' } });
+      mockFrom.mockImplementation(table => {
+        if (table === 'bounty_disputes') {
+          return {
+            insert: jest.fn().mockReturnValue({
+              select: jest.fn().mockReturnValue({
+                single: jest.fn().mockResolvedValue({
+                  data: { id: 'wd-9', bounty_id: 'bounty-123', initiator_id: 'user-1', status: 'open' },
+                  error: null,
+                }),
+              }),
+            }),
+            select: jest.fn().mockReturnValue({
+              eq: jest.fn().mockReturnValue({
+                in: jest.fn().mockReturnValue({
+                  order: jest.fn().mockReturnValue({
+                    limit: jest.fn().mockReturnValue({
+                      maybeSingle: jest.fn().mockResolvedValue({ data: null, error: null }),
+                    }),
+                  }),
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === 'dispute_evidence') return { insert: evidenceInsert };
+        return { insert: jest.fn().mockResolvedValue({ error: null }) };
+      });
+      const { bountyService: mockBountyService } = require('../../lib/services/bounty-service');
+      (mockBountyService.getById as jest.Mock).mockResolvedValue({ id: 'bounty-123', title: 'Test' });
+
+      const saved = { id: 'e1', type: 'text' as const, content: 'statement', uploadedAt: '2026-12-04T00:00:00Z' };
+      const lost = { id: 'e2', type: 'image' as const, content: 'https://x/y.jpg', description: 'photo', uploadedAt: '2026-12-04T00:00:00Z' };
+      const dispute = await disputeService.createWorkflowDispute(
+        'bounty-123',
+        'user-1',
+        'user-2',
+        'in_progress',
+        'Test reason',
+        [saved, lost]
+      );
+
+      expect(dispute?.id).toBe('wd-9');
+      expect(evidenceInsert).toHaveBeenCalledTimes(2);
+      expect(dispute?.failedEvidence).toEqual([lost]);
     });
 
     it('should return disputes where user is either initiator or respondent', async () => {

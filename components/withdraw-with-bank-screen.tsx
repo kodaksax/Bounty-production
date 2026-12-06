@@ -29,6 +29,7 @@ import { PayoutMethodsScreen } from './payout-methods-screen';
 import { EmailVerificationBanner } from './ui/email-verification-banner';
 import { WithdrawalConfirmSheet } from './ui/withdrawal-confirm-sheet';
 import { WithdrawalResultScreen, type WithdrawalResultStatus } from './ui/withdrawal-result-screen';
+import { WithdrawalVerifyingScreen } from './ui/withdrawal-verifying-screen';
 import { WithdrawMethodSelect } from './withdraw-method-select';
 import { WithdrawNowCard } from './withdraw-now-card';
 import { describePayoutSetup, payoutSetupAmount, READY_TO_MOVE } from '../lib/wallet/helper-wallet';
@@ -48,7 +49,8 @@ interface WithdrawWithBankScreenProps {
 }
 
 interface WithdrawalResultData {
-  status: WithdrawalResultStatus;
+  /** 'verifying': sent, but the answer never arrived; it may have gone through. */
+  status: WithdrawalResultStatus | 'verifying';
   transferId?: string | null;
   errorCode?: string | null;
   errorMessage?: string | null;
@@ -59,6 +61,16 @@ function isNetworkError(error: unknown): boolean {
 }
 
 const FAILED_WITHDRAWAL_STATUSES = new Set(['failed', 'canceled', 'cancelled']);
+
+/** Error thrown inside performWithdraw; `definitive` means no money moved for this key. */
+type WithdrawRequestError = Error & {
+  code?: string;
+  stripeAttempted?: boolean;
+  pendingAmount?: number;
+  duplicate?: boolean;
+  definitive?: boolean;
+  outcomeUnknown?: boolean;
+};
 
 export function WithdrawWithBankScreen({
   onBack,
@@ -139,12 +151,13 @@ export function WithdrawWithBankScreen({
   // regains focus (i.e. the user returns from the embedded onboarding screen).
   const needsRefreshOnFocusRef = useRef(false);
 
-  // Stable idempotency key for this withdrawal attempt.  Generated once on
-  // mount so that retries (e.g. network failure) reuse the same key, letting
-  // the server return the cached Stripe response instead of creating a
-  // duplicate transfer.  Regenerated to a fresh value after a successful
-  // withdrawal so the next withdrawal gets its own unique key.
-  const idempotencyKeyRef = useRef(`withdraw_${session?.user?.id ?? 'u'}_${Date.now()}`);
+  // One idempotency key per withdrawal, tied to its amount and bank account
+  // and kept until the server gives a definite answer: a retry or "Check
+  // status" after a timeout sends the same key, so the server returns the
+  // original transfer instead of creating a second one. Dropped after a
+  // success or a definite failure, so the next withdrawal gets its own key
+  // (reusing a failed one would only replay that failure).
+  const withdrawAttemptRef = useRef<{ key: string; amount: number; destination: string } | null>(null);
 
   const parsedAmount = parseFloat(withdrawalAmount);
   const isWithdrawDisabled =
@@ -322,7 +335,17 @@ export function WithdrawWithBankScreen({
         throw new Error('Not authenticated. Please sign in again.');
       }
 
-      const idempotencyKey = idempotencyKeyRef.current;
+      const previous = withdrawAttemptRef.current;
+      const attempt =
+        previous && previous.amount === amount && previous.destination === selectedBankAccount
+          ? previous
+          : {
+              key: `withdraw_${session?.user?.id ?? 'u'}_${Date.now()}`,
+              amount,
+              destination: selectedBankAccount,
+            };
+      withdrawAttemptRef.current = attempt;
+      const idempotencyKey = attempt.key;
 
       // Funnel: payout initiated. Tracked before the network call so we can
       // also measure failure/abandonment rates. Fire-and-forget — analytics
@@ -365,19 +388,32 @@ export function WithdrawWithBankScreen({
 
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
-        const requestError = new Error(errorData.error || 'Failed to initiate transfer') as Error & {
-          code?: string;
-          stripeAttempted?: boolean;
-          pendingAmount?: number;
-        };
-        requestError.code = typeof errorData.code === 'string' ? errorData.code : undefined;
+        const serverCode = typeof errorData.code === 'string' ? errorData.code : undefined;
+        // The server's sentence only with its code (its own written answers);
+        // a gateway or proxy error page gets plain copy instead.
+        const requestError: WithdrawRequestError = new Error(
+          serverCode && typeof errorData.error === 'string'
+            ? errorData.error
+            : "We couldn't start this withdrawal. Please try again."
+        );
+        requestError.code = serverCode;
         requestError.stripeAttempted = errorData.stripeAttempted === true;
         requestError.pendingAmount =
           typeof errorData.pendingAmount === 'number' ? errorData.pendingAmount : undefined;
+        // 4xx: the server refused it, nothing moved. A 5xx with no code is a
+        // gateway error: the request may have been handled.
+        requestError.definitive = response.status < 500;
+        requestError.outcomeUnknown = response.status >= 500 && !serverCode;
         throw requestError;
       }
 
-      const successData = await response.json();
+      const successData = await response.json().catch(() => null);
+      if (!successData) {
+        // A 2xx whose body could not be read: it most likely went through.
+        const unreadable: WithdrawRequestError = new Error('Withdrawal response could not be read');
+        unreadable.outcomeUnknown = true;
+        throw unreadable;
+      }
       const transferId =
         typeof successData?.transferId === 'string' || successData?.transferId == null
           ? successData.transferId
@@ -386,27 +422,34 @@ export function WithdrawWithBankScreen({
         typeof successData?.status === 'string' ? successData.status.toLowerCase() : null;
 
       if (payoutStatus && FAILED_WITHDRAWAL_STATUSES.has(payoutStatus)) {
-        const replayError = new Error(
+        const replayError: WithdrawRequestError = new Error(
           'We could not confirm whether this withdrawal completed. Check your withdrawal history before trying again.'
-        ) as Error & { code?: string; stripeAttempted?: boolean; duplicate?: boolean };
+        );
         replayError.code = 'transfer_failed';
         replayError.stripeAttempted = true;
         // The server's idempotent replay of an already-failed row: no new
         // Stripe call was made, so analytics must not count a second failure.
         replayError.duplicate = successData?.duplicate === true;
+        // The transfer for this key failed: a retry needs a new key.
+        replayError.definitive = true;
         throw replayError;
       }
+
+      // Rotate the idempotency key so the next withdrawal gets a fresh key.
+      withdrawAttemptRef.current = null;
 
       // Refresh wallet balance from the server -- the withdrawal itself was a
       // direct fetch() to /connect/transfer, not a wallet-context mutation, so
       // the local SecureStore-cached balance was never updated. `refresh()`
       // only re-reads that stale local cache; refreshFromApi() is the one
-      // that actually re-fetches the post-withdrawal balance.
-      await refreshFromApi(session?.access_token);
-      await payoutMethods.refresh();
-
-      // Rotate the idempotency key so the next withdrawal gets a fresh key.
-      idempotencyKeyRef.current = `withdraw_${session?.user?.id ?? 'u'}_${Date.now()}`;
+      // that actually re-fetches the post-withdrawal balance. A failed
+      // refresh does not undo the withdrawal, so it must not show as one.
+      try {
+        await refreshFromApi(session?.access_token);
+        await payoutMethods.refresh();
+      } catch (refreshError) {
+        console.warn('[withdraw-with-bank] refresh after withdrawal failed', refreshError);
+      }
 
       // Funnel: Stripe accepted the transfer. Final bank settlement is async.
       // Fire-and-forget — see the payout_initiated tracking above.
@@ -451,16 +494,12 @@ export function WithdrawWithBankScreen({
         .catch(() => {
           /* analytics is best-effort */
         });
-      if (error?.name === 'AbortError') {
-        setWithdrawalResult({
-          status: 'failure',
-          errorMessage: 'The request took too long to complete. Please check your connection and try again.',
-        });
-      } else if (isNetworkError(error)) {
-        setWithdrawalResult({
-          status: 'failure',
-          errorMessage: 'Could not reach the server. Please check your connection and try again.',
-        });
+      // A definite failure closes this attempt; the next one gets a new key.
+      if (error?.definitive === true) withdrawAttemptRef.current = null;
+      if (error?.name === 'AbortError' || isNetworkError(error) || error?.outcomeUnknown === true) {
+        // Sent, but no answer: it may have gone through. Not "Withdrawal
+        // Failed", and the key is kept so checking can't send it twice.
+        setWithdrawalResult({ status: 'verifying' });
       } else {
         setWithdrawalResult({
           status: 'failure',
@@ -520,6 +559,18 @@ export function WithdrawWithBankScreen({
         }}
         payoutMethods={payoutMethods}
         eligibility={eligibility}
+      />
+    );
+  }
+
+  if (withdrawalResult?.status === 'verifying') {
+    return (
+      <WithdrawalVerifyingScreen
+        method="standard"
+        amount={submittedAmount}
+        destinationLabel={submittedDestinationLabel}
+        onCheckStatus={() => performWithdraw(submittedAmount)}
+        onDismiss={() => setWithdrawalResult(null)}
       />
     );
   }

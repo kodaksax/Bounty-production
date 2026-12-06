@@ -716,7 +716,9 @@ export type NotificationType =
   /** Scam/abuse flag from moderation-sweep. Admin recipients only. */
   | 'moderation_alert'
   /** Daily roll-up of warning/info findings. Non-urgent; maps to 'payments' category. */
-  | 'reconciliation_digest';
+  | 'reconciliation_digest'
+  /** The Bounty team replied in the support chat (support-reply-webhook). data.ticketId opens /support/<ticketId>. The webhook emails the reply itself, so process-notification never does. */
+  | 'support_reply';
 
 /**
  * Notification category — the redesigned notification system's top-level

@@ -21,6 +21,7 @@ import {
   incompleteFieldsForStep,
   resumeStepForDraft,
 } from 'app/screens/CreateBounty/postStepFields';
+import { detailsSourceFor } from 'app/screens/CreateBounty/quick/taskDetails';
 import { ResumeDraftBanner } from 'app/screens/CreateBounty/ResumeDraftBanner';
 import { useBountyPublish } from 'app/screens/CreateBounty/useBountyPublish';
 import { bountyService } from 'app/services/bountyService';
@@ -38,8 +39,9 @@ import { markDraftAbandoned } from 'lib/storage/abandoned-draft';
 import { useStripe } from 'lib/stripe-context';
 import { useAppThemeContext } from 'lib/themes/AppThemeContext';
 import { validateContactInfo, validateDescription } from 'lib/utils/bounty-validation';
-import { getBountyPublishError } from 'lib/utils/bounty-publish-error';
-import { getUserFriendlyError } from 'lib/utils/error-messages';
+import { describePublishError } from 'app/services/bountyPublishErrors';
+import { describeBountyUpdateError } from 'lib/services/bounty-update-error';
+import { SEARCH_FALLBACK_ENTRY_POINT } from 'lib/utils/search-post-fallback';
 import { createForegroundTimer, getMonotonicNow } from 'lib/utils/foreground-timer';
 import { useWallet } from 'lib/wallet-context';
 import { useEffect, useRef, useState } from 'react';
@@ -158,6 +160,10 @@ export function CreateBountyFlow({
   // it isn't showing. Set at most once per flow instance, when the poster
   // arrives with a saved draft that is already past step 1.
   const [resumePromptStep, setResumePromptStep] = useState<number | null>(null);
+  // Search's "Post this" arrives with the title already filled from the
+  // query, so step 1 opens on the details field (with the "when" chips) as
+  // the flow opens. Cleared once StepTask has asked for the focus.
+  const [focusDetailOnOpen, setFocusDetailOnOpen] = useState(false);
   // Set right before a resume jump so the step-view effect doesn't report it
   // as post_step_completed — the poster skipped those steps, not finished
   // them, in this visit.
@@ -410,6 +416,9 @@ export function CreateBountyFlow({
         queued_offline: meta.queuedOffline,
         // No category-chip UI exists yet on this arm — always false.
         used_chip: false,
+        // The step-1 details as published: typed, or a template example the
+        // poster edited ('template_example' can't pass step 1).
+        details_source: publishedDraftRef.current ? detailsSourceFor(publishedDraftRef.current) : null,
         seconds_total: secondsTotal,
         seconds_capped: secondsCapped,
         variant: POST_FLOW_VARIANT,
@@ -560,10 +569,11 @@ export function CreateBountyFlow({
       setDetailDraft(null);
       setStepDirection(-1);
     } catch (error) {
-      const userError = getUserFriendlyError(error);
+      // describeBountyUpdateError keeps the plain reason the update threw
+      // (BountyUpdateError) and turns anything raw into a sentence.
       // Alert is shimmed on web (stubs/react-native-web-alert.web.js), so no
       // platform guard — the old one made a failed save silent there.
-      Alert.alert(userError.title, `${userError.message}\n\nYour bounty is still posted.`, [
+      Alert.alert("Couldn't save", `${describeBountyUpdateError(error)}\n\nYour bounty is still posted.`, [
         { text: 'OK' },
       ]);
     } finally {
@@ -667,6 +677,7 @@ export function CreateBountyFlow({
     stepTimerRef.current.start();
     stepBackgroundMsRef.current = 0;
     backgroundedAtRef.current = appStateRef.current === 'active' ? null : getMonotonicNow();
+    if (entryPoint === SEARCH_FALLBACK_ENTRY_POINT && currentStepRef.current === 1) setFocusDetailOnOpen(true);
     if (deliberateTapRef.current) {
       analyticsService.trackEvent('composer_opened', {
         // Always 'poster': it names the composer's side of the marketplace,
@@ -823,12 +834,17 @@ export function CreateBountyFlow({
     resumeJumpRef.current = false;
     if (!isFirstEntry && currentStep > previousStep && !resumeJump) {
       const { seconds, capped } = capSeconds(stepTimerRef.current.elapsedSeconds());
+      const detailsSource = detailsSourceFor(draftRef.current);
       analyticsService.trackEvent('post_step_completed', {
         step_index: previousStep,
         composer_screen: composerScreenForStep(previousStep),
         step_name: STEP_TITLES[previousStep - 1],
         seconds_on_step: seconds,
         seconds_capped: capped,
+        details_source: detailsSource,
+        // Task step only: a template wrote its example in and the poster
+        // changed it. False for typed details.
+        ...(previousStep === 1 ? { example_edited: detailsSource === 'template_edited' } : {}),
         variant: POST_FLOW_VARIANT,
         deliberate_entry: deliberateTapRef.current,
       });
@@ -966,6 +982,8 @@ export function CreateBountyFlow({
                 onNext={handleNext}
                 onFieldFocus={handleFieldFocused}
                 telemetry={isActive ? telemetryRef.current : undefined}
+                focusDetailOnOpen={focusDetailOnOpen && isActive}
+                onFocusDetailOnOpenDone={() => setFocusDetailOnOpen(false)}
                 // Off-screen outside the pager, tinting would turn the status
                 // bar green over whichever screen is actually showing.
                 tintStatusBar={isEmailVerified && (isActive || inTabPager)}
@@ -1075,10 +1093,12 @@ export function CreateBountyFlow({
           />
         )}
 
-        {submitError && (
+        {/* Web only: native shows the failure as a dialog (useBountyPublish
+            onError), and showing both put it up twice. */}
+        {submitError && Platform.OS === 'web' && (
           <View className="px-4 pb-4">
             <ErrorBanner
-              error={getBountyPublishError(submitError)}
+              error={describePublishError(submitError)}
               onDismiss={resetSubmitError}
               onAction={submitError ? () => retry(draft) : undefined}
             />

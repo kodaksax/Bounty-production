@@ -103,6 +103,7 @@ jobs:
           node qa/shoal/bin/seed.mjs bounty --env staging
         env:
           BOUNTY_SHOAL_DATABASE_URL: ${{ secrets.SHOAL_STAGING_DATABASE_URL || secrets.STAGING_DATABASE_URL }}
+          BOUNTY_SHOAL_POOL_SECRET: ${{ secrets.SHOAL_POOL_SECRET }}
           BOUNTY_SHOAL_SERVICE_ROLE_KEY: ${{ secrets.SHOAL_STAGING_SERVICE_ROLE_KEY }}
           BOUNTY_SHOAL_TEST_EMAIL: ${{ secrets.SHOAL_TEST_EMAIL }}
           BOUNTY_SHOAL_TEST_PASSWORD: ${{ secrets.SHOAL_TEST_PASSWORD }}
@@ -121,6 +122,7 @@ jobs:
           BOUNTY_SHOAL_HUNTER_EMAIL: ${{ secrets.SHOAL_HUNTER_EMAIL }}
           BOUNTY_SHOAL_HUNTER_PASSWORD: ${{ secrets.SHOAL_HUNTER_PASSWORD }}
           BOUNTY_SHOAL_DATABASE_URL: ${{ secrets.SHOAL_STAGING_DATABASE_URL || secrets.STAGING_DATABASE_URL }}
+          BOUNTY_SHOAL_POOL_SECRET: ${{ secrets.SHOAL_POOL_SECRET }}
 
       - name: Upload artifacts
         if: always()
@@ -200,6 +202,7 @@ jobs:
         run: node qa/shoal/bin/seed.mjs accounts --env staging
         env:
           BOUNTY_SHOAL_DATABASE_URL: ${{ secrets.SHOAL_STAGING_DATABASE_URL || secrets.STAGING_DATABASE_URL }}
+          BOUNTY_SHOAL_POOL_SECRET: ${{ secrets.SHOAL_POOL_SECRET }}
           BOUNTY_SHOAL_SERVICE_ROLE_KEY: ${{ secrets.SHOAL_STAGING_SERVICE_ROLE_KEY }}
           BOUNTY_SHOAL_TEST_EMAIL: ${{ secrets.SHOAL_TEST_EMAIL }}
           BOUNTY_SHOAL_TEST_PASSWORD: ${{ secrets.SHOAL_TEST_PASSWORD }}
@@ -215,6 +218,7 @@ jobs:
           BOUNTY_SHOAL_HUNTER_EMAIL: ${{ secrets.SHOAL_HUNTER_EMAIL }}
           BOUNTY_SHOAL_HUNTER_PASSWORD: ${{ secrets.SHOAL_HUNTER_PASSWORD }}
           BOUNTY_SHOAL_DATABASE_URL: ${{ secrets.SHOAL_STAGING_DATABASE_URL || secrets.STAGING_DATABASE_URL }}
+          BOUNTY_SHOAL_POOL_SECRET: ${{ secrets.SHOAL_POOL_SECRET }}
 
       - name: Upload artifacts
         if: always()
@@ -252,6 +256,7 @@ jobs:
             --out seed.json --poster-id "$BOUNTY_SHOAL_POSTER_ID"
         env:
           BOUNTY_SHOAL_DATABASE_URL: ${{ secrets.SHOAL_STAGING_DATABASE_URL || secrets.STAGING_DATABASE_URL }}
+          BOUNTY_SHOAL_POOL_SECRET: ${{ secrets.SHOAL_POOL_SECRET }}
           BOUNTY_SHOAL_POSTER_ID: ${{ secrets.SHOAL_POSTER_ID }}
       - name: Race
         run: |
@@ -262,6 +267,7 @@ jobs:
           BOUNTY_SHOAL_HUNTER_EMAIL: ${{ secrets.SHOAL_HUNTER_EMAIL }}
           BOUNTY_SHOAL_HUNTER_PASSWORD: ${{ secrets.SHOAL_HUNTER_PASSWORD }}
           BOUNTY_SHOAL_DATABASE_URL: ${{ secrets.SHOAL_STAGING_DATABASE_URL || secrets.STAGING_DATABASE_URL }}
+          BOUNTY_SHOAL_POOL_SECRET: ${{ secrets.SHOAL_POOL_SECRET }}
       - name: Upload artifacts
         if: always()
         uses: actions/upload-artifact@v4

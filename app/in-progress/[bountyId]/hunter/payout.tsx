@@ -1,23 +1,23 @@
 // app/in-progress/[bountyId]/hunter/payout.tsx - Payout stage for hunter
-import { MaterialIcons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { FEED_FALLBACK, useSafeBack } from '../../../../hooks/useSafeBack';
 import React, { useEffect, useState } from 'react';
 import {
   Alert,
   StyleSheet,
-  Text,
-  TouchableOpacity,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { RateCounterpartyCard } from '../../../../components/rate-counterparty-card';
+import { ErrorState } from '../../../../components/ui/error-state';
 import { HunterDashboardSkeleton } from '../../../../components/ui/skeleton-loaders';
 import { TrustSafetyNotice } from '../../../../components/ui/trust-safety-notice';
 import { trustSafetyStrings } from '../../../../lib/strings/trust-safety';
 import { bountyRequestService } from '../../../../lib/services/bounty-request-service';
 import { bountyService } from '../../../../lib/services/bounty-service';
 import { completionService } from '../../../../lib/services/completion-service';
+import { reportError } from '../../../../lib/services/monitoring';
+import { normalizeError, type AppError } from '../../../../lib/utils/app-error';
 import { getReviewDeadlineStatus } from '../../../../lib/utils/review-deadline';
 import { describeBountyUpdateError } from '../../../../lib/services/bounty-update-error';
 import { bountyHoldsUnreleasedEscrow } from '../../../../lib/utils/payment-architecture';
@@ -41,6 +41,8 @@ import { HelperPayoutSetup } from '../../../../components/wallet/payout-setup-ca
 import { calculateHunterEarnings } from '../../../../lib/constants/fees';
 import { payoutSetupAmount } from '../../../../lib/wallet/helper-wallet';
 
+const LOAD_CONTEXT = { operation: 'hunter.payout.load', workflow: 'bounty', kind: 'read' } as const;
+
 export default function HunterPayoutScreen() {
   const { theme } = useAppThemeContext();
   const styles = React.useMemo(() => makeStyles(theme), [theme]);
@@ -56,7 +58,7 @@ export default function HunterPayoutScreen() {
   const [bounty, setBounty] = useState<Bounty | null>(null);
   const [request, setRequest] = useState<BountyRequest | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<AppError | null>(null);
   const [isPaidOut, setIsPaidOut] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   // submitted_at of this hunter's submission while it waits on the poster.
@@ -77,7 +79,7 @@ export default function HunterPayoutScreen() {
 
   useEffect(() => {
     if (!routeBountyId) {
-      setError('Invalid bounty id');
+      setError(normalizeError(new Error('Invalid bounty id'), LOAD_CONTEXT));
       setIsLoading(false);
       return;
     }
@@ -92,7 +94,9 @@ export default function HunterPayoutScreen() {
       // Load bounty
       const bountyData = await bountyService.getById(id);
       if (!bountyData) {
-        throw new Error('Bounty not found');
+        // getById also answers null when the read failed, so this is shown
+        // as a load that didn't work, never as "not found".
+        throw new Error('Job could not be loaded');
       }
 
       setBounty(bountyData);
@@ -116,10 +120,13 @@ export default function HunterPayoutScreen() {
           setPendingEscalated(false);
         });
 
-      // Check if hunter has an accepted request for this bounty
+      // Check if hunter has an accepted request for this bounty. A failed
+      // lookup is an error to retry, not "no application" (which would send
+      // the helper who did the work to the apply page).
       const requests = await bountyRequestService.getAll({
         bountyId: id,
         userId: currentUserId,
+        throwOnError: true,
       });
 
       if (requests.length === 0) {
@@ -143,10 +150,20 @@ export default function HunterPayoutScreen() {
       }
     } catch (err) {
       console.error('Error loading data:', err);
-      setError(err instanceof Error ? err.message : 'Failed to load data');
+      const appError = normalizeError(err, LOAD_CONTEXT);
+      reportError(appError, { screen: 'hunter/payout', recovery: 'retry_offered' });
+      setError(appError);
     } finally {
       setIsLoading(false);
     }
+  };
+
+  // Try again re-reads both sources this screen needs: its own load and the
+  // shared lifecycle (the stage copy, and the payment poll).
+  const retryLoad = () => {
+    if (!routeBountyId) return;
+    void loadData(routeBountyId);
+    void lifecycle.refresh();
   };
 
   const handleArchive = async () => {
@@ -282,7 +299,7 @@ export default function HunterPayoutScreen() {
 
   const contactSupport = React.useCallback(() => {
     if (!routeBountyId) return;
-    router.push({ pathname: '/support/contact', params: { bountyId: routeBountyId, bountyTitle: bounty?.title ?? '' } } as never);
+    router.push({ pathname: '/support/contact', params: { entry: 'hunter_payout', bountyId: routeBountyId, bountyTitle: bounty?.title ?? '' } } as never);
   }, [routeBountyId, bounty?.title, router]);
 
   const help = useHunterHelp({
@@ -337,20 +354,29 @@ export default function HunterPayoutScreen() {
     );
   }
 
-  if (error || !bounty || !request || !view) {
+  // A failed read says so and offers Try again; it never claims the job is gone.
+  const lifecycleFailed = !lifecycle.state && (!!lifecycle.error || lifecycle.notFound);
+  if (error || (!view && lifecycleFailed)) {
+    const shown = error ?? normalizeError(new Error(lifecycle.error || 'Job could not be loaded'), LOAD_CONTEXT);
     return (
       <View style={[styles.errorContainer, { paddingTop: insets.top }]}>
-        <MaterialIcons name="error-outline" size={48} color={theme.errorText} />
-        <Text style={styles.errorText}>{error || 'Data not found'}</Text>
-        <TouchableOpacity accessibilityRole="button"
-          style={styles.retryButton}
-          onPress={() => routeBountyId && loadData(routeBountyId)}
-        >
-          <Text style={styles.retryButtonText}>Try again</Text>
-        </TouchableOpacity>
-        <TouchableOpacity accessibilityRole="button" style={styles.backButton} onPress={goBack}>
-          <Text style={styles.backButtonText}>Go back</Text>
-        </TouchableOpacity>
+        <ErrorState
+          error={shown}
+          title="We couldn't load this job"
+          onRetry={routeBountyId ? retryLoad : undefined}
+          secondaryActionLabel="Go back"
+          onSecondaryAction={goBack}
+          style={styles.errorState}
+        />
+      </View>
+    );
+  }
+
+  if (!bounty || !request || !view) {
+    // On the way to the step that fits this job (see loadData).
+    return (
+      <View style={[styles.loadingContainer, { paddingTop: insets.top }]}>
+        <HunterDashboardSkeleton />
       </View>
     );
   }
@@ -408,6 +434,9 @@ function makeStyles(theme: AppTheme) {
     alignItems: 'center',
     padding: 24,
     gap: 16,
+  },
+  errorState: {
+    alignSelf: 'stretch',
   },
   errorText: {
     color: theme.errorText,

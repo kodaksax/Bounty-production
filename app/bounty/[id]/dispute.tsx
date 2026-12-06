@@ -1,16 +1,22 @@
 import { DisputeSubmissionForm } from 'components/dispute-submission-form';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useAuthContext } from 'hooks/use-auth-context';
-import { EMAIL_SUBJECTS, SUPPORT_EMAIL, SUPPORT_PHONE, SUPPORT_RESPONSE_TIMES, createSupportTel } from 'lib/constants/support';
+import { SUPPORT_PHONE, SUPPORT_RESPONSE_TIMES, createSupportTel } from 'lib/constants/support';
+import { supportContactHref } from 'lib/navigation/support';
 import { attachmentService } from 'lib/services/attachment-service';
 import { bountyService } from 'lib/services/bounty-service';
 import { cancellationService } from 'lib/services/cancellation-service';
 import { completionService } from 'lib/services/completion-service';
 import type { Bounty } from 'lib/services/database.types';
-import { disputeService, type DisputeReasonCode } from 'lib/services/dispute-service';
+import {
+  DisputeAlreadyActiveError,
+  disputeService,
+  type CreatedDispute,
+  type DisputeReasonCode,
+} from 'lib/services/dispute-service';
 import { getDisputeReasonOptions } from 'lib/utils/dispute-reasons';
 import type { BountyCancellation, BountyDispute, LocalDisputeEvidence } from 'lib/types';
-import { AlertCircle, ArrowLeft, HelpCircle, Mail, Phone } from 'lucide-react-native';
+import { AlertCircle, ArrowLeft, HelpCircle, Mail, MessageCircle, Phone } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
@@ -122,7 +128,7 @@ function DisputeScreen() {
 
     setSubmitting(true);
     try {
-      let result: BountyDispute | null;
+      let result: CreatedDispute | null;
       if (cancellation && cancellation.status === 'pending') {
         result = await disputeService.createDispute(cancellation.id, userId, reason, evidence);
       } else {
@@ -200,18 +206,40 @@ function DisputeScreen() {
       // second tap failed with "already active". The toast host draws on web
       // and native.
       setDispute(result);
-      showToast(
+      const filesNote =
         evidenceFailures > 0
+          ? `${evidenceFailures} ${evidenceFailures === 1 ? 'file' : 'files'} didn't upload. You can add ${evidenceFailures === 1 ? 'it' : 'them'} again on this page.`
+          : '';
+      showToast(
+        result.holdPlaced === false
+          ? {
+              // The report exists; only the payment freeze is missing, and it
+              // has been reported for support (dispute-service).
+              tone: 'error',
+              duration: 10000,
+              message: `Report sent, but we couldn't freeze the job's payment automatically. We've flagged it for our support team.${filesNote ? ` ${filesNote}` : ''}`,
+            }
+          : evidenceFailures > 0
           ? {
               tone: 'error',
               duration: 8000,
-              message: `Report sent, but ${evidenceFailures} ${evidenceFailures === 1 ? 'file' : 'files'} didn't upload. You can add ${evidenceFailures === 1 ? 'it' : 'them'} again on this page.`,
+              message: `Report sent, but ${filesNote}`,
             }
           : {
               tone: 'success',
               message: `Report sent. We usually reply within ${SUPPORT_RESPONSE_TIMES.dispute}.`,
             }
       );
+    } catch (error) {
+      if (error instanceof DisputeAlreadyActiveError) {
+        // Someone (often the other party) opened one first, so "try again"
+        // could never work. Open that dispute; this form stays mounted
+        // underneath, so what the user typed is still here if they come back.
+        showToast({ tone: 'info', message: 'This job already has an open dispute. Opening it now.' });
+        router.push(`/dispute/${error.existingDisputeId}` as never);
+        return;
+      }
+      throw error;
     } finally {
       setSubmitting(false);
     }
@@ -267,9 +295,10 @@ function DisputeScreen() {
     }
   };
 
+  // The support chat with this job attached, instead of handing off to a mail
+  // app; Back returns here. The chat falls back to the email form itself.
   const handleContactSupport = () => {
-    const subject = bounty ? EMAIL_SUBJECTS.dispute(bounty.title) : EMAIL_SUBJECTS.general;
-    Linking.openURL(`mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(subject)}`);
+    router.push(supportContactHref({ entry: 'dispute', bountyId: bounty?.id != null ? String(bounty.id) : id ?? null, bountyTitle: bounty?.title ?? null }) as never);
   };
 
   const handleCallSupport = () => {
@@ -498,8 +527,8 @@ function DisputeScreen() {
                     onPress={handleContactSupport}
                     className="flex-row items-center bg-[#008E2A] px-3 py-2 rounded-lg"
                   >
-                    <Mail size={14} color="white" />
-                    <Text className="text-sm font-medium ml-1" style={{ color: theme.onPrimary }}>{SUPPORT_EMAIL}</Text>
+                    <MessageCircle size={14} color="white" />
+                    <Text className="text-sm font-medium ml-1" style={{ color: theme.onPrimary }}>Message support</Text>
                   </TouchableOpacity>
                   <TouchableOpacity accessibilityRole="button"
                     onPress={handleCallSupport}

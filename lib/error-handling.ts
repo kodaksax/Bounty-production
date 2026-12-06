@@ -1,10 +1,33 @@
 // Global JS error handlers to capture uncaught exceptions and unhandled promise rejections
 import { Alert } from 'react-native';
+import { COPY } from './utils/app-error';
 
 // Preserve original handlers
 const originalConsoleError = console.error;
 
 let installed = false;
+
+/**
+ * Writes an uncaught error to client_logs. PostHog's autocapture already
+ * records it as `$exception`, so it is not sent there twice. Required lazily:
+ * these handlers install before anything else, and monitoring pulls in the
+ * Supabase client.
+ */
+function reportUncaught(error: unknown, isFatal?: boolean, operation = 'global.uncaught') {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires, global-require
+    const { reportError } = require('./services/monitoring') as typeof import('./services/monitoring');
+    // eslint-disable-next-line @typescript-eslint/no-var-requires, global-require
+    const { normalizeError } = require('./utils/app-error') as typeof import('./utils/app-error');
+    const appError = normalizeError(error, { operation, workflow: 'app' });
+    reportError(
+      { ...appError, severity: isFatal ? 'critical' : appError.severity === 'info' ? 'warning' : appError.severity },
+      { alreadyCaptured: true, recovery: 'none' }
+    );
+  } catch {
+    // reporting must never take the handler down
+  }
+}
 
 export function initGlobalErrorHandlers() {
   // Once per JS runtime. A second call used to replace whatever handler had
@@ -36,9 +59,12 @@ export function initGlobalErrorHandlers() {
         originalConsoleError(message, error);
         // Also send to native (console.log appears in device logs)
         console.log('ERROR_HANDLING_CAPTURE', message);
+        reportUncaught(error, isFatal);
         if (isFatal) {
-          // Show minimal alert in release to avoid silent crash (optional)
-          try { Alert.alert('An error occurred', message); } catch { }
+          // The raw message ("TypeError: undefined is not an object…") means
+          // nothing to a user and can name internals; the details are in the
+          // report above.
+          try { Alert.alert('Something went wrong', COPY.unexpected); } catch { }
         }
       } catch (e) {
         originalConsoleError('Error in global handler', e);
@@ -57,6 +83,7 @@ export function initGlobalErrorHandlers() {
           const reason = event.reason || event;
           console.log('UNHANDLED_PROMISE_REJECTION', reason);
           originalConsoleError('Unhandled promise rejection', reason);
+          reportUncaught(reason, false, 'global.unhandled_rejection');
         } catch {
             originalConsoleError('Error handling unhandledrejection');
           }

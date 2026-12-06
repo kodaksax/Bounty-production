@@ -118,6 +118,9 @@ const TYPE_CATEGORY: Record<string, Category> = {
   offer_not_chosen: 'marketplace',
   rating_reminder: 'marketplace',
   message: 'messages',
+  // A reply from the Bounty team in the app's support chat
+  // (support-reply-webhook). Obeys the person's message switches.
+  support_reply: 'messages',
   payment: 'payments', payout_paid: 'payments', payout_failed: 'payments', payout_canceled: 'payments',
   withdrawal_reversed: 'payments', bank_disconnected: 'payments', payout_method_changed: 'payments',
   payout_setup_required: 'payments', release_waiting_on_hunter: 'payments',
@@ -1043,12 +1046,27 @@ Deno.serve(async (req: Request) => {
       }
     }
 
+    // Provider errors persisted on the outbox row (delivery_errors), so a
+    // failure is nameable from the DB as well as from PostHog. Never contains
+    // tokens or email addresses: user id + provider code/message only.
+    const deliveryErrors: Array<Record<string, unknown>> = []
+
     // Persist in-app notifications so the feed bell badge + list update for
     // every outbox-driven event (messages, applications, acceptances, etc.).
     // Guard on 'pending' so a retry of a previously-'failed' row does not
-    // create duplicate bell entries (the rows were inserted on the first pass).
+    // create duplicate bell entries (the rows were inserted on the first pass)
+    // -- unless that pass recorded the insert as failed, in which case this
+    // retry is its second chance.
+    const priorInAppInsertFailed = Array.isArray(rows.delivery_errors) &&
+      (rows.delivery_errors as Array<Record<string, unknown> | null>).some(
+        (entry) => entry?.channel === 'in_app' && entry?.reason === 'insert_failed'
+      )
     let inAppInserted = false
-    if (!skipInApp && rows.status === 'pending' && inAppRecipients.length > 0) {
+    if (
+      !skipInApp &&
+      (rows.status === 'pending' || priorInAppInsertFailed) &&
+      inAppRecipients.length > 0
+    ) {
       const notificationRows = inAppRecipients.map((userId) => ({
         user_id: userId,
         type: notificationType,
@@ -1060,10 +1078,31 @@ Deno.serve(async (req: Request) => {
       }))
       const { error: insertErr } = await supabaseAdmin.from('notifications').insert(notificationRows)
       if (insertErr) {
-        // Non-fatal for push delivery, but surface it for observability. As of
-        // the 2026-07-25 CHECK-constraint migration this should no longer
-        // silently drop known outbox types the way it previously did.
+        // Non-fatal for push delivery (failing the row would resend push and
+        // email on retry), but recorded on the row and in PostHog rather than
+        // only logged: a lost bell entry is otherwise invisible.
         console.error('[process-notification] failed to insert in-app notifications', insertErr)
+        deliveryErrors.push({
+          user_id: null,
+          channel: 'in_app',
+          reason: 'insert_failed',
+          code: insertErr.code ?? null,
+          message: truncateMessage(insertErr.message),
+          recipients: inAppRecipients.length,
+        })
+        for (const userId of inAppRecipients) {
+          posthogEvents.push({
+            event: 'notification_failed',
+            distinct_id: userId,
+            properties: {
+              notification_type: notificationType,
+              category,
+              bounty_id: outboxData.bountyId ?? null,
+              channel: 'in_app',
+              reason: 'insert_failed',
+            },
+          })
+        }
       } else {
         inAppInserted = true
       }
@@ -1083,7 +1122,7 @@ Deno.serve(async (req: Request) => {
     // Fire email fan-out (best-effort, does not block push delivery below).
     if (!emailFallback && !emailDispatched && emailRecipients.length > 0) {
       try {
-        await fetch(`${supabaseUrl}/functions/v1/send-notification-email`, {
+        const emailResp = await fetch(`${supabaseUrl}/functions/v1/send-notification-email`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${serviceRoleKey}` },
           body: JSON.stringify({
@@ -1097,8 +1136,40 @@ Deno.serve(async (req: Request) => {
             data: { ...emailDataWithoutAppLinks(outboxData), bountyId: outboxData.bountyId ?? rows.bounty_id ?? undefined },
           }),
         })
+        // The email function answers 200 with per-send counts, so a 200 is
+        // not delivery. Failed or unsent emails are recorded on the row
+        // (not retried: the row's retry would resend push too).
+        const emailJson = await emailResp.json().catch(() => null) as
+          | { failed?: number; skipped?: number; sent?: number; error?: string }
+          | null
+        const failedCount = typeof emailJson?.failed === 'number' ? emailJson.failed : 0
+        const skippedCount = typeof emailJson?.skipped === 'number' ? emailJson.skipped : 0
+        if (!emailResp.ok || failedCount > 0 || skippedCount > 0) {
+          deliveryErrors.push({
+            user_id: null,
+            channel: 'email',
+            reason: !emailResp.ok
+              ? 'email_request_failed'
+              : failedCount > 0
+                ? 'email_send_failed'
+                : 'email_not_configured',
+            code: emailResp.ok ? null : `http_${emailResp.status}`,
+            message: truncateMessage(
+              emailJson?.error ?? `sent=${emailJson?.sent ?? '?'} failed=${failedCount} skipped=${skippedCount}`
+            ),
+            recipients: emailRecipients.length,
+          })
+        }
       } catch (e) {
         console.error('[process-notification] email fan-out request failed (non-fatal)', e)
+        deliveryErrors.push({
+          user_id: null,
+          channel: 'email',
+          reason: 'email_request_failed',
+          code: 'exception',
+          message: truncateMessage(e),
+          recipients: emailRecipients.length,
+        })
       }
     }
 
@@ -1120,10 +1191,6 @@ Deno.serve(async (req: Request) => {
       pushOutcome.set(userId, outcome)
     }
 
-    // Provider errors persisted on the outbox row (delivery_errors), so a
-    // failure is nameable from the DB as well as from PostHog. Never contains
-    // tokens or email addresses: user id + provider code/message only.
-    const deliveryErrors: Array<Record<string, unknown>> = []
     // HTTP-level / exception failures: the row is marked 'failed' for retry.
     const errors: any[] = []
     const invalidTokens: string[] = []

@@ -998,10 +998,30 @@ describe('NotificationService', () => {
   // ─── markAsRead ────────────────────────────────────────────────────────────
 
   describe('markAsRead', () => {
-    it('should return early when there is no session', async () => {
-      await notificationService.markAsRead(['n1']);
+    it('rejects without a request when there is no session', async () => {
+      await expect(notificationService.markAsRead(['n1'])).rejects.toThrow('Not signed in');
 
       expect((global as any).fetch).not.toHaveBeenCalled();
+    });
+
+    it('marks them read in Supabase, scoped to the user, without the API', async () => {
+      (notificationService as any).cachedNotifications = [{ id: 'n1', read: false }];
+      (supabase.auth.getSession as jest.Mock).mockResolvedValue({
+        data: { session: MOCK_SESSION },
+      });
+      const eqUser = jest.fn().mockResolvedValue({ error: null });
+      const inIds = jest.fn(() => ({ eq: eqUser }));
+      const update = jest.fn(() => ({ in: inIds }));
+      (supabase.from as jest.Mock).mockReturnValueOnce({ update });
+      (global as any).fetch = jest.fn();
+
+      await notificationService.markAsRead(['n1']);
+
+      expect(update).toHaveBeenCalledWith({ read: true });
+      expect(inIds).toHaveBeenCalledWith('id', ['n1']);
+      expect(eqUser).toHaveBeenCalledWith('user_id', MOCK_SESSION.user.id);
+      expect((global as any).fetch).not.toHaveBeenCalled();
+      expect((notificationService as any).cachedNotifications[0].read).toBe(true);
     });
 
     it('should mark notifications as read and update cache', async () => {
@@ -1025,15 +1045,17 @@ describe('NotificationService', () => {
       );
     });
 
-    it('should log error when API returns non-ok response', async () => {
+    it('rejects, leaving the cache unread, when neither Supabase nor the API saved it', async () => {
+      (notificationService as any).cachedNotifications = [{ id: 'n1', read: false }];
       (supabase.auth.getSession as jest.Mock).mockResolvedValue({
         data: { session: MOCK_SESSION },
       });
-      (global as any).fetch = jest.fn().mockResolvedValue(makeErrorResponse(400));
+      (global as any).fetch = jest.fn().mockResolvedValue(makeErrorResponse(404));
 
-      await notificationService.markAsRead(['n1']);
+      await expect(notificationService.markAsRead(['n1'])).rejects.toThrow();
 
       expect(console.error).toHaveBeenCalled();
+      expect((notificationService as any).cachedNotifications[0].read).toBe(false);
     });
   });
 

@@ -7,6 +7,7 @@ import {
 import { supabase } from '../supabase';
 import type { Conversation, FullConversation, Message } from '../types';
 import { getCurrentUserId } from '../utils/data-utils';
+import { newClientMessageId } from '../utils/client-message-id';
 import { mediaPreviewLabel } from '../utils/message-media';
 import { sanitizeMessage } from '../utils/sanitization';
 import { analyticsService } from './analytics-service';
@@ -138,9 +139,12 @@ export const messageService = {
     participantIds?: string[],
     mediaUrl?: string | null,
     replyTo?: string | null
-  ): Promise<{ message: Message; error?: string; encryptionWarning?: string }> => {
+  ): Promise<{ message: Message; error?: string; encryptionWarning?: string; queued?: boolean }> => {
     const userId = getCurrentUserId();
     const effectiveSenderId = senderId ?? userId;
+    // Chosen once per send so the offline queue's replays and a retried
+    // insert can't store this message twice (supabase-messaging sendMessage).
+    const clientMessageId = newClientMessageId();
 
     // An attachment with no caption is a valid message, and sanitizeMessage
     // rejects empty strings — only run it when there is text to sanitize.
@@ -225,12 +229,15 @@ export const messageService = {
         text: finalText,
         senderId: effectiveSenderId,
         tempId: tempMessage.id,
+        clientMessageId,
         isEncrypted,
         mediaUrl: mediaUrl ?? undefined,
         replyTo: replyTo ?? undefined,
       });
 
-      return { message: tempMessage, encryptionWarning };
+      // Not sent yet: `queued` tells the caller to say "will send when you're
+      // back online", never "sent".
+      return { message: tempMessage, encryptionWarning, queued: true };
     }
 
     const isUuidConversation = UUID_RE.test(conversationId);
@@ -254,7 +261,8 @@ export const messageService = {
           finalText,
           effectiveSenderId,
           mediaUrl,
-          replyTo
+          replyTo,
+          { clientMessageId }
         );
         message = {
           ...sentMessage,
@@ -464,11 +472,21 @@ export const messageService = {
   /**
    * Process a queued message (called by offline queue service).
    *
-   * Guards against the offline queue's retry-with-backoff wrapper creating a
-   * duplicate message when a previous attempt's insert actually succeeded
-   * server-side but the client never saw the response (dropped connection,
-   * app killed mid-request) — the queue item then stays 'pending' and gets
-   * retried with the identical payload. Mirrors the same guard already
+   * Real (UUID) conversations go to Supabase, like a live send: the
+   * on-device store only holds local/fallback conversations, so writing a
+   * queued message there showed it as sent while the other person never
+   * received it.
+   *
+   * Items queued with a `clientMessageId` are idempotent: a replay of an
+   * attempt whose insert already landed resolves to that stored row
+   * (supabase-messaging sendMessage). Items queued by builds without one
+   * keep the older guard below.
+   *
+   * Legacy guard: the offline queue's retry-with-backoff wrapper could
+   * create a duplicate message when a previous attempt's insert actually
+   * succeeded server-side but the client never saw the response (dropped
+   * connection, app killed mid-request) — the queue item then stays 'pending'
+   * and gets retried with the identical payload. Mirrors the same guard already
    * applied to processQueuedBounty() in bounty-service.ts. Since this method
    * has no other caller besides the queue's own retry loop, it's safe to
    * treat "an identical message from this sender in this conversation was
@@ -480,55 +498,68 @@ export const messageService = {
     text: string,
     senderId: string,
     mediaUrl?: string | null,
-    replyTo?: string | null
+    replyTo?: string | null,
+    clientMessageId?: string
   ): Promise<Message> => {
-    try {
-      const dedupeCutoff = new Date(Date.now() - 2 * 60 * 1000).toISOString();
-      const { data: recent } = await supabase
-        .from('messages')
-        .select('*')
-        .eq('conversation_id', conversationId)
-        .eq('sender_id', senderId)
-        .gte('created_at', dedupeCutoff)
-        .order('created_at', { ascending: false })
-        .limit(5);
-
-      const match = (recent || []).find((row: any) => {
-        const rowText = row.text ?? row.body ?? row.message ?? row.content ?? '';
-        const rowMedia = row.media_url ?? row.attachment_url ?? null;
-        const rowReplyTo = row.reply_to ?? null;
-        // Attachment-only messages all share an empty text, so the media URL
-        // has to be part of the comparison or two different photos sent while
-        // offline would collapse into one.
-        return (
-          rowText === text &&
-          rowMedia === (mediaUrl ?? null) &&
-          rowReplyTo === (replyTo ?? null)
-        );
-      });
-
-      if (match) {
-        logClientInfo('Skipped re-sending queued message — an identical one from this sender was created within the last 2 minutes (likely a retry of an attempt whose response was lost)', {
-          conversationId,
-          messageId: match.id,
-        });
-        return {
-          id: match.id,
-          conversationId: match.conversation_id,
-          senderId: match.sender_id,
-          text,
-          createdAt: match.created_at,
-          status: 'sent',
-          mediaUrl: match.media_url ?? match.attachment_url ?? undefined,
-          replyTo: match.reply_to ?? replyTo ?? undefined,
-        } as Message;
-      }
-    } catch {
-      // If the dedupe check itself fails (network, RLS, etc.), fall through
-      // to the normal send rather than blocking queue processing entirely.
+    if (!UUID_RE.test(conversationId)) {
+      // Local/fallback conversation ids ("conv-*", "local-*") only exist on
+      // this device.
+      return messagingService.sendMessage(conversationId, text, senderId, mediaUrl, replyTo);
     }
 
-    return messagingService.sendMessage(conversationId, text, senderId, mediaUrl, replyTo);
+    if (!clientMessageId) {
+      try {
+        const dedupeCutoff = new Date(Date.now() - 2 * 60 * 1000).toISOString();
+        const { data: recent } = await supabase
+          .from('messages')
+          .select('*')
+          .eq('conversation_id', conversationId)
+          .eq('sender_id', senderId)
+          .gte('created_at', dedupeCutoff)
+          .order('created_at', { ascending: false })
+          .limit(5);
+
+        const match = (recent || []).find((row: any) => {
+          const rowText = row.text ?? row.body ?? row.message ?? row.content ?? '';
+          const rowMedia = row.media_url ?? row.attachment_url ?? null;
+          const rowReplyTo = row.reply_to ?? null;
+          // Attachment-only messages all share an empty text, so the media URL
+          // has to be part of the comparison or two different photos sent while
+          // offline would collapse into one.
+          return (
+            rowText === text &&
+            rowMedia === (mediaUrl ?? null) &&
+            rowReplyTo === (replyTo ?? null)
+          );
+        });
+
+        if (match) {
+          logClientInfo('Skipped re-sending queued message — an identical one from this sender was created within the last 2 minutes (likely a retry of an attempt whose response was lost)', {
+            conversationId,
+            messageId: match.id,
+          });
+          return {
+            id: match.id,
+            conversationId: match.conversation_id,
+            senderId: match.sender_id,
+            text,
+            createdAt: match.created_at,
+            status: 'sent',
+            mediaUrl: match.media_url ?? match.attachment_url ?? undefined,
+            replyTo: match.reply_to ?? replyTo ?? undefined,
+          } as Message;
+        }
+      } catch {
+        // If the dedupe check itself fails (network, RLS, etc.), fall through
+        // to the normal send rather than blocking queue processing entirely.
+      }
+    }
+
+    // Throws when the insert fails, so the queue keeps the item for a retry
+    // instead of dropping a message that was never stored.
+    return supabaseMessaging.sendMessage(conversationId, text, senderId, mediaUrl, replyTo, {
+      clientMessageId,
+    });
   },
 
   getAllConversationsWithUser: async (otherUserId: string): Promise<Conversation[]> => {
@@ -603,6 +634,11 @@ export const messageService = {
     }
   },
 
+  /**
+   * Every 1:1 conversation the viewer shares with `otherUserId`, merged.
+   * Null only when the read succeeded and they share none; a failed read
+   * throws.
+   */
   async getFullConversationWithUser(otherUserId: string): Promise<FullConversation | null> {
     const currentUserId = getCurrentUserId();
     if (!currentUserId || !otherUserId || currentUserId === otherUserId) return null;
@@ -669,8 +705,11 @@ export const messageService = {
 
       return fullConversation;
     } catch (err) {
+      // Never null on a failed read: null means "they share no conversation",
+      // and the route answers that by opening the pair-only thread, which
+      // can point the next message at another job's thread.
       console.error('getFullConversationWithUser failed:', err);
-      return null;
+      throw err;
     }
   },
 };

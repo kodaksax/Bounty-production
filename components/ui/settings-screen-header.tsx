@@ -46,8 +46,8 @@ function makeStyles(t: AppTheme) {
   return StyleSheet.create({
     wrapper: {
       backgroundColor: t.background,
-      borderBottomWidth: 1,
-      borderBottomColor: t.border,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: t.borderSubtle,
     },
     titleRow: {
       flexDirection: 'row',

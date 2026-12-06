@@ -107,7 +107,7 @@ export function BountyConfirmationCard({ bountyData, onConfirm, onCancel }: Boun
               </View>
               <View className="items-end">
                 {bountyData.workType && (
-                  <Text className="text-[#929497] text-sm mb-1">{bountyData.workType === 'online' ? 'Online' : 'In Person'}</Text>
+                  <Text className="text-[#929497] text-sm mb-1">{bountyData.workType === 'online' ? 'Online' : 'In person'}</Text>
                 )}
                 {bountyData.workType === 'in_person' && !!bountyData.location && (
                   <Text className="text-base text-[#929497]">{bountyData.location}</Text>

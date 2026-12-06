@@ -458,6 +458,11 @@ export type AnalyticsEvent =
   | 'post_title_first_typed'
   | 'post_detail_typed'
   | 'post_validation_shown'
+  // A "When do you need it?" chip under step 1's details
+  // (app/screens/CreateBounty/quick/whenChips.ts). `chip` is the chip id,
+  // `details_length_after` the trimmed details length after the tap. Never
+  // the text. Not `post_chip_tapped`, which counts template taps.
+  | 'post_when_chip_tapped'
   // Canonical terminal event for a live bounty. `post_published` (the old
   // posting-funnel terminal) was folded into this on 2026-08-28 — the two
   // used to BOTH fire on every create_flow publish, which was a duplicate.
@@ -866,6 +871,28 @@ export type AnalyticsEvent =
   // entry path didn't say). On /legal/how-it-works, one 'how_it_works' per open
   // plus one per section as it comes on screen.
   | 'trust_content_viewed'
+  // Support chat with the Bounty team (PostHog Support, lib/services/
+  // support-service.ts). PostHog records the ticket lifecycle itself as
+  // `$conversation_ticket_created`, `$conversation_message_received` (from the
+  // customer) and `$conversation_message_sent` (from the team), but those carry
+  // no app context. These carry `entry_point` (where support was opened),
+  // `bounty_id` when opened from a job, and `mode` ('identity' | 'guest'):
+  //   support_opened              a support screen was shown (list or new conversation)
+  //   support_ticket_created      the first message of a new conversation was accepted
+  //   support_message_sent        a follow-up message in an existing conversation was accepted
+  //   support_ticket_viewed       a conversation was opened; `unread_count` it had
+  //   support_ticket_marked_read  its unread team replies were marked read
+  //   support_error               an action failed; `action` and `code` (never the message text)
+  // `support_message_received` (a team reply reached the person's push/email)
+  // is sent by support-reply-webhook on the server. Guest restore by email is
+  // not built (needs an app link path in a native build), so there is no
+  // `support_conversation_restored`.
+  | 'support_opened'
+  | 'support_ticket_created'
+  | 'support_message_sent'
+  | 'support_ticket_viewed'
+  | 'support_ticket_marked_read'
+  | 'support_error'
   // Search events
   | 'search_performed'
   | 'filter_applied'

@@ -56,7 +56,9 @@ export function fallbackNeedsBounty(type: string): boolean {
 // email used to be suppressed by sharing that application's dedupe key.
 // The poster chose someone else (offer_not_chosen, Whole-Job Test prompt 7):
 // one in-app row and one push per helper per job, as asked; no email.
-export const NO_EMAIL_TYPES = new Set(['application_pending_reminder', 'offer_not_chosen'])
+// A support reply (support_reply) is emailed by support-reply-webhook itself,
+// throttled per ticket, so the blanket fan-out must not send a second copy.
+export const NO_EMAIL_TYPES = new Set(['application_pending_reminder', 'offer_not_chosen', 'support_reply'])
 
 export function isEmailSuppressedType(type: string): boolean {
   return NO_EMAIL_TYPES.has(type)

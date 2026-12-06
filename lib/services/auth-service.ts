@@ -5,6 +5,7 @@
 
 import { supabase } from '../supabase';
 import { Platform } from 'react-native';
+import { isAuthNetworkError } from '../auth/auth-network-error';
 import { getAuthCallbackUrl, isAllowedAuthRedirect } from '../auth/auth-redirect';
 import { generateCorrelationId } from '../utils/auth-errors';
 import { isValidEmail, validateNewPassword } from '../utils/password-validation';
@@ -139,7 +140,10 @@ export async function checkEmailVerified(): Promise<boolean> {
  * Sends a secure reset link to the user's email address
  * 
  * Security considerations:
- * - Always returns success message to prevent email enumeration
+ * - Returns the same success message for every answer that could depend on
+ *   whether the address has an account (prevents email enumeration). Failures
+ *   that sent no email for reasons unrelated to the address (rate limit,
+ *   connection, server error) are reported as failures.
  * - Uses Supabase's built-in rate limiting
  * - Token expires after configured time (default 1 hour in Supabase)
  * - The email address is never logged and never sent to analytics; only a
@@ -216,6 +220,30 @@ export async function requestPasswordReset(
         }
       }
 
+      // The request never reached the auth server (offline, timeout, gateway
+      // error) or the server failed while handling it: no email was sent, and
+      // saying "check your inbox" would leave the user waiting for nothing.
+      // This reveals nothing about whether the address has an account.
+      if (isAuthNetworkError(error)) {
+        return {
+          success: false,
+          message: "Couldn't send the reset email. Check your connection and try again.",
+          error: 'network_error',
+          correlationId,
+        }
+      }
+      if (typeof error.status === 'number' && error.status >= 500) {
+        return {
+          success: false,
+          message: "Couldn't send the reset email right now. Please try again in a few minutes.",
+          error: 'server_error',
+          correlationId,
+        }
+      }
+
+      // Any other (4xx) answer could depend on whether the address has an
+      // account, so it is not revealed: the response below is the same as for
+      // a successful request.
       // For security, we don't reveal whether the email exists or not
       // Instead, we log the actual error and return a generic success message
       console.error('[auth-service] Password reset error (returning success for security):', error.message, { correlationId })

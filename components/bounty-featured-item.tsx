@@ -219,7 +219,7 @@ function BountyFeaturedItemComponent({
               numberOfLines={1}
               maxFontSizeMultiplier={CARD_MAX_FONT_SCALE}
             >
-              {work_type === 'online' ? 'Remote' : formatBountyWhere(distance, location) ?? 'In Person'}
+              {work_type === 'online' ? 'Online' : formatBountyWhere(distance, location) ?? 'In person'}
             </Text>
             <View style={s.metaRow}>
               {isForHonor ? (

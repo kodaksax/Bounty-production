@@ -12,21 +12,23 @@ import type { AppTheme } from 'lib/themes/types';
 import React, { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, ScrollView, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { CallSettingsSection } from '../calls/call-settings-section';
+import { isAuthNetworkError } from '../../lib/auth/auth-network-error';
 import { exportAndShareUserData } from '../../lib/services/data-export-service';
 import { deviceService, UserDevice } from '../../lib/services/device-service';
+import { loadPrivacySettings, savePrivacySettings } from '../../lib/storage/privacy-settings';
 import { supabase } from '../../lib/supabase';
+import { parseAuthError } from '../../lib/utils/auth-errors';
 import { validateNewPassword } from '../../lib/utils/password-validation';
-import { getSecureJSON, SecureKeys, setSecureJSON } from '../../lib/utils/secure-storage';
 import { showToast } from '../../lib/toast';
 
 interface PrivacySecurityScreenProps { onBack: () => void }
 
+// Password fields are deliberately not part of this state: they live in their
+// own component state below and are never written to storage.
 interface PrivacyState {
   showProfilePublic: boolean;
   showCompletedBounties: boolean;
-  passwordCurrent: string;
-  passwordNew: string;
-  passwordConfirm: string;
   sessions: UserDevice[];
   exporting: boolean;
 }
@@ -40,12 +42,12 @@ export const PrivacySecurityScreen: React.FC<PrivacySecurityScreenProps> = ({ on
   const [state, setState] = useState<PrivacyState>({
     showProfilePublic: true,
     showCompletedBounties: true,
-    passwordCurrent: '',
-    passwordNew: '',
-    passwordConfirm: '',
     sessions: [],
     exporting: false,
   });
+  const [passwordCurrent, setPasswordCurrent] = useState('');
+  const [passwordNew, setPasswordNew] = useState('');
+  const [passwordConfirm, setPasswordConfirm] = useState('');
   const [loading, setLoading] = useState(true);
 
   // 2FA state managed via Supabase
@@ -64,11 +66,15 @@ export const PrivacySecurityScreen: React.FC<PrivacySecurityScreenProps> = ({ on
   useEffect(() => {
     (async () => {
       try {
-        const stored = await getSecureJSON<Partial<PrivacyState>>(SecureKeys.PRIVACY_SETTINGS);
-        if (stored) {
-          setState(s => ({ ...s, ...stored }));
-        }
+        // Also removes anything other than the visibility switches that an
+        // earlier version stored under this key.
+        const stored = await loadPrivacySettings();
+        setState(s => ({ ...s, ...stored }));
+      } catch (e) {
+        console.error('Failed to load privacy settings', e);
+      }
 
+      try {
         // Load 2FA status from Supabase
         const { data: { session } } = await supabase.auth.getSession();
 
@@ -95,16 +101,28 @@ export const PrivacySecurityScreen: React.FC<PrivacySecurityScreenProps> = ({ on
   const persist = async (patch: Partial<PrivacyState>) => {
     setState(prev => {
       const next = { ...prev, ...patch };
-      setSecureJSON(SecureKeys.PRIVACY_SETTINGS, next).catch(err => console.error('persist failed', err));
+      // Only the visibility switches are stored; device sessions and the
+      // export flag are screen state.
+      if ('showProfilePublic' in patch || 'showCompletedBounties' in patch) {
+        savePrivacySettings({
+          showProfilePublic: next.showProfilePublic,
+          showCompletedBounties: next.showCompletedBounties,
+        }).catch(err => console.error('persist failed', err));
+      }
       return next;
     });
   };
 
   const changePassword = async () => {
     // Validate strong password using shared utility
-    const validationError = validateNewPassword(state.passwordNew);
+    const validationError = validateNewPassword(passwordNew);
     if (validationError) {
       Alert.alert('Weak Password', validationError);
+      return;
+    }
+
+    if (passwordNew !== passwordConfirm) {
+      Alert.alert("Passwords don't match", 'Enter the same new password in both fields.');
       return;
     }
 
@@ -122,18 +140,37 @@ export const PrivacySecurityScreen: React.FC<PrivacySecurityScreenProps> = ({ on
       // Verify current password by attempting to sign in
       const { error: signInError } = await supabase.auth.signInWithPassword({
         email: user.email,
-        password: state.passwordCurrent,
+        password: passwordCurrent,
       });
 
       if (signInError) {
-        Alert.alert('Incorrect Password', 'The current password you entered is incorrect.');
+        // Only a rejected password is "incorrect"; a dropped connection or a
+        // rate limit says nothing about what was typed.
+        if (isAuthNetworkError(signInError)) {
+          Alert.alert(
+            "Couldn't reach the server",
+            'Check your connection and try again. Your password was not changed.'
+          );
+        } else {
+          const parsed = parseAuthError(signInError);
+          if (parsed.category === 'invalid_credentials') {
+            Alert.alert('Incorrect Password', 'The current password you entered is incorrect.');
+          } else if (parsed.category === 'rate_limited') {
+            Alert.alert('Too many attempts', parsed.userMessage);
+          } else {
+            Alert.alert(
+              "Couldn't verify your current password",
+              'Please try again. Your password was not changed.'
+            );
+          }
+        }
         setLoading(false);
         return;
       }
 
       // Update password using Supabase
       const { error } = await supabase.auth.updateUser({
-        password: state.passwordNew
+        password: passwordNew
       });
 
       if (error) {
@@ -142,7 +179,9 @@ export const PrivacySecurityScreen: React.FC<PrivacySecurityScreenProps> = ({ on
       }
 
       showToast({ message: 'Your password has been updated successfully.' });
-      persist({ passwordCurrent: '', passwordNew: '', passwordConfirm: '' });
+      setPasswordCurrent('');
+      setPasswordNew('');
+      setPasswordConfirm('');
 
     } catch (err) {
       console.error('Password change error:', err);
@@ -194,8 +233,7 @@ export const PrivacySecurityScreen: React.FC<PrivacySecurityScreenProps> = ({ on
       }
     } catch (err: unknown) {
       console.error('Data export error:', err);
-      const errorMessage = err instanceof Error ? err.message : 'Failed to export data. Please try again.';
-      Alert.alert("Something went wrong", errorMessage);
+      Alert.alert("Something went wrong", "We couldn't export your data. Please try again.");
     } finally {
       persist({ exporting: false });
     }
@@ -247,7 +285,7 @@ export const PrivacySecurityScreen: React.FC<PrivacySecurityScreenProps> = ({ on
       }
     } catch (error: any) {
       console.error('[privacy-security] Error enabling 2FA:', error);
-      Alert.alert("Something went wrong", error?.message || 'Failed to enable 2FA. Please try again.');
+      Alert.alert("Something went wrong", "We couldn't start two-factor setup. Please try again.");
       setIsEnabling2FA(false);
     }
   };
@@ -368,8 +406,8 @@ export const PrivacySecurityScreen: React.FC<PrivacySecurityScreenProps> = ({ on
           <View style={s.formBlock}>
             <Text style={s.fieldLabel}>Current Password</Text>
             <ThemedInput
-              value={state.passwordCurrent}
-              onChangeText={v => persist({ passwordCurrent: v })}
+              value={passwordCurrent}
+              onChangeText={setPasswordCurrent}
               secureTextEntry
               placeholder="••••••"
               accessibilityLabel="Current password"
@@ -377,8 +415,8 @@ export const PrivacySecurityScreen: React.FC<PrivacySecurityScreenProps> = ({ on
             />
             <Text style={s.fieldLabel}>New Password</Text>
             <ThemedInput
-              value={state.passwordNew}
-              onChangeText={v => persist({ passwordNew: v })}
+              value={passwordNew}
+              onChangeText={setPasswordNew}
               secureTextEntry
               placeholder="At least 8 characters"
               accessibilityLabel="New password"
@@ -386,8 +424,8 @@ export const PrivacySecurityScreen: React.FC<PrivacySecurityScreenProps> = ({ on
             />
             <Text style={s.fieldLabel}>Confirm New Password</Text>
             <ThemedInput
-              value={state.passwordConfirm}
-              onChangeText={v => persist({ passwordConfirm: v })}
+              value={passwordConfirm}
+              onChangeText={setPasswordConfirm}
               secureTextEntry
               placeholder="Repeat new password"
               accessibilityLabel="Confirm new password"
@@ -432,6 +470,8 @@ export const PrivacySecurityScreen: React.FC<PrivacySecurityScreenProps> = ({ on
             right={<Switch {...switchProps(state.showCompletedBounties, v => persist({ showCompletedBounties: v }), 'Show completed bounties')} />}
           />
         </SettingsSection>
+
+        <CallSettingsSection />
 
         <SettingsSection title="Session Management" description="Active devices signed in to your account.">
           {state.sessions.map(session => (

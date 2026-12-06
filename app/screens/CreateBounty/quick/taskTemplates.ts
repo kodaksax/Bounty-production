@@ -12,8 +12,10 @@ export interface TaskTemplate {
   category: string;
   amount: number;
   icon: IconName;
-  /** Example answer to "What exactly, and when?" for this template. Shown as
-   * the details field's placeholder only — never written into the draft. */
+  /** Example answer to "What exactly, and when?" for this template. With the
+   * composer-template-details flag on, a template tap writes it into an empty
+   * details field as editable draft text; Next stays disabled until it is
+   * changed (quick/taskDetails.ts). With the flag off it is the placeholder. */
   detailExample: string;
 }
 

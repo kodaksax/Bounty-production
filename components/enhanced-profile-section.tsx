@@ -443,7 +443,7 @@ export function EnhancedProfileSection({
   return (
     <View className="px-4 py-2" style={{ backgroundColor: theme.background }}>
       {/* Enhanced Profile Header + Stats (merged card) */}
-      <View className="rounded-xl mb-4 shadow-sm overflow-hidden" style={{ backgroundColor: theme.background, borderWidth: 1, borderColor: theme.surfaceSecondary }}>
+      <View className="rounded-2xl mb-4 shadow-sm overflow-hidden" style={{ backgroundColor: theme.surface }}>
         {effectiveProfile.banner_url ? (
           <OptimizedImage
             source={{ uri: effectiveProfile.banner_url }}
@@ -455,9 +455,7 @@ export function EnhancedProfileSection({
             priority="low"
             alt="Profile banner"
           />
-        ) : (
-          <View style={{ width: '100%', height: 100, backgroundColor: theme.surfaceSecondary }} />
-        )}
+        ) : null /* No banner, no empty band: the header starts with the person. */}
         <View className="p-4">
         <View className="flex-row items-start justify-between">
           <View className="flex-row items-center flex-1">

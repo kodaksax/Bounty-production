@@ -29,6 +29,7 @@ import { useFormSubmission } from '../../hooks/useFormSubmission';
 import {
     clearEmailCodeHandoff,
     EMAIL_CODE_PATTERN,
+    emailCodeRejectedMessage,
     emailCodeSendErrorMessage,
     type EmailCodeSource,
     peekEmailCodeHandoff,
@@ -36,6 +37,8 @@ import {
     verifyEmailSignInCode,
 } from '../../lib/auth/email-code-sign-in';
 import { shouldUseNativeGoogleSignIn, signInWithNativeGoogle } from '../../lib/auth/google-native';
+import { assessSessionMfa } from '../../lib/auth/mfa-gate';
+import { signOutOnThisDevice } from '../../lib/auth/sign-out';
 import {
     APPLE_CANCELED_CODE,
     describeAuthError,
@@ -420,6 +423,9 @@ export function SignInForm() {
               // indistinguishable in analytics from a wrong password.
               mfaBlockedError.code = 'mfa_check_failed';
             }
+            // Fail closed all the way: don't leave the unverified session on
+            // this device.
+            await signOutOnThisDevice();
             throw mfaBlockedError;
           }
 
@@ -940,7 +946,11 @@ export function SignInForm() {
       }
 
       const { data: aal, error: aalError } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
-      if (aalError) throw aalError;
+      if (aalError) {
+        // Can't tell whether a second factor is due: don't keep the session.
+        await signOutOnThisDevice();
+        throw aalError;
+      }
       if (aal?.nextLevel === 'aal2' && aal.currentLevel !== 'aal2') {
         navigateToMfa();
         return;
@@ -951,7 +961,7 @@ export function SignInForm() {
           : '/') as Href
       );
     } catch (error) {
-      setEmailCodeError(getUserFriendlyError(error).message);
+      setEmailCodeError(emailCodeRejectedMessage(error) ?? getUserFriendlyError(error).message);
     } finally {
       setEmailCodeLoading(false);
     }
@@ -1075,6 +1085,14 @@ export function SignInForm() {
 
       if (error) throw error;
       if (data.session) {
+        // Two-factor accounts complete the challenge before anything else.
+        if (assessSessionMfa(data.session) !== 'satisfied') {
+          navigateToMfa();
+          try {
+            markInitialNavigationDone();
+          } catch {}
+          return;
+        }
         console.log('[google] Sign-in successful, checking profile');
 
         // Profile check to determine onboarding status
@@ -1603,6 +1621,14 @@ export function SignInForm() {
 
                         if (error) throw error;
                         if (data.session) {
+                          // Two-factor accounts complete the challenge first.
+                          if (assessSessionMfa(data.session) !== 'satisfied') {
+                            navigateToMfa();
+                            try {
+                              markInitialNavigationDone();
+                            } catch {}
+                            return;
+                          }
                           console.log('[apple] Sign-in successful, checking profile');
 
                           // Profile check to determine onboarding status
@@ -1845,6 +1871,19 @@ export function SignInForm() {
               >
                 <Text className="text-center mt-6" style={{ color: theme.text }}>
                   New here? Create an account
+                </Text>
+              </TouchableOpacity>
+
+              {/* A person who cannot get in can still reach a human: the
+                  support chat works signed out (as a guest, with an email). */}
+              <TouchableOpacity
+                onPress={() => router.push({ pathname: '/support/contact', params: { entry: 'sign_in' } } as never)}
+                accessibilityRole="button"
+                accessibilityLabel="Trouble signing in? Message support"
+                testID="sign-in-message-support"
+              >
+                <Text className="text-center mt-4" style={{ color: theme.textSecondary }}>
+                  Trouble signing in? Message support
                 </Text>
               </TouchableOpacity>
 

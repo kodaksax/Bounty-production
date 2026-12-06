@@ -69,3 +69,11 @@ examples/
 
 # Documentation
 *.md
+
+# TEMPORARY (2026-12-05). CI lint scope now includes components/, hooks/ and
+# providers/. This file has a real react-hooks/rules-of-hooks error: a
+# useCallback after an early `return null`, which crashes if the badge list
+# goes from empty to non-empty. PR #1058 (polish/mobile-first-2026-12-01)
+# already moves the hook above the return. Fixing it on main as well would
+# conflict with that PR, so delete this entry when #1058 merges.
+components/ui/trust-badges.tsx

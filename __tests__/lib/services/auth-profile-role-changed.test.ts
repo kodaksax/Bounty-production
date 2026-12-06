@@ -207,4 +207,21 @@ describe('role_changed', () => {
     await inferRoleFromFirstAction(USER_ID, 'hunter');
     expect(roleEvents()).toEqual([]);
   });
+
+  // AUTH-18: the reason a write failed can be read once by the screen that
+  // can act on it; updateProfile itself still resolves null.
+  it('keeps the reason of a failed update for takeLastUpdateError, once', async () => {
+    writeSucceeds = false;
+    await expect(authProfileService.updateProfile({ username: 'taken' })).resolves.toBeNull();
+    expect(authProfileService.takeLastUpdateError()).toEqual(new Error('denied'));
+    expect(authProfileService.takeLastUpdateError()).toBeNull();
+  });
+
+  it('has no reason after a successful update', async () => {
+    writeSucceeds = false;
+    await authProfileService.updateProfile({ username: 'taken' });
+    writeSucceeds = true;
+    await authProfileService.updateProfile({ username: 'free' });
+    expect(authProfileService.takeLastUpdateError()).toBeNull();
+  });
 });

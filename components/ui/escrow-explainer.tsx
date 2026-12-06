@@ -372,7 +372,7 @@ function makeStyles(t: AppTheme) {
       marginBottom: 20,
     },
     processingText: {
-      fontSize: 11,
+      fontSize: 12,
       color: t.textSecondary,
       flex: 1,
       lineHeight: 16,

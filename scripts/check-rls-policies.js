@@ -26,7 +26,11 @@ const { Client } = require('pg');
 const { analyze } = require('./rls-policy-check/rules');
 
 const ROOT = path.resolve(__dirname, '..');
-const MANIFEST = path.join(ROOT, 'supabase/security/rls-manifest.json');
+// RLS_MANIFEST overrides the manifest path. CI uses it to check a PR's base
+// manifest too, which separates staging drift from the PR's own changes.
+const MANIFEST = process.env.RLS_MANIFEST
+  ? path.resolve(process.env.RLS_MANIFEST)
+  : path.join(ROOT, 'supabase/security/rls-manifest.json');
 const args = process.argv.slice(2);
 const flag = (name) => args.includes(name);
 const opt = (name) => {

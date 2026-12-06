@@ -161,6 +161,15 @@ export interface BountyDraft {
   category?: string;
   requirements?: import('../../lib/capabilities').BountyRequirementsInput | null;
   description: string;
+  // The task template whose example a template tap wrote into `description`
+  // (flag composer-template-details). Client-only: never sent to the server.
+  // Tells an edited example ('template_edited') from typed details, see
+  // app/screens/CreateBounty/quick/taskDetails.ts.
+  detailExampleId?: string | null;
+  // The "When do you need it?" chip that last wrote its phrase into
+  // `description` (quick/whenChips.ts), so a second chip swaps the phrase
+  // instead of adding another. Client-only: never sent to the server.
+  whenChipId?: string | null;
   amount: number;
   isForHonor: boolean;
   location: string;

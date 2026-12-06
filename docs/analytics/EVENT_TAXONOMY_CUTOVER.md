@@ -805,3 +805,99 @@ also fires on `account_status`, so a suspension, ban or reinstatement
 re-syncs the person. Exclude `account_flagged = true` from "external users"
 alongside `is_internal`. A person whose profile was deleted keeps the last
 value PostHog was sent.
+
+# Composer template details — 2026-12-03
+
+Flag `composer-template-details`, default ON (an unloaded or missing flag
+counts as on; set it to `false` to switch off). Code:
+`app/screens/CreateBounty/quick/taskDetails.ts`,
+`lib/experiments/composer-template-details.ts`.
+
+A task-template tap into an empty details field ("What exactly, and when?")
+now writes the template's example in as draft text and selects it. Next stays
+disabled while the details are still exactly an example. Any edit passes,
+even under 20 characters, while the title is a template title. Typed titles
+keep the 20-character minimum.
+
+## `post_validation_shown` fires only for messages on screen
+
+Before: the Task step fired `{field: 'description', rule: 'min_length'}`
+whenever the title was filled and the details were under 20 characters. That
+counted the grey hint beside Next ("Add what and when to continue"), which is
+on screen from the first render. A template tap fills the title, so the event
+fired about 40 ms after every template tap, before the poster did anything.
+There was no red line or error at that moment.
+
+Now, for the details field, it fires only when the poster can see a message:
+- the red line under the field, after it loses focus; or
+- the bold notice after a tap on the disabled Next.
+
+New `rule` value: `template_example` (details still exactly an example).
+`min_length` covers empty and short typed details. Title and contact rules
+are unchanged. Counts before and after this release are not comparable:
+split by `$app_version`.
+
+## `details_source`, `example_edited`
+
+| Property | Events | Values |
+| --- | --- | --- |
+| `details_source` | `post_next_tapped` (every step), `post_step_completed` (every step), `bounty_published` | `typed`: no example was written in. `template_example`: still exactly an example. `template_edited`: an example was written in and changed (any change, including clearing it and typing). |
+| `example_edited` | `post_step_completed` with `step_index` 1 only | `details_source = 'template_edited'`. False for typed details. |
+
+`template_example` can appear on a blocked `post_next_tapped`, but not on
+`post_step_completed` step 1 or `bounty_published`: the gate refuses it.
+`bounty_published` reads the draft snapshot taken at publish; `null` only if
+that snapshot is missing.
+
+`post_detail_typed` still fires on the first keystroke in the details field.
+With the flag on, that includes the first edit of a written-in example.
+
+## Done-when query
+
+`scripts/ops/composer-template-details-14d.sql`: every external template tap
+in the 14 days after release, and whether the same person and session reached
+`post_step_completed` step 1. Baseline 2026-11-26..12-02: 0 of 4 people
+(7 taps).
+
+# "When do you need it?" chips — 2026-12-04
+
+No flag. Code: `app/screens/CreateBounty/quick/whenChips.ts`,
+`app/screens/CreateBounty/quick/StepTask.tsx`.
+
+Under step 1's details field ("What exactly, and when?") five chips: Today,
+Tomorrow, This weekend, Any day this week, I'll say a time. A chip writes
+the chosen time into the details as editable text: "<title>, tomorrow." into
+empty details, or the phrase added once at the end of details already
+written. A second chip swaps the earlier phrase in place; it never adds a
+second one. "I'll say a time" only focuses the field. Nothing is padded to
+reach the 20-character minimum, which is unchanged.
+
+## `post_when_chip_tapped` (new)
+
+| Property | Values |
+| --- | --- |
+| `chip` | `today`, `tomorrow`, `this_weekend`, `this_week`, `say_time` |
+| `details_length_after` | Trimmed length of the details after the tap. Numbers only, never the text. |
+| `surface`, `composer_screen` | `create_flow`, `composer_task` |
+
+It retires no event. `post_chip_tapped` counts template taps and feeds the
+composer-template-details query, so a when-chip there would inflate it. A
+chip tap that writes text is also a `description` edit for
+`post_step_abandoned`'s `last_field` / `fields_touched`.
+
+## Search's "Post this" focuses the details
+
+With `entry_point: 'search_fallback'` the composer now focuses the details
+field about 300 ms after it opens. That focus is the app's, so it sends no
+`post_field_focused` and doesn't count as the start for `bounty_started`.
+The poster's first tap, keystroke or chip still does.
+
+## Done-when query
+
+`scripts/ops/post-when-chips-14d.sql`: external composer visits whose first
+step-1 interaction was the title or details field, with no template tap in
+the session, for the 14 days before and after release, and how many reached
+`post_step_completed` step 1. Also split by `search_fallback` and by whether
+a when-chip was tapped. A Search start where the poster types straight into
+the focused field sends no `post_field_focused`; count those from
+`bounty_started` with `entry_point: 'search_fallback'`.

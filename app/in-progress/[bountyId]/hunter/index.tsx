@@ -15,6 +15,7 @@ import { Alert, StyleSheet, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { HunterStageScreen } from '../../../../components/hunter/hunter-stage-view';
 import { useHunterHelp } from '../../../../components/hunter/use-hunter-help';
+import { CallButton, useCallLauncher } from '../../../../components/calls';
 import { NotFoundScreen } from '../../../../components/not-found-screen';
 import { NoteBox, PosterButton } from '../../../../components/poster';
 import { useConfirmDialog, withdrawOfferCopy } from '../../../../components/poster/confirm-dialog';
@@ -31,7 +32,7 @@ import { bountyRequestService } from '../../../../lib/services/bounty-request-se
 import { trackWorkspacePrimaryTapped } from '../../../../lib/services/focus-analytics';
 import { useAppThemeContext } from '../../../../lib/themes/AppThemeContext';
 import { getUserFriendlyError } from '../../../../lib/utils/error-messages';
-import { type HunterActionKey } from '../../../../lib/utils/hunter-stage-copy';
+import { HUNTER_THREAD_COPY, type HunterActionKey } from '../../../../lib/utils/hunter-stage-copy';
 import { jobStage } from '../../../../lib/utils/job-stage';
 
 const FEED_ROUTE = `${ROUTES.TABS.BOUNTY_APP}?tab=bounty`;
@@ -156,7 +157,8 @@ export default function HunterFlowIndex() {
           await withdrawApplication({ bountyId: routeBountyId, currentUserId: currentUserId ?? undefined, surface: 'hunter_detail' });
           router.replace(MY_JOBS_ROUTE as never);
         } catch (err: any) {
-          Alert.alert('Could not withdraw', err?.message || 'Please try again.');
+          // The job thread's words for the same failure.
+          Alert.alert(HUNTER_THREAD_COPY.withdrawFailed, err?.message || HUNTER_THREAD_COPY.tryAgain);
         } finally {
           setBusyAction(null);
         }
@@ -193,6 +195,21 @@ export default function HunterFlowIndex() {
     );
   }, [routeBountyId, currentUserId, router]);
 
+  // "I can't do this job any more": the same cancellation request the work
+  // screen makes, with its guards.
+  const handleCantDo = useCallback(() => {
+    if (!routeBountyId) return;
+    if (cancellation || bounty?.status === 'cancellation_requested') {
+      setToast(HUNTER_THREAD_COPY.waitingOnReply(posterFirst ?? 'the poster'));
+      return;
+    }
+    if (hasDispute) {
+      Alert.alert('Dispute open', 'A dispute is open for this bounty, so it will be settled there instead.');
+      return;
+    }
+    router.push({ pathname: '/bounty/[id]/cancel', params: { id: routeBountyId } } as never);
+  }, [routeBountyId, cancellation, bounty?.status, hasDispute, posterFirst, router]);
+
   // The lifecycle's actions that still have a home here.
   const handlers = useMemo(() => {
     if (!routeBountyId) return {};
@@ -209,7 +226,7 @@ export default function HunterFlowIndex() {
       contact_support: () =>
         router.push({
           pathname: '/support/contact',
-          params: { bountyId: routeBountyId, bountyTitle: bounty?.title ?? '' },
+          params: { entry: 'job_hunter', bountyId: routeBountyId, bountyTitle: bounty?.title ?? '' },
         } as never),
     };
   }, [routeBountyId, bounty?.title, handleDiscardApplication, router, disputeId]);
@@ -243,6 +260,17 @@ export default function HunterFlowIndex() {
     }).view;
   }, [bounty, state, otherParty.name, requestStatus, requestRejectionSource, submission, hasDispute, cancellation, payingSlow]);
 
+  // Call the poster from the phone's own dialer, once hired and the money is
+  // held (the server decides; no button while the offer is pending, after it
+  // was declined, before funding, or once the job closed).
+  const posterId = bounty ? String((bounty as any).poster_id || (bounty as any).user_id || '') || null : null;
+  const call = useCallLauncher({
+    bountyId: routeBountyId,
+    otherUserId: posterId,
+    otherName: posterFirst ?? 'the poster',
+    onMessage: openThread,
+  });
+
   const onAction = useCallback(
     (key: HunterActionKey) => {
       if (!routeBountyId || !view) return;
@@ -263,6 +291,17 @@ export default function HunterFlowIndex() {
         case 'message':
           openThread();
           return;
+        // The work steps have their own screens; a stage shown here (when the
+        // forward above couldn't be decided) still has to lead to them.
+        case 'tell_done':
+          router.push({ pathname: '/in-progress/[bountyId]/hunter/review-and-verify', params: { bountyId: routeBountyId } } as never);
+          return;
+        case 'cant_do':
+          handleCantDo();
+          return;
+        case 'see_wallet':
+          router.push(bountyAppTabPath('wallet') as never);
+          return;
         case 'see_report':
         case 'add_info':
           handlers.view_dispute?.();
@@ -274,7 +313,7 @@ export default function HunterFlowIndex() {
           return;
       }
     },
-    [routeBountyId, view, goBack, handleWithdraw, handlers, handleDiscardApplication, openThread, router]
+    [routeBountyId, view, goBack, handleWithdraw, handlers, handleDiscardApplication, openThread, handleCantDo, router]
   );
 
   if (isAuthLoading || isLoading || forwardTarget) {
@@ -336,6 +375,10 @@ export default function HunterFlowIndex() {
             : []
       }
     >
+      {call.canShow ? (
+        <CallButton variant="full" otherName={posterFirst ?? 'the poster'} onPress={() => call.open('job_page')} testID="hunter-call-poster" />
+      ) : null}
+      {call.element}
       {confirmDialog}
     </HunterStageScreen>
   );

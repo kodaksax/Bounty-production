@@ -175,12 +175,12 @@ function BountyListItemComponent({
             {work_type === 'online' ? (
               <View style={s.onlineBadge}>
                 <MaterialIcons name="wifi" size={12} color={theme.primaryLight} />
-                <Text style={s.onlineText}>Remote</Text>
+                <Text style={s.onlineText}>Online</Text>
               </View>
             ) : (
               <View style={s.inPersonBadge}>
                 <MaterialIcons name="near-me" size={12} color={theme.primaryLight} />
-                <Text style={s.inPersonText}>In Person</Text>
+                <Text style={s.inPersonText}>In person</Text>
               </View>
             )}
           </View>
@@ -274,7 +274,7 @@ function BountyListItemComponent({
             accessibilityLabel={OFFER_COPY.seeJobLabel(title)}
           >
             <Text style={s.applyButtonText}>{OFFER_COPY.seeJob}</Text>
-            <MaterialIcons name="arrow-forward" size={18} color="#fff" />
+            <MaterialIcons name="arrow-forward" size={18} color={theme.onPrimary} />
           </TouchableOpacity>
         </View>
       </View>
@@ -361,8 +361,6 @@ function makeStyles(t: AppTheme) {
       width: 48,
       height: 48,
       borderRadius: 24,
-      borderWidth: 2,
-      borderColor: t.primary,
     },
     avatarFallback: {
       backgroundColor: t.surfaceSecondary,
@@ -371,8 +369,6 @@ function makeStyles(t: AppTheme) {
       width: 48,
       height: 48,
       borderRadius: 24,
-      borderWidth: 1,
-      borderColor: t.border,
     },
     avatarText: {
       fontSize: 14,
@@ -392,17 +388,15 @@ function makeStyles(t: AppTheme) {
     workTypeBadge: {
       marginLeft: 'auto',
     },
-    // Online / in-person badges keep semantic colors; only bg/border adapt
+    // Meta pills are fills, never outlines.
     onlineBadge: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 4,
-      backgroundColor: t.isDark ? withAlpha(t.primary, 0.1) : withAlpha(t.primary, 0.08),
+      backgroundColor: t.primaryTint,
       paddingHorizontal: 10,
       paddingVertical: 5,
-      borderRadius: 20,
-      borderWidth: 1,
-      borderColor: t.isDark ? withAlpha(t.primary, 0.3) : withAlpha(t.primary, 0.25),
+      borderRadius: 999,
     },
     onlineText: {
       fontSize: 12,
@@ -413,12 +407,10 @@ function makeStyles(t: AppTheme) {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 4,
-      backgroundColor: t.isDark ? withAlpha(t.primary, 0.1) : withAlpha(t.primary, 0.08),
+      backgroundColor: t.primaryTint,
       paddingHorizontal: 10,
       paddingVertical: 5,
-      borderRadius: 20,
-      borderWidth: 1,
-      borderColor: t.isDark ? withAlpha(t.primary, 0.3) : withAlpha(t.primary, 0.25),
+      borderRadius: 999,
     },
     inPersonText: {
       fontSize: 12,
@@ -441,13 +433,11 @@ function makeStyles(t: AppTheme) {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 6,
-      backgroundColor: t.isDark ? withAlpha(t.primary, 0.12) : withAlpha(t.primary, 0.08),
+      backgroundColor: t.primaryTint,
       paddingHorizontal: 12,
       paddingVertical: 6,
-      borderRadius: 20,
+      borderRadius: 999,
       alignSelf: 'flex-start',
-      borderWidth: 1,
-      borderColor: t.isDark ? withAlpha(t.primary, 0.3) : withAlpha(t.primary, 0.25),
     },
     honorBadgeLargeText: {
       color: t.primaryLight,
@@ -488,14 +478,12 @@ function makeStyles(t: AppTheme) {
       paddingHorizontal: 10,
       paddingVertical: 5,
       borderRadius: 999,
-      backgroundColor: t.isDark ? withAlpha(t.warning, 0.14) : withAlpha(t.warning, 0.12),
-      borderWidth: 1,
-      borderColor: t.isDark ? withAlpha(t.warning, 0.32) : withAlpha(t.warning, 0.28),
+      backgroundColor: t.warningTint,
     },
     limitedBadgeText: {
       fontSize: 12,
       fontWeight: '600',
-      color: t.textSecondary,
+      color: t.warningText,
       flexShrink: 1,
     },
     locationText: {
@@ -535,21 +523,21 @@ function makeStyles(t: AppTheme) {
       alignItems: 'center',
       justifyContent: 'space-between',
       gap: 12,
-      backgroundColor: t.surfaceRaised,
-      borderRadius: 20,
+      backgroundColor: t.surface,
+      borderRadius: 16,
       padding: 16,
       borderWidth: 1,
-      ...t.insetBorder, // pressed-in edge: dark top → light bottom
+      ...t.insetBorder,
+      ...t.shadows.md,
+      shadowOpacity: t.isDark ? 0 : 0.06,
     },
     priceBlock: {
       gap: 2,
     },
     priceLabel: {
-      fontSize: 14,
-      fontWeight: '600',
+      ...t.textStyles.caption,
+      fontWeight: '500',
       color: t.textSecondary,
-      textTransform: 'uppercase',
-      letterSpacing: 0.5,
     },
     priceValue: {
       fontSize: 26,
@@ -577,7 +565,7 @@ function makeStyles(t: AppTheme) {
       borderRadius: 12,
     },
     applyButtonText: {
-      color: '#ffffff',
+      color: t.onPrimary,
       fontWeight: '700',
       fontSize: 17,
     },

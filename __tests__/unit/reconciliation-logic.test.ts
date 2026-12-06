@@ -248,4 +248,15 @@ describe('reconciliation edge function wiring', () => {
     expect(indexSource).toContain('jobStale');
     expect(indexSource).toContain("if (jobStale) health = 'RED'");
   });
+
+  it('treats unreadable health inputs as RED rather than "no open findings"', () => {
+    expect(indexSource).toMatch(/const \{ data: openFindings, error: findingsErr \}/);
+    expect(indexSource).toContain('const healthUnreadable = !!latestErr || !!findingsErr;');
+    expect(indexSource).toContain("else if (healthUnreadable) health = 'RED';");
+  });
+
+  it('alerts when a run report cannot be written', () => {
+    expect(indexSource).toContain("const { error: reportWriteErr } = await supabase.from('reconciliation_reports').insert(");
+    expect(indexSource).toMatch(/if \(reportWriteErr\) \{\s*[\s\S]{0,200}alert\('CRITICAL', 'reconciliation_report_write_failed'/);
+  });
 });

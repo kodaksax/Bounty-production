@@ -63,43 +63,33 @@ export function NotificationListItem({ notification, onPress, onLongPress, onTog
   const showActorAvatar = CATEGORIES_WITH_ACTOR.includes(category) && !!actorId;
   const { profile: actorProfile } = useNormalizedProfile(actorId, { enabled: showActorAvatar });
 
-  const renderLeftActions = (progress: SharedValue<number>) => {
-    const style = useAnimatedStyleFromProgress(progress);
-    return (
-      <TouchableOpacity
-        style={[s.swipeAction, s.readAction]}
-        onPress={() => {
-          swipeableRef.current?.close();
-          onToggleRead(notification);
-        }}
-        accessibilityRole="button"
-        accessibilityLabel={unread ? 'Mark as read' : 'Mark as unread'}
-      >
-        <Animated.View style={style}>
-          <MaterialIcons name={unread ? 'mark-email-read' : 'mark-email-unread'} size={22} color="#fff" />
-        </Animated.View>
-      </TouchableOpacity>
-    );
-  };
+  const renderLeftActions = (progress: SharedValue<number>) => (
+    <TouchableOpacity
+      style={[s.swipeAction, s.readAction]}
+      onPress={() => {
+        swipeableRef.current?.close();
+        onToggleRead(notification);
+      }}
+      accessibilityRole="button"
+      accessibilityLabel={unread ? 'Mark as read' : 'Mark as unread'}
+    >
+      <SwipeActionIcon progress={progress} name={unread ? 'mark-email-read' : 'mark-email-unread'} />
+    </TouchableOpacity>
+  );
 
-  const renderRightActions = (progress: SharedValue<number>) => {
-    const style = useAnimatedStyleFromProgress(progress);
-    return (
-      <TouchableOpacity
-        style={[s.swipeAction, s.archiveAction]}
-        onPress={() => {
-          swipeableRef.current?.close();
-          onArchive(notification);
-        }}
-        accessibilityRole="button"
-        accessibilityLabel="Archive"
-      >
-        <Animated.View style={style}>
-          <MaterialIcons name="archive" size={22} color="#fff" />
-        </Animated.View>
-      </TouchableOpacity>
-    );
-  };
+  const renderRightActions = (progress: SharedValue<number>) => (
+    <TouchableOpacity
+      style={[s.swipeAction, s.archiveAction]}
+      onPress={() => {
+        swipeableRef.current?.close();
+        onArchive(notification);
+      }}
+      accessibilityRole="button"
+      accessibilityLabel="Archive"
+    >
+      <SwipeActionIcon progress={progress} name="archive" />
+    </TouchableOpacity>
+  );
 
   return (
     <Swipeable
@@ -143,15 +133,26 @@ export function NotificationListItem({ notification, onPress, onLongPress, onTog
   );
 }
 
-// Reanimated hooks can't be called conditionally per-render inside a
-// non-component render prop safely across re-renders in the same way a
-// component can — wrapping in a small helper keeps the hook call stable
-// since renderLeftActions/renderRightActions are re-invoked by Swipeable
-// on every gesture frame with a fresh `progress` value, not remounted.
-function useAnimatedStyleFromProgress(progress: SharedValue<number>) {
-  return useAnimatedStyle(() => ({
+// The swipe icon grows from 60% to full size as the row is dragged open.
+// It is a component, not a hook called inside renderLeftActions /
+// renderRightActions: those are plain render callbacks, and a hook there runs
+// under whichever component happens to invoke them, so its order depends on
+// Swipeable's internals (react-hooks/rules-of-hooks).
+function SwipeActionIcon({
+  progress,
+  name,
+}: {
+  progress: SharedValue<number>;
+  name: keyof typeof MaterialIcons.glyphMap;
+}) {
+  const style = useAnimatedStyle(() => ({
     transform: [{ scale: 0.6 + Math.min(Math.max(progress.value, 0), 1) * 0.4 }],
   }));
+  return (
+    <Animated.View style={style}>
+      <MaterialIcons name={name} size={22} color="#fff" />
+    </Animated.View>
+  );
 }
 
 function makeStyles(t: AppTheme) {

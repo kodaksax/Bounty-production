@@ -48,6 +48,8 @@ export const ROUTES = {
     COMMAND_CENTER: '/admin/command-center',
     /** Financial integrity queue -- everything anomaly detection found. */
     ANOMALIES: '/admin/anomalies',
+    /** Handled app errors grouped by failure, P0 first, with triage. */
+    APP_ERRORS: '/admin/errors',
     /** Stuck demand: open bounties and posters that aren't moving. */
     LIQUIDITY_BOARD: '/admin/liquidity-board',
 

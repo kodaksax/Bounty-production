@@ -18,6 +18,9 @@ export interface QueueItem {
   lastAttempt?: number;
   status: 'pending' | 'processing' | 'failed';
   error?: string;
+  // The signed-in user who queued it. Only that user's session ever sends it.
+  // Items queued by older builds carry none; ownerOf() reads it from the payload.
+  ownerId?: string;
 }
 
 export interface NotificationActionQueueData {
@@ -35,6 +38,9 @@ export interface MessageQueueData {
   text: string;
   senderId: string;
   tempId?: string; // Temporary ID for optimistic UI
+  // Id the message is inserted with, so a replay of an attempt that already
+  // reached the server can't store it twice. Absent on items queued by older builds.
+  clientMessageId?: string;
   isEncrypted?: boolean; // optional flag indicating queued payload is encrypted
   mediaUrl?: string | null; // public URL of an attachment uploaded before going offline
   replyTo?: string | null; // id of the message this one quotes, if it is a reply
@@ -44,11 +50,38 @@ const QUEUE_KEY = 'offline-queue-v1';
 const MAX_RETRIES = 3;
 const INITIAL_BACKOFF_MS = 1000; // 1 second
 
+/**
+ * The user an item belongs to: its ownerId, or for items from older builds the
+ * poster or sender in the payload. Null when it can't be told (an old
+ * notification action), and such an item is never sent.
+ */
+export function ownerOf(item: QueueItem): string | null {
+  if (item.ownerId) return item.ownerId;
+  if (item.type === 'bounty') {
+    const bounty = (item.data as BountyQueueData)?.bounty as any;
+    return bounty?.poster_id || bounty?.user_id || null;
+  }
+  if (item.type === 'message') {
+    return (item.data as MessageQueueData)?.senderId || null;
+  }
+  return null;
+}
+
+function payloadOwner(type: QueueItemType, data: QueueItem['data']): string | null {
+  return ownerOf({ id: '', type, timestamp: 0, retryCount: 0, status: 'pending', data });
+}
+
 class OfflineQueueService {
   private queue: QueueItem[] = [];
   private isOnline = true;
   private isProcessing = false;
   private listeners: Set<() => void> = new Set();
+  // Who is signed in, as AuthProvider last reported it. undefined until it has
+  // reported; null when signed out. Nothing is sent unless this names the
+  // item's owner, so one account's queued posts, messages and notification
+  // actions can never be sent under the next account to sign in on the device.
+  private activeUserId: string | null | undefined = undefined;
+  private loaded: Promise<void>;
 
   constructor() {
     // Listen for network state changes
@@ -64,7 +97,46 @@ class OfflineQueueService {
     });
 
     // Load queue from storage on initialization
-    this.loadQueue();
+    this.loaded = this.loadQueue();
+  }
+
+  /**
+   * Called by AuthProvider on every auth event. A signed-in user starts their
+   * own queued items; items another account left on this device are dropped,
+   * never sent as this one. null (signed out, or a session that couldn't be
+   * read yet) only pauses sending.
+   */
+  async setActiveUser(userId: string | null): Promise<void> {
+    this.activeUserId = userId;
+    if (!userId) return;
+    await this.loaded;
+    if (this.activeUserId !== userId) return;
+    const before = this.queue.length;
+    this.queue = this.queue.filter(item => ownerOf(item) === userId);
+    const dropped = before - this.queue.length;
+    if (dropped > 0) {
+      logger.info(`[offlineQueue] dropped ${dropped} item(s) queued by another account on this device`);
+      await this.saveQueue();
+    }
+    if (this.isOnline) {
+      this.processQueue();
+    }
+  }
+
+  /**
+   * Discards the queued items and their stored copy. Called on sign-out so the
+   * outgoing account's unsent posts and messages don't stay on the device.
+   * Items of anyone who has signed in since are kept.
+   */
+  async clearAll(): Promise<void> {
+    await this.loaded;
+    const keepOwner = this.activeUserId ?? null;
+    const before = this.queue.length;
+    this.queue = keepOwner ? this.queue.filter(item => ownerOf(item) === keepOwner) : [];
+    const discarded = before - this.queue.length;
+    if (discarded === 0) return;
+    logger.info(`[offlineQueue] discarded ${discarded} unsent item(s) at sign-out`);
+    await this.saveQueue();
   }
 
   /**
@@ -77,9 +149,17 @@ class OfflineQueueService {
     this.queue = this.queue.map(item => {
       // Only touch items that are pending or failed (we may want to retry failed on reconnect)
       if (item.status === 'pending' || item.status === 'failed') {
-        // Reset lastAttempt so backoff logic allows immediate attempt
+        // Reset lastAttempt so backoff logic allows immediate attempt. A
+        // reconnect is a new chance: an item that had used up its retries
+        // offline would otherwise be marked failed again without being tried.
         changed = true;
-        return { ...item, lastAttempt: 0, status: 'pending', timestamp: now };
+        return {
+          ...item,
+          lastAttempt: 0,
+          status: 'pending',
+          timestamp: now,
+          retryCount: item.status === 'failed' ? 0 : item.retryCount,
+        };
       }
       return item;
     });
@@ -229,6 +309,7 @@ class OfflineQueueService {
       }
     }
 
+    const ownerId = payloadOwner(type, data) ?? this.activeUserId ?? undefined;
     const item: QueueItem = {
       id: `${type}-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
       type,
@@ -237,6 +318,7 @@ class OfflineQueueService {
       retryCount: 0,
       data,
       status: 'pending',
+      ...(ownerId ? { ownerId } : {}),
     };
 
     this.queue.push(item);
@@ -272,11 +354,19 @@ class OfflineQueueService {
       return;
     }
 
+    // Until AuthProvider says who is signed in, nothing is sent.
+    const owner = this.activeUserId;
+    if (!owner) {
+      return;
+    }
+
     this.isProcessing = true;
 
     try {
-      // Get all pending items
-      const pendingItems = this.queue.filter(item => item.status === 'pending');
+      // Get the signed-in user's pending items
+      const pendingItems = this.queue.filter(
+        item => item.status === 'pending' && ownerOf(item) === owner
+      );
 
       if (pendingItems.length === 0) {
         return;
@@ -284,13 +374,16 @@ class OfflineQueueService {
 
 
       for (const item of pendingItems) {
+        // Another account signed in mid-pass: stop sending this one's items.
+        if (this.activeUserId !== owner) break;
+
         // Check if item has exceeded max retries
         if (item.retryCount >= MAX_RETRIES) {
-              const failedAt = Date.now();
-              item.status = 'failed';
-              item.error = 'Max retries exceeded';
-              item.timestamp = failedAt;
-              console.error(`❌ Item ${item.id} failed: max retries exceeded`);
+          const failedAt = Date.now();
+          item.status = 'failed';
+          item.timestamp = failedAt;
+          this.reportGaveUp(item);
+          item.error = 'Max retries exceeded';
           continue;
         }
 
@@ -338,6 +431,55 @@ class OfflineQueueService {
       }
     } finally {
       this.isProcessing = false;
+      this.scheduleNextAttempt(owner);
+    }
+  }
+
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /**
+   * Items waiting out a backoff are retried when it ends, not only when the
+   * connection or the app's state next changes.
+   */
+  private scheduleNextAttempt(owner: string) {
+    if (this.retryTimer) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
+    const now = Date.now();
+    let soonest = Infinity;
+    for (const item of this.queue) {
+      if (item.status !== 'pending' || ownerOf(item) !== owner) continue;
+      const due = (item.lastAttempt ?? 0) + INITIAL_BACKOFF_MS * Math.pow(2, item.retryCount);
+      soonest = Math.min(soonest, Math.max(0, due - now));
+    }
+    if (!Number.isFinite(soonest)) return;
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      if (this.isOnline) this.processQueue();
+    }, Math.max(soonest, 250));
+    (this.retryTimer as { unref?: () => void })?.unref?.();
+  }
+
+  /** An item the queue stopped retrying is recorded, not only printed. */
+  private reportGaveUp(item: QueueItem) {
+    try {
+      const { normalizeError } = require('../utils/app-error');
+      const { reportError } = require('./monitoring');
+      const workflow =
+        item.type === 'bounty' ? 'bounty' : item.type === 'message' ? 'messaging' : 'notifications';
+      reportError(
+        normalizeError(item.error || 'Max retries exceeded', {
+          operation: `offline_queue.${item.type}`,
+          workflow,
+          kind: 'write',
+          category: item.type === 'message' ? 'messaging' : undefined,
+          metadata: { retries: item.retryCount },
+        }),
+        { recovery: 'gave_up' }
+      );
+    } catch {
+      // Monitoring must never break the queue.
     }
   }
 
@@ -372,7 +514,8 @@ class OfflineQueueService {
       data.text,
       data.senderId,
       data.mediaUrl,
-      data.replyTo
+      data.replyTo,
+      data.clientMessageId
     );
   }
 

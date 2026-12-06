@@ -218,14 +218,8 @@ export function ChatDetailScreen({
             </View>
           </TouchableOpacity>
         </View>
-        <View className="flex-row gap-3">
-          <TouchableOpacity accessibilityRole="button">
-            <MaterialIcons name="phone" size={24} color={theme.textSecondary} />
-          </TouchableOpacity>
-          <TouchableOpacity accessibilityRole="button">
-            <MaterialIcons name="videocam" size={24} color={theme.textSecondary} />
-          </TouchableOpacity>
-        </View>
+        {/* Phone and video icons removed: they had no action. Calls live in
+            the job chat (app/tabs/bounty-thread), see components/calls. */}
       </View>
 
       {/* Messages + Sticky Composer */}

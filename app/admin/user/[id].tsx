@@ -17,6 +17,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { AdminHeader } from '../../../components/admin/AdminHeader';
 import { AdminStatusBadge } from '../../../components/admin/AdminStatusBadge';
+import { AdminSupportTickets } from '../../../components/admin/AdminSupportTickets';
 import {
   AdminBadge,
   AdminButton,
@@ -341,6 +342,9 @@ export default function AdminUserDetailScreen() {
             />
           </AdminPanel>
         </AdminSection>
+
+        {/* ── Support — PostHog Support tickets opened from the app/site ── */}
+        <AdminSupportTickets userId={user.id} />
 
         {/* ── Account ─────────────────────────────────────────────────── */}
         <AdminSection title="Account">

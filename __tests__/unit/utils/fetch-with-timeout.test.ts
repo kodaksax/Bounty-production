@@ -282,5 +282,42 @@ describe('fetchWithTimeout', () => {
       );
     });
   });
+
+  // INF-13: a write is not resent unless the caller asks for it.
+  describe('writes', () => {
+    it('does not resend a POST that failed on the network by default', async () => {
+      (global.fetch as jest.Mock).mockRejectedValue(new TypeError('Network request failed'));
+
+      await expect(
+        fetchWithTimeout('https://api.example.com/test', { method: 'POST', retryDelay: 1 })
+      ).rejects.toThrow();
+
+      expect(global.fetch).toHaveBeenCalledTimes(1);
+    });
+
+    it('resends a write only as often as the caller says', async () => {
+      (global.fetch as jest.Mock)
+        .mockRejectedValueOnce(new TypeError('Network request failed'))
+        .mockResolvedValueOnce({ ok: true, status: 200 });
+
+      await fetchWithTimeout('https://api.example.com/test', {
+        method: 'post',
+        retries: 1,
+        retryDelay: 1,
+      });
+
+      expect(global.fetch).toHaveBeenCalledTimes(2);
+    });
+
+    it('still retries a GET by default', async () => {
+      (global.fetch as jest.Mock)
+        .mockRejectedValueOnce(new TypeError('Network request failed'))
+        .mockResolvedValueOnce({ ok: true, status: 200 });
+
+      await fetchWithTimeout('https://api.example.com/test', { retryDelay: 1 });
+
+      expect(global.fetch).toHaveBeenCalledTimes(2);
+    });
+  });
 });
 

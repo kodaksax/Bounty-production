@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Alert, Platform } from 'react-native';
 import { config } from '../lib/config';
 import { API_BASE_URL } from '../lib/config/api';
@@ -19,6 +19,17 @@ export interface DepositSuccessInfo {
   amount: number;
   persisted: boolean;
   via: 'card' | 'applePay' | 'paymentSheet';
+}
+
+/**
+ * A charge whose result is not known yet (Stripe still processing it, or its
+ * answer lost). Screens say so and offer no retry: paying again could charge
+ * twice. The server credits the wallet if it succeeds.
+ */
+export interface DepositPendingInfo {
+  amount: number;
+  via: DepositSuccessInfo['via'];
+  paymentIntentId?: string;
 }
 
 /**
@@ -45,6 +56,16 @@ const failedFor = (flow: DepositFlow, code: string): DepositResult => ({
   outcome: 'failed',
   failure: failureEventProps(undefined, { flow, fallbackCode: code }),
 });
+
+/** A persist call that hangs must not hold the deposit screen on "Processing…". */
+const PERSIST_TIMEOUT_MS = 15_000;
+
+/** Distinct per Apple Pay charge; see applePayAttemptRef. */
+function newAttemptId(): string {
+  return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;
+}
 
 /** Failure code for a top-up under $0.50, stopped before any network call. */
 export const AMOUNT_BELOW_MINIMUM = 'amount_below_minimum';
@@ -82,6 +103,9 @@ async function persistDeposit(
   if (!paymentIntentId || !accessToken) return false;
   const MAX_RETRIES = 3;
   for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+    // Safe to resend: apply_deposit is idempotent on paymentIntentId.
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), PERSIST_TIMEOUT_MS);
     try {
       const res = await fetch(`${API_BASE_URL}/wallet/deposit`, {
         method: 'POST',
@@ -91,6 +115,7 @@ async function persistDeposit(
           ...(config.supabase.anonKey ? { apikey: config.supabase.anonKey } : {}),
         },
         body: JSON.stringify({ amount, paymentIntentId }),
+        signal: abort.signal,
       });
 
       if (res.ok) {
@@ -139,6 +164,8 @@ async function persistDeposit(
         maxAttempts: MAX_RETRIES,
         error: e,
       });
+    } finally {
+      clearTimeout(timer);
     }
     // Exponential back-off: 1s, 2s, 4s
     if (attempt < MAX_RETRIES) {
@@ -156,6 +183,11 @@ export function useWalletDeposit({ flow }: { flow: DepositFlow }) {
   const [showPaymentMethodsModal, setShowPaymentMethodsModal] = useState(false);
   const [error, setError] = useState<any>(null);
   const [successInfo, setSuccessInfo] = useState<DepositSuccessInfo | null>(null);
+  const [pendingInfo, setPendingInfo] = useState<DepositPendingInfo | null>(null);
+  // The Apple Pay charge in progress, kept until its outcome is known: a retry
+  // of a charge whose result was lost sends the same idempotency key, so
+  // Stripe returns that PaymentIntent instead of creating a second charge.
+  const applePayAttemptRef = useRef<{ id: string; amount: number } | null>(null);
   const { deposit, refreshFromApi } = useWallet();
   const {
     processPaymentSecure,
@@ -303,6 +335,12 @@ Platform.OS === 'ios'
         await settleDeposit(numAmount, result.paymentIntentId, 'card');
         return { outcome: 'succeeded', paymentIntentId: result.paymentIntentId };
       }
+      if (result.pending) {
+        // Not a decline: Stripe may still take this money, so no retry is
+        // offered and nothing is credited here.
+        setPendingInfo({ amount: numAmount, via: 'card', paymentIntentId: result.paymentIntentId });
+        return { outcome: 'pending', paymentIntentId: result.paymentIntentId };
+      }
       showFailure(result.failure);
       return { outcome: 'failed', failure: result.failure };
     } catch (err: any) {
@@ -343,7 +381,10 @@ Platform.OS === 'ios'
         return { outcome: 'succeeded', paymentIntentId: result.paymentIntentId };
       }
       if (result.outcome === 'cancelled') return { outcome: 'cancelled' };
-      if (result.outcome === 'pending') return { outcome: 'pending', paymentIntentId: result.paymentIntentId };
+      if (result.outcome === 'pending') {
+        setPendingInfo({ amount: numAmount, via: 'paymentSheet', paymentIntentId: result.paymentIntentId });
+        return { outcome: 'pending', paymentIntentId: result.paymentIntentId };
+      }
       showFailure(result.failure);
       return { outcome: 'failed', failure: result.failure };
     } catch (err: any) {
@@ -404,14 +445,31 @@ Platform.OS === 'ios'
         return failed('apple_pay_unavailable');
       }
 
+      // Same attempt id (so the same Stripe idempotency key) until this
+      // amount's charge has a known outcome.
+      const attempt =
+        applePayAttemptRef.current?.amount === numAmount
+          ? applePayAttemptRef.current
+          : { id: newAttemptId(), amount: numAmount };
+      applePayAttemptRef.current = attempt;
+
       const result = await applePayService.processPayment(
         {
           amount: numAmount,
           description: 'Add Money to Wallet',
+          attemptId: attempt.id,
           flow,
         },
         session?.access_token
       );
+
+      if (result.pending) {
+        // The sheet was authorized but the charge could not be verified. Keep
+        // the attempt: a retry then gets the same PaymentIntent back.
+        setPendingInfo({ amount: numAmount, via: 'applePay', paymentIntentId: result.paymentIntentId });
+        return { outcome: 'pending', paymentIntentId: result.paymentIntentId };
+      }
+      applePayAttemptRef.current = null;
 
       if (result.success) {
         await settleDeposit(numAmount, result.paymentIntentId, 'applePay');
@@ -451,6 +509,8 @@ Platform.OS === 'ios'
     setError,
     successInfo,
     setSuccessInfo,
+    pendingInfo,
+    setPendingInfo,
     showPaymentMethodsModal,
     setShowPaymentMethodsModal,
     paymentMethods,

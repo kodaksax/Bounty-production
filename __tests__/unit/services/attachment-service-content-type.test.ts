@@ -25,3 +25,32 @@ describe('attachmentService.upload contentType forwarding', () => {
     }
   );
 });
+
+describe('attachmentService.upload remote-only', () => {
+  beforeEach(() => uploadFile.mockReset());
+
+  it('treats a device-only cache key as a failed upload', async () => {
+    // Avatars, portfolio items and dispute evidence are seen by other people;
+    // a key that only opens on this device must never be saved as their URL.
+    uploadFile.mockResolvedValue({
+      success: true,
+      url: 'attachment-cache-uploads/123-a.jpg',
+      fallbackToLocal: true,
+    });
+    jest.spyOn(console, 'error').mockImplementationOnce(() => {});
+
+    const result = await attachmentService.upload({ id: '1', name: 'a.jpg', uri: 'file:///a.jpg' } as any);
+
+    expect(result.status).toBe('failed');
+    expect(result.remoteUri).toBeUndefined();
+  });
+
+  it('marks a remote upload as uploaded', async () => {
+    uploadFile.mockResolvedValue({ success: true, url: 'https://example.test/obj' });
+
+    const result = await attachmentService.upload({ id: '1', name: 'a.jpg', uri: 'file:///a.jpg' } as any);
+
+    expect(result.status).toBe('uploaded');
+    expect(result.remoteUri).toBe('https://example.test/obj');
+  });
+});

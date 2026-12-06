@@ -20,6 +20,7 @@ import {
     releaseOwnerRefundClaim,
 } from '../_shared/owner-refund-gate.ts';
 import { isDefinitiveDatabaseRejection } from '../_shared/connect-account-operations.ts';
+import { rpcOutcomeUnknown } from '../_shared/db-outcome.ts';
 import {
     resolveReleasePayee,
     type ReleaseBountyLookupClient,
@@ -85,6 +86,41 @@ function isApplyDepositResult(obj: unknown): obj is ApplyDepositResult {
 
 function errorPayload(error: string, code: string, retryable = false) {
   return { error, code, retryable };
+}
+
+// Response for an insert that lost the race for a bounty's single settlement
+// row (idx_wallet_tx_one_settlement_per_bounty): the same 409 the pre-check
+// returns, describing the row that won. Null if that row is already gone.
+async function readConflictingSettlement(
+  // Loose on purpose: the fully generic SupabaseClient type exceeds TS's
+  // instantiation depth here (see the release gate cast below).
+  supabase: any,
+  bountyId: string
+): Promise<Response | null> {
+  const { data, error } = await supabase
+    .from('wallet_transactions')
+    .select('id, type, status')
+    .eq('bounty_id', bountyId)
+    .in('type', ['release', 'refund'])
+    .in('status', ['completed', 'pending'])
+    .limit(1)
+    .maybeSingle();
+  if (error || !data) return null;
+  const settlement = data as Pick<WalletTransaction, 'id' | 'type' | 'status'>;
+  const verb = settlement.type === 'release' ? 'released' : 'refunded';
+  return jsonResponse(
+    {
+      error:
+        settlement.status === 'pending'
+          ? `A ${verb} transaction for this bounty is already pending`
+          : `Escrow already ${verb} for this bounty`,
+      code: 'duplicate_transaction',
+      retryable: false,
+      settlementType: settlement.type,
+      settlementStatus: settlement.status,
+    },
+    409
+  );
 }
 
 Deno.serve(async (req: Request) => {
@@ -1205,6 +1241,13 @@ Deno.serve(async (req: Request) => {
           .single();
         if (refundTxErr) {
           console.error('[wallet] create refund tx error:', refundTxErr);
+          if ((refundTxErr as { code?: string }).code === '23505') {
+            // idx_wallet_tx_one_settlement_per_bounty: a concurrent request
+            // already holds this bounty's settlement row. The claim stays —
+            // money is moving — and the caller sees that row's state.
+            const conflict = await readConflictingSettlement(supabase, bountyId);
+            if (conflict) return conflict;
+          }
           if (
             isDefinitiveDatabaseRejection(refundTxErr) &&
             (refundTxErr as { code?: string }).code !== '23505'
@@ -1222,18 +1265,48 @@ Deno.serve(async (req: Request) => {
         // the lost-update race of a separate read-balance/write-balance round trip, and
         // the window where a process crash between separate calls would leave a pending
         // transaction with an already-credited balance (which would double-credit on retry).
-        const { data: refundResult, error: refundRpcErr } = await supabase.rpc('apply_refund_tx', {
+        const refundArgs = {
           p_tx_id: (refundTxRow as WalletTransaction).id,
           p_user_id: refundRecipientId,
           p_amount: refundAmount,
-        });
+        };
+        let { data: refundResult, error: refundRpcErr } = await supabase.rpc(
+          'apply_refund_tx',
+          refundArgs
+        );
+        if (refundRpcErr && rpcOutcomeUnknown(refundRpcErr)) {
+          // The response was lost; the first call may have committed. Calling
+          // again is the verification: apply_refund_tx credits only a row
+          // still 'pending', so this finishes the refund or confirms it.
+          console.error('[wallet] apply_refund_tx outcome unknown; verifying:', refundRpcErr);
+          ({ data: refundResult, error: refundRpcErr } = await supabase.rpc(
+            'apply_refund_tx',
+            refundArgs
+          ));
+        }
         if (refundRpcErr) {
           console.error('[wallet] apply_refund_tx RPC error:', refundRpcErr);
-          // Roll back the pending transaction so the caller can retry cleanly.
+          if (rpcOutcomeUnknown(refundRpcErr)) {
+            // Unknown outcome: the RPC may have committed the credit. Keep the
+            // row (and the claim) — deleting it could erase a completed refund
+            // and let a retry credit again. The pending-refund recovery path
+            // finishes it: apply_refund_tx only credits a row still 'pending'.
+            return jsonResponse(
+              errorPayload(
+                'We could not confirm the refund. It will not be paid twice — check your balance; support can confirm it.',
+                'refund_unconfirmed',
+                false
+              ),
+              503
+            );
+          }
+          // The RPC raised, so its transaction rolled back and the row is
+          // still pending: remove it so the caller can retry cleanly.
           const { data: deletedRefundTx, error: deleteRefundErr } = await supabase
             .from('wallet_transactions')
             .delete()
             .eq('id', (refundTxRow as WalletTransaction).id)
+            .eq('status', 'pending')
             .select('id');
           if (
             isDefinitiveDatabaseRejection(refundRpcErr) &&
@@ -1607,6 +1680,13 @@ Deno.serve(async (req: Request) => {
           .single();
         if (releaseTxErr) {
           console.error('[wallet] create release tx error:', releaseTxErr);
+          if ((releaseTxErr as { code?: string }).code === '23505') {
+            // idx_wallet_tx_one_settlement_per_bounty: a concurrent request
+            // already holds this bounty's settlement row. That request owns
+            // the credit; report its row exactly as the pre-check above does.
+            const conflict = await readConflictingSettlement(supabase, bountyId);
+            if (conflict) return conflict;
+          }
           return jsonResponse(
             errorPayload('Failed to create release transaction', 'release_create_failed', true),
             500
@@ -1618,21 +1698,52 @@ Deno.serve(async (req: Request) => {
         // eliminates the window where a process crash between the two separate
         // Supabase calls would leave a pending transaction with an already-credited
         // balance — which would cause the recovery path to double-credit on retry.
-        const { data: releaseResult, error: releaseRpcErr } = await supabase.rpc(
+        const releaseArgs = {
+          p_tx_id: (releaseTxRow as WalletTransaction).id,
+          p_hunter_id: hunterId,
+          p_amount: hunterAmount,
+        };
+        let { data: releaseResult, error: releaseRpcErr } = await supabase.rpc(
           'apply_release_tx',
-          {
-            p_tx_id: (releaseTxRow as WalletTransaction).id,
-            p_hunter_id: hunterId,
-            p_amount: hunterAmount,
-          }
+          releaseArgs
         );
+        if (releaseRpcErr && rpcOutcomeUnknown(releaseRpcErr)) {
+          // The response was lost; the first call may have committed. Calling
+          // again is the verification: apply_release_tx credits only a row
+          // still 'pending', so this finishes the release or confirms it.
+          console.error('[wallet] apply_release_tx outcome unknown; verifying:', releaseRpcErr);
+          ({ data: releaseResult, error: releaseRpcErr } = await supabase.rpc(
+            'apply_release_tx',
+            releaseArgs
+          ));
+        }
         if (releaseRpcErr) {
           console.error('[wallet] apply_release_tx RPC error:', releaseRpcErr);
-          // Roll back the pending transaction so the caller can retry cleanly.
-          await supabase
+          if (rpcOutcomeUnknown(releaseRpcErr)) {
+            // Unknown outcome (e.g. the response was lost after the RPC
+            // committed). Deleting the row here used to erase a completed
+            // credit and let the retry credit again. Leave it: a retry takes
+            // the recovery path above, and apply_release_tx only credits a
+            // row that is still 'pending', so it finishes or no-ops.
+            return jsonResponse(
+              errorPayload(
+                'We could not confirm the release. Try again to finish it — the hunter will not be paid twice.',
+                'release_unconfirmed',
+                true
+              ),
+              503
+            );
+          }
+          // The RPC raised, so its transaction rolled back and the row is
+          // still pending: remove it so the caller can retry cleanly.
+          const { error: deleteReleaseErr } = await supabase
             .from('wallet_transactions')
             .delete()
-            .eq('id', (releaseTxRow as WalletTransaction).id);
+            .eq('id', (releaseTxRow as WalletTransaction).id)
+            .eq('status', 'pending');
+          if (deleteReleaseErr) {
+            console.error('[wallet] could not remove pending release tx:', deleteReleaseErr);
+          }
           return jsonResponse(
             errorPayload('Failed to finalize release transaction', 'release_finalize_failed', true),
             500

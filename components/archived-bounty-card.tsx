@@ -69,7 +69,7 @@ export function ArchivedBountyCard({
         )}
         {workType && (
           <View style={s.workTypeBadge}>
-            <Text style={s.workTypeBadgeText}>{workType === 'online' ? 'Online' : 'In Person'}</Text>
+            <Text style={s.workTypeBadgeText}>{workType === 'online' ? 'Online' : 'In person'}</Text>
           </View>
         )}
       </View>

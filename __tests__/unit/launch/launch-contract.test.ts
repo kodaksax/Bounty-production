@@ -1,19 +1,21 @@
 /**
- * Contract: the in-app launch screen is an exact copy of the native splash
- * compiled into the binary, and the launch path is wired so the native splash
- * is held, handed off invisibly, and always released.
+ * Contract: the native splash and the in-app launch screen are one design,
+ * and the launch path is wired so the native splash is held, handed off
+ * invisibly, and always released.
  *
  * Source-level on purpose (like app-version-gate-layout.test.ts): rendering
  * the real root layout pulls in every provider and native module.
  */
 import fs from 'fs';
 import path from 'path';
-import { PNG } from 'pngjs';
 import {
   LAUNCH_MARK_SIZE,
   LAUNCH_MARK_SPAN,
   LAUNCH_PALETTE,
 } from '../../../lib/launch/launch-palette';
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const generator = require('../../../scripts/generate-launch-assets.js');
 
 const ROOT = path.resolve(__dirname, '../../..');
 const read = (p: string) => fs.readFileSync(path.join(ROOT, p), 'utf8');
@@ -35,38 +37,44 @@ function code(source: string): string {
     .join('\n');
 }
 
-describe('in-app launch screen matches the native splash', () => {
-  it('same background per scheme', () => {
+describe('native splash matches the in-app launch screen', () => {
+  it('same colours per scheme', () => {
     const cfg = splashPluginConfig();
     expect(cfg.backgroundColor.toUpperCase()).toBe(LAUNCH_PALETTE.light.background.toUpperCase());
-    const darkBackground = cfg.dark?.backgroundColor ?? cfg.backgroundColor;
-    expect(darkBackground.toUpperCase()).toBe(LAUNCH_PALETTE.dark.background.toUpperCase());
+    expect(cfg.dark.backgroundColor.toUpperCase()).toBe(LAUNCH_PALETTE.dark.background.toUpperCase());
   });
 
-  it('same image file, same box size', () => {
+  it('same mark files, same size', () => {
     const cfg = splashPluginConfig();
     expect(cfg.imageWidth).toBe(LAUNCH_MARK_SIZE);
-    const palette = read('lib/launch/launch-palette.ts');
-    const image = cfg.image.replace(/^\.\//, '');
-    expect(palette).toContain(`require('../../${image}')`);
-    expect(cfg.dark?.image).toBeUndefined();
+    expect(cfg.image).toBe('./assets/images/splash-mark.png');
+    expect(cfg.dark.image).toBe('./assets/images/splash-mark-dark.png');
+    const launchPalette = read('lib/launch/launch-palette.ts');
+    expect(launchPalette).toContain("require('../../assets/images/splash-mark.png')");
+    expect(launchPalette).toContain("require('../../assets/images/splash-mark-dark.png')");
   });
 
-  it('the ring is sized off the crosshair actually inside the image', () => {
-    const cfg = splashPluginConfig();
-    const png = PNG.sync.read(fs.readFileSync(path.join(ROOT, cfg.image)));
-    let min = png.width;
-    let max = -1;
-    for (let y = 0; y < png.height; y++) {
-      for (let x = 0; x < png.width; x++) {
-        if (png.data[(y * png.width + x) * 4 + 3] > 0) {
-          if (x < min) min = x;
-          if (x > max) max = x;
-        }
-      }
+  it('the marks are cropped to the crosshair, so the ring sizes off the full box', () => {
+    expect(LAUNCH_MARK_SPAN).toBe(LAUNCH_MARK_SIZE);
+  });
+
+  it('the generator is tuned to the same size and colours', () => {
+    expect(generator.MARK_SIZE_PT).toBe(LAUNCH_MARK_SIZE);
+    const colors = Object.fromEntries(
+      generator.OUTPUTS.map((o: { file: string; color: string }) => [o.file, o.color.toUpperCase()])
+    );
+    expect(colors['assets/images/splash-mark.png']).toBe(LAUNCH_PALETTE.light.mark.toUpperCase());
+    expect(colors['assets/images/splash-mark-dark.png']).toBe(LAUNCH_PALETTE.dark.mark.toUpperCase());
+  });
+
+  it('the committed marks are exactly what the generator makes from bounty-icon.png', () => {
+    for (const { file, buffer } of generator.build()) {
+      expect(fs.readFileSync(path.join(ROOT, file)).equals(buffer)).toBe(true);
     }
-    const span = ((max - min + 1) / png.width) * LAUNCH_MARK_SIZE;
-    expect(Math.abs(span - LAUNCH_MARK_SPAN)).toBeLessThan(1);
+  });
+
+  it('iOS launches with light status-bar icons (both launch backgrounds are dark enough)', () => {
+    expect(appJson.expo.ios.infoPlist.UIStatusBarStyle).toBe('UIStatusBarStyleLightContent');
   });
 });
 
