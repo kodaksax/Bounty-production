@@ -86,7 +86,10 @@ describe('founder note completion', () => {
     render(<FounderNoteScreen />);
     await flush();
 
-    expect(useCompleteOnboarding).toHaveBeenCalledWith('/tabs/bounty-app?tab=postings');
+    // `entry` makes the composer report entry_kind 'post_onboarding', not a tab visit.
+    expect(useCompleteOnboarding).toHaveBeenCalledWith(
+      '/tabs/bounty-app?tab=postings&entry=post_onboarding'
+    );
   });
 
   it('keeps an unset intent on the feed', async () => {

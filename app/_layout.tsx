@@ -3,8 +3,9 @@
 import '../lib/navigation/install-navigation-guard';
 import { AppToastHost } from '../components/ui/app-toast';
 import { AppVersionGate } from '../components/app-version/app-version-gate';
+import { LaunchRouteReporter } from '../components/launch/launch-route-reporter';
+import { LaunchScreen } from '../components/launch/launch-screen';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Asset } from 'expo-asset';
 import {
   Inter_400Regular,
   Inter_500Medium,
@@ -17,7 +18,7 @@ import * as Linking from 'expo-linking';
 import { Stack, useGlobalSearchParams, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { PostHogProvider } from 'posthog-react-native';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { Animated, Platform, StyleSheet, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -32,6 +33,7 @@ import { DEFAULT_OVERLAY_KEY, TopInsetOverlayProvider, useTopInsetOverlayState }
 import { NotificationProvider } from '../lib/context/notification-context';
 import { ProfileImageViewerProvider } from '../lib/context/ProfileImageViewerContext';
 import { ErrorBoundary } from '../lib/error-boundary';
+import { markLaunchReady, useLaunchScreenVisible } from '../lib/launch/launch-state';
 import { analyticsService } from '../lib/services/analytics-service';
 import { markAppInteractive, wrapWithAppMetrics } from '../lib/services/app-metrics';
 import { startMemoryPressureWatcher } from '../lib/services/memory-pressure';
@@ -45,7 +47,7 @@ import { NetworkProvider } from '../providers/network-provider';
 import { RuntimeReporters } from '../providers/runtime-reporters';
 import { WebSocketProvider } from '../providers/websocket-provider';
 import { routeTransitionLayout } from '../components/ui/route-transition';
-import { hideNativeSplashSafely, showNativeSplash } from './auth/splash';
+import { hideNativeSplashSafely } from './auth/splash';
 import {
   isInitialNavigationDone,
   onInitialNavigationDone,
@@ -168,7 +170,12 @@ const RootFrame = ({
   const overlayEntries = Object.entries(overlays);
   const focusOverlay =
     (focusKey !== null ? overlays[focusKey] : undefined) ?? overlays[DEFAULT_OVERLAY_KEY];
-  const barStyle = getBarStyleForHex(focusOverlay?.barColor ?? bgColor);
+  // The launch screen (splash green) covers everything until the first real
+  // screen is up; its status-bar icons are light.
+  const launchScreenVisible = useLaunchScreenVisible();
+  const barStyle = launchScreenVisible
+    ? 'light'
+    : getBarStyleForHex(focusOverlay?.barColor ?? bgColor);
 
   const topInsetStyle = useMemo(
     () => ({ height: insets.top, backgroundColor: bgColor, overflow: 'hidden' as const }),
@@ -282,6 +289,8 @@ const LayoutContent = () => {
     <RootFrame bgColor={color}>
       <ErrorBoundary
         onError={(error, errorInfo) => {
+          // Uncover the error screen instead of holding the launch screen.
+          markLaunchReady('error');
           // Add custom breadcrumb for additional context (do not capture exception again)
           try {
             if (Sentry && typeof Sentry.addBreadcrumb === 'function') {
@@ -305,6 +314,7 @@ const LayoutContent = () => {
               <DeepLinkAnalyticsGate />
               <BranchDeepLinkGate />
               <ScreenTracker />
+              <LaunchRouteReporter />
               <SessionMonitorGate />
               <AdminProvider>
                 <StripeProvider>
@@ -337,14 +347,15 @@ const LayoutContent = () => {
 };
 
 function RootLayout({ children }: { children: React.ReactNode }) {
-  // phases: 'native' (Expo static) -> 'brand' (React BrandedSplash) -> 'app'
-  const [phase, setPhase] = useState<'native' | 'brand' | 'app'>('native');
-  const BRANDED_MIN_MS = 800; // kept for compatibility but branded splash disabled
+  // Marks the Expo App Metrics TTI once startup + fonts + initial navigation
+  // are done, without setting state: a re-render here re-renders the whole
+  // app tree, right as the launch screen fades. What the user sees during
+  // launch is owned by <LaunchScreen /> below.
 
   // Load fonts used by the app (Inter app typeface, SpaceMono + a couple
   // common icon families). Adding icon fonts ensures icons render
   // consistently on first mount.
-  const [fontsLoaded] = useFonts({
+  const [fontsLoaded, fontError] = useFonts({
     Inter_400Regular,
     Inter_500Medium,
     Inter_600SemiBold,
@@ -355,9 +366,10 @@ function RootLayout({ children }: { children: React.ReactNode }) {
     Ionicons: require('@expo/vector-icons/build/vendor/react-native-vector-icons/Fonts/Ionicons.ttf'),
   });
 
-  // Single startup gate: perform one-time startup tasks and only transition
-  // to the app UI once both startup tasks and font loading complete. A
-  // safety timeout moves to the app after 8s to avoid indefinite stalls.
+  // Single startup gate: perform one-time startup tasks and mark the app
+  // interactive once both startup tasks and font loading complete. A safety
+  // timeout does so after 8s to avoid indefinite stalls, and also drops the
+  // native splash in case the launch screen never got to hand it off.
   useEffect(() => {
     let cancelled = false;
     const SAFETY_MS = 8000;
@@ -368,7 +380,6 @@ function RootLayout({ children }: { children: React.ReactNode }) {
           hideNativeSplashSafely();
         } catch {}
         markAppInteractive();
-        setPhase('app');
       }
     }, SAFETY_MS);
 
@@ -424,17 +435,6 @@ function RootLayout({ children }: { children: React.ReactNode }) {
         }
       }
 
-      try {
-        await showNativeSplash();
-        await Promise.race([
-          Asset.loadAsync([require('../assets/images/icon.png')]),
-          new Promise(r => setTimeout(r, 3000)),
-        ]);
-      } catch (e) {
-        // eslint-disable-next-line no-console
-        console.error('[Splash] preparation error', e);
-      }
-
       // Wait for initial navigation (short bounded wait) then mark startup done
       try {
         if (!isInitialNavigationDone()) {
@@ -455,11 +455,7 @@ function RootLayout({ children }: { children: React.ReactNode }) {
 
       // If fonts already loaded, finalize transition now
       if (fontsLoaded && !cancelled) {
-        try {
-          hideNativeSplashSafely();
-        } catch {}
         markAppInteractive();
-        setPhase('app');
       }
     };
 
@@ -468,11 +464,7 @@ function RootLayout({ children }: { children: React.ReactNode }) {
     // If startup already finished earlier and fonts just became available,
     // finalize transition here when both conditions are true.
     if (startupDone.value && fontsLoaded && !cancelled) {
-      try {
-        hideNativeSplashSafely();
-      } catch {}
       markAppInteractive();
-      setPhase('app');
     }
 
     return () => {
@@ -490,40 +482,46 @@ function RootLayout({ children }: { children: React.ReactNode }) {
   useEffect(() => startMemoryPressureWatcher(), []);
 
   return (
-    <PostHogProvider
-      client={posthog() ?? undefined}
-      autocapture={{
-        // expo-router doesn't expose a NavigationContainer ref, so the SDK's
-        // built-in screen autocapture can't track it reliably (see the SDK's
-        // own PostHogAutocaptureOptions.captureScreens doc). Screens here are
-        // already captured manually via analyticsService.trackScreenView /
-        // posthogScreen, so leave this off rather than have it silently no-op.
-        captureScreens: false,
-        // Off by default: the app already emits a well-defined event
-        // taxonomy (bounty_created, payment_failed, payout_success, etc.)
-        // via analyticsService. Generic tap autocapture would add volume
-        // without adding signal on top of that.
-        captureTouches: false,
-      }}
-    >
-      <SafeAreaProvider>
-        <GestureHandlerRootView style={styles.gestureRoot}>
-          <AppThemeProvider>
-            <BountyFormatProvider>
-              <BackgroundColorProvider>
-                <TopInsetOverlayProvider>
-                  {/* Above the router, auth and every deep-link handler: an
-                      unsupported binary mounts none of them. */}
-                  <AppVersionGate>
-                    <LayoutContent />
-                  </AppVersionGate>
-                </TopInsetOverlayProvider>
-              </BackgroundColorProvider>
-            </BountyFormatProvider>
-          </AppThemeProvider>
-        </GestureHandlerRootView>
-      </SafeAreaProvider>
-    </PostHogProvider>
+    <View style={styles.launchRoot}>
+      <PostHogProvider
+        client={posthog() ?? undefined}
+        autocapture={{
+          // expo-router doesn't expose a NavigationContainer ref, so the SDK's
+          // built-in screen autocapture can't track it reliably (see the SDK's
+          // own PostHogAutocaptureOptions.captureScreens doc). Screens here are
+          // already captured manually via analyticsService.trackScreenView /
+          // posthogScreen, so leave this off rather than have it silently no-op.
+          captureScreens: false,
+          // Off by default: the app already emits a well-defined event
+          // taxonomy (bounty_created, payment_failed, payout_success, etc.)
+          // via analyticsService. Generic tap autocapture would add volume
+          // without adding signal on top of that.
+          captureTouches: false,
+        }}
+      >
+        <SafeAreaProvider>
+          <GestureHandlerRootView style={styles.gestureRoot}>
+            <AppThemeProvider>
+              <BountyFormatProvider>
+                <BackgroundColorProvider>
+                  <TopInsetOverlayProvider>
+                    {/* Above the router, auth and every deep-link handler: an
+                        unsupported binary mounts none of them. */}
+                    <AppVersionGate>
+                      <LayoutContent />
+                    </AppVersionGate>
+                  </TopInsetOverlayProvider>
+                </BackgroundColorProvider>
+              </BountyFormatProvider>
+            </AppThemeProvider>
+          </GestureHandlerRootView>
+        </SafeAreaProvider>
+      </PostHogProvider>
+      {/* Outside every provider on purpose: it must be in React's very first
+          frame (SafeAreaProvider renders nothing until insets arrive) and it
+          needs none of them. Covers the app until the first real screen is up. */}
+      <LaunchScreen fontsReady={fontsLoaded || !!fontError} />
+    </View>
   );
 }
 
@@ -661,6 +659,7 @@ const styles = StyleSheet.create({
   },
   content: { flex: 1 },
   gestureRoot: { flex: 1 },
+  launchRoot: { flex: 1 },
 });
 
 // Sentry.wrap() is intentionally NOT used here.

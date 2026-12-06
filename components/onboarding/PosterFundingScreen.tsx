@@ -13,7 +13,7 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { ActivityIndicator, Platform, ScrollView, Text, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { usePostingPolicy } from '../../hooks/usePostingPolicy';
-import { buildDepositSuccessMessage, useWalletDeposit } from '../../hooks/use-wallet-deposit';
+import { buildDepositSuccessMessage, isBlockedCardFailure, useWalletDeposit } from '../../hooks/use-wallet-deposit';
 import { hapticFeedback } from '../../lib/haptic-feedback';
 import type { OnboardingDetailsStyles } from '../../lib/onboarding/onboarding-details-styles';
 import { stripeService } from '../../lib/services/stripe-service';
@@ -70,7 +70,7 @@ export function PosterFundingScreen({ styles, price, posting, onBack, onFunded, 
     showPaymentMethodsModal, setShowPaymentMethodsModal,
     primaryCardPaymentMethod, stripeLoading, stripeError, loadPaymentMethods,
     payWithCard, payWithApplePay,
-  } = useWalletDeposit();
+  } = useWalletDeposit({ flow: 'wallet_deposit' });
 
   const hasPaymentMethod = !!primaryCardPaymentMethod;
   const busy = isProcessing || stripeLoading || posting;
@@ -151,7 +151,9 @@ export function PosterFundingScreen({ styles, price, posting, onBack, onFunded, 
                 setError(null);
                 if (stripeError) loadPaymentMethods().catch(() => { });
               }}
-              onAction={error?.type === 'payment' ? () => payWithCard(amount) : (stripeError ? () => loadPaymentMethods() : undefined)}
+              onAction={error?.type === 'payment'
+                ? (isBlockedCardFailure(error.failure) ? undefined : () => payWithCard(amount))
+                : (stripeError ? () => loadPaymentMethods() : undefined)}
             />
           </View>
         )}

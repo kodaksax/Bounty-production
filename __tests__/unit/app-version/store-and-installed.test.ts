@@ -63,7 +63,11 @@ describe('store routing', () => {
 });
 
 describe('installed binary', () => {
+  const g = globalThis as { __DEV__?: boolean };
+  const originalDev = g.__DEV__;
+
   afterEach(() => {
+    g.__DEV__ = originalDev;
     jest.resetModules();
   });
 
@@ -72,10 +76,17 @@ describe('installed binary', () => {
     native?: Record<string, unknown>;
     expoConfigVersion?: string;
     env?: string;
+    dev?: boolean;
+    channel?: string | null;
   }) {
     jest.resetModules();
+    // Default to a release build; jest itself runs with __DEV__ = true.
+    g.__DEV__ = opts.dev ?? false;
     // Fresh registry -> fresh react-native mock; set the OS on that instance.
     (require('react-native').Platform as { OS: string }).OS = opts.os ?? 'ios';
+    jest.doMock('expo-updates', () => ({
+      channel: opts.channel === undefined ? 'production' : opts.channel,
+    }));
     jest.doMock('expo-application', () => ({
       nativeApplicationVersion: '2.2.4',
       nativeBuildVersion: '131',
@@ -111,6 +122,22 @@ describe('installed binary', () => {
     expect(load({ env: 'storeClient' }).isEnforceableRuntime()).toBe(false);
     expect(load({ env: 'standalone' }).isEnforceableRuntime()).toBe(true);
     expect(load({ os: 'android', env: 'standalone' }).isEnforceableRuntime()).toBe(true);
+  });
+
+  it('is not enforced in development builds', () => {
+    // Metro-served debug bundle (incl. local `expo run:*`, which has no channel).
+    expect(load({ dev: true, channel: null }).isEnforceableRuntime()).toBe(false);
+    expect(load({ os: 'android', dev: true }).isEnforceableRuntime()).toBe(false);
+    // eas.json development profile running a published (non-__DEV__) bundle.
+    expect(load({ channel: 'development' }).isEnforceableRuntime()).toBe(false);
+    expect(load({ channel: 'development' }).isDevelopmentBuild()).toBe(true);
+  });
+
+  it('is still enforced in beta and production release builds', () => {
+    expect(load({ channel: 'production' }).isEnforceableRuntime()).toBe(true);
+    expect(load({ channel: 'beta' }).isEnforceableRuntime()).toBe(true);
+    // Release binary with no channel (no expo-updates config) is still a release.
+    expect(load({ channel: null }).isEnforceableRuntime()).toBe(true);
   });
 
   it('unknown native version stays null (evaluator fails open)', () => {

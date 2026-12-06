@@ -19,7 +19,7 @@
 const PREV_API_TIMEOUT = process.env.API_TIMEOUT;
 process.env.API_TIMEOUT = '150';
 
-import { cleanup, render, waitFor } from '@testing-library/react-native';
+import { act, cleanup, render, waitFor } from '@testing-library/react-native';
 import React from 'react';
 
 const mockRealtimeChannel = {
@@ -171,6 +171,21 @@ jest.mock('../../components/bounty-list-item', () => ({
   BountyListItem: ({ title }: any) =>
     require('react').createElement('Text', { testID: 'bounty-item' }, title),
 }));
+jest.mock('../../components/my-bounty-progress-banner', () => {
+  const ReactMock = require('react');
+  return {
+    LARGE_TAB_HEIGHT: 0,
+    MyBountyProgressCarousel: ({ items }: any) =>
+      ReactMock.createElement(
+        'View',
+        {},
+        items.map((item: any) =>
+          ReactMock.createElement('Text', { key: String(item.bounty.id) }, item.bounty.title)
+        )
+      ),
+    sortByProgress: (items: any[]) => items,
+  };
+});
 jest.mock('../../components/ui/skeleton-loaders', () => ({
   PostingsListSkeleton: () => require('react').createElement('View', { testID: 'skeleton' }),
 }));
@@ -180,7 +195,6 @@ jest.mock('../../components/ui/empty-state', () => ({
 }));
 
 jest.mock('../../hooks/useValidUserId', () => ({ useValidUserId: () => 'user-123' }));
-jest.mock('../../hooks/useMyJobsData', () => require('../helpers/my-jobs-data-mock').hookModule);
 jest.mock(
   'app/hooks/useLocation',
   () => ({ useLocation: () => ({ location: null, permission: { granted: false } }) }),
@@ -205,6 +219,9 @@ jest.mock('../../lib/services/bounty-service', () => ({
 jest.mock('../../lib/services/bounty-request-service', () => ({
   bountyRequestService: { getAll: jest.fn() },
 }));
+jest.mock('../../lib/services/completion-service', () => ({
+  completionService: { getLatestSubmissionsForBounties: jest.fn().mockResolvedValue(new Map()) },
+}));
 jest.mock('../../lib/supabase', () => {
   const channel = {
     on: jest.fn().mockReturnThis(),
@@ -227,10 +244,10 @@ let bountyRequestService: any;
 
 const neverResolves = () => new Promise<never>(() => {});
 
-const renderFeed = () =>
+const renderFeed = (activeScreen = 'bounty') =>
   render(
     React.createElement(BountyFeed, {
-      activeScreen: 'bounty',
+      activeScreen,
       setActiveScreen: jest.fn(),
       currentUserId: 'user-123',
     })
@@ -271,6 +288,36 @@ describe('BountyFeed loading resilience', () => {
       expect(getAllByTestId('bounty-item').length).toBeGreaterThan(0);
     });
     expect(queryByTestId('skeleton')).toBeNull();
+  });
+
+  it('keeps the newest active-bounty result when an older request resolves later', async () => {
+    const pendingLoads: Array<(rows: any[]) => void> = [];
+    bountyService.getAll.mockImplementation((options: any) =>
+      options?.statuses
+        ? new Promise(resolve => pendingLoads.push(resolve))
+        : Promise.resolve([])
+    );
+    bountyRequestService.getAll.mockResolvedValue([]);
+
+    const feed = renderFeed('postings');
+    const props = { setActiveScreen: jest.fn(), currentUserId: 'user-123' };
+    feed.rerender(React.createElement(BountyFeed, { ...props, activeScreen: 'bounty' }));
+    await waitFor(() => expect(pendingLoads).toHaveLength(1));
+
+    feed.rerender(React.createElement(BountyFeed, { ...props, activeScreen: 'postings' }));
+    feed.rerender(React.createElement(BountyFeed, { ...props, activeScreen: 'bounty' }));
+    await waitFor(() => expect(pendingLoads).toHaveLength(2));
+
+    await act(async () => {
+      pendingLoads[1]([{ id: 'newest', title: 'Newest bounty', status: 'open' }]);
+    });
+    await waitFor(() => expect(feed.getByText('Newest bounty')).toBeTruthy());
+
+    await act(async () => {
+      pendingLoads[0]([{ id: 'stale', title: 'Stale bounty', status: 'open' }]);
+    });
+    expect(feed.getByText('Newest bounty')).toBeTruthy();
+    expect(feed.queryByText('Stale bounty')).toBeNull();
   });
 
   it('shows the empty state (never an infinite skeleton) for an empty dataset', async () => {
