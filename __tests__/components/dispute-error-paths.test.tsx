@@ -134,7 +134,7 @@ describe('WorkflowDisputeModal', () => {
 
     await waitFor(() => expect(props.onDisputeCreated).toHaveBeenCalledWith('d-1'));
     expect(mockCreateWorkflowDispute.mock.calls[0][5]).toEqual([statement]);
-    const toast = mockShowToast.mock.calls.at(-1)[0];
+    const toast = mockShowToast.mock.calls[mockShowToast.mock.calls.length - 1][0];
     expect(toast).toEqual(
       expect.objectContaining({ tone: 'error', message: "Dispute filed, but 1 piece of evidence didn't save." })
     );

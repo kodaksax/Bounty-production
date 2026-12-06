@@ -24,6 +24,7 @@ on:
       - 'supabase/security/**'
       - 'scripts/check-rls-policies.js'
       - 'scripts/rls-policy-check/**'
+      - '.github/workflows/rls-policy-check.yml'
   push:
     branches: [main]
     paths:
@@ -31,6 +32,7 @@ on:
       - 'supabase/security/**'
       - 'scripts/check-rls-policies.js'
       - 'scripts/rls-policy-check/**'
+      - '.github/workflows/rls-policy-check.yml'
   schedule:
     - cron: '17 9 * * *'
   workflow_dispatch:
@@ -49,21 +51,84 @@ jobs:
           node-version: 20.x
       - name: Install pg only
         run: npm install --prefix "$RUNNER_TEMP/rls" --no-audit --no-fund pg@8
+      # On a PR, a failure here has two different causes that used to print
+      # identically:
+      #   - the PR's own manifest changes are not on staging yet (expected
+      #     until its migration is applied to staging), or
+      #   - staging has drifted from main: it already fails main's own
+      #     manifest, whatever the PR does.
+      # So on PRs the check also runs with the base commit's manifest, and
+      # the summary sorts each failure into one of the two. The pass/fail
+      # verdict is unchanged: the PR's manifest must match staging.
       - name: Check staging policies against the manifest
         env:
           DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
           RLS_CHECK_ENV: staging
           NODE_PATH: ${{ runner.temp }}/rls/node_modules
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           if [ -z "$DATABASE_URL" ]; then
-            if [ "${{ github.event_name }}" = "pull_request" ]; then
-              echo "::warning::STAGING_DATABASE_URL is not configured; RLS check skipped"
-              exit 0
-            fi
-            echo "::error::STAGING_DATABASE_URL is not configured; the RLS check cannot run"
+            # This used to exit 0 on PRs, a green check that verified nothing.
+            echo "::error::STAGING_DATABASE_URL is not configured; RLS policies on staging were NOT verified."
             exit 1
           fi
-          node scripts/check-rls-policies.js
+          if [ -z "$BASE_SHA" ]; then
+            node scripts/check-rls-policies.js
+            exit $?
+          fi
+
+          set +e
+          node scripts/check-rls-policies.js | tee "$RUNNER_TEMP/head.txt"
+          head_rc=${PIPESTATUS[0]}
+          set -e
+          if [ "$head_rc" -ne 1 ]; then
+            exit "$head_rc"   # 0 = clean; 2 = could not snapshot (already printed)
+          fi
+
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          if ! git show "$BASE_SHA:supabase/security/rls-manifest.json" > "$RUNNER_TEMP/base-manifest.json" 2>/dev/null; then
+            echo "::warning::The base commit has no RLS manifest, so drift cannot be told apart from this PR's changes."
+            exit 1
+          fi
+          set +e
+          RLS_MANIFEST="$RUNNER_TEMP/base-manifest.json" node scripts/check-rls-policies.js > "$RUNNER_TEMP/base.txt"
+          base_rc=$?
+          set -e
+          if [ "$base_rc" -eq 2 ]; then
+            echo "::warning::Re-checking staging against the base manifest failed; failures above are not classified."
+            exit 1
+          fi
+
+          grep '^  FAIL  ' "$RUNNER_TEMP/head.txt" | sed 's/^  FAIL  //' | sort -u > "$RUNNER_TEMP/head-fails"
+          grep '^  FAIL  ' "$RUNNER_TEMP/base.txt" | sed 's/^  FAIL  //' | sort -u > "$RUNNER_TEMP/base-fails" || true
+          comm -12 "$RUNNER_TEMP/head-fails" "$RUNNER_TEMP/base-fails" > "$RUNNER_TEMP/drift"
+          comm -23 "$RUNNER_TEMP/head-fails" "$RUNNER_TEMP/base-fails" > "$RUNNER_TEMP/pr-only"
+          comm -13 "$RUNNER_TEMP/head-fails" "$RUNNER_TEMP/base-fails" > "$RUNNER_TEMP/fixed"
+          {
+            echo "## RLS check (staging): FAILED"
+            echo ""
+            echo "### Caused by this PR: $(wc -l < "$RUNNER_TEMP/pr-only") failure(s)"
+            echo "This PR's manifest expects these, and staging does not have them yet. Expected until this PR's migrations are applied to staging; otherwise the manifest is wrong."
+            echo ""
+            sed 's/^/- /' "$RUNNER_TEMP/pr-only"
+            echo ""
+            echo "### Staging drift, not caused by this PR: $(wc -l < "$RUNNER_TEMP/drift") failure(s)"
+            echo "Staging already fails **main's** manifest for these. Fix staging (apply main's migrations) or main's manifest. Changing this PR will not clear them."
+            echo ""
+            sed 's/^/- /' "$RUNNER_TEMP/drift"
+            if [ -s "$RUNNER_TEMP/fixed" ]; then
+              echo ""
+              echo "### Base-manifest failures this PR's manifest no longer has: $(wc -l < "$RUNNER_TEMP/fixed")"
+              sed 's/^/- /' "$RUNNER_TEMP/fixed"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ -s "$RUNNER_TEMP/drift" ]; then
+            echo "::warning title=Staging drift::$(wc -l < "$RUNNER_TEMP/drift") RLS failure(s) also fail main's manifest: staging has drifted from main. See the job summary."
+          fi
+          if [ -s "$RUNNER_TEMP/pr-only" ]; then
+            echo "::error title=This PR vs staging::$(wc -l < "$RUNNER_TEMP/pr-only") RLS failure(s) come from this PR's manifest. See the job summary."
+          fi
+          exit 1
 
   production:
     name: RLS check (production, read-only)

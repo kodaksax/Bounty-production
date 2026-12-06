@@ -1,0 +1,23 @@
+{
+  // Type-checks the test files. tsconfig.json excludes them, and
+  // tsconfig.jest.json inherits that exclude (and ts-jest runs with
+  // isolatedModules, which transpiles without checking types), so until this
+  // file existed no test was ever type-checked. Tests calling a function with
+  // a signature it no longer has went green.
+  // Run through scripts/ci/tsc-tests-ratchet.mjs, which gates new errors
+  // against scripts/ci/tsc-tests-baseline.json.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "types": ["jest", "node", "supertest"]
+  },
+  "include": [
+    "__tests__/**/*.ts",
+    "__tests__/**/*.tsx",
+    "expo-env.d.ts",
+    "nativewind-env.d.ts",
+    "types/**/*.d.ts",
+    "declarations/**/*.d.ts"
+  ],
+  "exclude": ["node_modules", "supabase/functions/**"]
+}

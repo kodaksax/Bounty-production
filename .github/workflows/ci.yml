@@ -1,10 +1,14 @@
 name: CI - Tests and Linting
 
+# What each required check means when it is green is written in the Test
+# Summary job. Keep that table true when you change a job.
+
 on:
+  # Every PR, whatever its base. This used to be limited to PRs into main or
+  # develop, so a stacked PR (base = another PR's branch, e.g. #1071 on
+  # #1065) got no CI at all and kept showing green checks from before it was
+  # retargeted.
   pull_request:
-    branches:
-      - main
-      - develop
   push:
     branches:
       - main
@@ -21,9 +25,15 @@ jobs:
       checks: write
 
     strategy:
+      # One leg failing used to cancel the other, which then reported
+      # "cancelled" and verified nothing. Each leg reports its own result.
+      fail-fast: false
       matrix:
         node-version: [18.x, 20.x]
 
+    # Each check below runs once install and build succeeded, even if an
+    # earlier check failed: a type error must not hide the test results (the
+    # job still fails). `!cancelled()` keeps a manual cancel working.
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -38,6 +48,7 @@ jobs:
         run: npm ci --legacy-peer-deps
 
       - name: Build workspace packages
+        id: build
         run: npm run build
 
       - name: Validate environment variables
@@ -49,56 +60,49 @@ jobs:
           EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
           EXPO_PUBLIC_API_URL: ${{ secrets.EXPO_PUBLIC_API_URL }}
 
-      - name: Run linter
-        run: npm run lint --if-present
-        # continue-on-error: true
+      # ESLint runs once, in the Lint Code job (which now gates).
 
       - name: Run type check
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: npm run type-check --if-present
-        # continue-on-error: true
 
       # `type-check` above covers only the workspace packages. This checks the
       # app itself (app/, components/, lib/, hooks/ ...), which had no CI type
       # check at all — a TS2769 in components/instant-cash-out-screen.tsx
       # reached main that way (2026-10-20).
       - name: Type check the app
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: npx tsc --noEmit -p tsconfig.json
 
-      - name: Run npm audit
-        run: npm audit --audit-level=moderate
-        continue-on-error: true # OK - This is for visibility only
+      # Test files were never type-checked: tsconfig.json excludes them and
+      # ts-jest transpiles with isolatedModules. Tests calling functions with
+      # signatures they no longer have went green. The existing backlog is
+      # recorded in scripts/ci/tsc-tests-baseline.json; this fails on any NEW
+      # error. Type results do not depend on the Node version, so one leg runs it.
+      - name: Type check the test files (fails on new errors)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.node-version == '20.x' }}
+        run: node scripts/ci/tsc-tests-ratchet.mjs
 
-      - name: Run dependency check
-        run: npm run audit:deps
-        continue-on-error: true # OK - This is for visibility only
-
-      - name: Run unit tests
-        run: npm run test:unit
+      # One run of the whole suite: unit, component, integration and e2e.
+      # It used to run unit, integration and e2e, then all of them again for
+      # coverage. The ~190 component/hook suites ran only in that second pass,
+      # under the name "Generate coverage report".
+      #
+      # No secrets: every test sets its own mock keys (jest.setup.js and the
+      # suites themselves), and the full run already passed without them. The
+      # real STRIPE_SECRET_KEY / STRIPE_WEBHOOK_SECRET used to be handed to PR
+      # code here for nothing.
+      - name: Run the full Jest suite (unit, component, integration, e2e) with coverage
+        id: jest
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: npm run test:ci -- --json --testLocationInResults --outputFile=jest-results.json
         env:
           NODE_ENV: test
-          EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
-          EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
-          STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
-          STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
 
-      - name: Run integration tests
-        run: npm run test:integration
-        env:
-          NODE_ENV: test
-          EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
-          EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
-
-      - name: Run E2E tests
-        run: npm run test:e2e
-        env:
-          NODE_ENV: test
-          EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
-          EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
-
-      - name: Generate coverage report
-        run: npm run test:ci
-        env:
-          NODE_ENV: test
+      # Names every skipped and todo test, so "passed" cannot hide "never ran".
+      - name: Summarize what the tests verified and what they skipped
+        if: ${{ !cancelled() && steps.jest.outcome != 'skipped' }}
+        run: node scripts/ci/jest-summary.mjs jest-results.json "Jest (Node ${{ matrix.node-version }})"
 
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@5c47607acb93fed5485fdbf7232e8a31425f672a # v4.6.0
@@ -117,17 +121,22 @@ jobs:
           name: test-results-${{ matrix.node-version }}
           path: |
             coverage/
-            __tests__/**/*.test.ts
+            jest-results.json
           retention-days: 30
 
+      # Reads the report from the run above. Its inputs used to be lcov-file,
+      # title and update-comment, which this action does not have, so it
+      # ignored them and ran `npx jest` itself, twice (PR head and base),
+      # ~4.5 min per leg. Its "Tests annotations" check then came from a
+      # different run than the one that gates. One leg is enough.
       - name: Comment coverage on PR
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && matrix.node-version == '20.x'
         uses: ArtiomTr/jest-coverage-report-action@v2
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          lcov-file: ./coverage/lcov.info
-          title: Coverage Report
-          update-comment: true
+          coverage-file: jest-results.json
+          skip-step: all
+          custom-title: Coverage Report
         continue-on-error: true
 
   build:
@@ -156,8 +165,10 @@ jobs:
       # (e.g. "generated column Infinity") which break the visualizer JSON
       # parser. `scripts/check-bundle-size.js` runs a sanitizer that removes
       # those mappings and ensures `tmp_bundle/result.json` is produced.
+      # Runs on drafts too. It used to be skipped for draft PRs while the job
+      # still reported pass, and most open PRs are drafts. It costs ~2 minutes
+      # in a job that finishes before the test job anyway.
       - name: Check bundle size budget
-        if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
         run: npm run bundle:size-check
         env:
           NODE_ENV: production
@@ -223,15 +234,20 @@ jobs:
       - name: Install dependencies
         run: npm ci --legacy-peer-deps
 
-      - name: Run ESLint
+      # Gates. This used to be continue-on-error, so the required "Lint Code"
+      # check could never fail. Scope is app/, lib/, components/, hooks/ and
+      # providers/ (it was app/ and lib/ only); see the lint script.
+      - name: Run ESLint (fails on errors; warnings are reported)
         run: npm run lint
-        continue-on-error: true
 
   security:
     name: Security Audit
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    outputs:
+      gate: ${{ steps.audit.outputs.gate }}
+      debt: ${{ steps.audit.outputs.debt }}
 
     steps:
       - name: Checkout code
@@ -242,13 +258,24 @@ jobs:
         with:
           node-version: '20.x'
 
-      - name: Run npm audit
-        run: npm audit --audit-level=moderate
-        continue-on-error: true
+      - name: Fetch the base commit to compare against
+        if: github.event.pull_request.base.sha || (github.event.before && github.event.before != '0000000000000000000000000000000000000000')
+        run: git fetch --no-tags --depth=1 origin "${{ github.event.pull_request.base.sha || github.event.before }}"
 
-      - name: Run dependency check
+      # This step used to be `npm audit` with continue-on-error, so the check
+      # was green while the audit failed (150 advisories, 6 critical, on main
+      # at e001b4e3). The gate now means one thing: this change introduces no
+      # new high/critical advisory. The advisories already on main are reported
+      # in the job summary and as a warning, not gated. Gating them would block
+      # every PR until they are fixed, and that is the owner's decision.
+      - name: Audit dependencies (fails on new high/critical advisories)
+        id: audit
+        run: node scripts/ci/audit-gate.mjs
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+
+      - name: Unused-dependency report (informational; never fails)
         run: npm run audit:deps
-        continue-on-error: true
 
   edge-functions:
     name: Check Supabase Edge Functions (Deno)
@@ -311,10 +338,48 @@ jobs:
             echo "::endgroup::"
           done
 
+  db-harness:
+    name: Database behavior (PGlite harnesses)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    # Runs every scripts/verify-*-pglite.{mjs,js}. Each builds its schema in an
+    # in-process PostgreSQL from supabase/migrations, applies the migration
+    # under test (twice, for idempotency), checks the business rules (escrow,
+    # refunds, adjustments, notifications, RLS grants), and rolls back. Before
+    # this job, no CI check executed the SQL that moves money.
+    # Hermetic: no secrets, no network database, no staging or production.
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # Node 22, not 20: under Node 20.20 the PostGIS extension in
+      # pglite-postgis 0.3.1 fails to load ("null function or function
+      # signature mismatch" loading postgis-3.so), which fails the
+      # closure-digest harness for a reason unrelated to the SQL under test.
+      # Reproduced locally: the same harness passes on Node 22. The packages
+      # declare no engines.
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.x'
+
+      # Pinned, and installed outside the app's dependency tree (the harnesses
+      # read PGLITE_DIR), so the app's package.json and lockfile are untouched.
+      # pglite-postgis 0.3.1 requires pglite 0.6.1 exactly.
+      - name: Install PGlite
+        run: npm install --prefix "$RUNNER_TEMP/pglite" --no-audit --no-fund --ignore-scripts @electric-sql/pglite@0.6.1 @electric-sql/pglite-postgis@0.3.1
+
+      - name: Run every PGlite harness
+        run: node scripts/ci/run-pglite-harnesses.mjs
+        env:
+          PGLITE_DIR: ${{ runner.temp }}/pglite
+
   report:
     name: Test Summary
     runs-on: ubuntu-latest
-    needs: [test, build, lint, security, edge-functions]
+    needs: [test, build, lint, security, edge-functions, db-harness]
     if: always()
     permissions:
       contents: read
@@ -326,20 +391,27 @@ jobs:
           path: artifacts/
         continue-on-error: true
 
+      # Keep this table true. It is the definition of "CI is green".
       - name: Test Summary
         run: |
           {
             echo "## Test Summary"
             echo ""
-            echo "| Job | Result |"
-            echo "| --- | --- |"
-            echo "| Tests | ${{ needs.test.result }} |"
-            echo "| Build | ${{ needs.build.result }} |"
-            echo "| Lint | ${{ needs.lint.result }} |"
-            echo "| Security | ${{ needs.security.result }} |"
-            echo "| Edge functions | ${{ needs.edge-functions.result }} |"
+            echo "| Check | Result | What a pass means |"
+            echo "| --- | --- | --- |"
+            echo "| Run Tests (18.x, 20.x) | ${{ needs.test.result }} | Workspace + app type check; no new type errors in test files; the full Jest suite passed. Skipped and todo tests are listed by name in that job's summary: they are **not** verified. |"
+            echo "| Build Validation | ${{ needs.build.result }} | Packages build; bundle size within budget (drafts included); iOS and Android JS exports succeed. No native build, no device. |"
+            echo "| Lint Code | ${{ needs.lint.result }} | ESLint reports 0 errors in app/, lib/, components/, hooks/, providers/. |"
+            echo "| Security Audit | ${{ needs.security.result }} | Gate: ${{ needs.security.outputs.gate || 'did not report' }}. Pre-existing, not gated: ${{ needs.security.outputs.debt || 'unknown' }}. |"
+            echo "| Edge functions | ${{ needs.edge-functions.result }} | deno check and deno lint pass for every function. Not executed. |"
+            echo "| Database behavior (PGlite) | ${{ needs.db-harness.result }} | Every scripts/verify-*-pglite harness passed against an in-process PostgreSQL. |"
             echo ""
-            echo "View detailed results in the artifacts."
+            echo "### Not verified by this workflow"
+            echo ""
+            echo "- No test runs against a real Supabase project, Stripe test mode, or a device. Jest suites use mocks; PGlite harnesses use a minimal schema, not the full production schema."
+            echo "- **Supabase Preview** is a required check but is skipped on every PR (the branch is not linked to a Supabase branch), so it validates nothing."
+            echo "- RLS policies on staging are checked by the separate *RLS Policy Check* workflow, and only when migrations change."
+            echo "- Type errors already present in test files are recorded in scripts/ci/tsc-tests-baseline.json and not gated."
           } >> $GITHUB_STEP_SUMMARY
 
       - name: Upload coverage reports to Codecov
@@ -348,15 +420,19 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
 
       # This job runs with if: always(), so without this step it reported
-      # success even when tests or the type check had failed.
-      - name: Fail if any required job failed
+      # success even when tests or the type check had failed. None of the
+      # jobs above is conditional, so "skipped" means it never ran, and a
+      # check that never ran is not a pass.
+      - name: Fail unless every job succeeded
         if: always()
         run: |
-          results="${{ needs.test.result }} ${{ needs.build.result }} ${{ needs.lint.result }} ${{ needs.security.result }} ${{ needs.edge-functions.result }}"
+          results="test=${{ needs.test.result }} build=${{ needs.build.result }} lint=${{ needs.lint.result }} security=${{ needs.security.result }} edge-functions=${{ needs.edge-functions.result }} db-harness=${{ needs.db-harness.result }}"
           echo "Job results: $results"
-          for r in $results; do
-            if [ "$r" != "success" ] && [ "$r" != "skipped" ]; then
-              echo "::error::A required CI job did not succeed ($r)."
-              exit 1
+          status=0
+          for pair in $results; do
+            if [ "${pair#*=}" != "success" ]; then
+              echo "::error::Required CI job ${pair%%=*} did not succeed (${pair#*=})."
+              status=1
             fi
           done
+          exit $status
