@@ -4,6 +4,7 @@
 // "My posts", "My work", and one thread per (bounty, hunter) with event cards.
 //
 //   GET  /web-account/overview                 My posts + My work, each with a stage
+//   GET  /web-account/my-jobs[?pick=|&feature=] My jobs: the app's focus-first view (lib/web/my-jobs-web.ts)
 //   GET  /web-account/bounty?id=               one bounty: role, threads, payout state
 //   GET  /web-account/thread?conversation_id=  messages + cards built from live state
 //   POST /web-account/message        { conversation_id, text }     rate-limited
@@ -64,6 +65,8 @@ import {
   validateMessageText,
   acceptFailure,
 } from './logic.ts'
+// The app's own My jobs and job-thread rules, bundled (scripts/build-web-app-rules.mjs).
+import { assembleWebMyJobs, describeWebThread } from '../_shared/generated/app-rules.js'
 import { PlatformFeeSettingError, readPlatformFeeSetting } from '../_shared/platform-fee.ts'
 
 const DEFAULT_ALLOWED_ORIGINS = ['https://www.bountyfinder.net', 'https://bountyfinder.net']
@@ -331,6 +334,9 @@ Deno.serve(async (req: Request) => {
       out.set(p.id, {
         id: p.id,
         name: p.display_name || p.full_name || p.username || 'Bounty member',
+        // The stored name with no stand-in, for the app's rules (they drop
+        // placeholders such as '@user_unknown' themselves).
+        public_name: p.display_name || p.full_name || p.username || null,
         avatar: typeof p.avatar === 'string' && p.avatar.startsWith('https://') ? p.avatar : null,
         id_verified: p.id_verification_status === 'verified' || p.verified === true,
         rating: avg === null ? null : Math.round(avg * 10) / 10,
@@ -392,6 +398,34 @@ Deno.serve(async (req: Request) => {
       payoutRefId: p.refId,
       receipt: p.receipt,
       hunterPayoutReady: hunterId ? (ready.get(hunterId) ?? false) : null,
+    }
+  }
+
+  // The app's job strip and pinned next step for one thread (lib/web/thread-web.ts).
+  function settled(stage: PayoutStage): 'released' | 'pending' {
+    return stage === 'paid' || stage === 'balance_credited' ? 'released' : 'pending'
+  }
+  // Stages in which Bounty holds the job's money (same set as /my-jobs' holdsEscrow).
+  function moneyHeldFor(b: any, stage: PayoutStage): boolean {
+    return !b.is_for_honor && (stage === 'held' || stage === 'waiting_on_hunter' || stage === 'sending' || stage === 'failed')
+  }
+
+  function threadView(b: any, role: Role, viewerId: string, counterpart: any, extra: Record<string, unknown> = {}) {
+    try {
+      return describeWebThread({
+        role,
+        viewerId,
+        bounty: {
+          id: b.id, status: b.status, amount: Number(b.amount), is_for_honor: b.is_for_honor, accepted_by: b.accepted_by,
+          created_at: b.created_at, updated_at: b.updated_at, completed_at: b.completed_at,
+        },
+        counterpart: counterpart ? { id: counterpart.id ?? null, name: counterpart.name ?? null } : null,
+        ...extra,
+      } as any)
+    } catch (e) {
+      // Never take a thread down over its summary line.
+      console.error('[web-account] threadView failed', { bountyId: b.id, error: String(e) })
+      return { strip: null, pinned: null }
     }
   }
 
@@ -479,6 +513,217 @@ Deno.serve(async (req: Request) => {
       })
     }
 
+    // ── GET /my-jobs ─────────────────────────────────────────────────────
+    // The app's "My jobs" tab for the website: every job on both sides, ranked
+    // and worded by the app's own rules (lib/web/my-jobs-web.ts, bundled).
+    // This only loads the caller's rows — the same records hooks/useMyJobsData
+    // loads in the app — and hands them over. Names and ids only.
+    //   ?feature=<job key>  feature this job now (the switcher)
+    //   ?pick=<json>        the `pick` a previous reply returned
+    if (req.method === 'GET' && subPath === '/my-jobs') {
+      // Same windows as the app (hooks/useMyJobsData): the 200 newest posts,
+      // and accepted work read on its own, so a long application history can
+      // never push a job the viewer is doing out of the list.
+      const [{ data: postRows, error: postsErr }, { data: myReqs, error: reqsErr }, { data: acceptedReqs, error: acceptedErr }] = await Promise.all([
+        admin.from('bounties').select('*')
+          .or(`poster_id.eq.${userId},user_id.eq.${userId}`)
+          .neq('status', 'deleted')
+          .order('created_at', { ascending: false })
+          .limit(200),
+        admin.from('bounty_requests').select('*')
+          .eq('hunter_id', userId)
+          .order('created_at', { ascending: false })
+          .limit(200),
+        admin.from('bounty_requests').select('*')
+          .eq('hunter_id', userId)
+          .eq('status', 'accepted')
+          .order('created_at', { ascending: false })
+          .limit(200),
+      ])
+      if (postsErr || reqsErr || acceptedErr) throw postsErr || reqsErr || acceptedErr
+      const posts = (postRows ?? []) as any[]
+      const requests = [...((myReqs ?? []) as any[])]
+      const seenReq = new Set(requests.map((r) => r.id))
+      for (const r of (acceptedReqs ?? []) as any[]) if (!seenReq.has(r.id)) requests.push(r)
+      requests.sort((a, b) => Date.parse(b.created_at ?? 0) - Date.parse(a.created_at ?? 0))
+      const postIds = new Set(posts.map((b) => b.id))
+      const workIds = [...new Set(requests.map((r) => r.bounty_id).filter((id) => isUuid(id) && !postIds.has(id)))]
+      const { data: workRows, error: workErr } = workIds.length
+        ? await admin.from('bounties').select('*').in('id', workIds).neq('status', 'deleted')
+        : { data: [] as any[], error: null }
+      if (workErr) throw workErr
+      const work = (workRows ?? []) as any[]
+      const all = [...posts, ...work]
+      const ids = all.map((b) => b.id)
+      const openPostIds = posts.filter((b) => b.status === 'open').map((b) => b.id)
+      const postedIds = posts.map((b) => b.id)
+      const workBountyIds = work.map((b) => b.id)
+      const SUBMISSION_COLUMNS = 'id, bounty_id, hunter_id, status, message, proof_items, submitted_at, revision_count, poster_feedback'
+      const none = Promise.resolve({ data: [] as any[], error: null })
+
+      const [pending, postedSubs, workSubs, disputes, cancels, pay, myParts] = await Promise.all([
+        openPostIds.length
+          ? admin.from('bounty_requests').select('*').in('bounty_id', openPostIds).eq('status', 'pending')
+          : none,
+        // The poster sees every submission on their own jobs; on a job the
+        // viewer only works on (or applied to), only their own, as RLS allows
+        // in the app. The service role must not widen that.
+        postedIds.length
+          ? admin.from('completion_submissions').select(SUBMISSION_COLUMNS)
+              .in('bounty_id', postedIds)
+              .order('submitted_at', { ascending: false, nullsFirst: false })
+          : none,
+        workBountyIds.length
+          ? admin.from('completion_submissions').select(SUBMISSION_COLUMNS)
+              .in('bounty_id', workBountyIds)
+              .eq('hunter_id', userId)
+              .order('submitted_at', { ascending: false, nullsFirst: false })
+          : none,
+        ids.length
+          ? admin.from('bounty_disputes').select('bounty_id').in('bounty_id', ids).in('status', ACTIVE_DISPUTE_STATUSES)
+          : none,
+        ids.length
+          ? admin.from('bounty_cancellations').select('bounty_id, requester_type, created_at').in('bounty_id', ids).eq('status', 'pending')
+          : none,
+        payments(all),
+        admin.from('conversation_participants').select('conversation_id, last_read_at').eq('user_id', userId).limit(500),
+      ])
+      // A failed read must fail the request, not become "nothing there": an
+      // unread submission would read as "your helper is working on it", a
+      // missed dispute would drop the support warning.
+      for (const r of [pending, postedSubs, workSubs, disputes, cancels, myParts] as any[]) {
+        if (r?.error) throw r.error
+      }
+      const pendingRows = ((pending as any).data ?? []) as any[]
+      const subs = {
+        data: [...(((postedSubs as any).data ?? []) as any[]), ...(((workSubs as any).data ?? []) as any[])]
+          .sort((a, b) => Date.parse(b.submitted_at ?? 0) - Date.parse(a.submitted_at ?? 0)),
+      }
+
+      // The viewer's conversations about these bounties: the other person,
+      // the latest message, and what arrived since they last read it.
+      const readAt = new Map(((myParts as any).data ?? []).map((p: any) => [p.conversation_id, p.last_read_at]))
+      const myConvIds = [...readAt.keys()].filter(isUuid) as string[]
+      const { data: convRows, error: convErr } = myConvIds.length && ids.length
+        ? await admin.from('conversations').select('id, bounty_id, is_group, updated_at').in('id', myConvIds).in('bounty_id', ids)
+        : { data: [] as any[], error: null }
+      if (convErr) throw convErr
+      const convs = ((convRows ?? []) as any[]).filter((c) => !c.is_group)
+      const convIds = convs.map((c) => c.id)
+      const { data: otherParts, error: otherErr } = convIds.length
+        ? await admin.from('conversation_participants').select('conversation_id, user_id').in('conversation_id', convIds).neq('user_id', userId)
+        : { data: [] as any[], error: null }
+      if (otherErr) throw otherErr
+      const otherBy = new Map(((otherParts ?? []) as any[]).map((p) => [p.conversation_id, p.user_id]))
+
+      // Last message and unread count per conversation, from the RPC the app's
+      // inbox and My jobs read (get_conversation_summaries, run as the viewer).
+      // A single capped message window across every thread let a busy thread
+      // crowd a quiet one out entirely. If the RPC is missing in this
+      // environment, read each conversation's own latest messages instead.
+      const summaries = new Map<string, { text: string | null; at: string | null; unread: number }>()
+      if (convIds.length) {
+        const { data: sumRows, error: sumErr } = await asUser.rpc('get_conversation_summaries')
+        if (!sumErr) {
+          for (const s of (sumRows ?? []) as any[]) {
+            summaries.set(s.conversation_id, {
+              text: s.last_message_text ?? null,
+              at: s.last_message_at ?? null,
+              unread: Number(s.unread_count) || 0,
+            })
+          }
+        } else {
+          console.warn('[web-account] get_conversation_summaries unavailable; reading per conversation', sumErr.code)
+          await Promise.all(convIds.map(async (cid) => {
+            const { data: rows, error } = await admin.from('messages')
+              .select('sender_id, text, created_at, message_type')
+              .eq('conversation_id', cid).is('deleted_at', null).neq('message_type', 'system')
+              .order('created_at', { ascending: false }).limit(50)
+            if (error) throw error
+            const list = (rows ?? []) as any[]
+            const since = readAt.get(cid) as string | null | undefined
+            summaries.set(cid, {
+              text: list[0]?.text ?? null,
+              at: list[0]?.created_at ?? null,
+              unread: list.filter((m) => m.sender_id !== userId && (!since || Date.parse(m.created_at) > Date.parse(since))).length,
+            })
+          }))
+        }
+      }
+
+      const personIds = [
+        ...pendingRows.map((r) => r.hunter_id),
+        ...work.map((b) => b.poster_id || b.user_id),
+        ...posts.map((b) => b.accepted_by),
+        ...[...otherBy.values()],
+      ].filter(Boolean)
+      const cards = await people(personIds)
+      const nameOf = (id: string | null | undefined) => (id ? cards.get(id)?.name ?? null : null)
+
+      const conversations = convs.map((c) => {
+        const s = summaries.get(c.id)
+        const other = otherBy.get(c.id) ?? null
+        return {
+          id: c.id,
+          bountyId: c.bounty_id,
+          isGroup: false,
+          participantIds: [userId, other].filter(Boolean),
+          name: nameOf(other) ?? '',
+          lastMessage: s?.text ?? null,
+          updatedAt: s?.at ?? c.updated_at ?? null,
+          unread: s?.unread ?? 0,
+        }
+      })
+
+      // The poster's display name on bounties the viewer works on (the app's bounty.username).
+      const withPoster = (b: any) => ({ ...b, username: nameOf(b.poster_id || b.user_id) ?? b.username ?? null })
+      const workById = new Map(work.map((b) => [b.id, withPoster(b)]))
+      const latestReq = new Map<string, any>()
+      for (const r of requests) if (workById.has(r.bounty_id) && !latestReq.has(r.bounty_id)) latestReq.set(r.bounty_id, r)
+
+      const HELD: Record<string, true> = { held: true, waiting_on_hunter: true, sending: true, failed: true }
+      const holdsEscrow: Record<string, boolean> = {}
+      for (const b of all) holdsEscrow[b.id] = !b.is_for_honor && !!HELD[pay.get(b.id)?.stage ?? 'none']
+
+      let pick: any = null
+      const rawPick = url.searchParams.get('pick')
+      if (rawPick && rawPick.length < 8000) {
+        try {
+          const p = JSON.parse(rawPick)
+          if (p && typeof p.key === 'string' && Array.isArray(p.outranking) && p.outranking.length <= 200 &&
+              p.outranking.every((x: unknown) => typeof x === 'string')) {
+            pick = { key: p.key, outranking: p.outranking, bestRankAtPick: Number.isFinite(p.bestRankAtPick) ? p.bestRankAtPick : undefined }
+          }
+        } catch { /* ignore a malformed pick */ }
+      }
+      const feature = url.searchParams.get('feature')
+
+      // The other people's public names, as the app passes them to
+      // buildMyJobs (it never trusts bounties.username).
+      const publicNames: Record<string, string> = {}
+      for (const [id, c] of cards) if (c?.public_name) publicNames[id] = c.public_name
+
+      const model = assembleWebMyJobs({
+        viewerId: userId,
+        publicNames,
+        posted: posts.map((b) => ({ ...b, username: nameOf(b.poster_id || b.user_id) })),
+        hunterRequests: [...latestReq.values()].map((r) => ({ ...r, bounty: workById.get(r.bounty_id) })),
+        pendingApplications: pendingRows.map((r) => {
+          const c = cards.get(r.hunter_id)
+          return { ...r, profile: { id: r.hunter_id, username: c?.name ?? null, avatar: c?.avatar ?? null } }
+        }),
+        submissions: ((subs as any).data ?? []) as any[],
+        disputedBountyIds: (((disputes as any).data ?? []) as any[]).map((d) => d.bounty_id),
+        cancellations: (((cancels as any).data ?? []) as any[]).map((c) => ({ bounty_id: c.bounty_id, requester_type: c.requester_type ?? null })),
+        conversations,
+        holdsEscrow,
+        pick,
+        pickKey: typeof feature === 'string' && feature.length < 200 ? feature : null,
+      })
+
+      return reply({ me: { id: userId, email: user.email ?? null }, ...model })
+    }
+
     // ── GET /bounty?id= ──────────────────────────────────────────────────
     if (req.method === 'GET' && subPath === '/bounty') {
       const b = await loadBounty(url.searchParams.get('id'))
@@ -508,8 +753,13 @@ Deno.serve(async (req: Request) => {
 
       if (role === 'hunter') {
         const [tid, cards] = await Promise.all([threadId(b.id, userId), people([b.poster_id])])
+        const strip = threadView(b, 'hunter', userId, cards.get(b.poster_id) ?? null, {
+          paymentState: b.status === 'completed' ? settled(state.payoutStage) : null,
+          moneyHeld: moneyHeldFor(b, state.payoutStage),
+        }).strip
         return reply({
           ...base,
+          strip,
           accepted_hunter_is_me: b.accepted_by === userId,
           threads: [{ conversation_id: tid, counterpart: cards.get(b.poster_id) ?? null }],
           payouts_ready: (await payoutReady([userId])).get(userId) ?? false,
@@ -553,7 +803,12 @@ Deno.serve(async (req: Request) => {
           }
         })
         .sort((x, y) => order(x.counterpart?.id) - order(y.counterpart?.id))
-      return reply({ ...base, threads })
+      const hired = b.accepted_by ? cards.get(b.accepted_by) ?? null : null
+      const strip = threadView(b, 'poster', userId, hired ?? (b.accepted_by ? { id: b.accepted_by, name: null } : null), {
+        paymentState: b.status === 'completed' ? settled(state.payoutStage) : null,
+        moneyHeld: moneyHeldFor(b, state.payoutStage),
+      }).strip
+      return reply({ ...base, strip, threads })
     }
 
     // ── GET /thread?conversation_id= ──────────────────────────────────────
@@ -677,7 +932,44 @@ Deno.serve(async (req: Request) => {
         .eq('user_id', userId)
 
       const counterpartId = role === 'poster' ? hunterId : posterId
+      // The one pinned next step, from the same records the app's thread reads.
+      const [{ data: threadReq }, { data: cancel }] = await Promise.all([
+        hunterId
+          ? admin.from('bounty_requests').select('*').eq('bounty_id', b.id).eq('hunter_id', hunterId)
+              .order('created_at', { ascending: false }).limit(1).maybeSingle()
+          : Promise.resolve({ data: null }),
+        admin.from('bounty_cancellations')
+          .select('id, status, requester_type, reason, response_message, created_at, updated_at, resolved_at')
+          .eq('bounty_id', b.id).order('created_at', { ascending: false }).limit(1).maybeSingle(),
+      ])
+      const tr = threadReq as any
+      const cx = cancel as any
+      const sub = isThreadHunterAccepted ? state.submission : null
+      const view = threadView(b, role, userId, counterpartId ? (cards.get(counterpartId) ?? { id: counterpartId, name: null }) : null, {
+        moneyHeld: moneyHeldFor(b, state.payoutStage),
+        request: tr ? {
+          id: tr.id, status: tr.status, hunter_id: tr.hunter_id, message: tr.message ?? null,
+          rejection_source: tr.rejection_source ?? null, created_at: tr.created_at, updated_at: tr.updated_at ?? null,
+          accepted_at: tr.accepted_at ?? null, rejected_at: tr.rejected_at ?? null,
+        } : null,
+        submission: sub ? { ...sub, hunter_id: hunterId, proof_items: Array.isArray(sub.proof_items) ? sub.proof_items : [] } : null,
+        cancellation: cx ? {
+          id: cx.id, status: cx.status, requester_type: cx.requester_type, reason: cx.reason ?? null,
+          response_message: cx.response_message ?? null, created_at: cx.created_at, updated_at: cx.resolved_at ?? cx.updated_at ?? null,
+        } : null,
+        // This endpoint treats a Stripe chargeback (stripe_dispute) as an
+        // active dispute (/approve-release refuses while it exists); the shared
+        // thread rules only know open/under_review, so say under_review here or
+        // the pinned card would offer a release the server refuses.
+        dispute: state.dispute ? {
+          id: state.dispute.id,
+          status: state.dispute.status === 'stripe_dispute' ? 'under_review' : state.dispute.status,
+          initiatorId: state.dispute.initiator_id ?? null,
+          reason: state.dispute.reason ?? null, createdAt: state.dispute.created_at, resolvedAt: null,
+        } : null,
+      })
       return reply({
+        pinned: view.pinned,
         conversation_id: cid,
         bounty: { id: b.id, title: b.title, status: b.status, is_for_honor: b.is_for_honor },
         role,
