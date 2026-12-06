@@ -1,4 +1,5 @@
 import {
+  CHECKOUT_BUTTON_COLOR,
   buildCheckoutSessionParams,
   buildShortfallSessionParams,
   checkoutModeForSwitch,
@@ -66,6 +67,8 @@ describe('payment mode', () => {
       metadata: base.metadata,
       payment_intent_data: { metadata: { ...base.metadata, purpose: 'bounty_escrow_checkout' } },
       expires_at: 2800,
+      // The only change to paying up front (web checkout audit, 2026-12).
+      branding_settings: { button_color: '#00731f' },
     });
   });
 });
@@ -200,6 +203,30 @@ describe('payment mode, by customer plan', () => {
   });
 });
 
+describe('Stripe page branding', () => {
+  it.each(['payment', 'setup'] as const)('%s mode gets the brand-green button', (mode) => {
+    const p = buildCheckoutSessionParams({ ...base, mode }) as Record<string, any>;
+    expect(p.branding_settings).toEqual({ button_color: CHECKOUT_BUTTON_COLOR });
+  });
+
+  it('uses the darker brand green, which keeps a white label at AA contrast', () => {
+    const luminance = (hex: string) => {
+      const [r, g, b] = [1, 3, 5].map((i) => {
+        const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+        return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const contrast = (1 + 0.05) / (luminance(CHECKOUT_BUTTON_COLOR) + 0.05);
+    expect(contrast).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('leaves Link alone when paying now', () => {
+    const p = buildCheckoutSessionParams({ ...base, mode: 'payment' }) as Record<string, any>;
+    expect(p.wallet_options).toBeUndefined();
+  });
+});
+
 describe('setup mode', () => {
   const setup = (over = {}) =>
     buildCheckoutSessionParams({ ...base, ...over, mode: 'setup' }) as Record<string, any>;
@@ -220,8 +247,16 @@ describe('setup mode', () => {
   });
 
   it('tells the poster about the later charge', () => {
-    expect(setup({ amount: 19.5 }).custom_text.submit.message).toContain('up to $19.50');
-    expect(setup().custom_text.submit.message).toContain("won't be charged today");
+    expect(setup({ amount: 19.5 }).custom_text.submit.message).toContain('never more than $19.50');
+    const message = setup().custom_text.submit.message;
+    expect(message).toMatch(/^\$0 today: saving your card doesn't charge it\./);
+    expect(message).toContain('only when you accept someone for "Walk my cat"');
+    // Stripe caps custom_text at 1200 characters; the title is cut to 100.
+    expect(setup({ title: 'x'.repeat(500) }).custom_text.submit.message.length).toBeLessThan(300);
+  });
+
+  it('hides Link, whose "Pay securely with Link" button reads as paying now', () => {
+    expect(setup().wallet_options).toEqual({ link: { display: 'never' } });
   });
 
   it('keeps a signed-in caller on their own customer', () => {

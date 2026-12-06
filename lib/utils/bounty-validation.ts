@@ -29,6 +29,29 @@ export function toCents(dollars: number): number {
 }
 
 /**
+ * Smallest wallet top-up, in cents. Stripe rejects USD charges under 50
+ * cents, and the payments Edge Function enforces the same floor.
+ */
+export const MIN_TOP_UP_CENTS = 50;
+
+/** Shown when a top-up is under MIN_TOP_UP_CENTS, before any network call. */
+export const MIN_TOP_UP_MESSAGE = 'The minimum top-up is $0.50';
+
+/**
+ * Checks a wallet top-up amount before it goes anywhere near Stripe.
+ * Compares in integer cents (via toCents, the same rounding the charge
+ * uses), so 0.5 passes and 0.49 or 0.30 do not.
+ *
+ * @param dollars - The amount the payer entered
+ * @returns The message to show, or null when the amount can be charged
+ */
+export function validateTopUpAmount(dollars: number): string | null {
+  if (!Number.isFinite(dollars)) return 'Please enter a valid amount.';
+  if (toCents(dollars) < MIN_TOP_UP_CENTS) return MIN_TOP_UP_MESSAGE;
+  return null;
+}
+
+/**
  * Validates that an escrow amount in cents is within acceptable bounds.
  *
  * @param amountCents - The amount in cents to validate

@@ -1,5 +1,7 @@
 import {
   failureEventProps,
+  failureFromLastPaymentError,
+  PAYMENT_FLOWS,
   getPaymentIntentIdFromClientSecret,
   serializeStripeError,
 } from '../../lib/utils/stripe-error';
@@ -48,6 +50,16 @@ describe('serializeStripeError', () => {
 });
 
 describe('failureEventProps', () => {
+  const W = { flow: 'wallet_deposit' } as const;
+
+  test('always carries the flow it was given, thrown error or not', () => {
+    for (const flow of PAYMENT_FLOWS) {
+      expect(failureEventProps(new Error('x'), { flow }).flow).toBe(flow);
+      expect(failureEventProps(undefined, { flow }).flow).toBe(flow);
+      expect(failureEventProps({ code: 'Failed', declineCode: 'fraudulent' }, { flow }).flow).toBe(flow);
+    }
+  });
+
   test('never produces [object Object] for the plain objects invokePayments throws', () => {
     // setup_intent_failed shipped `error: String(error)` for exactly this shape
     // (13 events, 09-15/16).
@@ -57,7 +69,7 @@ describe('failureEventProps', () => {
       status: 401,
       requestId: 'payments_123',
       message: 'Request failed (401): Expired API Key provided',
-    });
+    }, W);
 
     expect(JSON.stringify(props)).not.toContain('[object Object]');
     expect(props).toMatchObject({
@@ -71,18 +83,18 @@ describe('failureEventProps', () => {
   test("prefers the decline code over the Stripe SDK's generic 'Failed' code", () => {
     // What confirmPayment rethrows for a Radar block.
     expect(
-      failureEventProps({ type: 'card_error', code: 'Failed', decline_code: 'fraudulent' })
+      failureEventProps({ type: 'card_error', code: 'Failed', decline_code: 'fraudulent' }, W)
     ).toMatchObject({ error_code: 'fraudulent', decline_code: 'fraudulent', sdk_code: 'Failed' });
   });
 
   test('reads the SDK camelCase declineCode too', () => {
-    expect(failureEventProps({ code: 'Failed', declineCode: 'insufficient_funds' }).error_code).toBe(
+    expect(failureEventProps({ code: 'Failed', declineCode: 'insufficient_funds' }, W).error_code).toBe(
       'insufficient_funds'
     );
   });
 
   test('never reports the SDK enum as `code`', () => {
-    const props = failureEventProps({ type: 'card_error', code: 'Failed', declineCode: 'fraudulent' });
+    const props = failureEventProps({ type: 'card_error', code: 'Failed', declineCode: 'fraudulent' }, W);
     expect(props.code).toBeUndefined();
     expect(props.sdk_code).toBe('Failed');
   });
@@ -97,8 +109,7 @@ describe('failureEventProps', () => {
         stripeErrorCode: 'incorrect_zip',
         message: 'Your card could not be authorized using the postal code provided.',
       },
-      'unknown',
-      'apple_pay'
+      { flow: 'wallet_deposit', paymentMethodType: 'apple_pay' }
     );
     expect(props).toMatchObject({
       error_code: 'incorrect_zip',
@@ -121,10 +132,10 @@ describe('failureEventProps', () => {
           declineCode: 'insufficient_funds',
           message: 'Your card has insufficient funds.',
         },
-        'unknown',
-        'card'
+        { flow: 'accept_funding', paymentMethodType: 'card' }
       )
     ).toMatchObject({
+      flow: 'accept_funding',
       error_code: 'insufficient_funds',
       decline_code: 'insufficient_funds',
       code: 'card_declined',
@@ -134,35 +145,50 @@ describe('failureEventProps', () => {
   });
 
   test('labels an SDK-only failure explicitly instead of a bare generic string', () => {
-    const props = failureEventProps({ code: 'Timeout', message: 'timed out' });
+    const props = failureEventProps({ code: 'Timeout', message: 'timed out' }, W);
     expect(props.error_code).toBe('sdk_timeout');
     expect(props.code).toBeUndefined();
   });
 
   test('ignores a generic enum that leaked into decline_code', () => {
     // handleStripeError used to copy code -> decline_code for card errors.
-    const props = failureEventProps({ type: 'card_error', code: 'Failed', decline_code: 'Failed' });
+    const props = failureEventProps({ type: 'card_error', code: 'Failed', decline_code: 'Failed' }, W);
     expect(props.decline_code).toBeUndefined();
     expect(props.error_code).toBe('sdk_failed');
   });
 
   test('an Error instance without a code falls back to the fallback code', () => {
-    expect(failureEventProps(new Error('Escrow refund did not complete'))).toEqual({
+    expect(failureEventProps(new Error('Escrow refund did not complete'), W)).toEqual({
+      flow: 'wallet_deposit',
       error_code: 'unknown',
       error_message: 'Escrow refund did not complete',
     });
   });
 
   test('a failure with no thrown error uses the caller-supplied code, not a Stripe message', () => {
-    expect(failureEventProps(undefined, 'refund_incomplete')).toEqual({
+    expect(
+      failureEventProps(undefined, { flow: 'cancel_refund', fallbackCode: 'refund_incomplete' })
+    ).toEqual({
+      flow: 'cancel_refund',
       error_code: 'refund_incomplete',
       error_message: 'No error thrown (refund_incomplete)',
     });
-    expect(failureEventProps(null).error_message).toBe('No error thrown (unknown)');
+    expect(failureEventProps(null, W).error_message).toBe('No error thrown (unknown)');
+  });
+
+  test("failureFromLastPaymentError carries the caller's flow", () => {
+    expect(
+      failureFromLastPaymentError(
+        { code: 'Failed', type: 'card_error', declineCode: 'insufficient_funds', message: 'no' },
+        'pi_1',
+        'payment_sheet',
+        'accept_funding'
+      )
+    ).toMatchObject({ flow: 'accept_funding', error_code: 'insufficient_funds', payment_intent_id: 'pi_1' });
   });
 
   test('caps error_message length', () => {
-    expect(failureEventProps(new Error('x'.repeat(500))).error_message).toHaveLength(200);
+    expect(failureEventProps(new Error('x'.repeat(500)), W).error_message).toHaveLength(200);
   });
 });
 
