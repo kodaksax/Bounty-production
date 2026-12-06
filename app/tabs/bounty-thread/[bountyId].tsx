@@ -75,6 +75,7 @@ import { bountyService } from '../../../lib/services/bounty-service';
 import { inferThreadRole, parseThreadRole } from '../../../lib/utils/bounty-thread-role';
 import { jobPagePopCount, popAction } from '../../../lib/navigation/job-page-below';
 import { PosterButton } from '../../../components/poster/poster-button';
+import { CallButton, useCallLauncher } from '../../../components/calls';
 
 export default function BountyThreadRoute() {
   return (
@@ -584,6 +585,15 @@ function BountyThreadScreen() {
     }).view;
   }, [bounty, lifecycle, thread.loading, hiredReady, role, hiredHelperName, posterOfferCount, submission, hasActiveDispute, disputeOpenedByViewer, openCancellation, hiredPhase, hiredAt, closedOffers.names, otherName, request]);
 
+  // ---- Calls (poster <-> hired helper, phone to phone) ----
+  // Whether calling is possible is the server's call (rpc_call_availability):
+  // before the hire, before the job's money is held, with an applicant, or
+  // after the job closed, no button.
+  // "Send a message" from the call sheet just closes it: the chat is here.
+  const callOtherId = role === 'poster' ? (counterpart?.id ? String(counterpart.id) : params.with ?? null) : posterId;
+  const callName = firstName(otherName) ?? other.name;
+  const call = useCallLauncher({ bountyId, otherUserId: callOtherId, otherName: callName, onMessage: () => {} });
+
   // The pay-at-accept gate takes over the screen while open, exactly as on
   // the old Requests list.
   if (acceptFundingGate.active) {
@@ -765,14 +775,19 @@ function BountyThreadScreen() {
         headerTitle={otherName ?? other.Name}
         headerSubtitle={bounty.title}
         headerRight={
-          <TouchableOpacity
-            onPress={openWorkspace}
-            style={s.headerButton}
-            accessibilityRole="button"
-            accessibilityLabel={seeJob}
-          >
-            <MaterialIcons name="info-outline" size={24} color={theme.text} />
-          </TouchableOpacity>
+          <View style={s.headerActions}>
+            {call.canShow ? (
+              <CallButton variant="icon" otherName={callName} onPress={() => call.open('thread_header')} testID="thread-call-button" />
+            ) : null}
+            <TouchableOpacity
+              onPress={openWorkspace}
+              style={s.headerButton}
+              accessibilityRole="button"
+              accessibilityLabel={seeJob}
+            >
+              <MaterialIcons name="info-outline" size={24} color={theme.text} />
+            </TouchableOpacity>
+          </View>
         }
         topBanner={topBanner}
         timelineItems={timelineItems}
@@ -784,6 +799,8 @@ function BountyThreadScreen() {
         // payment.") each repeat a timeline card built from the same row.
         hideServerMessages
       />
+
+      {call.element}
 
       {role === 'hunter' && (
         <SubmitWorkSheet
@@ -911,6 +928,7 @@ function makeStyles(t: AppTheme) {
     // Loading bar where the stage line goes, one line of text tall.
     bannerLoading: { flex: 1, height: 16, borderRadius: 6, backgroundColor: t.surfaceSecondary },
     headerButton: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
+    headerActions: { flexDirection: 'row', alignItems: 'center' },
     bannerAmount: { color: t.primaryLight, fontSize: 16, fontWeight: '800' },
     toolRow: { gap: 8, paddingHorizontal: 16 },
     startChat: {

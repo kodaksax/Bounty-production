@@ -15,6 +15,7 @@ import { Alert, StyleSheet, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { HunterStageScreen } from '../../../../components/hunter/hunter-stage-view';
 import { useHunterHelp } from '../../../../components/hunter/use-hunter-help';
+import { CallButton, useCallLauncher } from '../../../../components/calls';
 import { NotFoundScreen } from '../../../../components/not-found-screen';
 import { NoteBox, PosterButton } from '../../../../components/poster';
 import { useConfirmDialog, withdrawOfferCopy } from '../../../../components/poster/confirm-dialog';
@@ -259,6 +260,17 @@ export default function HunterFlowIndex() {
     }).view;
   }, [bounty, state, otherParty.name, requestStatus, requestRejectionSource, submission, hasDispute, cancellation, payingSlow]);
 
+  // Call the poster from the phone's own dialer, once hired and the money is
+  // held (the server decides; no button while the offer is pending, after it
+  // was declined, before funding, or once the job closed).
+  const posterId = bounty ? String((bounty as any).poster_id || (bounty as any).user_id || '') || null : null;
+  const call = useCallLauncher({
+    bountyId: routeBountyId,
+    otherUserId: posterId,
+    otherName: posterFirst ?? 'the poster',
+    onMessage: openThread,
+  });
+
   const onAction = useCallback(
     (key: HunterActionKey) => {
       if (!routeBountyId || !view) return;
@@ -363,6 +375,10 @@ export default function HunterFlowIndex() {
             : []
       }
     >
+      {call.canShow ? (
+        <CallButton variant="full" otherName={posterFirst ?? 'the poster'} onPress={() => call.open('job_page')} testID="hunter-call-poster" />
+      ) : null}
+      {call.element}
       {confirmDialog}
     </HunterStageScreen>
   );
