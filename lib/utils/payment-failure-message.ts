@@ -5,9 +5,12 @@
  * poster is told and what analytics records can never disagree. Every
  * message says what happened and what to do next.
  *
- * Fraud-flavoured decline codes (fraudulent, stolen_card, lost_card, ...)
- * are deliberately shown as an ordinary bank decline — Stripe's guidance,
- * and telling a fraudster which signal tripped helps them.
+ * decline_code `fraudulent` says the card can't be used on Bounty, and the
+ * card is blocked for the session (lib/services/payment-method-block.ts):
+ * payers kept retrying a card that could only be declined again. The copy
+ * still names no fraud signal. Other fraud-flavoured codes (stolen_card,
+ * lost_card, ...) are shown as an ordinary bank decline, per Stripe's
+ * guidance that telling a fraudster which signal tripped helps them.
  */
 
 import type { FailureEventProps } from './stripe-error';
@@ -29,6 +32,7 @@ export interface PaymentFailureMessageOptions {
   walletName?: 'Apple Pay' | 'Google Pay' | null;
 }
 
+const BLOCKED = new Set(['fraudulent']);
 const INSUFFICIENT = new Set(['insufficient_funds']);
 const ZIP = new Set(['incorrect_zip']);
 const CVC = new Set(['incorrect_cvc', 'invalid_cvc']);
@@ -66,6 +70,15 @@ export function describePaymentFailure(
   const tryAnother = wallet ? `Try another card or ${wallet}.` : 'Try another card.';
   const paidWithApplePay = failure?.payment_method_type === 'apple_pay';
 
+  // Together these read "This card can't be used on Bounty. Try a different
+  // card." No wallet suggestion: the copy is fixed.
+  if (failure?.retry_blocked || has(BLOCKED)) {
+    return {
+      title: "This card can't be used on Bounty.",
+      message: 'Try a different card.',
+      action: 'another_method',
+    };
+  }
   if (has(INSUFFICIENT)) {
     return {
       title: "This card doesn't have enough funds.",

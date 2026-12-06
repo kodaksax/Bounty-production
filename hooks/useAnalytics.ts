@@ -32,7 +32,8 @@ export function useAnalytics() {
    * Track an analytics event
    */
   const trackEvent = useCallback(
-    async (event: AnalyticsEvent, properties?: AnalyticsProperties) => {
+    // Not for payment_failed: it needs `flow` (see analyticsService.trackEvent).
+    async (event: Exclude<AnalyticsEvent, 'payment_failed'>, properties?: AnalyticsProperties) => {
       await analyticsService.trackEvent(event, properties);
     },
     []
