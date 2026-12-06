@@ -139,6 +139,18 @@ verify_jwt = false
 [functions.contact-support]
 verify_jwt = false
 
+# support-conversations: the app's PostHog Support chat. Verifies the user's
+# access token itself (auth.getUser) and also serves signed-out guests, who
+# have no JWT, so gateway verification must be off.
+[functions.support-conversations]
+verify_jwt = false
+
+# support-reply-webhook: called by a PostHog Workflow when the team replies.
+# PostHog cannot present a Supabase JWT; the X-Support-Webhook-Secret header
+# (SUPPORT_WEBHOOK_SECRET) is the authentication, checked fail-closed inside.
+[functions.support-reply-webhook]
+verify_jwt = false
+
 # completion: handles its own auth via supabaseAdmin.auth.getUser(token).
 [functions.completion]
 verify_jwt = false

@@ -2,6 +2,7 @@
 
 import { MaterialIcons } from '@expo/vector-icons';
 import { router } from 'expo-router';
+import { supportInboxHref } from '../lib/navigation/support';
 import { useMemo, useState } from 'react';
 import { Alert, ScrollView, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -20,7 +21,6 @@ import { SettingsRow } from './ui/settings-row';
 import { SettingsScreenHeader } from './ui/settings-screen-header';
 import { SettingsSection } from './ui/settings-section';
 import { CommunityGuidelinesScreen } from './settings/community-guidelines-screen';
-import { ContactSupportScreen } from './settings/contact-support-screen';
 import { FAQScreen } from './settings/faq-screen';
 import { FeedbackSupportScreen } from './settings/feedback-support-screen';
 import { HelpSupportScreen } from './settings/help-support-screen';
@@ -182,12 +182,13 @@ export function SettingsScreen({ onBack }: SettingsScreenProps = {}) {
     return (
       <HelpSupportScreen
         onBack={() => setPanel('root')}
-        onNavigateContact={() => setPanel('contact')}
+        // The support chat is its own route (it also opens from jobs and from a
+        // reply notification), pushed over Settings so Back lands here.
+        onNavigateContact={() => router.push(supportInboxHref('help_center') as never)}
         onNavigateTerms={() => setPanel('terms')}
         onNavigateFAQ={() => setPanel('faq')}
       />
     );
-  if (panel === 'contact') return <ContactSupportScreen onBack={() => setPanel('help')} />;
   if (panel === 'terms') return <TermsPrivacyScreen onBack={() => setPanel('help')} />;
   if (panel === 'faq') return <FAQScreen onBack={() => setPanel('help')} />;
   if (panel === 'feedback') return <FeedbackSupportScreen onBack={() => setPanel('root')} />;

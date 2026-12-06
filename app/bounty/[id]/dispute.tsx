@@ -1,7 +1,8 @@
 import { DisputeSubmissionForm } from 'components/dispute-submission-form';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useAuthContext } from 'hooks/use-auth-context';
-import { EMAIL_SUBJECTS, SUPPORT_EMAIL, SUPPORT_PHONE, SUPPORT_RESPONSE_TIMES, createSupportTel } from 'lib/constants/support';
+import { SUPPORT_PHONE, SUPPORT_RESPONSE_TIMES, createSupportTel } from 'lib/constants/support';
+import { supportContactHref } from 'lib/navigation/support';
 import { attachmentService } from 'lib/services/attachment-service';
 import { bountyService } from 'lib/services/bounty-service';
 import { cancellationService } from 'lib/services/cancellation-service';
@@ -15,7 +16,7 @@ import {
 } from 'lib/services/dispute-service';
 import { getDisputeReasonOptions } from 'lib/utils/dispute-reasons';
 import type { BountyCancellation, BountyDispute, LocalDisputeEvidence } from 'lib/types';
-import { AlertCircle, ArrowLeft, HelpCircle, Mail, Phone } from 'lucide-react-native';
+import { AlertCircle, ArrowLeft, HelpCircle, Mail, MessageCircle, Phone } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
@@ -294,9 +295,10 @@ function DisputeScreen() {
     }
   };
 
+  // The support chat with this job attached, instead of handing off to a mail
+  // app; Back returns here. The chat falls back to the email form itself.
   const handleContactSupport = () => {
-    const subject = bounty ? EMAIL_SUBJECTS.dispute(bounty.title) : EMAIL_SUBJECTS.general;
-    Linking.openURL(`mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(subject)}`);
+    router.push(supportContactHref({ entry: 'dispute', bountyId: bounty?.id != null ? String(bounty.id) : id ?? null, bountyTitle: bounty?.title ?? null }) as never);
   };
 
   const handleCallSupport = () => {
@@ -525,8 +527,8 @@ function DisputeScreen() {
                     onPress={handleContactSupport}
                     className="flex-row items-center bg-[#008E2A] px-3 py-2 rounded-lg"
                   >
-                    <Mail size={14} color="white" />
-                    <Text className="text-sm font-medium ml-1" style={{ color: theme.onPrimary }}>{SUPPORT_EMAIL}</Text>
+                    <MessageCircle size={14} color="white" />
+                    <Text className="text-sm font-medium ml-1" style={{ color: theme.onPrimary }}>Message support</Text>
                   </TouchableOpacity>
                   <TouchableOpacity accessibilityRole="button"
                     onPress={handleCallSupport}

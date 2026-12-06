@@ -299,7 +299,7 @@ export default function HunterPayoutScreen() {
 
   const contactSupport = React.useCallback(() => {
     if (!routeBountyId) return;
-    router.push({ pathname: '/support/contact', params: { bountyId: routeBountyId, bountyTitle: bounty?.title ?? '' } } as never);
+    router.push({ pathname: '/support/contact', params: { entry: 'hunter_payout', bountyId: routeBountyId, bountyTitle: bounty?.title ?? '' } } as never);
   }, [routeBountyId, bounty?.title, router]);
 
   const help = useHunterHelp({

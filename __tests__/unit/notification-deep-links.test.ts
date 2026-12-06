@@ -294,3 +294,30 @@ describe('resolveNotificationDeepLink: rating_reminder', () => {
     expect(action).toEqual({ kind: 'route', path: '/postings/abc-123?openReview=true' });
   });
 });
+
+// PostHog Support: "Bounty support replied" (support-reply-webhook) opens that
+// conversation, never the poster↔hunter chat and never the action sheet.
+describe('resolveNotificationDeepLink: support_reply', () => {
+  test('opens the support conversation', () => {
+    expect(resolveNotificationDeepLink({ type: 'support_reply', data: { ticketId: 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d' } })).toEqual({
+      kind: 'route',
+      path: '/support/a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d',
+    });
+    expect(categoryForNotificationType('support_reply')).toBe('messages');
+  });
+
+  test('without a ticket id, the support list', () => {
+    expect(resolveNotificationDeepLink({ type: 'support_reply', data: {} })).toEqual({ kind: 'route', path: '/support' });
+  });
+
+  test('a conversationId never sends it to the job chat', () => {
+    expect(resolveNotificationDeepLink({ type: 'support_reply', data: { ticketId: 't', conversationId: 'c' } })).toEqual({
+      kind: 'route',
+      path: '/support/t',
+    });
+  });
+
+  test('no Reply/Accept action sheet', () => {
+    expect(supportsActionSheet({ type: 'support_reply' })).toBe(false);
+  });
+});
