@@ -41,6 +41,7 @@ import { useAppThemeContext } from 'lib/themes/AppThemeContext';
 import { validateContactInfo, validateDescription } from 'lib/utils/bounty-validation';
 import { describePublishError } from 'app/services/bountyPublishErrors';
 import { describeBountyUpdateError } from 'lib/services/bounty-update-error';
+import { SEARCH_FALLBACK_ENTRY_POINT } from 'lib/utils/search-post-fallback';
 import { createForegroundTimer, getMonotonicNow } from 'lib/utils/foreground-timer';
 import { useWallet } from 'lib/wallet-context';
 import { useEffect, useRef, useState } from 'react';
@@ -159,6 +160,10 @@ export function CreateBountyFlow({
   // it isn't showing. Set at most once per flow instance, when the poster
   // arrives with a saved draft that is already past step 1.
   const [resumePromptStep, setResumePromptStep] = useState<number | null>(null);
+  // Search's "Post this" arrives with the title already filled from the
+  // query, so step 1 opens on the details field (with the "when" chips) as
+  // the flow opens. Cleared once StepTask has asked for the focus.
+  const [focusDetailOnOpen, setFocusDetailOnOpen] = useState(false);
   // Set right before a resume jump so the step-view effect doesn't report it
   // as post_step_completed — the poster skipped those steps, not finished
   // them, in this visit.
@@ -672,6 +677,7 @@ export function CreateBountyFlow({
     stepTimerRef.current.start();
     stepBackgroundMsRef.current = 0;
     backgroundedAtRef.current = appStateRef.current === 'active' ? null : getMonotonicNow();
+    if (entryPoint === SEARCH_FALLBACK_ENTRY_POINT && currentStepRef.current === 1) setFocusDetailOnOpen(true);
     if (deliberateTapRef.current) {
       analyticsService.trackEvent('composer_opened', {
         // Always 'poster': it names the composer's side of the marketplace,
@@ -976,6 +982,8 @@ export function CreateBountyFlow({
                 onNext={handleNext}
                 onFieldFocus={handleFieldFocused}
                 telemetry={isActive ? telemetryRef.current : undefined}
+                focusDetailOnOpen={focusDetailOnOpen && isActive}
+                onFocusDetailOnOpenDone={() => setFocusDetailOnOpen(false)}
                 // Off-screen outside the pager, tinting would turn the status
                 // bar green over whichever screen is actually showing.
                 tintStatusBar={isEmailVerified && (isActive || inTabPager)}

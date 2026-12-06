@@ -805,3 +805,46 @@ With the flag on, that includes the first edit of a written-in example.
 in the 14 days after release, and whether the same person and session reached
 `post_step_completed` step 1. Baseline 2026-11-26..12-02: 0 of 4 people
 (7 taps).
+
+# "When do you need it?" chips — 2026-12-04
+
+No flag. Code: `app/screens/CreateBounty/quick/whenChips.ts`,
+`app/screens/CreateBounty/quick/StepTask.tsx`.
+
+Under step 1's details field ("What exactly, and when?") five chips: Today,
+Tomorrow, This weekend, Any day this week, I'll say a time. A chip writes
+the chosen time into the details as editable text: "<title>, tomorrow." into
+empty details, or the phrase added once at the end of details already
+written. A second chip swaps the earlier phrase in place; it never adds a
+second one. "I'll say a time" only focuses the field. Nothing is padded to
+reach the 20-character minimum, which is unchanged.
+
+## `post_when_chip_tapped` (new)
+
+| Property | Values |
+| --- | --- |
+| `chip` | `today`, `tomorrow`, `this_weekend`, `this_week`, `say_time` |
+| `details_length_after` | Trimmed length of the details after the tap. Numbers only, never the text. |
+| `surface`, `composer_screen` | `create_flow`, `composer_task` |
+
+It retires no event. `post_chip_tapped` counts template taps and feeds the
+composer-template-details query, so a when-chip there would inflate it. A
+chip tap that writes text is also a `description` edit for
+`post_step_abandoned`'s `last_field` / `fields_touched`.
+
+## Search's "Post this" focuses the details
+
+With `entry_point: 'search_fallback'` the composer now focuses the details
+field about 300 ms after it opens. That focus is the app's, so it sends no
+`post_field_focused` and doesn't count as the start for `bounty_started`.
+The poster's first tap, keystroke or chip still does.
+
+## Done-when query
+
+`scripts/ops/post-when-chips-14d.sql`: external composer visits whose first
+step-1 interaction was the title or details field, with no template tap in
+the session, for the 14 days before and after release, and how many reached
+`post_step_completed` step 1. Also split by `search_fallback` and by whether
+a when-chip was tapped. A Search start where the poster types straight into
+the focused field sends no `post_field_focused`; count those from
+`bounty_started` with `entry_point: 'search_fallback'`.
