@@ -314,6 +314,24 @@ await db.exec(BACKFILL);
 const gateAfter = await gateErrors();
 check('deploy gate PASSES once both migrations are applied', gateAfter.length === 0, gateAfter);
 
+// The gate above checks only this change's own entries. The whole manifest
+// must also hold after the migrations: an entry for a signature they drop
+// (admin_apply_balance_adjustment's old 6-argument form) would fail the
+// production check forever and block every edge deploy. Every manifest
+// signature of a function these migrations create or drop must exist.
+const touchedNames = new Set(
+  [...`${MIGRATION}\n${BACKFILL}`.matchAll(/(?:CREATE(?: OR REPLACE)?|DROP) FUNCTION(?: IF EXISTS)? public\.([a-z0-9_]+)\s*\(/gi)]
+    .map((m) => m[1].toLowerCase())
+);
+const liveSignatures = new Set(
+  (await db.query(`SELECT p.oid::regprocedure::text AS s FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public'`))
+    .rows.map((r) => r.s.replace(/^public\./, '').replace(/, /g, ','))
+);
+const staleManifest = MANIFEST.functions
+  .map((f) => f.signature)
+  .filter((sig) => touchedNames.has(sig.slice(0, sig.indexOf('(')).toLowerCase()) && !liveSignatures.has(sig));
+check('no rls-manifest entry names a signature the migrations removed', staleManifest.length === 0, staleManifest);
+
 check('every withdrawable_balance is 0 straight after the schema migration',
   (await sup(`SELECT count(*)::int n FROM public.profiles WHERE withdrawable_balance <> 0`))[0].n === 0);
 
