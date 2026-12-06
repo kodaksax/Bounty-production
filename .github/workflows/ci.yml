@@ -25,9 +25,15 @@ jobs:
       checks: write
 
     strategy:
+      # One leg failing used to cancel the other, which then reported
+      # "cancelled" and verified nothing. Each leg reports its own result.
+      fail-fast: false
       matrix:
         node-version: [18.x, 20.x]
 
+    # Each check below runs once install and build succeeded, even if an
+    # earlier check failed: a type error must not hide the test results (the
+    # job still fails). `!cancelled()` keeps a manual cancel working.
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -42,6 +48,7 @@ jobs:
         run: npm ci --legacy-peer-deps
 
       - name: Build workspace packages
+        id: build
         run: npm run build
 
       - name: Validate environment variables
@@ -56,14 +63,15 @@ jobs:
       # ESLint runs once, in the Lint Code job (which now gates).
 
       - name: Run type check
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: npm run type-check --if-present
-        # continue-on-error: true
 
       # `type-check` above covers only the workspace packages. This checks the
       # app itself (app/, components/, lib/, hooks/ ...), which had no CI type
       # check at all — a TS2769 in components/instant-cash-out-screen.tsx
       # reached main that way (2026-10-20).
       - name: Type check the app
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: npx tsc --noEmit -p tsconfig.json
 
       # Test files were never type-checked: tsconfig.json excludes them and
@@ -72,7 +80,7 @@ jobs:
       # recorded in scripts/ci/tsc-tests-baseline.json; this fails on any NEW
       # error. Type results do not depend on the Node version, so one leg runs it.
       - name: Type check the test files (fails on new errors)
-        if: matrix.node-version == '20.x'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.node-version == '20.x' }}
         run: node scripts/ci/tsc-tests-ratchet.mjs
 
       # One run of the whole suite: unit, component, integration and e2e.
@@ -85,13 +93,15 @@ jobs:
       # real STRIPE_SECRET_KEY / STRIPE_WEBHOOK_SECRET used to be handed to PR
       # code here for nothing.
       - name: Run the full Jest suite (unit, component, integration, e2e) with coverage
+        id: jest
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: npm run test:ci -- --json --testLocationInResults --outputFile=jest-results.json
         env:
           NODE_ENV: test
 
       # Names every skipped and todo test, so "passed" cannot hide "never ran".
       - name: Summarize what the tests verified and what they skipped
-        if: always()
+        if: ${{ !cancelled() && steps.jest.outcome != 'skipped' }}
         run: node scripts/ci/jest-summary.mjs jest-results.json "Jest (Node ${{ matrix.node-version }})"
 
       - name: Upload coverage to Codecov

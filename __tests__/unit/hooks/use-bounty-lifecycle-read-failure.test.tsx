@@ -133,7 +133,7 @@ describe('useBountyLifecycle read failures', () => {
 describe('acceptSnapshot', () => {
   const base = {
     key: 'b1|poster-1',
-    error: null,
+    error: null as string | null,
     role: 'poster' as const,
     otherParty: { id: null, name: null, avatar: null },
     applicationCount: 0,
