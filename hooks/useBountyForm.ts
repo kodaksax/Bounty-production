@@ -309,20 +309,11 @@ export function useBountyForm({
                   bountyId: String(bounty.id),
                   architecture: paymentArchitectureVersion === 3 ? 'v3' : 'v2',
                   stage: 'create_or_confirm',
-                  ...failureEventProps(escrowError),
+                  ...failureEventProps(escrowError, { flow: 'bounty_publish' }),
                 })
               } catch {
                 /* analytics is best-effort */
               }
-            try {
-              await analyticsService.trackEvent('payment_failed', {
-                bountyId: String(bounty.id),
-                architecture: paymentArchitectureVersion === 3 ? 'v3' : 'v2',
-                stage: 'create_or_confirm',
-                ...failureEventProps(escrowError, { flow: 'bounty_publish' }),
-              })
-            } catch {
-              /* analytics is best-effort */
             }
             // Cancels the PaymentIntent, or refunds it if it was captured.
             let paymentReleased = false
@@ -381,20 +372,11 @@ export function useBountyForm({
                   bountyId: String(bounty.id),
                   architecture: 'v1',
                   stage: 'create_escrow',
-                  ...failureEventProps(escrowError),
+                  ...failureEventProps(escrowError, { flow: 'bounty_publish' }),
                 })
               } catch {
                 /* analytics is best-effort */
               }
-            try {
-              await analyticsService.trackEvent('payment_failed', {
-                bountyId: String(bounty.id),
-                architecture: 'v1',
-                stage: 'create_escrow',
-                ...failureEventProps(escrowError, { flow: 'bounty_publish' }),
-              })
-            } catch {
-              /* analytics is best-effort */
             }
             if (funding === 'not_funded') {
               // Nothing is held: undo the post through the same path as a

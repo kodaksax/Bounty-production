@@ -132,7 +132,7 @@ export function useSocialAuth() {
         stage: 'google_token_exchange',
         prompt_kind: promptKind,
       });
-      const { error: authError } = await runAuthStageWithTimeout({
+      const { data: googleData, error: authError } = await runAuthStageWithTimeout({
         correlationId,
         stage: 'social-auth:google-signInWithIdToken',
         timeoutMs: AUTH_RETRY_CONFIG.SOCIAL_AUTH_TIMEOUT,
@@ -144,6 +144,7 @@ export function useSocialAuth() {
         metadata: { surface: 'useSocialAuth' },
       });
       if (authError) throw authError;
+      if (sendToMfaChallengeIfRequired(googleData?.session)) return;
       setGoogleSessionReady(true);
     } catch (e: any) {
       const timedOut = e?.code === 'AUTH_STAGE_TIMEOUT';
@@ -246,37 +247,6 @@ export function useSocialAuth() {
       // Same reuse-over-regenerate rule as above — this is the same user
       // attempt continuing into the token-exchange stage, not a new one.
       const correlationId = googleCorrelationIdRef.current ?? generateCorrelationId('social_google');
-      try {
-        posthogCapture('AUTH_ATTEMPT_STARTED', {
-          correlation_id: correlationId,
-          method: 'google',
-          stage: 'google_token_exchange',
-        });
-        const { data: googleData, error: authError } = await runAuthStageWithTimeout({
-          correlationId,
-          stage: 'social-auth:google-signInWithIdToken',
-          timeoutMs: AUTH_RETRY_CONFIG.SOCIAL_AUTH_TIMEOUT,
-          run: () =>
-            supabase.auth.signInWithIdToken({
-              provider: 'google',
-              token: idToken,
-            }),
-          metadata: { surface: 'useSocialAuth' },
-        });
-        if (authError) throw authError;
-        if (sendToMfaChallengeIfRequired(googleData?.session)) return;
-        setGoogleSessionReady(true);
-      } catch (e: any) {
-        setError(getAuthErrorMessage(e));
-        posthogCapture('AUTH_ATTEMPT_FAILED', {
-          correlation_id: correlationId,
-          method: 'google',
-          error_code: e?.code ?? 'unknown',
-          outcome: e?.code === 'AUTH_STAGE_TIMEOUT' ? 'timed_out' : 'rejected',
-        });
-      } finally {
-        setLoading(false);
-      }
       await exchangeGoogleIdToken(idToken, correlationId, 'browser');
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps

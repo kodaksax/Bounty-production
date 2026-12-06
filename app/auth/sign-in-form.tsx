@@ -30,16 +30,15 @@ import {
     clearEmailCodeHandoff,
     EMAIL_CODE_PATTERN,
     emailCodeRejectedMessage,
-    emailCodeWaitMessage,
     emailCodeSendErrorMessage,
     type EmailCodeSource,
     peekEmailCodeHandoff,
     requestEmailSignInCode,
     verifyEmailSignInCode,
 } from '../../lib/auth/email-code-sign-in';
+import { shouldUseNativeGoogleSignIn, signInWithNativeGoogle } from '../../lib/auth/google-native';
 import { assessSessionMfa } from '../../lib/auth/mfa-gate';
 import { signOutOnThisDevice } from '../../lib/auth/sign-out';
-import { shouldUseNativeGoogleSignIn, signInWithNativeGoogle } from '../../lib/auth/google-native';
 import {
     APPLE_CANCELED_CODE,
     describeAuthError,
@@ -1086,6 +1085,14 @@ export function SignInForm() {
 
       if (error) throw error;
       if (data.session) {
+        // Two-factor accounts complete the challenge before anything else.
+        if (assessSessionMfa(data.session) !== 'satisfied') {
+          navigateToMfa();
+          try {
+            markInitialNavigationDone();
+          } catch {}
+          return;
+        }
         console.log('[google] Sign-in successful, checking profile');
 
         // Profile check to determine onboarding status

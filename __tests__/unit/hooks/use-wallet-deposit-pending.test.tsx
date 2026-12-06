@@ -54,7 +54,7 @@ beforeEach(() => {
 });
 
 async function setup() {
-  const hook = renderHook(() => useWalletDeposit());
+  const hook = renderHook(() => useWalletDeposit({ flow: 'wallet_deposit' }));
   // Let the mount-time availability checks settle.
   await act(async () => {});
   return hook;

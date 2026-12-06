@@ -267,9 +267,9 @@ export const StripeProvider: React.FC<StripeProviderProps> = ({ children }) => {
     amount: number,
     options: { flow: PaymentFlow; userId?: string; purpose?: string; paymentMethodId?: string }
   ): Promise<ProcessPaymentResult> => {
+    const { flow } = options;
     // Set once the intent exists: from then on a failure may hide a charge.
     let paymentIntentId: string | undefined;
-    const { flow } = options;
     try {
       setLoadingSafe(true);
       clearError();

@@ -13,7 +13,7 @@ describe('describePaymentFailure: unverified outcomes', () => {
     '%s asks the payer to check, and does not say it failed',
     (code) => {
       const copy = describePaymentFailure(
-        failureEventProps({ type: 'invalid_request_error', code, message: 'x' }, 'unknown', 'card'),
+        failureEventProps({ type: 'invalid_request_error', code, message: 'x' }, { flow: 'wallet_deposit', paymentMethodType: 'card' }),
         { walletName: 'Apple Pay' }
       );
       expect(copy).toEqual({
@@ -27,7 +27,7 @@ describe('describePaymentFailure: unverified outcomes', () => {
 
   test('a dropped connection does not claim nothing was charged', () => {
     const copy = describePaymentFailure(
-      failureEventProps({ type: 'api_connection_error', message: 'offline' })
+      failureEventProps({ type: 'api_connection_error', message: 'offline' }, { flow: 'wallet_deposit' })
     );
     expect(copy.message).not.toMatch(/Nothing was charged/i);
     expect(copy.action).toBe('retry');
@@ -35,14 +35,14 @@ describe('describePaymentFailure: unverified outcomes', () => {
 
   test("a bank's processing_error decline still says nothing was charged", () => {
     const copy = describePaymentFailure(
-      failureEventProps({ type: 'card_error', code: 'processing_error', message: 'x' })
+      failureEventProps({ type: 'card_error', code: 'processing_error', message: 'x' }, { flow: 'wallet_deposit' })
     );
     expect(copy.message).toContain('Nothing was charged');
   });
 
   test('no SDK on the device: refused before Stripe, so nothing was charged', () => {
     const copy = describePaymentFailure(
-      failureEventProps({ type: 'api_error', code: 'sdk_unavailable', message: 'x' })
+      failureEventProps({ type: 'api_error', code: 'sdk_unavailable', message: 'x' }, { flow: 'wallet_deposit' })
     );
     expect(copy.title).toBe("Card payments aren't available here right now.");
     expect(copy.message).toContain('Nothing was charged');

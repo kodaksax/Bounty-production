@@ -429,7 +429,7 @@ class StripeService {
         } catch (confirmError) {
           // An error is not proof that nothing was charged: the response can be
           // lost after Stripe took the money. Stripe's own record decides.
-          paymentIntent = await this.settleConfirmError(paymentIntentClientSecret, confirmError);
+          paymentIntent = await this.settleConfirmError(paymentIntentClientSecret, confirmError, flow);
         }
       } else if (!__DEV__) {
         // Nothing can be confirmed without the SDK, so nothing was charged.
@@ -492,16 +492,10 @@ class StripeService {
         await analyticsService.trackEvent('payment_failed', {
           paymentMethodId,
           payment_intent_id: getPaymentIntentIdFromClientSecret(paymentIntentClientSecret),
-          ...failureEventProps(error, 'unknown', 'card'),
+          ...failureEventProps(error, { flow, paymentMethodType: 'card' }),
           stage: 'confirm',
         });
       }
-      await analyticsService.trackEvent('payment_failed', {
-        paymentMethodId,
-        payment_intent_id: getPaymentIntentIdFromClientSecret(paymentIntentClientSecret),
-        ...failureEventProps(error, { flow, paymentMethodType: 'card' }),
-        stage: 'confirm',
-      });
 
       await performanceService.endMeasurement('payment_confirm', {
         success: false,
@@ -618,7 +612,8 @@ class StripeService {
    */
   private async settleConfirmError(
     paymentIntentClientSecret: string,
-    confirmError: unknown
+    confirmError: unknown,
+    flow: PaymentFlow
   ): Promise<StripePaymentIntent> {
     const paymentIntentId =
       getPaymentIntentIdFromClientSecret(paymentIntentClientSecret) ??
@@ -626,6 +621,7 @@ class StripeService {
     const retrieved = await this.readLastPaymentFailure(
       paymentIntentClientSecret,
       paymentIntentId,
+      flow,
       'card'
     );
     const status = retrieved?.status;
@@ -885,6 +881,7 @@ class StripeService {
   private async readLastPaymentFailure(
     clientSecret: string,
     paymentIntentId: string,
+    flow: PaymentFlow,
     method: PaymentMethodTypeTag = 'payment_sheet'
   ): Promise<{
     status?: StripePaymentIntent['status'];
@@ -892,8 +889,6 @@ class StripeService {
     currency?: string;
     failure: FailureEventProps | null;
   } | null> {
-    flow: PaymentFlow
-  ): Promise<{ status?: StripePaymentIntent['status']; failure: FailureEventProps | null } | null> {
     try {
       const sdk = stripeSdk.getSDK();
       if (!sdk?.retrievePaymentIntent) return null;
@@ -924,8 +919,7 @@ class StripeService {
         failure: failureFromLastPaymentError(
           paymentIntent?.lastPaymentError,
           paymentIntentId,
-          method
-          'payment_sheet',
+          method,
           flow
         ),
       };
@@ -1132,17 +1126,7 @@ class StripeService {
       // Confirmed once, never retried: a confirm whose response was lost may
       // already have charged the card, and a second confirm cannot tell.
       // confirmPayment reads the intent back instead.
-      const result = await this.confirmPayment(paymentIntentClientSecret, paymentMethodId, authToken);
-      const result = await withPaymentRetry(
-        async () => {
-          return await this.confirmPayment(paymentIntentClientSecret, paymentMethodId, authToken, flow);
-        },
-        {
-          maxRetries: 2, // Fewer retries for confirmation
-          baseDelayMs: 2000,
-          maxDelayMs: 5000,
-        }
-      );
+      const result = await this.confirmPayment(paymentIntentClientSecret, paymentMethodId, authToken, flow);
 
       return result;
     } catch (error) {

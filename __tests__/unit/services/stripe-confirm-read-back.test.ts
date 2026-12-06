@@ -95,7 +95,7 @@ describe('confirmPaymentSecure reads the intent back instead of re-confirming', 
       paymentIntent: { status: 'Succeeded', amount: 2000, currency: 'usd', lastPaymentError: null },
     });
 
-    const result = await stripeService.confirmPaymentSecure(SECRET, 'pm_1');
+    const result = await stripeService.confirmPaymentSecure(SECRET, 'pm_1', undefined, { flow: 'wallet_deposit' });
 
     expect(result.status).toBe('succeeded');
     expect(result.id).toBe('pi_card123');
@@ -118,7 +118,7 @@ describe('confirmPaymentSecure reads the intent back instead of re-confirming', 
       paymentIntent: { status: 'Succeeded', lastPaymentError: null },
     });
 
-    await expect(stripeService.confirmPaymentSecure(SECRET, 'pm_1')).resolves.toMatchObject({
+    await expect(stripeService.confirmPaymentSecure(SECRET, 'pm_1', undefined, { flow: 'wallet_deposit' })).resolves.toMatchObject({
       status: 'succeeded',
     });
   });
@@ -129,7 +129,7 @@ describe('confirmPaymentSecure reads the intent back instead of re-confirming', 
       paymentIntent: { status: 'Processing', lastPaymentError: null },
     });
 
-    await expect(stripeService.confirmPaymentSecure(SECRET, 'pm_1')).resolves.toMatchObject({
+    await expect(stripeService.confirmPaymentSecure(SECRET, 'pm_1', undefined, { flow: 'wallet_deposit' })).resolves.toMatchObject({
       status: 'processing',
     });
     expect(eventsNamed('payment_failed')).toHaveLength(0);
@@ -149,18 +149,22 @@ describe('confirmPaymentSecure reads the intent back instead of re-confirming', 
       },
     });
 
-    await expect(stripeService.confirmPaymentSecure(SECRET, 'pm_1')).rejects.toMatchObject({
+    await expect(stripeService.confirmPaymentSecure(SECRET, 'pm_1', undefined, { flow: 'wallet_deposit' })).rejects.toMatchObject({
       type: 'card_error',
       decline_code: 'insufficient_funds',
     });
-    expect(eventsNamed('payment_failed')[0]).toMatchObject({ decline_code: 'insufficient_funds' });
+    // The decline recorded on the intent, tagged with the caller's money flow.
+    expect(eventsNamed('payment_failed')[0]).toMatchObject({
+      decline_code: 'insufficient_funds',
+      flow: 'wallet_deposit',
+    });
   });
 
   test('an unreadable result is PAYMENT_OUTCOME_UNKNOWN, confirmed once, and not counted as a decline', async () => {
     mockSdk.confirmPayment = jest.fn().mockResolvedValue(lostResponse);
     mockSdk.retrievePaymentIntent = jest.fn().mockRejectedValue(new Error('offline'));
 
-    const error = await stripeService.confirmPaymentSecure(SECRET, 'pm_1').catch((e) => e);
+    const error = await stripeService.confirmPaymentSecure(SECRET, 'pm_1', undefined, { flow: 'wallet_deposit' }).catch((e) => e);
 
     expect(isPaymentOutcomeUnknown(error)).toBe(true);
     expect(error.code).toBe(PAYMENT_OUTCOME_UNKNOWN);
@@ -175,7 +179,7 @@ describe('confirmPaymentSecure reads the intent back instead of re-confirming', 
       paymentIntent: { status: 'Succeeded', lastPaymentError: null },
     });
 
-    await expect(stripeService.confirmPaymentSecure(SECRET, 'pm_1')).resolves.toMatchObject({
+    await expect(stripeService.confirmPaymentSecure(SECRET, 'pm_1', undefined, { flow: 'wallet_deposit' })).resolves.toMatchObject({
       status: 'succeeded',
     });
     expect(mockSdk.confirmPayment).toHaveBeenCalledTimes(1);
@@ -193,7 +197,7 @@ describe('confirmPaymentSecure reads the intent back instead of re-confirming', 
       },
     });
 
-    const error = await stripeService.confirmPaymentSecure(SECRET, 'pm_1').catch((e) => e);
+    const error = await stripeService.confirmPaymentSecure(SECRET, 'pm_1', undefined, { flow: 'wallet_deposit' }).catch((e) => e);
     expect(isPaymentOutcomeUnknown(error)).toBe(false);
     expect(error).toMatchObject({ decline_code: 'generic_decline' });
   });
@@ -203,7 +207,7 @@ describe('no SDK outside development (PAY-03)', () => {
   test('confirmPayment refuses instead of reporting a fabricated success', async () => {
     (global as any).__DEV__ = false;
 
-    const error = await stripeService.confirmPayment(SECRET, 'pm_1').catch((e) => e);
+    const error = await stripeService.confirmPayment(SECRET, 'pm_1', undefined, 'wallet_deposit').catch((e) => e);
 
     expect(error).toMatchObject({ code: 'sdk_unavailable', retryable: false });
     expect(eventsNamed('payment_completed')).toHaveLength(0);
