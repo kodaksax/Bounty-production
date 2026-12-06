@@ -1,7 +1,7 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 // Polyfill is now imported in index.js to ensure it's loaded as early as possible
 import { createAuthSessionStorageAdapter } from './auth-session-storage';
-import { config } from './config';
+import { config, configDiagnostics } from './config';
 import { checkEnvironmentIntegrity } from './config/env-guard';
 import { authFetchWithTimeout } from './utils/auth-fetch';
 
@@ -106,7 +106,18 @@ async function initSupabase(): Promise<void> {
   // Reaching here means the environment guard passed. If the app is genuinely
   // unconfigured (local dev / test with intentionally-absent env and no build
   // channel), keep the inert stub without throwing so those flows still work.
-  if (!isSupabaseConfigured) return;
+  if (!isSupabaseConfigured) {
+    const rejected = configDiagnostics?.supabaseRejectedSources ?? [];
+    if (rejected.length > 0) {
+      // eslint-disable-next-line no-console
+      console.warn(
+        '[supabase] Not configured: every Supabase env source held an unusable value ' +
+          `(${rejected.join(', ')}). ` +
+          'Check EXPO_PUBLIC_SUPABASE_URL / EXPO_PUBLIC_SUPABASE_ANON_KEY for this build.'
+      );
+    }
+    return;
+  }
 
   // Add safe, non-secret context to Sentry (best-effort) so errors during
   // early startup include whether Supabase envs were present.

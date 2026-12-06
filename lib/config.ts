@@ -16,8 +16,13 @@ function sanitizeEnv(value?: string | null): string | undefined {
   if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) {
     v = v.slice(1, -1).trim();
   }
+  // An unresolved placeholder such as "${STAGING_SUPABASE_URL}" (eas.json env
+  // naming a variable no EAS environment defines) is not a value.
+  if (/^\$\{?[A-Z0-9_]+\}?$/i.test(v)) return undefined;
   return v === '' ? undefined : v;
 }
+
+const HTTP_URL = /^https?:\/\/[^\s/]+/i;
 
 type FallbackSource = 'EXPO_PUBLIC' | 'FALLBACK' | 'EXTRA' | null;
 
@@ -46,8 +51,55 @@ function resolveWithFallback(
   return { value: '', source: null };
 }
 
-const supabaseUrl   = resolveWithFallback('EXPO_PUBLIC_SUPABASE_URL', 'SUPABASE_URL');
-const supabaseAnon  = resolveWithFallback('EXPO_PUBLIC_SUPABASE_ANON_KEY', 'SUPABASE_ANON_KEY');
+/**
+ * Supabase URL / anon key resolution.
+ *
+ * These MUST be read with static `process.env.EXPO_PUBLIC_*` member access:
+ * babel-preset-expo only inlines that exact form (production bundles) or routes
+ * it through Expo's env module (development). The computed
+ * `process.env[primaryKey]` used by resolveWithFallback is never inlined, so in
+ * a `dev=false` bundle it is always undefined and the URL silently came from
+ * whatever `Constants.expoConfig.extra` the manifest carried. A non-URL there
+ * crashed createClient ("Invalid supabaseUrl: Must be a valid HTTP or HTTPS
+ * URL") and left the app on the signed-out stub.
+ *
+ * Each candidate is checked; one that is not a usable value is skipped (and
+ * recorded in configDiagnostics) so a bad source can't shadow a good one.
+ */
+const rejectedSupabaseSources: string[] = [];
+
+function resolveSupabaseValue(
+  candidates: Array<[Exclude<FallbackSource, null>, string | null | undefined]>,
+  isValid: (v: string) => boolean,
+  label: string
+): { value: string; source: FallbackSource } {
+  for (const [source, raw] of candidates) {
+    const v = sanitizeEnv(raw);
+    if (!v) continue;
+    if (isValid(v)) return { value: v, source };
+    rejectedSupabaseSources.push(`${label}:${source}`);
+  }
+  return { value: '', source: null };
+}
+
+const supabaseUrl = resolveSupabaseValue(
+  [
+    ['EXPO_PUBLIC', process.env.EXPO_PUBLIC_SUPABASE_URL],
+    ['FALLBACK', process.env.SUPABASE_URL],
+    ['EXTRA', fromExtra('EXPO_PUBLIC_SUPABASE_URL')],
+  ],
+  v => HTTP_URL.test(v),
+  'url'
+);
+const supabaseAnon = resolveSupabaseValue(
+  [
+    ['EXPO_PUBLIC', process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY],
+    ['FALLBACK', process.env.SUPABASE_ANON_KEY],
+    ['EXTRA', fromExtra('EXPO_PUBLIC_SUPABASE_ANON_KEY')],
+  ],
+  v => !/\s/.test(v),
+  'anonKey'
+);
 const apiBaseUrl    = resolveWithFallback('EXPO_PUBLIC_API_URL', 'EXPO_PUBLIC_API_BASE_URL');
 const paymentArchitectureVersion = resolveWithFallback(
   'EXPO_PUBLIC_PAYMENT_ARCHITECTURE_VERSION',
@@ -70,6 +122,8 @@ export const configDiagnostics = {
   supabaseUrlPrefix:    supabaseUrl.value ? supabaseUrl.value.substring(0, 40) : '(not set)',
   /** Whether the anon key was resolved (never logs the key itself). */
   supabaseAnonResolved: !!supabaseAnon.value,
+  /** Sources skipped because their value was unusable, e.g. "url:EXTRA". Names only. */
+  supabaseRejectedSources: rejectedSupabaseSources,
   apiBaseUrlPrefix:     apiBaseUrl.value  ? apiBaseUrl.value.substring(0, 40)  : '(not set)',
 };
 
