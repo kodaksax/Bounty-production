@@ -66,8 +66,8 @@ const nextDisabled = (getByLabelText: (l: string) => any) =>
  */
 function focusRecorder() {
   const focused: string[] = [];
-  const createNodeMock = (element: { props: { accessibilityLabel?: string } }) => ({
-    focus: () => focused.push(element.props.accessibilityLabel ?? ''),
+  const createNodeMock = (element: React.ReactElement) => ({
+    focus: () => focused.push((element.props as { accessibilityLabel?: string }).accessibilityLabel ?? ''),
     scrollTo: jest.fn(),
   });
   return { focused, createNodeMock };
@@ -295,8 +295,8 @@ describe('StepTask template example as draft text (composer-template-details)', 
   it('writes the example into an empty field, focuses it and selects all of it', async () => {
     const focused: string[] = [];
     const selections: [number, number][] = [];
-    const createNodeMock = (element: { props: { accessibilityLabel?: string } }) => ({
-      focus: () => focused.push(element.props.accessibilityLabel ?? ''),
+    const createNodeMock = (element: React.ReactElement) => ({
+      focus: () => focused.push((element.props as { accessibilityLabel?: string }).accessibilityLabel ?? ''),
       setSelection: (start: number, end: number) => selections.push([start, end]),
       scrollTo: jest.fn(),
     });
