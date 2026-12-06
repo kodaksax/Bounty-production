@@ -106,6 +106,8 @@ export interface CheckoutSessionInput {
   nowSeconds: number
 }
 
+export const CHECKOUT_BUTTON_COLOR = '#00731f'
+
 export function buildCheckoutSessionParams(input: CheckoutSessionInput): Record<string, unknown> {
   const { mode, amount, title, description, email, customerPlan } = input
   const { successUrl, cancelUrl, pendingBountyId, metadata, nowSeconds } = input
@@ -116,6 +118,10 @@ export function buildCheckoutSessionParams(input: CheckoutSessionInput): Record<
     client_reference_id: pendingBountyId,
     metadata,
     expires_at: nowSeconds + 30 * 60,
+    // The Dashboard's live branding left the button grey. Per session, so it
+    // applies to website posts only. The darker brand green (bounty.css
+    // --c-green-press) keeps the button's white label at 6:1.
+    branding_settings: { button_color: CHECKOUT_BUTTON_COLOR },
   }
 
   if (mode === 'setup') {
@@ -130,13 +136,19 @@ export function buildCheckoutSessionParams(input: CheckoutSessionInput): Record<
         ? { customer: customerPlan.customerId }
         : { customer_email: email }),
       // Agreement to the later off-session charge, shown beside the button.
+      // Setup mode has no price on Stripe's page and its button just says
+      // "Save", so this line carries the amount. True to accept-bounty-request:
+      // a hire charges the shortfall (reward minus wallet), never more.
       custom_text: {
         submit: {
           message:
-            `You won't be charged today. We'll charge this card up to $${amount.toFixed(2)} ` +
-            `for "${title.slice(0, 100)}" only when you accept a hunter.`,
+            `$0 today: saving your card doesn't charge it. We charge it only when you accept ` +
+            `someone for "${title.slice(0, 100)}", and never more than $${amount.toFixed(2)}.`,
         },
       },
+      // Checkout otherwise leads with a large "Pay securely with Link" button,
+      // which reads as paying now (web checkout audit, 2026-12).
+      wallet_options: { link: { display: 'never' } },
       setup_intent_data: { metadata: { ...metadata, purpose: 'bounty_card_at_post' } },
       ...shared,
     }
