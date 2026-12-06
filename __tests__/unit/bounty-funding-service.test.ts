@@ -52,6 +52,7 @@ describe('bounty-funding-service (unit)', () => {
         alreadyFunded: false,
         posterBalance: 20,
         shortfall: 30,
+        known: true,
       });
     });
 
@@ -110,6 +111,25 @@ describe('bounty-funding-service (unit)', () => {
       await expect(svc.getBountyFundingRequirement('b4')).resolves.toMatchObject({
         requiresFunding: false,
       });
+    });
+
+    // The fallback says "already funded" so a take-down still tries the
+    // refund; a caller must be able to tell that from a real answer.
+    test.each([
+      ['an RPC error', jest.fn().mockResolvedValue({ data: null, error: { code: '57014', message: 'timeout' } })],
+      ['a thrown RPC', jest.fn().mockRejectedValue(new Error('network down'))],
+      ['no row', jest.fn().mockResolvedValue({ data: [], error: null })],
+      ['the RPC not deployed', jest.fn().mockResolvedValue({ data: null, error: { code: 'PGRST202', message: 'x' } })],
+    ])('marks the fallback as not known after %s', async (_label, rpc) => {
+      const svc = loadWith(rpc);
+      const req = await svc.getBountyFundingRequirement('b6');
+      expect(req.known).toBe(false);
+      expect(req.alreadyFunded).toBe(true);
+    });
+
+    test('marks a server answer as known', async () => {
+      const svc = loadWith(jest.fn().mockResolvedValue({ data: [DEFERRED_ROW], error: null }));
+      await expect(svc.getBountyFundingRequirement('b1')).resolves.toMatchObject({ known: true });
     });
 
     test('does not call Supabase at all when it is unconfigured', async () => {
@@ -182,6 +202,29 @@ describe('bounty-funding-service (unit)', () => {
       expect(svc().classifyAcceptFundingError(wrapped)).toBe('insufficient_funds');
     });
 
+    // POS-08: acceptRequest wraps the RPC's reason under a generic message
+    // and a 409; the reason must not be lost.
+    test("reads the server reason under acceptRequest's generic 409 message", () => {
+      const err: any = Object.assign(new Error('Bounty or request is no longer in the expected state'), {
+        status: 409,
+        rpc: { message: 'bounty_not_open' },
+      });
+      expect(svc().classifyAcceptFundingError(err)).toBe('state_conflict');
+    });
+
+    test.each([
+      ['accept_in_progress', 'state_conflict'],
+      ['request_not_found', 'state_conflict'],
+      ['network: Aborted', 'network'],
+    ])('%s -> %s', (message, expected) => {
+      expect(svc().classifyAcceptFundingError(new Error(message))).toBe(expected);
+    });
+
+    test('any 409 is a conflict, whatever the wording', () => {
+      const err = Object.assign(new Error('Something changed'), { status: 409 });
+      expect(svc().classifyAcceptFundingError(err)).toBe('state_conflict');
+    });
+
     test('is "unknown" rather than throwing for empty input', () => {
       expect(svc().classifyAcceptFundingError(null)).toBe('unknown');
       expect(svc().classifyAcceptFundingError(undefined)).toBe('unknown');
@@ -193,11 +236,21 @@ describe('bounty-funding-service (unit)', () => {
       const svc = loadWith(jest.fn());
       // The single most important property of this copy: a poster must never
       // be left believing a hunter is now working on an unpaid job.
-      for (const reason of ['insufficient_funds', 'not_funded', 'network', 'unknown'] as const) {
+      for (const reason of ['insufficient_funds', 'not_funded', 'unknown'] as const) {
         const { title, message } = svc.describeAcceptFundingFailure(reason);
         expect(title).toBeTruthy();
         expect(message.toLowerCase()).toMatch(/not been funded|hasn't been funded/);
       }
+    });
+
+    // POS-09: no answer means the hire may have happened. Saying "nobody has
+    // been assigned" invited a second hire.
+    test('a lost connection never claims the hire failed or was not charged', () => {
+      const svc = loadWith(jest.fn());
+      const { title, message } = svc.describeAcceptFundingFailure('network');
+      expect(title).toBe('Hire not confirmed');
+      expect(message).toMatch(/couldn't confirm/);
+      expect(message.toLowerCase()).not.toMatch(/not been funded|hasn't been funded|nobody|no hunter/);
     });
 
     test('returns copy for every known reason', () => {

@@ -71,6 +71,32 @@ export function emailCodeSendErrorMessage(error: unknown): string | null {
 }
 
 /**
+ * What to say when a code was refused. GoTrue answers a mistyped code and an
+ * expired one alike (403 otp_expired, "Token has expired or is invalid"); the
+ * generic mapper read that 403 as "Access Denied — you don't have
+ * permission". Null for errors that aren't about the code itself.
+ */
+export function emailCodeRejectedMessage(error: unknown): string | null {
+  const e = error as { code?: unknown; status?: unknown; message?: unknown } | null;
+  const code = String(e?.code ?? '');
+  const message = String(e?.message ?? '').toLowerCase();
+  if (code === 'session_missing_after_otp') {
+    return "We couldn't finish signing you in. Ask for a new code and try again.";
+  }
+  if (
+    code === 'otp_expired' ||
+    code === 'otp_disabled' ||
+    message.includes('token has expired') ||
+    message.includes('expired or is invalid') ||
+    message.includes('invalid otp') ||
+    message.includes('invalid token')
+  ) {
+    return "That code didn't work. Check it and try again, or ask for a new code.";
+  }
+  return null;
+}
+
+/**
  * Ask Supabase to email a sign-in code. Never creates an account: a typo'd
  * address must not silently make a second, empty one.
  */

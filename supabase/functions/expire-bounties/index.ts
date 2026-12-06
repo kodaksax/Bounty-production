@@ -60,7 +60,7 @@ Deno.serve(async (req: Request) => {
 
     if (rpcErr) {
       console.error('[expire-bounties] RPC error', rpcErr);
-      return jsonResponse({ error: rpcErr.message }, 500);
+      return jsonResponse({ error: 'Failed to enqueue expiry notifications' }, 500);
     }
 
     const rows = (enqueued as { outbox_id: string; bounty_id: string }[]) ?? [];

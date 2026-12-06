@@ -2343,11 +2343,23 @@ Deno.serve(async (req: Request) => {
             (await stripe.refunds.list({ charge: chargeId, limit: 100 })).data as unknown as RefundLike[]
         );
 
-        const { data: originalTx } = await supabase
+        // maybeSingle: "no wallet deposit" (a v2 bounty charge) is a normal
+        // answer, but a failed lookup is not — reading it as "no deposit"
+        // skipped apply_refund and marked the event processed, leaving the
+        // refunded money spendable. Throw so Stripe retries.
+        const { data: originalTx, error: originalTxErr } = await supabase
           .from('wallet_transactions')
           .select('user_id, amount')
           .eq('stripe_payment_intent_id', paymentIntentId)
-          .single();
+          .maybeSingle();
+        if (originalTxErr) {
+          console.error('[webhooks] charge.refunded: deposit lookup failed — letting Stripe retry', {
+            chargeId: charge.id,
+            paymentIntentId,
+            error: originalTxErr,
+          });
+          throw originalTxErr;
+        }
 
         if (originalTx) {
           const origTx = originalTx as Pick<WalletTransaction, 'user_id' | 'amount'>;
@@ -2425,22 +2437,27 @@ Deno.serve(async (req: Request) => {
                     updated_at: new Date().toISOString(),
                   });
 
-                  if (insertErr) {
-                    // If the insert conflicts (concurrent recording) or fails for
-                    // another reason, log it but do not rethrow — we want to
-                    // return success to Stripe to stop retries.
-                    console.error('[webhooks] Failed to insert failed refund wallet_transaction', {
+                  if (insertErr && (insertErr as { code?: string }).code !== '23505') {
+                    // Not recorded anywhere: acking would lose the only trace
+                    // that this refund was never taken off the wallet. Throw
+                    // so Stripe retries (23505 = an earlier delivery recorded it).
+                    logCritical('refund not applied (insufficient funds) and not recorded', {
                       refundId: refund.id,
                       chargeId: charge.id,
-                      error: insertErr,
+                      userId: origTx.user_id,
+                      code: (insertErr as { code?: string }).code ?? null,
                     });
+                    throw insertErr;
+                  } else if (insertErr) {
+                    console.log(
+                      `[webhooks] Failed refund ${refund.id} already recorded — duplicate delivery`
+                    );
                   } else {
                     console.log(
                       `[webhooks] Recorded failed refund wallet_transaction for refund ${refund.id} user ${origTx.user_id}`
                     );
                   }
                 } catch (insErr) {
-                  // Defensive: log and continue — do not throw so webhook returns 200
                   console.error(
                     '[webhooks] Exception while recording failed refund wallet_transaction',
                     {
@@ -2449,6 +2466,7 @@ Deno.serve(async (req: Request) => {
                       error: insErr,
                     }
                   );
+                  throw insErr;
                 }
 
                 // Do not rethrow; we've recorded the failure so Stripe can stop retrying.
@@ -2523,17 +2541,55 @@ Deno.serve(async (req: Request) => {
           }
 
           const nowIso = new Date().toISOString();
-          const { error: v3RelErr } = await supabase
+          const { data: v3Released, error: v3RelErr } = await supabase
             .from('bounty_v3_funding')
             .update({ state: 'released', released_at: nowIso, updated_at: nowIso })
             .eq('stripe_transfer_id', transfer.id)
-            .eq('state', 'capturing');
+            .eq('state', 'capturing')
+            .select('bounty_id');
           if (v3RelErr) {
             console.error('[webhooks] v3 funding release update failed — letting Stripe retry', {
               transferId: transfer.id,
               error: v3RelErr,
             });
             throw v3RelErr;
+          }
+          if (!v3Released?.length) {
+            // Nothing moved to 'released'. Either a redelivery (already
+            // released with this transfer) or /bounty-payments/release has not
+            // yet recorded the transfer id on the funding row — the event can
+            // arrive before that write. Acking the second case dropped the
+            // only confirmation the bounty would ever get.
+            const { data: v3Row, error: v3RowErr } = await supabase
+              .from('bounty_v3_funding')
+              .select('state, stripe_transfer_id')
+              .eq('bounty_id', v3BountyId)
+              .maybeSingle();
+            if (v3RowErr) throw v3RowErr;
+            const replay = v3Row?.state === 'released' && v3Row.stripe_transfer_id === transfer.id;
+            if (!replay) {
+              const awaitingRecord =
+                !!v3Row &&
+                (!v3Row.stripe_transfer_id || v3Row.stripe_transfer_id === transfer.id) &&
+                ['authorized', 'awaiting_hunter_onboarding', 'capture_failed', 'capturing'].includes(
+                  v3Row.state
+                );
+              if (awaitingRecord) {
+                console.warn('[webhooks] v3 transfer not yet recorded on its funding row — letting Stripe retry', {
+                  transferId: transfer.id,
+                  bountyId: v3BountyId,
+                  state: v3Row.state,
+                });
+                throw new Error('v3 transfer.created arrived before its funding row recorded the transfer');
+              }
+              logCritical('v3 transfer.created does not match its funding row — not confirming', {
+                transferId: transfer.id,
+                bountyId: v3BountyId,
+                recordedTransferId: v3Row?.stripe_transfer_id ?? null,
+                state: v3Row?.state ?? null,
+              });
+              break;
+            }
           }
 
           const { error: v3LedgerConfirmErr } = await supabase

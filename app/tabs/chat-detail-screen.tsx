@@ -17,6 +17,7 @@ import { MessageBubble, type QuotedMessage } from "../../components/MessageBubbl
 import { PinnedMessageHeader } from "../../components/PinnedMessageHeader"
 import { ReportModal } from "../../components/ReportModal"
 import { TypingIndicator } from "../../components/TypingIndicator"
+import { ErrorState } from '../../components/ui/error-state'
 import { KeyboardAvoidingScreen } from '../../components/ui/keyboard-avoiding'
 import { useAttachmentUpload } from '../../hooks/use-attachment-upload'
 import { useMessages } from "../../hooks/useMessages"
@@ -107,6 +108,9 @@ export function ChatDetailScreen({
     messages, 
     loading, 
     error, 
+    loadError,
+    dismissError,
+    refresh: refreshMessages,
     pinnedMessage,
     sendMessage, 
     retryMessage,
@@ -551,8 +555,16 @@ export function ChatDetailScreen({
 
       {/* Error banner */}
       {error && (
-        <View style={s.errorBanner}>
-          <Text style={s.errorText}>{error}</Text>
+        <View style={s.errorBanner} accessibilityRole="alert">
+          <Text style={[s.errorText, { flex: 1 }]}>{error}</Text>
+          <TouchableOpacity
+            onPress={dismissError}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss"
+          >
+            <MaterialIcons name="close" size={18} color={theme.errorText} />
+          </TouchableOpacity>
         </View>
       )}
 
@@ -568,30 +580,43 @@ export function ChatDetailScreen({
           </View>
         ) : (
           <View style={{ flex: 1 }}>
-            <FlatList
-              ref={listRef}
-              data={listData}
-              inverted
-              renderItem={renderMessage}
-              keyExtractor={(item) => item.id}
-              contentContainerStyle={s.messageList}
-              ListHeaderComponent={renderFooter}
-              maxToRenderPerBatch={20}
-              initialNumToRender={15}
-              windowSize={10}
-              /* No getItemLayout: rows are variable height (multi-line text and
-                 image attachments), so a fixed estimate mis-positions
-                 scrollToIndex. onScrollToIndexFailed handles the retry. */
-              // Follow new messages while the viewer is at (or within 80px of)
-              // the bottom; hold their place if they have scrolled up to read.
-              maintainVisibleContentPosition={{ minIndexForVisible: 0, autoscrollToTopThreshold: 80 }}
-              onScrollToIndexFailed={(info) => {
-                const wait = new Promise(resolve => setTimeout(resolve, 500))
-                wait.then(() => {
-                  listRef.current?.scrollToIndex({ index: info.index, animated: true })
-                })
-              }}
-            />
+            {loadError && listData.length === 0 ? (
+              // The thread didn't load and nothing is saved: say so, rather
+              // than show an empty conversation.
+              <View style={{ flex: 1, justifyContent: 'center' }}>
+                <ErrorState
+                  error={loadError}
+                  title="Unable to load messages"
+                  onRetry={() => void refreshMessages()}
+                  variant="compact"
+                />
+              </View>
+            ) : (
+              <FlatList
+                ref={listRef}
+                data={listData}
+                inverted
+                renderItem={renderMessage}
+                keyExtractor={(item) => item.id}
+                contentContainerStyle={s.messageList}
+                ListHeaderComponent={renderFooter}
+                maxToRenderPerBatch={20}
+                initialNumToRender={15}
+                windowSize={10}
+                /* No getItemLayout: rows are variable height (multi-line text and
+                   image attachments), so a fixed estimate mis-positions
+                   scrollToIndex. onScrollToIndexFailed handles the retry. */
+                // Follow new messages while the viewer is at (or within 80px of)
+                // the bottom; hold their place if they have scrolled up to read.
+                maintainVisibleContentPosition={{ minIndexForVisible: 0, autoscrollToTopThreshold: 80 }}
+                onScrollToIndexFailed={(info) => {
+                  const wait = new Promise(resolve => setTimeout(resolve, 500))
+                  wait.then(() => {
+                    listRef.current?.scrollToIndex({ index: info.index, animated: true })
+                  })
+                }}
+              />
+            )}
             {aboveComposer}
             {/* Message Input */}
             {composerOverride ? (
@@ -889,6 +914,9 @@ function makeStyles(t: AppTheme) {
     },
     // Semantic red — preserved across themes
     errorBanner: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: 8,
       marginHorizontal: 16,
       marginTop: 8,
       padding: 12,

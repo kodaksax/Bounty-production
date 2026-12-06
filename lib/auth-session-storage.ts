@@ -245,14 +245,27 @@ async function readRawItem(key: string): Promise<string | null> {
       null
     );
     const count = parseInt(countStr || '0', 10);
+    if (!Number.isFinite(count) || count <= 0) return null;
     let out = '';
     for (let i = 0; i < count; i++) {
-      const part = await withSecureStoreTimeout(
-        () => SecureStore.getItemAsync(`${key}__${i}`),
-        `getItemAsync(${key}__${i})`,
-        null
-      );
-      out += part ?? '';
+      const readPart = () =>
+        withSecureStoreTimeout(
+          () => SecureStore.getItemAsync(`${key}__${i}`),
+          `getItemAsync(${key}__${i})`,
+          null
+        );
+      // One more try: a slow keychain read right after unlock is the usual cause.
+      const part = (await readPart()) ?? (await readPart());
+      if (part == null) {
+        // A missing or timed-out part must not be handed on as a shorter
+        // string: gotrue reads truncated JSON as an invalid session and
+        // deletes the stored one, signing the person out because a read was
+        // slow. "Couldn't read it now" is no session for this read; the
+        // stored session stays for the next one. Not cached.
+        console.warn(`[AuthSessionStorage] session part ${i + 1}/${count} unreadable; treating as no session for now`);
+        return null;
+      }
+      out += part;
     }
     if (out) inMemorySessionCache.set(key, out);
     return out;

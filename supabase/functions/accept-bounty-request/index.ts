@@ -6,6 +6,7 @@ import {
   blockedAccountCode,
   fundAcceptanceFromCard,
   mayChargeCard,
+  safeRpcDetails,
   unwindChargeAfterFailedAccept,
   type AcceptFundingDeps,
   type AcceptFundingResult,
@@ -385,7 +386,7 @@ const handleRequest = async (req: Request): Promise<Response> => {
       }
       // Map not-found errors to 404, and state-conflict errors to 409
       if (/request_not_found|bounty_not_found/i.test(text || '')) {
-        return new Response(JSON.stringify({ error: 'Not Found', details: text }), { status: 404 });
+        return new Response(JSON.stringify({ error: 'Not Found', details: safeRpcDetails(text) }), { status: 404 });
       }
       // Pay-at-accept funding failures. fn_accept_bounty_request reserves
       // escrow in the same transaction as the acceptance, so this means the
@@ -401,7 +402,7 @@ const handleRequest = async (req: Request): Promise<Response> => {
         return new Response(
           JSON.stringify({
             error: 'Payment required: this bounty is not funded yet',
-            details: text,
+            details: safeRpcDetails(text),
           }),
           { status: 402 }
         );
@@ -410,12 +411,12 @@ const handleRequest = async (req: Request): Promise<Response> => {
         return new Response(
           JSON.stringify({
             error: 'Conflict: bounty not open or request not pending',
-            details: text,
+            details: safeRpcDetails(text),
           }),
           { status: 409 }
         );
       }
-      return new Response(JSON.stringify({ error: 'Server error', details: text }), {
+      return new Response(JSON.stringify({ error: 'Server error', details: safeRpcDetails(text) }), {
         status: status,
       });
     }
@@ -478,9 +479,9 @@ const handleRequest = async (req: Request): Promise<Response> => {
       { status: 200 }
     );
   } catch (e) {
+    // The exception text (Stripe, fetch, runtime) stays in this log.
     console.error('Unhandled error in accept-bounty-request', e);
-    const message = e instanceof Error ? e.message : String(e);
-    return new Response(JSON.stringify({ error: 'Server error', details: message }), {
+    return new Response(JSON.stringify({ error: 'Server error' }), {
       status: 500,
     });
   }

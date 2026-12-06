@@ -48,7 +48,10 @@ export function AddCardModal({ onBack, onSave, embedded = false, usePaymentEleme
   const [setupIntentSecret, setSetupIntentSecret] = useState<string | null>(null)
   const [isCreatingSetupIntent, setIsCreatingSetupIntent] = useState(false)
   const [isSDKAvailable, setIsSDKAvailable] = useState<boolean>(false)
-  const [paymentElementFailed, setPaymentElementFailed] = useState<boolean>(false)
+  const [sdkChecked, setSdkChecked] = useState<boolean>(false)
+  // Why the secure card form could not be opened. Shown with "Try again";
+  // there is no fallback form, because a card typed into one is never saved.
+  const [setupError, setSetupError] = useState<string | null>(null)
   const [feedback, setFeedback] = useState<{ variant: FeedbackVariant; title: string; message: string; onOk?: () => void } | null>(null)
 
   const { createPaymentMethod, loadPaymentMethods, error: stripeError } = useStripe()
@@ -92,6 +95,8 @@ export function AddCardModal({ onBack, onSave, embedded = false, usePaymentEleme
         if (mounted) setIsSDKAvailable(stripeService.isSDKAvailable())
       } catch (e) {
         if (mounted) setIsSDKAvailable(false)
+      } finally {
+        if (mounted) setSdkChecked(true)
       }
     }
     init()
@@ -104,10 +109,11 @@ export function AddCardModal({ onBack, onSave, embedded = false, usePaymentEleme
   // Wait for auth to finish loading and for the session token to be valid before
   // making the request — avoids a 401 from a stale/wrong-project JWT on first render.
   // Adding session?.access_token to deps ensures an automatic retry after token refresh.
+  // Clearing setupError ("Try again") runs it again.
   useEffect(() => {
     if (
       shouldUsePaymentElement &&
-      !paymentElementFailed &&
+      !setupError &&
       !setupIntentSecret &&
       !isAuthLoading &&
       !isAuthStale &&
@@ -122,7 +128,7 @@ export function AddCardModal({ onBack, onSave, embedded = false, usePaymentEleme
       createSetupIntent()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shouldUsePaymentElement, paymentElementFailed, isAuthLoading, isAuthStale, session?.access_token])
+  }, [shouldUsePaymentElement, setupError, isAuthLoading, isAuthStale, session?.access_token])
 
   const createSetupIntent = async () => {
     console.log('Session before createSetupIntent:', {
@@ -161,9 +167,8 @@ export function AddCardModal({ onBack, onSave, embedded = false, usePaymentEleme
           const { data: refreshData } = await supabase.auth.refreshSession()
           const freshToken = refreshData?.session?.access_token
           if (!freshToken) {
-            // Refresh failed or no session — fall back to manual form
-            console.warn('[AddCardModal] Token refresh returned no session, falling back to manual form')
-            setPaymentElementFailed(true)
+            console.warn('[AddCardModal] Token refresh returned no session')
+            setSetupError('Please sign in again to add a card.')
             return
           }
           try {
@@ -171,10 +176,8 @@ export function AddCardModal({ onBack, onSave, embedded = false, usePaymentEleme
           } catch (retryErr: any) {
             // Second 401 even with a fresh token — the edge function may be
             // temporarily unavailable (cold start, Supabase auth service hiccup).
-            // Silently fall back to the manual card form rather than surfacing a
-            // confusing "Error" alert to a user who is clearly authenticated.
-            console.warn('[AddCardModal] Setup intent failed after token refresh, falling back to manual form', retryErr)
-            setPaymentElementFailed(true)
+            console.warn('[AddCardModal] Setup intent failed after token refresh', retryErr)
+            setSetupError("We couldn't open the secure card form. Please try again.")
             return
           }
         } else {
@@ -198,23 +201,20 @@ export function AddCardModal({ onBack, onSave, embedded = false, usePaymentEleme
     } catch (error) {
       console.error('[AddCardModal] SetupIntent creation error:', error)
 
-      // Parse error for better user messaging
+      // Parse error for better user messaging. Configuration problems keep
+      // their own explanation; anything else gets plain copy, never raw text.
       const errorMessage = stripeService.parseStripeError(error)
-
-      // Use specific alert title only for configuration-related errors
       const isConfigError = errorMessage.toLowerCase().includes('configuration') ||
         errorMessage.toLowerCase().includes('publishable key') ||
         errorMessage.toLowerCase().includes('secret key') ||
         errorMessage.toLowerCase().includes('different modes')
+      const isConnectionError = /connect|connection|timed out|unavailable/i.test(errorMessage)
 
-      setFeedback({
-        variant: 'error',
-        title: isConfigError ? 'Payment Configuration Error' : 'Error',
-        message: errorMessage,
-      })
-
-      // Fallback to manual form if setup creation fails
-      setPaymentElementFailed(true)
+      setSetupError(
+        isConfigError || isConnectionError
+          ? errorMessage
+          : "We couldn't open the secure card form. Please try again."
+      )
     } finally {
       setIsCreatingSetupIntent(false)
     }
@@ -376,49 +376,80 @@ export function AddCardModal({ onBack, onSave, embedded = false, usePaymentEleme
     securityCode.length >= 3 &&
     Object.keys(cardErrors).length === 0
 
-  // Render Payment Element mode
-  if (shouldUsePaymentElement && !paymentElementFailed) {
-    if (isCreatingSetupIntent || !setupIntentSecret) {
-      return (
-        <View style={embedded ? [embeddedStyles.container, { backgroundColor: theme.background }] : styles.overlayContainer}>
-          {embedded ? (
-            <View style={embeddedStyles.navBar}>
-              <TouchableOpacity onPress={onBack} style={embeddedStyles.backButton} accessibilityRole="button" accessibilityLabel="Back">
-                <MaterialIcons name="arrow-back" size={22} color={theme.text} />
+  // Outside development there is no way to save a card without the native
+  // SDK, so no form is offered rather than one that only looks like it works.
+  const cardEntryUnavailable = sdkChecked && !shouldUsePaymentElement && !__DEV__
+  const statusError =
+    setupError ??
+    (cardEntryUnavailable ? "Adding a card isn't available on this device right now. Nothing was saved." : null)
+
+  // Render the loading or error state around the Payment Element
+  if (
+    !sdkChecked ||
+    statusError ||
+    (shouldUsePaymentElement && (isCreatingSetupIntent || !setupIntentSecret))
+  ) {
+    return (
+      <View style={embedded ? [embeddedStyles.container, { backgroundColor: theme.background }] : styles.overlayContainer}>
+        {embedded ? (
+          <View style={embeddedStyles.navBar}>
+            <TouchableOpacity onPress={onBack} style={embeddedStyles.backButton} accessibilityRole="button" accessibilityLabel="Back">
+              <MaterialIcons name="arrow-back" size={22} color={theme.text} />
+            </TouchableOpacity>
+            <Text style={[embeddedStyles.title, { color: theme.text }]}>Add Card</Text>
+            <View style={{ width: 44 }} />
+          </View>
+        ) : (
+          <View style={styles.sheet}>
+            <View style={styles.navBar}>
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel="Close add card"
+                onPress={onBack}
+                style={styles.navButton}
+              >
+                <MaterialIcons name="close" size={24} color={theme.text} />
               </TouchableOpacity>
-              <Text style={[embeddedStyles.title, { color: theme.text }]}>Add Card</Text>
-              <View style={{ width: 44 }} />
+              <Text style={styles.navTitle}>Add Card</Text>
+              <View style={styles.navButtonPlaceholder} />
             </View>
-          ) : (
-            <View style={styles.sheet}>
-              <View style={styles.navBar}>
-                <TouchableOpacity
-                  accessibilityRole="button"
-                  accessibilityLabel="Close add card"
-                  onPress={onBack}
-                  style={styles.navButton}
-                >
-                  <MaterialIcons name="close" size={24} color={theme.text} />
-                </TouchableOpacity>
-                <Text style={styles.navTitle}>Add Card</Text>
-                <View style={styles.navButtonPlaceholder} />
-              </View>
-            </View>
-          )}
+          </View>
+        )}
+        {statusError ? (
+          <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 40 }} accessibilityRole="alert">
+            <MaterialIcons name="error-outline" size={36} color={theme.error} />
+            <Text style={{ color: theme.text, marginTop: 16, fontSize: 16, textAlign: 'center' }}>
+              {statusError}
+            </Text>
+            {setupError ? (
+              <TouchableOpacity
+                onPress={() => setSetupError(null)}
+                style={[styles.primaryButton, { alignSelf: 'stretch', marginTop: 24 }]}
+                accessibilityRole="button"
+                accessibilityLabel="Try again"
+              >
+                <Text style={styles.primaryButtonText}>Try again</Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
+        ) : (
           <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 40 }}>
             <ActivityIndicator size="large" color={theme.primary} />
             <Text style={{ color: theme.textSecondary, marginTop: 16, fontSize: 16 }}>
               Preparing secure payment form...
             </Text>
           </View>
-        </View>
-      )
-    }
+        )}
+      </View>
+    )
+  }
 
+  // Render Payment Element mode
+  if (shouldUsePaymentElement) {
     // Render with PaymentElementWrapper
     const paymentElementContent = (
       <PaymentElementWrapper
-        clientSecret={setupIntentSecret}
+        clientSecret={setupIntentSecret!}
         mode="setup"
         onSuccess={handlePaymentElementSuccess}
         onError={handlePaymentElementError}

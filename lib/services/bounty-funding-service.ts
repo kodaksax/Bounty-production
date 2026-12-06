@@ -29,6 +29,13 @@ export interface BountyFundingRequirement {
   posterBalance: number;
   /** max(0, amountRequired - posterBalance). 0 when the balance already covers it. */
   shortfall: number;
+  /**
+   * False when the server did not answer (RPC missing, error, network, no
+   * backend). The other fields are then the fallback below, not a reading:
+   * "no funding required" and "already funded" are what a failed read
+   * returns, so a caller deciding something about money must check this.
+   */
+  known: boolean;
 }
 
 /**
@@ -82,18 +89,21 @@ const NO_FUNDING_REQUIRED: Omit<BountyFundingRequirement, 'bountyId'> = {
   alreadyFunded: true,
   posterBalance: 0,
   shortfall: 0,
+  known: false,
 };
 
 /**
  * Ask the server what (if anything) must be funded before this bounty's hunter
  * can be accepted.
  *
- * Returns a "nothing required" answer rather than throwing when the RPC is
- * unavailable — i.e. on an environment where the migration has not been applied
- * yet. That is deliberately safe: the caller then proceeds straight to
- * acceptance, which is exactly the pre-migration behaviour, and the DB trigger
- * remains the thing that actually enforces funding. A read failure must never
- * be the reason a legacy, already-escrowed bounty cannot be accepted.
+ * Returns a "nothing required" answer, with `known: false`, rather than
+ * throwing when the RPC is unavailable or fails — e.g. on an environment where
+ * the migration has not been applied yet. Callers that only gate the hire UX
+ * may proceed on it: acceptance is then exactly the pre-migration behaviour,
+ * and the DB trigger remains the thing that actually enforces funding. A read
+ * failure must never be the reason a legacy, already-escrowed bounty cannot be
+ * accepted. Callers deciding about money (a deposit landing, what a take-down
+ * refunds) must treat `known: false` as "unknown", not as the fallback values.
  */
 export async function getBountyFundingRequirement(
   bountyId: string | number
@@ -136,6 +146,7 @@ export async function getBountyFundingRequirement(
       // Recomputed rather than trusted from the row so the two can never
       // disagree if the RPC's shape ever changes.
       shortfall: Math.max(0, Number((amountRequired - posterBalance).toFixed(2))),
+      known: true,
     };
   } catch (err) {
     logger.warning('getBountyFundingRequirement threw; assuming no funding required', {
@@ -250,12 +261,17 @@ export async function getBountyFundingState(bountyId: string | number): Promise<
   }
 }
 
-/** Extracts the raw message from the several error shapes Supabase throws. */
+/**
+ * Extracts the raw message from the several error shapes Supabase throws.
+ * bountyRequestService.acceptRequest wraps the server's reason (`rpc`) under
+ * its own generic message ("Bounty or request is no longer in the expected
+ * state"), so both are read: the wrapper alone discarded the reason.
+ */
 function messageOf(err: unknown): string {
   if (!err) return '';
   if (typeof err === 'string') return err;
   const e = err as Partial<PostgrestError> & { rpc?: PostgrestError; error?: { message?: string } };
-  return e.message || e.rpc?.message || e.error?.message || '';
+  return [e.message, e.rpc?.message, e.error?.message].filter(Boolean).join(' ');
 }
 
 /**
@@ -268,7 +284,11 @@ function messageOf(err: unknown): string {
  */
 export function classifyAcceptFundingError(err: unknown): AcceptFundingFailureReason {
   const msg = messageOf(err).toLowerCase();
-  if (!msg) return 'unknown';
+  // acceptRequest maps the RPC's state refusals to 409 (and a request or
+  // bounty that no longer exists to 404): someone else's action got there
+  // first, whatever the wording.
+  const status = (err as { status?: unknown } | null)?.status;
+  if (!msg) return status === 409 ? 'state_conflict' : 'unknown';
 
   if (
     msg.includes('insufficient_funds_for_escrow') ||
@@ -283,7 +303,16 @@ export function classifyAcceptFundingError(err: unknown): AcceptFundingFailureRe
   // with $12 being shown an "add funds" screen for a $3 bounty.
   if (msg.includes('bounty_not_funded')) return 'not_funded';
   if (msg.includes('_locked_by_') || msg.includes('funding_mode_is_immutable')) return 'terms_locked';
-  if (msg.includes('request_not_pending') || msg.includes('bounty_not_open')) return 'state_conflict';
+  if (
+    msg.includes('request_not_pending') ||
+    msg.includes('bounty_not_open') ||
+    msg.includes('accept_in_progress') ||
+    msg.includes('request_not_found') ||
+    msg.includes('bounty_not_found') ||
+    status === 409
+  ) {
+    return 'state_conflict';
+  }
   if (msg.includes('only the bounty poster')) return 'not_authorized';
   if (msg.includes('suspended') || msg.includes('banned')) return 'account_inactive';
   if (msg.includes('network') || msg.includes('fetch failed') || msg.includes('timeout')) {
@@ -335,11 +364,14 @@ export function describeAcceptFundingFailure(reason: AcceptFundingFailureReason)
         message: 'Your account needs attention before you can select a hunter.',
       };
     case 'network':
+      // No answer came back: the hire may have gone through (the request can
+      // land after the connection drops). Every caller reloads straight
+      // after, so point the poster at what that shows.
       return {
-        title: 'Connection problem',
+        title: 'Hire not confirmed',
         message:
-          "We couldn't reach the server. Your bounty hasn't been funded and nobody " +
-          'has been assigned. Check your connection and try again.',
+          "We couldn't confirm whether your hunter was hired. We've refreshed the job, so " +
+          'check it before trying again.',
       };
     default:
       return {

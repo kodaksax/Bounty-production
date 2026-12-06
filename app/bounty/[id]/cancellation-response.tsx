@@ -10,21 +10,45 @@ import {
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { ArrowLeft, AlertCircle, CheckCircle, XCircle, HelpCircle, Phone, Mail, Flag } from 'lucide-react-native';
-import { cancellationService } from 'lib/services/cancellation-service';
+import { cancellationService, type AcceptCancellationOutcome } from 'lib/services/cancellation-service';
 import { analyticsService } from 'lib/services/analytics-service';
 import { failureEventProps } from 'lib/utils/stripe-error';
 import { bountyPaymentsService } from 'lib/services/bounty-payments-service';
 import { bountyService } from 'lib/services/bounty-service';
+import { reportError } from 'lib/services/monitoring';
 import { useAuthContext } from 'hooks/use-auth-context';
+import { useSingleFlight } from 'hooks/useSingleFlight';
 import { useWallet } from 'lib/wallet-context';
 import { isPhase2Bounty, isStripeNativeBounty, isV3Bounty } from 'lib/utils/payment-architecture';
+import { normalizeError, type AppError } from 'lib/utils/app-error';
+import { presentError } from 'lib/utils/present-error';
 import type { BountyCancellation } from 'lib/types';
 import type { Bounty } from 'lib/services/database.types';
 import { SUPPORT_EMAIL, SUPPORT_RESPONSE_TIMES, EMAIL_SUBJECTS, createSupportTel } from 'lib/constants/support';
 import { KeyboardAwareScrollView } from '../../../components/ui/keyboard-avoiding';
+import { ErrorState } from '../../../components/ui/error-state';
 import { withReplayMask } from '../../../components/replay-mask';
 import { useAppThemeContext } from '../../../lib/themes/AppThemeContext';
 import { withAlpha } from '../../../lib/utils';
+import { showToast } from '../../../lib/toast';
+
+const SCREEN = 'bounty/[id]/cancellation-response';
+
+/** The refund may have gone through; the page must be re-read before anything else. */
+function refundNotConfirmed(cause: unknown): AppError {
+  return {
+    ...normalizeError(cause, { operation: 'cancellation.accept.refund', workflow: 'payment', kind: 'payment' }),
+    code: 'outcome_unknown',
+    category: 'payment',
+    severity: 'critical',
+    recoverability: 'payment_critical',
+    outcome: 'unknown',
+    title: 'Not confirmed yet',
+    message: "We couldn't confirm whether the refund went through. Refresh this page before trying again.",
+    action: 'Refresh',
+    retryable: false,
+  };
+}
 
 function CancellationResponseScreen() {
   const { theme } = useAppThemeContext();
@@ -37,9 +61,13 @@ function CancellationResponseScreen() {
   const [bounty, setBounty] = useState<Bounty | null>(null);
   const [cancellation, setCancellation] = useState<BountyCancellation | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<AppError | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [responseMessage, setResponseMessage] = useState('');
   const [action, setAction] = useState<'accept' | 'reject' | null>(null);
+  // One answer at a time: accept and reject share the lock, so a double tap
+  // (or both buttons) can't run the refund twice or answer twice.
+  const respondFlight = useSingleFlight();
   
   useEffect(() => {
     loadData();
@@ -48,26 +76,106 @@ function CancellationResponseScreen() {
   const loadData = async () => {
     try {
       setLoading(true);
+      setLoadError(null);
       const [bountyData, cancellationData] = await Promise.all([
         bountyService.getById(id),
-        cancellationService.getCancellationByBountyId(id),
+        // Throws on a failed read, so it isn't shown as "not found".
+        cancellationService.getCancellationByBountyId(id, { throwOnError: true }),
       ]);
-      
-      if (bountyData) {
-        setBounty(bountyData);
+
+      // bountyService.getById returns null for a failed read as well as for
+      // a missing bounty. A request whose bounty didn't load is a failed load.
+      if (cancellationData && !bountyData) {
+        throw new Error('The bounty for this cancellation request did not load');
       }
-      
-      if (cancellationData) {
-        setCancellation(cancellationData);
-      }
+
+      setBounty(bountyData);
+      setCancellation(cancellationData);
     } catch (error) {
-      console.error('Error loading data:', error);
-      Alert.alert("Couldn't load cancellation request", "Please try again.");
+      const appError = normalizeError(error, { operation: 'cancellation.load', workflow: 'bounty', kind: 'read' });
+      reportError(appError, { screen: SCREEN, recovery: 'retry_offered' });
+      setLoadError(appError);
     } finally {
       setLoading(false);
     }
   };
   
+  const showAcceptOutcome = (outcome: AcceptCancellationOutcome, refundPending: boolean) => {
+    const refundText = refundPending ? 'Your refund is on its way to your card.' : 'Your refund was issued.';
+    const where = { bounty_id: String(id), cancellation_id: cancellation ? String(cancellation.id) : null };
+
+    if (outcome.accepted && outcome.bountyCancelled) {
+      Alert.alert(
+        'Success',
+        refundPending
+          ? 'Cancellation accepted. The bounty has been cancelled and your refund is on its way to your card.'
+          : 'Cancellation accepted. The bounty has been cancelled.',
+        [{ text: 'OK', onPress: () => router.back() }]
+      );
+      return;
+    }
+    if (outcome.accepted) {
+      // Accepted (and any refund issued), but the bounty itself didn't
+      // change, so it must not be called cancelled.
+      reportError(
+        normalizeError(outcome.error ?? new Error('Bounty status not updated'), {
+          operation: 'cancellation.accept.cancel_bounty',
+          workflow: 'bounty',
+          kind: 'write',
+          metadata: where,
+        }),
+        { screen: SCREEN, recovery: 'none' }
+      );
+      Alert.alert(
+        'Cancellation accepted',
+        `${outcome.refund === 'issued' ? `${refundText} ` : ''}The job still shows as active and should update shortly. If it doesn't, contact support.`,
+        [{ text: 'OK', onPress: () => router.back() }]
+      );
+      return;
+    }
+    if (outcome.refund === 'issued') {
+      // Money moved but the answer wasn't recorded. Never offer the accept
+      // (and its refund) again; get it to support instead.
+      reportError(
+        {
+          ...normalizeError(outcome.error ?? new Error('Cancellation not recorded'), {
+            operation: 'cancellation.accept.record',
+            workflow: 'payment',
+            kind: 'write',
+            metadata: where,
+          }),
+          severity: 'critical',
+        },
+        { screen: SCREEN, recovery: 'none' }
+      );
+      Alert.alert(
+        'Refund issued',
+        `${refundText} We couldn't record your answer to this request, so we've flagged it for our support team. You don't need to do anything else.`,
+        [{ text: 'OK', onPress: () => void loadData() }]
+      );
+      return;
+    }
+    if (outcome.refund === 'unknown') {
+      presentError(refundNotConfirmed(outcome.error), { onCheckStatus: () => void loadData(), screen: SCREEN });
+      return;
+    }
+    if (outcome.notPending) {
+      showToast({ tone: 'info', message: 'This request was already answered.' });
+      void loadData();
+      return;
+    }
+    // Nothing was recorded: the refund failed, or nothing was attempted.
+    presentError(
+      normalizeError(outcome.error ?? new Error('Cancellation not accepted'), {
+        operation: 'cancellation.accept',
+        workflow: 'payment',
+        kind: outcome.refund === 'failed' ? 'payment' : 'write',
+        userMessage: "We couldn't accept the cancellation. Please try again.",
+      }),
+      { onRetry: handleAccept, screen: SCREEN }
+    );
+  };
+
   const handleAccept = async () => {
     if (!userId || !cancellation) {
       Alert.alert("Couldn't accept cancellation", "Please try again.");
@@ -81,12 +189,14 @@ function CancellationResponseScreen() {
         { text: 'Cancel', style: 'cancel' },
         {
           text: 'Accept',
-          onPress: async () => {
+          onPress: () => respondFlight.run(async () => {
+            // Stripe accepted the refund but it hasn't landed yet.
+            let refundPending = false;
             try {
               setSubmitting(true);
               setAction('accept');
               
-              const success = await cancellationService.acceptCancellation(
+              const outcome = await cancellationService.acceptCancellationWithOutcome(
                 cancellation.id,
                 userId,
                 responseMessage || undefined,
@@ -108,11 +218,17 @@ function CancellationResponseScreen() {
                     if (useStripeNative) {
                       // Stripe-native Phase 2 escrow only supports a full
                       // cancel/refund server-side; the v1-only partial
-                      // refundPercentage isn't applicable here. Require a
-                      // terminal v2 status before treating the cancellation as
-                      // complete — refund_pending is not a settled refund.
-                      const cancelResult = await bountyPaymentsService.cancelBountyPayment(String(bountyId));
-                      result = cancelResult.status === 'canceled' || cancelResult.status === 'refunded';
+                      // refundPercentage isn't applicable here. refund_pending
+                      // counts as done: Stripe has accepted the refund, the
+                      // money is on its way back, and /cancel won't refund it
+                      // twice. Calling it a failure left the request pending
+                      // with the refund already issued.
+                      const cancelResult = await bountyPaymentsService.cancelBountyPayment(String(bountyId), {
+                        allowRefundPending: true,
+                      });
+                      refundPending = cancelResult.status === 'refund_pending';
+                      result =
+                        cancelResult.status === 'canceled' || cancelResult.status === 'refunded' || refundPending;
                     } else {
                       // refundEscrow returns false on failure instead of
                       // throwing, so escrow_refunded must be gated on the result.
@@ -155,16 +271,8 @@ function CancellationResponseScreen() {
                   }
                 }
               );
-              
-              if (success) {
-                Alert.alert(
-                  'Success',
-                  'Cancellation accepted. The bounty has been cancelled.',
-                  [{ text: 'OK', onPress: () => router.back() }]
-                );
-              } else {
-                Alert.alert("Couldn't accept cancellation", "Please try again.");
-              }
+
+              showAcceptOutcome(outcome, refundPending);
             } catch (error) {
               console.error('Error accepting cancellation:', error);
               Alert.alert("Something went wrong", 'An unexpected error occurred');
@@ -172,7 +280,7 @@ function CancellationResponseScreen() {
               setSubmitting(false);
               setAction(null);
             }
-          },
+          }),
         },
       ]
     );
@@ -197,25 +305,51 @@ function CancellationResponseScreen() {
         {
           text: 'Reject',
           style: 'destructive',
-          onPress: async () => {
+          onPress: () => respondFlight.run(async () => {
             try {
               setSubmitting(true);
               setAction('reject');
               
-              const success = await cancellationService.rejectCancellation(
+              const outcome = await cancellationService.rejectCancellationWithOutcome(
                 cancellation.id,
                 userId,
                 responseMessage
               );
-              
-              if (success) {
+
+              if (outcome.rejected) {
+                if (!outcome.bountyReverted) {
+                  reportError(
+                    normalizeError(outcome.error ?? new Error('Bounty status not reverted'), {
+                      operation: 'cancellation.reject.revert_bounty',
+                      workflow: 'bounty',
+                      kind: 'write',
+                      metadata: { bounty_id: String(id), cancellation_id: String(cancellation.id) },
+                    }),
+                    { screen: SCREEN, recovery: 'none' }
+                  );
+                }
                 Alert.alert(
                   'Success',
-                  'Cancellation rejected. The bounty will continue.',
+                  outcome.bountyReverted
+                    ? 'Cancellation rejected. The bounty will continue.'
+                    : "Cancellation rejected. The job still shows the cancellation request and should update shortly. If it doesn't, contact support.",
                   [{ text: 'OK', onPress: () => router.back() }]
                 );
+              } else if (outcome.notPending) {
+                showToast({ tone: 'info', message: 'This request was already answered.' });
+                void loadData();
               } else {
-                Alert.alert("Couldn't reject cancellation", "Please try again.");
+                // A dropped connection may have saved it: re-read, don't retry.
+                presentError(
+                  normalizeError(outcome.error ?? new Error('Cancellation not rejected'), {
+                    operation: 'cancellation.reject',
+                    workflow: 'bounty',
+                    kind: 'write',
+                    userMessage: "We couldn't reject the cancellation. Nothing was changed. Please try again.",
+                    unknownOutcomeMessage: "We couldn't confirm your answer was saved. Refresh this page before trying again.",
+                  }),
+                  { onRetry: handleReject, onCheckStatus: () => void loadData(), screen: SCREEN }
+                );
               }
             } catch (error) {
               console.error('Error rejecting cancellation:', error);
@@ -224,7 +358,7 @@ function CancellationResponseScreen() {
               setSubmitting(false);
               setAction(null);
             }
-          },
+          }),
         },
       ]
     );
@@ -250,7 +384,22 @@ function CancellationResponseScreen() {
       </View>
     );
   }
-  
+
+  // A failed load is not "not found": say so and offer to try again.
+  if (loadError) {
+    return (
+      <View className="flex-1 justify-center p-6" style={{ backgroundColor: theme.background }}>
+        <ErrorState
+          error={loadError}
+          title="We couldn't load this cancellation request"
+          onRetry={() => void loadData()}
+          secondaryActionLabel="Go back"
+          onSecondaryAction={() => router.back()}
+        />
+      </View>
+    );
+  }
+
   if (!bounty || !cancellation) {
     return (
       <View className="flex-1 items-center justify-center p-6" style={{ backgroundColor: theme.background }}>
@@ -259,7 +408,7 @@ function CancellationResponseScreen() {
           Cancellation request not found
         </Text>
         <Text className="text-center mt-2" style={{ color: theme.textSecondary }}>
-          The cancellation request could not be loaded. Please contact support if you believe this is an error.
+          {"There's no cancellation request for this job. Please contact support if you believe this is an error."}
         </Text>
         <View className="mt-6 space-y-3 w-full max-w-xs">
           <TouchableOpacity accessibilityRole="button"

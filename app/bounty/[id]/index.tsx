@@ -69,7 +69,9 @@ export default function BountyDetailRouter() {
         setError(null);
         setNotFound(false);
 
-        const bounty = await bountyService.getById(bountyId);
+        // throwOnError: a failed read must reach the "Couldn't open" state
+        // below, not "This bounty isn't available".
+        const bounty = await bountyService.getById(bountyId, { throwOnError: true });
         if (isStale()) return;
         if (!bounty) {
           setNotFound(true);

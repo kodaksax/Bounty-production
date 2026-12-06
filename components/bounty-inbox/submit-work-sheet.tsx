@@ -8,7 +8,7 @@
  */
 import { MaterialIcons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -23,7 +23,16 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { completionService } from 'lib/services/completion-service';
+import { reportError } from 'lib/services/monitoring';
+import { normalizeError } from 'lib/utils/app-error';
+import {
+  describeSubmissionRefusal,
+  notUploadedProofCopy,
+  partialUploadCopy,
+  proofItemsNotUploaded,
+} from 'lib/utils/work-submission';
 import { useAttachmentUpload } from '../../hooks/use-attachment-upload';
+import { useSingleFlight } from '../../hooks/useSingleFlight';
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext';
 import type { AppTheme } from '../../lib/themes/types';
 import { KeyboardAvoidingScreen } from '../ui/keyboard-avoiding';
@@ -74,25 +83,49 @@ export function SubmitWorkSheet({
   const [message, setMessage] = useState('');
   const [proofs, setProofs] = useState<ProofItem[]>([]);
   const [submitting, setSubmitting] = useState(false);
+  // The note and photos outlive closing the sheet (a stray tap on the
+  // backdrop, or stepping away to check something). They start over from the
+  // initial values only on the first open and after the work was sent.
+  const startFreshRef = useRef(true);
+  // The send itself runs once however many times it's tapped.
+  const submitFlight = useSingleFlight();
+  // Upload failures from the pick in progress (see addProof).
+  const uploadFailuresRef = useRef(0);
 
   useEffect(() => {
-    if (!visible) return;
+    if (!visible || !startFreshRef.current) return;
+    startFreshRef.current = false;
     setMessage(initialMessage ?? '');
     setProofs(initialProofs ?? []);
     // Reset only when the sheet opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible]);
 
+  // requireRemote: a photo that only reached this device's cache is a failed
+  // upload, never proof the poster can't open.
   const { pickAttachment, isUploading, isPicking } = useAttachmentUpload({
     bucket: 'bounty-attachments',
     folder: `bounties/${bountyId}/proofs`,
     maxSizeMB: 20,
     allowsMultiple: true,
+    requireRemote: true,
+    onError: () => {
+      uploadFailuresRef.current += 1;
+    },
   });
 
+  // Held while the work is sending, so its result isn't lost behind a closed sheet.
+  const requestClose = () => {
+    if (submitting || submitFlight.busy) return;
+    onClose();
+  };
+
   const addProof = async () => {
+    uploadFailuresRef.current = 0;
     try {
       const uploaded = await pickAttachment();
+      const failed = uploadFailuresRef.current;
+      // Nothing uploaded: the upload hook has already said why.
       if (!uploaded) return;
       const list = Array.isArray(uploaded) ? uploaded : [uploaded];
       setProofs(prev => [
@@ -107,12 +140,20 @@ export function SubmitWorkSheet({
           mimeType: u.mimeType,
         })),
       ]);
+      // Some made it and some didn't: one message for the ones that didn't.
+      if (failed > 0) {
+        const copy = partialUploadCopy(failed);
+        Alert.alert(copy.title, copy.message);
+      }
     } catch {
       Alert.alert('Upload failed', 'Could not add proof. Please try again.');
+    } finally {
+      uploadFailuresRef.current = 0;
     }
   };
 
   const submit = async () => {
+    if (submitFlight.busy) return;
     if (!hunterId) {
       Alert.alert('Sign In Required', 'Your session is missing. Please sign in again and retry.');
       return;
@@ -124,12 +165,32 @@ export function SubmitWorkSheet({
       );
       return;
     }
+    // A photo still uploading would be left out of the send.
+    if (isUploading || isPicking) {
+      Alert.alert('Upload in Progress', 'Please wait for your proof file to finish uploading before submitting.');
+      return;
+    }
     if (!message.trim()) {
       Alert.alert('Completion Message Required', 'Please add a message describing your completed work.');
       return;
     }
+    // Proof the poster couldn't open (only on this device, e.g. carried over
+    // from an earlier send) is never sent as if it were uploaded.
+    const notUploaded = proofItemsNotUploaded(proofs);
+    if (notUploaded.length > 0) {
+      const copy = notUploadedProofCopy(notUploaded.length, 'The poster');
+      Alert.alert(copy.title, copy.message, [
+        { text: 'Keep editing', style: 'cancel' },
+        {
+          text: notUploaded.length === 1 ? 'Remove it' : 'Remove them',
+          style: 'destructive',
+          onPress: () => setProofs(prev => prev.filter(p => !notUploaded.includes(p))),
+        },
+      ]);
+      return;
+    }
 
-    const perform = async () => {
+    const perform = () => submitFlight.run(async () => {
       setSubmitting(true);
       try {
         const existing = await completionService.getSubmission(bountyId);
@@ -138,6 +199,7 @@ export function SubmitWorkSheet({
             'Submission Pending',
             'You already have a pending submission. Please wait for the poster to review it.'
           );
+          startFreshRef.current = true;
           onClose();
           onSubmitted();
           return;
@@ -153,15 +215,33 @@ export function SubmitWorkSheet({
           proof_items: proofs as any,
         });
         if (!resp) throw new Error('Submission failed');
+        startFreshRef.current = true;
         onClose();
         onSubmitted();
       } catch (err) {
         console.error('[SubmitWorkSheet] submit failed', err);
-        Alert.alert("Couldn't submit your work", "Please try again.");
+        // Refused for a reason sending again won't fix (the job was
+        // cancelled, or isn't theirs any more): say which. The draft is kept.
+        const refusal = describeSubmissionRefusal(err);
+        if (refusal) {
+          Alert.alert(refusal.title, refusal.message, [{ text: 'OK', onPress: onClose }]);
+          return;
+        }
+        // A retry is safe: an existing pending submission is returned, not duplicated.
+        const appError = normalizeError(err, {
+          operation: 'completion.submit',
+          workflow: 'bounty',
+          kind: 'write',
+          idempotent: true,
+          userMessage: "Your work wasn't sent. Please try again.",
+          unknownOutcomeMessage: "We couldn't confirm your work was sent. Close this and check the job before sending it again.",
+        });
+        reportError(appError, { screen: 'submit-work-sheet', recovery: 'retry_offered' });
+        Alert.alert(appError.outcome === 'unknown' ? appError.title : "Couldn't submit your work", appError.message);
       } finally {
         setSubmitting(false);
       }
-    };
+    });
 
     if (proofs.length === 0) {
       Alert.alert(
@@ -180,10 +260,10 @@ export function SubmitWorkSheet({
   const busyUploading = isUploading || isPicking;
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={requestClose}>
       <View style={s.backdrop} pointerEvents="none" />
       <KeyboardAvoidingScreen style={s.sheetWrap} offset={0}>
-        <Pressable accessibilityRole="button" style={{ flex: 1 }} onPress={onClose} accessibilityLabel="Close" />
+        <Pressable accessibilityRole="button" style={{ flex: 1 }} onPress={requestClose} accessibilityLabel="Close" />
         <View style={[s.sheet, { paddingBottom: Math.max(insets.bottom, 16) }]}>
           <View style={s.grabber} />
           <View style={s.headerRow}>
@@ -196,7 +276,7 @@ export function SubmitWorkSheet({
                 {bountyTitle}
               </Text>
             </View>
-            <TouchableOpacity onPress={onClose} accessibilityRole="button" accessibilityLabel="Close">
+            <TouchableOpacity onPress={requestClose} disabled={submitting} accessibilityRole="button" accessibilityLabel="Close">
               <MaterialIcons name="close" size={24} color={theme.textSecondary} />
             </TouchableOpacity>
           </View>
@@ -262,9 +342,9 @@ export function SubmitWorkSheet({
             </View>
 
             <TouchableOpacity
-              style={[s.submitBtn, (submitting || hasDispute) && { opacity: 0.5 }]}
+              style={[s.submitBtn, (submitting || hasDispute || busyUploading) && { opacity: 0.5 }]}
               onPress={submit}
-              disabled={submitting || hasDispute}
+              disabled={submitting || hasDispute || busyUploading}
               accessibilityRole="button"
               accessibilityLabel="Send for review"
             >
@@ -272,7 +352,7 @@ export function SubmitWorkSheet({
                 <ActivityIndicator color="#fff" />
               ) : (
                 <>
-                  <Text style={s.submitText}>{hasDispute ? 'Locked (dispute open)' : 'Send for review'}</Text>
+                  <Text style={s.submitText}>{hasDispute ? 'Locked (dispute open)' : busyUploading ? 'Uploading photo…' : 'Send for review'}</Text>
                   <MaterialIcons name={hasDispute ? 'lock' : 'send'} size={18} color="#fff" />
                 </>
               )}

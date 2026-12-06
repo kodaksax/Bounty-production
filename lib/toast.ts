@@ -9,11 +9,18 @@
  */
 export type ToastTone = 'success' | 'error' | 'info';
 
+export interface ToastAction {
+  label: string;
+  onPress: () => void;
+}
+
 export interface ToastOptions {
   message: string;
   tone?: ToastTone;
   /** Milliseconds on screen. Defaults to a length based on the message. */
   duration?: number;
+  /** One recovery step, e.g. "Try again". Keeps the toast up longer. */
+  action?: ToastAction;
 }
 
 type Listener = (toast: ToastOptions) => void;

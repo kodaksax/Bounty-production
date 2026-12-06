@@ -169,20 +169,30 @@ Deno.serve(async (req: Request) => {
   // Idempotency: reuse the same stripe_events ledger the payments webhook
   // uses. If this event id was already processed, acknowledge and stop --
   // Stripe retries deliver the same event id, never a new one, for a retry.
-  const { data: existingEvent } = await supabase
+  const { data: existingEvent, error: ledgerReadError } = await supabase
     .from('stripe_events')
     .select('processed')
     .eq('stripe_event_id', event.id)
     .maybeSingle()
 
+  if (ledgerReadError) {
+    // Can't tell whether this event already ran: applying it again could
+    // queue a second notice. Let Stripe redeliver it.
+    console.error(`[identity-webhooks] event=${event.id} ledger read failed:`, ledgerReadError)
+    return jsonResponse({ error: 'Webhook ledger unavailable' }, 500)
+  }
+
   if (existingEvent?.processed) {
     return jsonResponse({ received: true, alreadyProcessed: true })
   }
 
-  await supabase.from('stripe_events').upsert(
+  const { error: ledgerWriteError } = await supabase.from('stripe_events').upsert(
     { stripe_event_id: event.id, event_type: event.type, event_data: event.data.object, processed: false },
     { onConflict: 'stripe_event_id' }
   )
+  if (ledgerWriteError) {
+    console.error(`[identity-webhooks] event=${event.id} ledger insert failed:`, ledgerWriteError)
+  }
 
   try {
     const session = event.data.object as Stripe.Identity.VerificationSession
@@ -259,7 +269,14 @@ Deno.serve(async (req: Request) => {
       console.log(`[identity-webhooks] event=${event.id} ${event.type} superseded ${result.superseded} queued notification(s)`)
     }
 
-    await supabase.from('stripe_events').update({ processed: true }).eq('stripe_event_id', event.id)
+    const { error: markProcessedError } = await supabase
+      .from('stripe_events')
+      .update({ processed: true })
+      .eq('stripe_event_id', event.id)
+    if (markProcessedError) {
+      // Applied, but a redelivery would not be recognised as a repeat.
+      console.error(`[identity-webhooks] event=${event.id} applied but not marked processed:`, markProcessedError)
+    }
 
     return jsonResponse({ received: true })
   } catch (err) {

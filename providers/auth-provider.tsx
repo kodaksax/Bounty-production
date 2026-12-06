@@ -4,6 +4,7 @@ import { AuthContext } from 'hooks/use-auth-context';
 import { DEFERRED_PUSH_REGISTRATION_KEY } from 'lib/constants';
 import { cachedDataService } from 'lib/services/cached-data-service';
 import { notificationService } from 'lib/services/notification-service';
+import { offlineQueueService } from 'lib/services/offline-queue-service';
 import {
     PropsWithChildren,
     useCallback,
@@ -24,6 +25,9 @@ import {
 import { analyticsService } from '../lib/services/analytics-service';
 import { authProfileService } from '../lib/services/auth-profile-service';
 import { getSentry } from '../lib/services/sentry-init';
+import { assessSessionMfa, setMfaChallengeRequired } from '../lib/auth/mfa-gate';
+import { isAuthNetworkError } from '../lib/auth/auth-network-error';
+import { signOutOnThisDevice } from '../lib/auth/sign-out';
 import { isSupabaseConfigured, PROJECT_STORAGE_KEY, supabase, supabaseEnv } from '../lib/supabase';
 import {
     getNetworkSnapshot,
@@ -133,6 +137,35 @@ export default function AuthProvider({ children }: PropsWithChildren) {
   const pendingAppStateRef = useRef<AppStateStatus | null>(null);
 
   /**
+   * Records whether this session still has to pass the two-factor challenge
+   * (lib/auth/mfa-gate.ts); the root gate and the session monitor keep the
+   * user on /auth/mfa-challenge until it does. Pure and synchronous, so it is
+   * safe inside the onAuthStateChange callback. When the level can't be read
+   * for an account that has a second factor, the session is removed from this
+   * device instead of being left usable.
+   */
+  const applyMfaGate = (current: Session | null | undefined) => {
+    const userId = current?.user?.id ?? null;
+    if (!current || !userId) {
+      setMfaChallengeRequired(null);
+      return;
+    }
+    const assessment = assessSessionMfa(current);
+    if (assessment === 'satisfied') {
+      setMfaChallengeRequired(null);
+      return;
+    }
+    setMfaChallengeRequired(userId);
+    if (assessment === 'indeterminate') {
+      reportWarning('[AuthProvider] Session assurance level unreadable; signing out on this device');
+      // Deferred off gotrue's auth lock (this can run inside onAuthStateChange).
+      setTimeout(() => {
+        void signOutOnThisDevice({ scope: 'local' });
+      }, 0);
+    }
+  };
+
+  /**
    * Manually refresh the session token with promise-based queueing
    * If a refresh is already in progress, subsequent calls wait for it to complete
    */
@@ -160,12 +193,11 @@ export default function AuthProvider({ children }: PropsWithChildren) {
         if (error) {
           reportError(error, '[AuthProvider] Token refresh failed:');
 
-          // Distinguish between network errors and auth errors
-          const isNetworkError =
-            error.message?.includes('network') ||
-            error.message?.includes('fetch') ||
-            error.status === 503 ||
-            error.status === 504;
+          // Distinguish between network errors and auth errors. auth-js
+          // reports every transport failure (offline, timeout, 502/503/504)
+          // as AuthRetryableFetchError, whatever the platform's message text
+          // ("Network request failed" on React Native).
+          const isNetworkError = isAuthNetworkError(error);
 
           if (isNetworkError) {
             devLog('[AuthProvider] Network error during refresh, will retry');
@@ -184,9 +216,12 @@ export default function AuthProvider({ children }: PropsWithChildren) {
             return;
           }
 
-          // On permanent auth failure, clear session and let user re-authenticate
+          // On permanent auth failure, clear session and let user re-authenticate.
+          // Leave the "connection interrupted" state too: retrying can't help,
+          // and the root gate must be free to show sign-in.
           if (isMountedRef.current) {
             setSession(null);
+            setIsAuthStale(false);
             try {
               await authProfileService.setSession(null);
             } catch (e) {
@@ -203,6 +238,7 @@ export default function AuthProvider({ children }: PropsWithChildren) {
           // Clear stale flag on success
           setIsAuthStale(false);
           if (isMountedRef.current) {
+            applyMfaGate(data.session);
             setSession(data.session);
             try {
               await authProfileService.setSession(data.session);
@@ -231,7 +267,7 @@ export default function AuthProvider({ children }: PropsWithChildren) {
         }
       } catch (error) {
         reportError(error, '[AuthProvider] Unexpected error refreshing token:');
-        if (isTimeoutError(error) || (error as any)?.name === 'AbortError') {
+        if (isAuthNetworkError(error)) {
           if (isMountedRef.current) setIsAuthStale(true);
           return;
         }
@@ -374,10 +410,12 @@ export default function AuthProvider({ children }: PropsWithChildren) {
           reportWarning('[AuthProvider] Restored session from local storage after startup failure');
           sessionFound = true;
           const localSession = persisted as unknown as Session;
+          applyMfaGate(localSession);
           setSession(localSession);
           setIsAuthStale(false);
           sessionIdRef.current = localSession.user?.id ?? null;
           previousUserIdRef.current = sessionIdRef.current;
+          void offlineQueueService.setActiveUser(sessionIdRef.current).catch(() => undefined);
           profileFetchCompletedRef.current = true;
           setIsEmailVerified(
             Boolean(
@@ -486,9 +524,14 @@ export default function AuthProvider({ children }: PropsWithChildren) {
           void resetStartupTimeoutCount().catch(e => {
             reportWarning('[AuthProvider] Failed to reset startup timeout count:', e);
           });
+          // Before the session is published: a restored aal1 session of an
+          // account with a second factor must land on the challenge, not in
+          // the app.
+          applyMfaGate(session);
           setSession(session);
           sessionIdRef.current = session.user.id;
           previousUserIdRef.current = session.user.id;
+          void offlineQueueService.setActiveUser(session.user.id).catch(() => undefined);
 
           // Silent session restore must identify every launch so a fresh
           // anonymous distinct id (after reset/reinstall) merges back to the
@@ -784,6 +827,10 @@ export default function AuthProvider({ children }: PropsWithChildren) {
             previousUserIdRef.current = incomingUserId;
           }
 
+          // The offline queue sends only the signed-in user's items, and drops
+          // items another account left on this device. Signed out pauses it.
+          void offlineQueueService.setActiveUser(incomingUserId).catch(() => undefined);
+
           // If the authenticated user is changing (sign-in, user switch, or sign-out),
           // re-arm the loading gate so downstream consumers like `useAppBootstrap`
           // remain in their "loading" state until the profile fetch below completes.
@@ -801,7 +848,11 @@ export default function AuthProvider({ children }: PropsWithChildren) {
             setIsLoading(true);
           }
 
-          // Now update the session in state (after cleanup if applicable)
+          // Now update the session in state (after cleanup if applicable).
+          // Every event re-evaluates the two-factor gate: SIGNED_IN at aal1,
+          // MFA_CHALLENGE_VERIFIED at aal2, TOKEN_REFRESHED that newly lists a
+          // factor, SIGNED_OUT clears it.
+          applyMfaGate(session);
           setSession(session);
           sessionIdRef.current = incomingUserId;
 
@@ -906,11 +957,17 @@ export default function AuthProvider({ children }: PropsWithChildren) {
             }
             if (isMountedRef.current) {
               setIsPasswordRecovery(false);
+              // A signed-out session can't be "interrupted": without this the
+              // root gate stayed on "Connection interrupted" after gotrue
+              // dropped a session whose refresh token was rejected.
+              setIsAuthStale(false);
             }
             // Clear user-specific persisted data to prevent data leaks between users
             void Promise.all([
               clearBountyDraftForUser(outgoingUserId ?? undefined),
               cachedDataService.clearAll(),
+              // Unsent offline posts, messages and notification actions too.
+              offlineQueueService.clearAll(),
             ]).catch(e => {
               reportError(e, '[AuthProvider] Data cleanup on sign-out failed (non-critical)');
             });
@@ -1194,9 +1251,10 @@ export default function AuthProvider({ children }: PropsWithChildren) {
       if ((status === 'banned' || status === 'suspended') && !accountBlockHandledRef.current) {
         accountBlockHandledRef.current = true;
         setAccountBlockedReason(status);
-        void supabase.auth.signOut().catch(e => {
-          reportWarning('[AuthProvider] Sign-out for blocked account failed (non-critical)', e);
-        });
+        // Marked intentional so the "Session expired" prompt doesn't cover
+        // (and navigate away from) the banned/suspended screen, and removed
+        // locally even if the server can't be reached. Never throws.
+        void signOutOnThisDevice({ scope: 'global' });
       } else if (status === 'active') {
         accountBlockHandledRef.current = false;
       }

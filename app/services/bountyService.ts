@@ -11,6 +11,7 @@ import { validateTitle } from 'lib/utils/bounty-validation';
 import { getCurrentUserId } from 'lib/utils/data-utils';
 import { coarseRegionFromLocationText } from 'lib/utils/serviceable-region';
 import { extractZipFromText } from 'lib/utils/geo';
+import { BountyRollbackFailedError, QueuedBountyPendingError } from './bountyPublishErrors';
 
 /**
  * Resolves the ZIP to store on an in-person bounty, from the bounty's own
@@ -59,6 +60,11 @@ export interface CreateBountyPayload {
 export interface CreateBountyResult {
   bounty: Bounty;
   created: boolean;
+  /**
+   * True when the poster was offline and the bounty was saved to post later.
+   * `bounty` is then a placeholder with a `temp-` id: nothing is live yet.
+   */
+  queued?: boolean;
 }
 
 /** Options for createBounty() that describe HOW to post, not WHAT to post. */
@@ -91,6 +97,50 @@ export interface CreateBountyOptions {
 const IDEMPOTENCY_TTL_MS = 60_000;
 const inFlightCreates = new Map<string, Promise<Bounty>>();
 const recentCreates = new Map<string, { bounty: Bounty; expiresAt: number }>();
+/**
+ * Drafts whose bounty was created but could not be taken back down after its
+ * payment step failed (deleteBounty returned false). The bounty may be live
+ * and paid for, so posting the same draft again is refused for the rest of
+ * this session instead of creating a second one. Not persisted: after an app
+ * restart only the poster's own check (the error tells them to look) applies.
+ */
+const unresolvedCreates = new Map<string, string>();
+
+/** The offline queue's own identity for a bounty: same poster, same title. */
+function sameQueuedTitle(a: unknown, b: unknown): boolean {
+  const norm = (v: unknown) => (typeof v === 'string' ? v.trim().toLowerCase() : '');
+  return !!norm(a) && norm(a) === norm(b);
+}
+
+/**
+ * Keeps the poster's draft until the bounty they queued offline is actually
+ * posted, then clears it (only if the saved draft is still that bounty). The
+ * queue marks an item 'processing' before sending it and drops it once the
+ * insert succeeded, so "gone straight after processing" is the success
+ * signal; an item removed any other way leaves the draft alone. Lives for
+ * this JS session only.
+ */
+function clearDraftWhenQueuedBountyPosts(itemId: string, posterId: string, title: string): void {
+  let lastStatus: string | undefined;
+  const stop = offlineQueueService.addListener(() => {
+    const item = offlineQueueService.getQueue().find((i) => i.id === itemId);
+    if (item) {
+      lastStatus = item.status;
+      return;
+    }
+    stop();
+    if (lastStatus !== 'processing') return;
+    void (async () => {
+      const { readBountyDraftInProgress, clearBountyDraftForUser } = await import('app/hooks/useBountyDraft');
+      const saved = await readBountyDraftInProgress(posterId);
+      if (saved && sameQueuedTitle(saved.title, title)) {
+        await clearBountyDraftForUser(posterId);
+      }
+    })().catch((error) => {
+      console.error('Failed to clear the draft of a queued bounty after it posted:', error);
+    });
+  });
+}
 
 /**
  * Build a stable fingerprint over the full draft so different bounties get
@@ -138,20 +188,53 @@ function pruneExpiredRecent(now: number): void {
 export function __resetIdempotencyCacheForTests(): void {
   inFlightCreates.clear();
   recentCreates.clear();
+  unresolvedCreates.clear();
+}
+
+/**
+ * After a failed publish's rollback: 'gone' forgets the replay entry so a
+ * retry posts afresh (replaying it would report a deleted bounty as posted);
+ * 'unresolved' pins the draft to the bounty so a retry is refused.
+ */
+function settleCreatedBounty(id: number | string, outcome: 'gone' | 'unresolved'): void {
+  for (const [fingerprint, entry] of recentCreates) {
+    if (String(entry.bounty.id) !== String(id)) continue;
+    recentCreates.delete(fingerprint);
+    if (outcome === 'unresolved') unresolvedCreates.set(fingerprint, String(id));
+  }
 }
 
 export const bountyService = {
   /**
    * Delete a bounty by ID
-   * This is used for rollback when fund deduction fails after bounty creation
+   * This is used for rollback when fund deduction fails after bounty creation.
+   *
+   * Resolves true only when the bounty is gone. Callers must check it: on
+   * false the bounty may still be live. Either way the draft that created it
+   * is settled here: deleted means a retry posts afresh; not deleted means a
+   * retry of the same draft is refused (BountyRollbackFailedError).
    */
   async deleteBounty(id: number | string): Promise<boolean> {
+    let deleted = false;
     try {
-      return await baseBountyService.delete(typeof id === 'string' ? parseInt(id, 10) : id);
+      // Bounty ids are UUID strings: pass them through unchanged. parseInt()
+      // turned every one into NaN, so no rollback delete ever matched a row.
+      deleted = await baseBountyService.delete(id);
     } catch (error) {
       console.error('Error deleting bounty:', error);
-      return false;
     }
+    settleCreatedBounty(id, deleted ? 'gone' : 'unresolved');
+    return deleted;
+  },
+
+  /**
+   * The publish that created this bounty failed after it was created and the
+   * bounty was deliberately left in place (its payment could not be undone).
+   * Refuses a re-post of the same draft for the rest of the session, as a
+   * failed deleteBounty does.
+   */
+  keepUnresolvedBounty(id: number | string): void {
+    settleCreatedBounty(id, 'unresolved');
   },
 
   /**
@@ -254,23 +337,48 @@ export const bountyService = {
         // Generate a temporary id for optimistic UI
         const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
-        // Enqueue for background processing
+        // Enqueue for background processing. A failure propagates: a bounty
+        // that never reached the queue must not be reported as queued.
+        const queuedItem = await offlineQueueService.enqueue('bounty', { bounty: payload, tempId });
         try {
-          await offlineQueueService.enqueue('bounty', { bounty: payload, tempId });
           // Track as queued
           await analyticsService.trackEvent('bounty_queued', { hasAttachments: (draft.attachments?.length || 0) > 0 });
-        } catch (e) {
-          console.error('Failed to enqueue bounty for offline processing:', e);
-          if (draft.requirements !== undefined) throw e;
+        } catch {
+          /* analytics is best-effort */
+        }
+        if (posterId && queuedItem?.id) {
+          clearDraftWhenQueuedBountyPosts(queuedItem.id, posterId, draft.title);
         }
 
-        // Return optimistic temp bounty so UI can proceed
+        // Return a placeholder so the caller can say it's queued. Not live.
         const tempBounty = {
           ...payload,
           id: tempId,
           created_at: new Date().toISOString(),
         } as unknown as Bounty;
-        return { bounty: tempBounty, created: true };
+        return { bounty: tempBounty, created: true, queued: true };
+      }
+
+      // The same bounty saved offline and not sent yet: posting it now would
+      // create it twice once the queue sends its copy. A copy that gave up
+      // ('failed') is dropped, since this attempt replaces it; the queue
+      // retries failed items on reconnect.
+      const queuedTwin = posterId
+        ? offlineQueueService.getQueueByType('bounty').find((item) => {
+            const queued = (item.data as { bounty?: { poster_id?: string; user_id?: string; title?: string } })
+              .bounty;
+            return (
+              (queued?.poster_id ?? queued?.user_id) === posterId && sameQueuedTitle(queued?.title, draft.title)
+            );
+          })
+        : undefined;
+      if (queuedTwin) {
+        if (queuedTwin.status === 'failed') {
+          await offlineQueueService.removeItem(queuedTwin.id);
+        } else {
+          void offlineQueueService.flushQueue();
+          throw new QueuedBountyPendingError();
+        }
       }
 
       // Idempotent retry protection (online path only).
@@ -280,6 +388,13 @@ export const bountyService = {
       pruneExpiredRecent(now);
 
       if (fingerprint) {
+        // 0) An earlier attempt created this bounty and could not take it back
+        //    down: it may be live and paid for. Never create a second one.
+        const unresolvedId = unresolvedCreates.get(fingerprint);
+        if (unresolvedId) {
+          throw new BountyRollbackFailedError(unresolvedId);
+        }
+
         // 1) Same fingerprint already completed within TTL → idempotent replay.
         const cached = recentCreates.get(fingerprint);
         if (cached && cached.expiresAt > now) {

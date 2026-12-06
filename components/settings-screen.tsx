@@ -15,7 +15,7 @@ import { analyticsService } from '../lib/services/analytics-service';
 import { useAppThemeContext } from '../lib/themes/AppThemeContext';
 import { switchColors } from '../lib/themes/switch-colors';
 import type { AppTheme, ThemeMode } from '../lib/themes/types';
-import { markIntentionalSignOut } from '../lib/utils/session-handler';
+import { clearIntentionalSignOut, markIntentionalSignOut } from '../lib/utils/session-handler';
 import { SettingsRow } from './ui/settings-row';
 import { SettingsScreenHeader } from './ui/settings-screen-header';
 import { SettingsSection } from './ui/settings-section';
@@ -107,7 +107,6 @@ export function SettingsScreen({ onBack }: SettingsScreenProps = {}) {
           text: 'Delete',
           style: 'destructive',
           onPress: async () => {
-            const { supabase } = require('../lib/supabase');
             const SecureStore = require('expo-secure-store');
             const { authProfileService } = require('../lib/services/auth-profile-service');
             const { deleteUserAccount } = require('../lib/services/account-deletion-service');
@@ -116,6 +115,46 @@ export function SettingsScreen({ onBack }: SettingsScreenProps = {}) {
               Alert.alert("Something went wrong", 'Unable to identify user account. Please sign in again.');
               return;
             }
+            const runDeletion = async () => {
+              try {
+                markIntentionalSignOut();
+                const result = await deleteUserAccount();
+                if (!result.success) {
+                  // Nothing was signed out, so the next sign-out is not this one.
+                  clearIntentionalSignOut();
+                  Alert.alert(
+                    "Couldn't delete your account",
+                    result.message,
+                    result.retryable
+                      ? [
+                          { text: 'Cancel', style: 'cancel' },
+                          { text: 'Try again', onPress: () => void runDeletion() },
+                        ]
+                      : [{ text: 'OK' }]
+                  );
+                  return;
+                }
+                try {
+                  await authProfileService.clearUserDraftData(currentUserId);
+                } catch {}
+                try {
+                  await SecureStore.deleteItemAsync('sb-access-token');
+                  await SecureStore.deleteItemAsync('sb-refresh-token');
+                } catch {}
+                // deleteUserAccount() has already signed this device out.
+                try {
+                  const { router: r } = require('expo-router');
+                  r?.replace?.('/auth/sign-in-form');
+                } catch {}
+                Alert.alert(
+                  'Account Deleted',
+                  result.message || 'Your account has been permanently deleted.'
+                );
+              } catch (e) {
+                clearIntentionalSignOut();
+                Alert.alert("Something went wrong", 'Your account was not deleted. Please try again or contact support.');
+              }
+            };
             Alert.alert(
               'Final Confirmation',
               'This will permanently delete your account. Are you absolutely sure?',
@@ -124,36 +163,7 @@ export function SettingsScreen({ onBack }: SettingsScreenProps = {}) {
                 {
                   text: 'Yes, Delete',
                   style: 'destructive',
-                  onPress: async () => {
-                    try {
-                      markIntentionalSignOut();
-                      const result = await deleteUserAccount();
-                      if (!result.success) {
-                        Alert.alert('Deletion Failed', result.message);
-                        return;
-                      }
-                      try {
-                        await authProfileService.clearUserDraftData(currentUserId);
-                      } catch {}
-                      try {
-                        await SecureStore.deleteItemAsync('sb-access-token');
-                        await SecureStore.deleteItemAsync('sb-refresh-token');
-                      } catch {}
-                      try {
-                        await supabase.auth.signOut();
-                      } catch {}
-                      try {
-                        const { router: r } = require('expo-router');
-                        r?.replace?.('/auth/sign-in-form');
-                      } catch {}
-                      Alert.alert(
-                        'Account Deleted',
-                        result.message || 'Your account has been permanently deleted.'
-                      );
-                    } catch (e) {
-                      Alert.alert("Something went wrong", 'Failed to delete account. Please try again or contact support.');
-                    }
-                  },
+                  onPress: () => void runDeletion(),
                 },
               ]
             );

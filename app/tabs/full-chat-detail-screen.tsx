@@ -115,7 +115,13 @@ export function FullChatDetailScreen({
    retryMessage,
    pinnedMessage,
    error: sendError,
+   loadError,
+   dismissError,
+   refresh: refreshLive,
  } = useMessages(liveConversationId);
+ // The history above came with the route; a failed read of the live thread
+ // only means the newest messages may be missing.
+ const bannerError = sendError ?? (loadError ? "We couldn't load the newest messages." : null);
 
 
  // Merge static history (all past conversations) with live reactive messages
@@ -587,9 +593,27 @@ export function FullChatDetailScreen({
 
 
      {/* Error banner */}
-     {sendError && (
-       <View style={s.errorBanner}>
-         <Text style={s.errorText}>{sendError}</Text>
+     {bannerError && (
+       <View style={s.errorBanner} accessibilityRole="alert">
+         <Text style={[s.errorText, { flex: 1 }]}>{bannerError}</Text>
+         {sendError ? (
+           <TouchableOpacity
+             onPress={dismissError}
+             hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+             accessibilityRole="button"
+             accessibilityLabel="Dismiss"
+           >
+             <MaterialIcons name="close" size={18} color={theme.errorText} />
+           </TouchableOpacity>
+         ) : (
+           <TouchableOpacity
+             onPress={() => void refreshLive()}
+             hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+             accessibilityRole="button"
+           >
+             <Text style={[s.errorText, { fontWeight: '600' }]}>Try again</Text>
+           </TouchableOpacity>
+         )}
        </View>
      )}
 
@@ -910,6 +934,9 @@ function makeStyles(t: AppTheme) {
    },
    // Semantic red — preserved across themes
    errorBanner: {
+     flexDirection: 'row',
+     alignItems: 'flex-start',
+     gap: 8,
      marginHorizontal: 16,
      marginTop: 8,
      padding: 12,

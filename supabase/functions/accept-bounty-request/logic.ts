@@ -449,3 +449,30 @@ export async function unwindChargeAfterFailedAccept(
 
   return 'refunded';
 }
+
+/**
+ * What of a failed fn_accept_bounty_request call goes back to the caller.
+ *
+ * The app reads `details` as PostgREST's error body and classifies the
+ * failure by its machine code (insufficient_funds_for_escrow,
+ * request_not_pending, ...; lib/services/accept-request-edge.ts). Only that
+ * code and the SQLSTATE are passed on. Prose exceptions, hints and details
+ * (which can name rows and ids) stay in the function log and become
+ * `rpc_failed`.
+ */
+export function safeRpcDetails(text: string | null | undefined): string {
+  let parsed: { code?: unknown; message?: unknown } | null = null;
+  try {
+    parsed = JSON.parse(text ?? '');
+  } catch {
+    parsed = null;
+  }
+  const rawMessage = typeof parsed?.message === 'string' ? parsed.message : (text ?? '');
+  const message = rawMessage.trim();
+  const machineMessage = /^[a-z][a-z0-9_]*$/.test(message) ? message : 'rpc_failed';
+  const code =
+    typeof parsed?.code === 'string' && /^(?:[0-9A-Z]{5}|PGRST\d{3})$/.test(parsed.code)
+      ? parsed.code
+      : undefined;
+  return JSON.stringify(code ? { code, message: machineMessage } : { message: machineMessage });
+}

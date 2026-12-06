@@ -39,6 +39,8 @@ test('enqueue while offline then flush on reconnect', async () => {
 
   // Import the offline queue after mocks are set
   const { offlineQueueService } = await import('../offline-queue-service');
+  // AuthProvider reports who is signed in; the queue sends only that user's items.
+  await offlineQueueService.setActiveUser('user-1');
 
   // Enqueue a bounty while offline
   const item = await offlineQueueService.enqueue('bounty', { bounty: { title: 'T' } });
@@ -84,6 +86,8 @@ test('retry increments retryCount and succeeds on retry', async () => {
   }));
 
   const { offlineQueueService } = await import('../offline-queue-service');
+  // AuthProvider reports who is signed in; the queue sends only that user's items.
+  await offlineQueueService.setActiveUser('user-1');
 
   const item = await offlineQueueService.enqueue('bounty', { bounty: { title: 'RetryTest' } });
 
@@ -137,6 +141,8 @@ test('dedupes repeated bounty submissions while offline so only one posts on rec
   }));
 
   const { offlineQueueService } = await import('../offline-queue-service');
+  // AuthProvider reports who is signed in; the queue sends only that user's items.
+  await offlineQueueService.setActiveUser('user-1');
 
   // Simulate the user retrying the same bounty multiple times while offline / errors
   // are happening (e.g. the staging-debug scenario). Title casing and surrounding

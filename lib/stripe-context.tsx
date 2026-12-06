@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useRef, useSt
 import { useAuthContext } from '../hooks/use-auth-context';
 import {
     CreatePaymentMethodData,
+    isPaymentOutcomeUnknown,
     StripePaymentMethod,
     StripeSetupIntent,
     stripeService,
@@ -22,6 +23,12 @@ export interface ProcessPaymentResult {
   error?: string;
   /** Structured reason when success is false; same shape as payment_failed. */
   failure?: FailureEventProps;
+  /**
+   * The charge may still complete (Stripe is processing it, or its result
+   * could not be read back). Not a failure: no other charge may be offered
+   * for this money until paymentIntentId is reconciled.
+   */
+  pending?: boolean;
 }
 
 interface StripeContextType {
@@ -145,6 +152,9 @@ export const StripeProvider: React.FC<StripeProviderProps> = ({ children }) => {
   const createPaymentMethod = async (
     cardData: CreatePaymentMethodData
   ): Promise<StripePaymentMethod> => {
+    // A failure is thrown to the caller, which shows it. It is not written to
+    // the context-wide `error`: that field means "payment methods could not
+    // load", and screens render it with a reload action.
     try {
       setLoadingSafe(true);
       clearError();
@@ -155,10 +165,6 @@ export const StripeProvider: React.FC<StripeProviderProps> = ({ children }) => {
       appendPaymentMethodSafe(paymentMethod);
 
       return paymentMethod;
-    } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : 'Failed to add payment method';
-      setErrorSafe(errorMessage);
-      throw err;
     } finally {
       setLoadingSafe(false);
     }
@@ -228,6 +234,7 @@ export const StripeProvider: React.FC<StripeProviderProps> = ({ children }) => {
   };
 
   const removePaymentMethod = async (paymentMethodId: string) => {
+    // Thrown to the caller, not written to `error` (see createPaymentMethod).
     try {
       setLoadingSafe(true);
       clearError();
@@ -236,10 +243,6 @@ export const StripeProvider: React.FC<StripeProviderProps> = ({ children }) => {
 
       // Remove from local state
       removePaymentMethodSafe(paymentMethodId);
-    } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : 'Failed to remove payment method';
-      setErrorSafe(errorMessage);
-      throw err;
     } finally {
       setLoadingSafe(false);
     }
@@ -265,6 +268,8 @@ export const StripeProvider: React.FC<StripeProviderProps> = ({ children }) => {
     options: { flow: PaymentFlow; userId?: string; purpose?: string; paymentMethodId?: string }
   ): Promise<ProcessPaymentResult> => {
     const { flow } = options;
+    // Set once the intent exists: from then on a failure may hide a charge.
+    let paymentIntentId: string | undefined;
     try {
       setLoadingSafe(true);
       clearError();
@@ -305,6 +310,7 @@ export const StripeProvider: React.FC<StripeProviderProps> = ({ children }) => {
         session.access_token,
         options
       );
+      paymentIntentId = paymentIntent.id;
 
       // Confirm payment with enhanced error handling
       const confirmedIntent = await stripeService.confirmPaymentSecure(
@@ -316,6 +322,13 @@ export const StripeProvider: React.FC<StripeProviderProps> = ({ children }) => {
 
       if (confirmedIntent.status === 'succeeded') {
         return { success: true, paymentIntentId: paymentIntent.id };
+      } else if (
+        confirmedIntent.status !== 'requires_payment_method' &&
+        confirmedIntent.status !== 'canceled'
+      ) {
+        // Processing, held for capture, or a bank check not finished: Stripe
+        // may still take the money, so this is not a failure to retry.
+        return { success: false, pending: true, paymentIntentId: paymentIntent.id };
       } else {
         return {
           success: false,
@@ -331,6 +344,11 @@ export const StripeProvider: React.FC<StripeProviderProps> = ({ children }) => {
         };
       }
     } catch (err: any) {
+      // The confirmation may have reached Stripe and its result could not be
+      // read back: the card may have been charged.
+      if (paymentIntentId && isPaymentOutcomeUnknown(err)) {
+        return { success: false, pending: true, paymentIntentId };
+      }
       const errorMessage = err instanceof Error ? err.message : 'Payment processing failed';
       // Not written to the context-wide `error`: that field means "payment
       // methods could not load", and screens render it with a reload action.
