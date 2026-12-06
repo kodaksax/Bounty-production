@@ -11,8 +11,11 @@
  * existing tests. Fixing them all at once would collide with every open PR,
  * so they are recorded as a baseline, and the gate is: no NEW ones.
  *
- * An error is identified by file + TS code + message, not by line number, so
- * unrelated edits that move lines do not trip the gate. Only errors located in
+ * The baseline counts errors per (file, TS code). Line numbers move with
+ * unrelated edits, and message text is not stable either: TypeScript prints
+ * union members in program-dependent order, and inference changes when other
+ * files change. So a file failing with more TS2554s than recorded fails the
+ * gate, whatever the lines or wording. Only errors located in
  * test files (__tests__/, tests/) are gated. Errors in imported app code are
  * the app type check's job, and errors in imported Deno edge-function code are
  * `deno check`'s job; both are reported here as out of scope.
@@ -58,7 +61,7 @@ for (const line of `${r.stdout}`.split(/\r?\n/)) {
   const m = ERR.exec(line);
   if (!m) continue; // continuation lines of multi-line messages
   const file = m[1].replace(/\\/g, '/');
-  all.push({ file, line: Number(m[2]), code: m[4], msg: norm(m[5]), key: `${file} | ${m[4]} | ${norm(m[5])}` });
+  all.push({ file, line: Number(m[2]), code: m[4], msg: norm(m[5]), key: `${file} | ${m[4]}` });
 }
 if (r.status !== 0 && all.length === 0) {
   fail(`tsc exited ${r.status} but printed no parseable errors:\n${r.stdout}\n${r.stderr}`);
@@ -95,39 +98,42 @@ try {
   fail(`cannot read ${path.relative(REPO, BASELINE)}: ${e.message}`);
 }
 
-// Errors beyond the baseline count for their key are new.
-const newErrors = [];
-const seen = new Map();
-for (const e of gated) {
-  const n = (seen.get(e.key) || 0) + 1;
-  seen.set(e.key, n);
-  if (n > (baseline[e.key] || 0)) newErrors.push(e);
-}
+// A (file, code) pair with more errors than recorded has new errors. Which
+// occurrences are the new ones cannot be told, so all of them are listed.
+const over = [...current.entries()]
+  .filter(([k, n]) => n > (baseline[k] || 0))
+  .map(([k, n]) => ({ key: k, extra: n - (baseline[k] || 0), errors: gated.filter((e) => e.key === k) }));
+const newCount = over.reduce((a, o) => a + o.extra, 0);
 const baselineTotal = Object.values(baseline).reduce((a, b) => a + b, 0);
 const fixed = Object.entries(baseline).reduce((a, [k, n]) => a + Math.max(0, n - (current.get(k) || 0)), 0);
 
 const out = [];
-out.push(`## Test files type check: ${newErrors.length ? 'FAILED' : 'passed'}`);
+out.push(`## Test files type check: ${newCount ? 'FAILED' : 'passed'}`);
 out.push('');
-out.push(`- New type errors in test files (gated): **${newErrors.length}**`);
-out.push(`- Recorded backlog still present (not gated, not verified as type-correct): ${gated.length - newErrors.length} of ${baselineTotal}`);
+out.push(`- New type errors in test files (gated): **${newCount}**`);
+out.push(`- Recorded backlog still present (not gated, not verified as type-correct): ${gated.length - newCount} of ${baselineTotal}`);
 if (fixed) out.push(`- Backlog errors fixed by this change: ${fixed}. Run \`node scripts/ci/tsc-tests-ratchet.mjs --update\` to lock that in.`);
 if (outOfScope) out.push(`- Errors in imported non-test code (checked elsewhere: app type check, deno check): ${outOfScope}`);
 out.push('');
-if (newErrors.length) {
+if (newCount) {
   out.push('### New errors');
   out.push('A test that does not type-check often calls code with a signature it no longer has; it can pass while verifying nothing.');
   out.push('');
-  for (const e of newErrors) {
-    out.push(`- \`${e.file}:${e.line}\` ${e.code}: ${e.msg.replace(/[<>]/g, '')}`);
-    console.log(`::error file=${e.file},line=${e.line}::${e.code}: ${e.msg}`);
+  for (const o of over) {
+    const [file, code] = o.key.split(' | ');
+    const recorded = baseline[o.key] || 0;
+    out.push(`- \`${file}\` ${code}: ${o.errors.length} now, ${recorded} recorded${recorded ? ' (the new one is among these)' : ''}`);
+    for (const e of o.errors) {
+      out.push(`  - line ${e.line}: ${e.msg.replace(/[<>]/g, '')}`);
+      console.log(`::error file=${e.file},line=${e.line}::${e.code}: ${e.msg}`);
+    }
   }
   out.push('');
 }
 const text = `${out.join('\n')}\n`;
 if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, text);
 console.log(text);
-process.exit(newErrors.length ? 1 : 0);
+process.exit(newCount ? 1 : 0);
 
 function fail(msg) {
   console.log(`::error title=Test type check::${msg.split('\n')[0]}`);

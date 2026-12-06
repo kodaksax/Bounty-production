@@ -1,5 +1,5 @@
 /**
- * Platform fee parity: every place that computes the 5% fee must agree to the
+ * Platform fee parity: every place that computes the platform fee (PLATFORM_FEE_PERCENT) must agree to the
  * cent, for every amount a poster can name.
  *
  * Defect guarded (2026-11-04 Stripe dev-workflow audit): v1 wallet /release and
