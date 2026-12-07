@@ -54,6 +54,8 @@ import {
   type OtherOption,
 } from '../../../components/poster';
 import { useConfirmDialog } from '../../../components/poster/confirm-dialog';
+import { RewardRow } from '../../../components/poster/reward-control';
+import { describeRewardSaved } from '../../../lib/utils/reward-change';
 import { CallButton, useCallLauncher } from '../../../components/calls';
 import { PushTransition } from '../../../components/ui/slide-in-screen';
 import { PosterReviewModal } from '../../../components/poster-review-modal';
@@ -886,6 +888,7 @@ export default function BountyDashboard() {
     bountyId: routeBountyId,
     otherUserId: helperId,
     otherName: helperName ? helperFirst : 'your helper',
+    jobTitle: bounty?.title ?? null,
     onMessage: () => openThread(helperId),
   });
 
@@ -1154,6 +1157,18 @@ export default function BountyDashboard() {
       {toast ? <StageToast text={toast} onHide={() => setToast(null)} /> : null}
 
       <FourQuestions now={view.now} means={view.means} money={view.money} after={view.after} moneyTestID="bounty-payment-state" />
+      {/* #1078: change the reward right here while nobody is chosen; the
+          sheet says why when it can't (money already held, offers pending). */}
+      {isPoster && bounty.status === 'open' && !bounty.accepted_by && !bounty.is_for_honor ? (
+        <RewardRow
+          bountyId={String(bounty.id)}
+          amount={Number(bounty.amount) || 0}
+          onChanged={(next) => {
+            setToast(describeRewardSaved(next));
+            void refresh();
+          }}
+        />
+      ) : null}
       <StageInlineActions
         secondary={view.secondary}
         onAction={(key) => void handleAction(key)}
@@ -1411,7 +1426,7 @@ function describeEditLocked(
     const who = applicationCount === 1 ? 'A hunter has' : `${applicationCount} hunters have`;
     return {
       title: 'Details are locked',
-      message: `${who} applied on these terms, so they can't change now. Review the applications, or cancel the bounty if you no longer need it.`,
+      message: `${who} applied on these terms, so they can't change now. You can still raise the reward from the Reward line. Review the applications, or cancel the bounty if you no longer need it.`,
     };
   }
   if (bounty.accepted_by || bounty.status === 'in_progress' || bounty.status === 'cancellation_requested') {

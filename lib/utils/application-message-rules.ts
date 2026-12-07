@@ -1,0 +1,191 @@
+/**
+ * Rules for the message a hunter sends with an offer (bounty_requests.message),
+ * before anyone is hired (GitHub #1078):
+ *
+ *  - at most APPLICATION_MESSAGE_MAX_LENGTH characters;
+ *  - no phone numbers, email addresses or website links, so nobody is taken
+ *    off Bounty before the poster has chosen them.
+ *
+ * The server enforces the same rules (a CHECK constraint and the
+ * a01_bounty_requests_message_rules trigger, migration 20261207120000), with
+ * fn_application_contact_info_kinds mirroring findContactInfo below. Both are
+ * tested against __tests__/fixtures/application-contact-cases.json, so change
+ * the two together.
+ *
+ * This applies only to the offer message. Chat after hiring is not blocked
+ * (it keeps the advisory warning in off-platform-risk.ts).
+ *
+ * Nothing here strips or rewrites what the hunter typed: it reports what has
+ * to be removed, and the hunter removes it.
+ */
+
+export const APPLICATION_MESSAGE_MAX_LENGTH = 1000;
+
+/** Set on bountyRequestService.create's failure result when the message broke a rule. */
+export const APPLICATION_MESSAGE_INVALID_CODE = 'application_message_invalid';
+
+export type ContactInfoKind = 'phone' | 'email' | 'link';
+
+const KIND_ORDER: ContactInfoKind[] = ['phone', 'email', 'link'];
+
+const NUMBER_WORDS: Record<string, string> = {
+  zero: '0', one: '1', two: '2', three: '3', four: '4',
+  five: '5', six: '6', seven: '7', eight: '8', nine: '9',
+};
+
+/**
+ * Top-level domains treated as a link without http:// or www. STRONG ones
+ * count in any case ("Example.COM"). WORD ones are also ordinary words, so
+ * "done.Me and my brother" (a missed space before a new sentence) is not a
+ * link: they count only when typed in lower case ("mysite.co").
+ */
+const STRONG_TLDS = 'com|net|org|io|ly|gg|xyz|biz';
+const WORD_TLDS = 'co|app|me|info|us|tv|link|site|online|shop|store|dev|edu|gov|page|website|blog|tech';
+/** Shorteners whose TLD is not in the list above. */
+const SHORTENER_HOSTS = 'goo\\.gl|is\\.gd|v\\.gd|linktr\\.ee|t\\.me|wa\\.me';
+const EMAIL_PROVIDERS = 'gmail|yahoo|hotmail|outlook|icloud|aol|protonmail|proton';
+
+/** Accepted digit-group shapes for a 10- or 11-digit phone number. */
+const PHONE_SHAPES = new Set(['10', '11', '3,3,4', '1,3,3,4', '3,7', '1,3,7', '6,4', '1,10']);
+
+/**
+ * Folds look-alike characters (NFKC: full-width digits, ＠), drops zero-width
+ * characters, and undoes the usual disguises: spelled-out digits, "(at)",
+ * "[dot]", "name at site dot com", "site . com". Keeps letter case (see
+ * WORD_TLDS); callers lower-case it for everything else.
+ */
+export function normalizeForContactScan(text: string): string {
+  let s = String(text ?? '').normalize('NFKC');
+  s = s.replace(/[​-‍⁠﻿]/g, '');
+  s = s.replace(/\b(zero|one|two|three|four|five|six|seven|eight|nine)\b/gi, (w) => NUMBER_WORDS[w.toLowerCase()]);
+  s = s.replace(/\s*[[({<]\s*(?:at|@)\s*[\])}>]\s*/gi, '@');
+  s = s.replace(/\s*[[({<]\s*(?:dot|\.)\s*[\])}>]\s*/gi, '.');
+  s = s.replace(/\s+dot\s+/gi, '.');
+  // "john at gmail.com" (after "dot" became "."); not "worked at amazon.com", a link.
+  s = s.replace(new RegExp(`\\s+at\\s+(?=(?:${EMAIL_PROVIDERS})\\.)`, 'gi'), '@');
+  // "example . com", never "by 5. Net cost": the space must come before the dot.
+  s = s.replace(/\s+\.\s*(?=(?:com|net|org)\b)/gi, '.');
+  s = s.replace(/([a-z0-9._%+-])\s*@\s*([a-z0-9])/gi, '$1@$2');
+  return s;
+}
+
+function hasPhone(s: string): boolean {
+  const runs = s.match(/\+?\d(?:[ \t().-]{0,3}\d)*/g) ?? [];
+  for (const run of runs) {
+    const groups = run.split(/\D+/).filter(Boolean);
+    const digits = groups.join('');
+    if (run.startsWith('+') && digits.length >= 8 && digits.length <= 15) return true;
+    const usLength = digits.length === 10 || (digits.length === 11 && digits.startsWith('1'));
+    if (!usLength) continue;
+    const shape = groups.map((g) => g.length).join(',');
+    if (PHONE_SHAPES.has(shape) || groups.every((g) => g.length === 1)) return true;
+  }
+  // A 7-digit local number only when the text says it is one ("text me 547-5892").
+  return /\b(?:call|text|phone|cell|mobile|my number|number is)\b[^0-9]{0,15}\d{3}[-. ]\d{4}(?!\d)/.test(s);
+}
+
+function hasEmail(s: string): boolean {
+  return (
+    /[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}/.test(s) ||
+    new RegExp(`[a-z0-9._%+-]+@(?:${EMAIL_PROVIDERS})\\b`).test(s)
+  );
+}
+
+/** `cased` is the normalized text with its letter case kept. */
+function hasLink(cased: string): boolean {
+  // Emails are reported as emails, not also as links.
+  const c = cased.replace(/[a-z0-9._%+-]+@[a-z0-9.-]+/gi, ' ');
+  const s = c.toLowerCase();
+  return (
+    /(?:https?:\/\/|www\.)\S+/.test(s) ||
+    new RegExp(`(?:^|[^a-z0-9_@])[a-z0-9-]+(?:\\.[a-z0-9-]+)*\\.(?:${STRONG_TLDS})\\b`).test(s) ||
+    // Case-sensitive on purpose: the TLD itself typed in lower case.
+    new RegExp(`(?:^|[^A-Za-z0-9_@])[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)*\\.(?:${WORD_TLDS})\\b`).test(c) ||
+    new RegExp(`(?:^|[^a-z0-9_])(?:${SHORTENER_HOSTS})\\b`).test(s)
+  );
+}
+
+/** Which kinds of contact details the text contains, in a fixed order. Empty when none. */
+export function findContactInfo(text: string | null | undefined): ContactInfoKind[] {
+  if (!text || !text.trim()) return [];
+  const cased = normalizeForContactScan(text);
+  const s = cased.toLowerCase();
+  const found = new Set<ContactInfoKind>();
+  if (hasPhone(s)) found.add('phone');
+  if (hasEmail(s)) found.add('email');
+  if (hasLink(cased)) found.add('link');
+  return KIND_ORDER.filter((k) => found.has(k));
+}
+
+const KIND_WORDS: Record<ContactInfoKind, string> = {
+  phone: 'phone number',
+  email: 'email address',
+  link: 'website link',
+};
+
+function listWords(kinds: ContactInfoKind[]): string {
+  const words = kinds.map((k) => `the ${KIND_WORDS[k]}`);
+  if (words.length <= 1) return words[0] ?? '';
+  return `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`;
+}
+
+/** "Remove the phone number and email address from your message. …" */
+export function describeContactInfo(kinds: ContactInfoKind[]): string {
+  const ordered = KIND_ORDER.filter((k) => kinds.includes(k));
+  if (ordered.length === 0) return '';
+  return `Remove ${listWords(ordered)} from your message. You can share contact details once the poster chooses you.`;
+}
+
+export function describeTooLong(length: number): string {
+  const over = length - APPLICATION_MESSAGE_MAX_LENGTH;
+  return `Your message is ${over.toLocaleString('en-US')} ${over === 1 ? 'character' : 'characters'} too long. Keep it to ${APPLICATION_MESSAGE_MAX_LENGTH.toLocaleString('en-US')}.`;
+}
+
+export type ApplicationMessageCheck =
+  | { ok: true }
+  | { ok: false; reason: 'too_long'; message: string }
+  | { ok: false; reason: 'contact_info'; kinds: ContactInfoKind[]; message: string };
+
+/**
+ * The check both apply screens and bountyRequestService.create run before
+ * sending. Length is counted on the text as sent (trimmed), the same as
+ * char_length() on the server.
+ */
+export function checkApplicationMessage(text: string | null | undefined): ApplicationMessageCheck {
+  const trimmed = (text ?? '').trim();
+  if (trimmed.length > APPLICATION_MESSAGE_MAX_LENGTH) {
+    return { ok: false, reason: 'too_long', message: describeTooLong(trimmed.length) };
+  }
+  const kinds = findContactInfo(trimmed);
+  if (kinds.length > 0) return { ok: false, reason: 'contact_info', kinds, message: describeContactInfo(kinds) };
+  return { ok: true };
+}
+
+/** "0 / 1,000" */
+export function formatMessageCounter(length: number): string {
+  return `${length.toLocaleString('en-US')} / ${APPLICATION_MESSAGE_MAX_LENGTH.toLocaleString('en-US')}`;
+}
+
+/**
+ * Turns the server's refusal (the trigger or the length CHECK) into the same
+ * copy the client check gives. Null when the error is something else.
+ */
+export function describeServerMessageRefusal(error: {
+  message?: string | null;
+  details?: string | null;
+  hint?: string | null;
+} | null | undefined): string | null {
+  if (!error) return null;
+  const text = `${error.message ?? ''} ${error.details ?? ''}`;
+  if (/application_message_contact_info/.test(text)) {
+    const kinds = String(error.details ?? '')
+      .split(',')
+      .map((k) => k.trim())
+      .filter((k): k is ContactInfoKind => (KIND_ORDER as string[]).includes(k));
+    return kinds.length > 0 ? describeContactInfo(kinds) : (error.hint || describeContactInfo(['phone', 'email', 'link']));
+  }
+  if (/bounty_requests_message_length|application_message_too_long/.test(text)) {
+    return `Your message is too long. Keep it to ${APPLICATION_MESSAGE_MAX_LENGTH.toLocaleString('en-US')} characters.`;
+  }
+  return null;
+}
