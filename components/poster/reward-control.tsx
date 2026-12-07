@@ -216,7 +216,8 @@ export function RewardSheet({
             <Text style={s.error} accessibilityRole="alert" accessibilityLiveRegion="assertive" testID="reward-problem">
               {problem}
             </Text>
-          ) : (
+          ) : preview ? null : (
+            // The preview says the same once an amount is chosen; one place, so the sheet stays short.
             <Text style={s.muted} testID="reward-hint">{describeRewardHint(status)}</Text>
           )}
 
