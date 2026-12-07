@@ -12,7 +12,11 @@ import { useIdTokenAuthRequest } from 'expo-auth-session/providers/google';
 import * as WebBrowser from 'expo-web-browser';
 import { useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
-import { shouldUseNativeGoogleSignIn, signInWithNativeGoogle } from '../lib/auth/google-native';
+import {
+  hasNativeGoogleConfigError,
+  shouldUseNativeGoogleSignIn,
+  signInWithNativeGoogle,
+} from '../lib/auth/google-native';
 import {
     APPLE_CANCELED_CODE,
     describeAuthError,
@@ -101,10 +105,13 @@ export function useSocialAuth() {
   // Google is available when the native picker is ready (it needs only the
   // web client ID), or when this platform's browser client ID is set for the
   // browser flow. Requiring the Android client ID hid Google on Android
-  // even though the picker never uses it.
+  // even though the picker never uses it. After a Google configuration error
+  // (DEVELOPER_ERROR) Google stays off for the rest of the session: a retry
+  // cannot succeed, so the person goes to email.
   const isGoogleConfigured =
-    useNativeGoogle ||
-    Boolean(googleClientIdForPlatform && !googleClientIdForPlatform.includes('placeholder'));
+    !hasNativeGoogleConfigError() &&
+    (useNativeGoogle ||
+      Boolean(googleClientIdForPlatform && !googleClientIdForPlatform.includes('placeholder')));
 
   // See app/auth/sign-in-form.tsx for why no custom redirectUri is passed here.
   const [googleRequest, googleResponse, promptGoogleAsync] = useIdTokenAuthRequest({
@@ -283,7 +290,7 @@ export function useSocialAuth() {
         });
         return;
       }
-      setError(socialAuthRetryMessage('google', 'prompt'));
+      setError(socialAuthRetryMessage('google', 'prompt', result));
       posthogCapture('AUTH_ATTEMPT_FAILED', {
         correlation_id: correlationId,
         method: 'google',

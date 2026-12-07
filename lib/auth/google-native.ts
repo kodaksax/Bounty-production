@@ -25,6 +25,27 @@ type GoogleSigninModule = typeof import('@react-native-google-signin/google-sign
 
 let cachedModule: GoogleSigninModule | null | undefined;
 let configuredFor: string | null = null;
+let configErrorSeen = false;
+
+/**
+ * DEVELOPER_ERROR (code 10): the app's signing SHA-1 is not on an Android
+ * OAuth client in the web client's Google Cloud project. Only a change in the
+ * Google Cloud console fixes it, so a retry fails the same way.
+ */
+const CONFIG_ERROR_CODES = new Set(['google_native_10', 'google_native_developer_error']);
+
+export function isGoogleConfigErrorCode(code: unknown): boolean {
+  return typeof code === 'string' && CONFIG_ERROR_CODES.has(code);
+}
+
+/**
+ * True after a configuration error in this app session. Google sign-in then
+ * stays hidden until the app restarts, so people go to email instead of
+ * tapping a button that cannot work.
+ */
+export function hasNativeGoogleConfigError(): boolean {
+  return configErrorSeen;
+}
 
 function loadModule(): GoogleSigninModule | null {
   if (cachedModule !== undefined) return cachedModule;
@@ -79,9 +100,9 @@ export async function signInWithNativeGoogle(webClientId: string): Promise<Nativ
   } catch (e: unknown) {
     if (isErrorWithCode(e)) {
       if (e.code === statusCodes.SIGN_IN_CANCELLED) return { type: 'cancelled' };
-      // DEVELOPER_ERROR (code 10) means the app's signing SHA-1 is not on an
-      // Android OAuth client in the web client's Google Cloud project.
-      return { type: 'error', code: `google_native_${String(e.code).toLowerCase()}`, message: e.message };
+      const code = `google_native_${String(e.code).toLowerCase()}`;
+      if (isGoogleConfigErrorCode(code)) configErrorSeen = true;
+      return { type: 'error', code, message: e.message };
     }
     return {
       type: 'error',
