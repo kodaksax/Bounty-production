@@ -352,8 +352,18 @@ module.exports = ({ config }) => {
       // Allow EAS file secret to provide google-services.json.
       // Create the secret with:
       //   eas secret:create --scope project --name GOOGLE_SERVICES_JSON --type file --value ./google-services.json
+      //
+      // Only use the secret's path when the file is actually there. A local
+      // `eas build` loads the EAS env vars too, so GOOGLE_SERVICES_JSON becomes
+      // the builder's path (.../eas-environment-secrets/<hash>), which doesn't
+      // exist on this machine. The fingerprint then silently drops the file
+      // and the local runtimeVersion no longer matches the one EAS computes
+      // ("Runtime version mismatch" in Configure expo-updates). The fingerprint
+      // hashes this file by contents only, so the local copy matches EAS.
       googleServicesFile:
-        process.env.GOOGLE_SERVICES_JSON ||
+        (process.env.GOOGLE_SERVICES_JSON &&
+          fs.existsSync(path.resolve(process.cwd(), process.env.GOOGLE_SERVICES_JSON)) &&
+          process.env.GOOGLE_SERVICES_JSON) ||
         (config.android && config.android.googleServicesFile) ||
         './google-services.json',
       // Override Android adaptive icon foreground for dev/preview builds.
