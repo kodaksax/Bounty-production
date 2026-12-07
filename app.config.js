@@ -26,22 +26,44 @@ if (!process.env.APP_ENV && process.env.EAS_BUILD_PROFILE === 'production') {
 const envFile = path.resolve(process.cwd(), `.env.${APP_ENV}`);
 
 // In EAS cloud builds, environment variables are already injected by EAS from
-// the dashboard / secrets — using override:true would let a stale .env file
-// silently clobber them. For local development we still want the env-specific
-// file to win over any base .env that Expo's built-in loader may have already
-// processed, so we keep override:true only when NOT running on EAS servers.
+// the dashboard / secrets, so the local .env file must never clobber them.
 // `EAS_BUILD` / `EAS_BUILD_PLATFORM` are used here as a heuristic for an
 // EAS-managed build environment, primarily EAS cloud builds where env vars are
-// injected by the build service. They may also appear in other EAS contexts,
-// but local app development should generally not set them, which is why we
-// still allow local `.env` files to override when neither variable is present.
+// injected by the build service.
 const isEasBuild = !!(process.env.EAS_BUILD || process.env.EAS_BUILD_PLATFORM);
-const dotenvOverride = !isEasBuild;
+
+// Keys that Expo's own .env loader (@expo/env) copied from .env files into
+// process.env before this file ran. It records them as a JSON array in
+// __EXPO_ENV_LOADED. Every other key that is already set came from the real
+// environment: the shell, an eas.json build-profile `env` block, or EAS
+// server environment variables.
+const expoDotenvKeys = (() => {
+  try {
+    const keys = JSON.parse(process.env.__EXPO_ENV_LOADED || '[]');
+    return new Set(Array.isArray(keys) ? keys : []);
+  } catch {
+    return new Set();
+  }
+})();
 
 if (fs.existsSync(envFile)) {
-  // quiet: true suppresses dotenv v17 stdout logging that would corrupt JSON
-  // output when tools like expo-doctor or expo install --check parse stdout.
-  dotenv.config({ path: envFile, override: dotenvOverride, quiet: true });
+  // Locally, `.env.${APP_ENV}` wins over values Expo loaded from another .env
+  // file (e.g. `.env` or `.env.development` when APP_ENV=staging), but never
+  // over a value set in the real environment.
+  //
+  // Why not dotenv's override:true: a local `eas build` evaluates this config
+  // with the build profile's `env` (and EAS server vars) in process.env but
+  // sets no EAS_BUILD marker. Overriding everything let `.env.development`
+  // replace the development profile's EXPO_PUBLIC_API_URL, so the local
+  // fingerprint differed from the one EAS computed and the build failed in
+  // "Configure expo-updates" with "Runtime version mismatch".
+  const parsed = dotenv.parse(fs.readFileSync(envFile));
+  for (const [key, value] of Object.entries(parsed)) {
+    const alreadySet = Object.prototype.hasOwnProperty.call(process.env, key);
+    if (!alreadySet || (!isEasBuild && expoDotenvKeys.has(key))) {
+      process.env[key] = value;
+    }
+  }
 } else if (!isEasBuild && fs.existsSync(path.resolve(process.cwd(), '.env'))) {
   // Skip the generic .env fallback entirely during EAS builds so no local file
   // can bleed into a cloud build.
