@@ -45,6 +45,7 @@ import {
     ActivityIndicator,
     Alert,
     Animated,
+    AppState,
     BackHandler,
     StyleSheet,
     Text,
@@ -101,6 +102,28 @@ function deriveOutcome(args: {
 }
 
 const VERIFY_TIMEOUT_MS = 15000;
+// How long a failed browser launch waits for the app to become active
+// before the single retry.
+const APP_ACTIVE_WAIT_MS = 3000;
+const OPEN_AUTH_SESSION_FAILED_MESSAGE =
+  "We couldn't open Stripe's secure browser. Keep the app open and tap Try again.";
+
+// ASWebAuthenticationSession cannot start while the app is not in the
+// foreground (e.g. during the first launch transition), so wait for 'active'.
+function waitForAppActive(timeoutMs: number): Promise<void> {
+  if (AppState.currentState === 'active') return Promise.resolve();
+  return new Promise(resolve => {
+    const done = () => {
+      clearTimeout(timeoutId);
+      sub.remove();
+      resolve();
+    };
+    const sub = AppState.addEventListener('change', state => {
+      if (state === 'active') done();
+    });
+    const timeoutId = setTimeout(done, timeoutMs);
+  });
+}
 
 export default function ConnectOnboardingScreen() {
   const router = useRouter();
@@ -166,9 +189,8 @@ export default function ConnectOnboardingScreen() {
   const lastBrowserResultRef = useRef<BrowserResultType>(null);
 
   // Best-effort refresh of everything the completion state can affect —
-  // wallet balance/transactions and the cached auth profile — run in
-  // parallel with the verify-onboarding call so it doesn't add latency to
-  // the "Finalizing…" screen.
+  // wallet balance/transactions and the cached auth profile. Callers start it
+  // in the background; it never gates the outcome screen.
   const refreshAncillaryState = useCallback(
     async (token: string) => {
       await Promise.allSettled([refreshFromApi(token), authProfileService.refreshProfile()]);
@@ -177,7 +199,7 @@ export default function ConnectOnboardingScreen() {
   );
 
   const verifyOnboardingStatus = useCallback(
-    async (browserResultType: BrowserResultType) => {
+    async (browserResultType: BrowserResultType, finalizeStartedAt: number = Date.now()) => {
       if (verifyingRef.current) return;
       verifyingRef.current = true;
       lastBrowserResultRef.current = browserResultType;
@@ -193,6 +215,7 @@ export default function ConnectOnboardingScreen() {
             source: 'stripe_connect_onboarding',
             outcome: outcomeValue,
             browserResult: browserResultType ?? 'opened',
+            finalizeMs: Date.now() - finalizeStartedAt,
             ...detail,
           });
         } catch {
@@ -213,24 +236,25 @@ export default function ConnectOnboardingScreen() {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), VERIFY_TIMEOUT_MS);
 
-      try {
-        const [verifyResult] = await Promise.allSettled([
-          fetch(`${API_BASE_URL}/connect/verify-onboarding`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${token}`,
-            },
-            signal: controller.signal,
-          }),
-          refreshAncillaryState(token),
-        ]);
+      // The outcome comes from verify-onboarding alone. The ancillary refresh
+      // has no time limit, so it must not hold the "Finalizing…" screen.
+      void refreshAncillaryState(token);
 
-        if (verifyResult.status !== 'fulfilled' || !verifyResult.value.ok) {
+      try {
+        const verifyRes = await fetch(`${API_BASE_URL}/connect/verify-onboarding`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          signal: controller.signal,
+        });
+
+        if (!verifyRes.ok) {
           throw new Error('verify-onboarding request failed');
         }
 
-        const body = (await verifyResult.value.json()) as VerifyOnboardingResponse;
+        const body = (await verifyRes.json()) as VerifyOnboardingResponse;
 
         if (body?.onboarded) {
           try {
@@ -248,11 +272,9 @@ export default function ConnectOnboardingScreen() {
         setRequirementsCurrentlyDue(currentlyDue);
         setDisabledReason(body.disabledReason ?? null);
         if (!body.onboarded && session?.user?.id) {
-          try {
-            await momentsService.enqueue(session.user.id, 'stripe_connect_onboarding');
-          } catch (err) {
-            console.warn('[connect-onboarding] moments enqueue failed', err);
-          }
+          momentsService
+            .enqueue(session.user.id, 'stripe_connect_onboarding')
+            .catch(err => console.warn('[connect-onboarding] moments enqueue failed', err));
         }
         const derivedOutcome = deriveOutcome({
           browserResultType,
@@ -362,17 +384,27 @@ export default function ConnectOnboardingScreen() {
       //    Chrome Custom Tab. The OS dismisses automatically when Stripe
       //    redirects to our universal link.
       setPhase('in_browser');
-      let result;
-      try {
-        result = await WebBrowser.openAuthSessionAsync(url, CONNECT_RETURN_URL, {
+      const openAuthSession = () =>
+        WebBrowser.openAuthSessionAsync(url, CONNECT_RETURN_URL, {
           // Sharing cookies gives users a smoother flow if they've already
           // authenticated with Stripe or their bank in Safari/Chrome.
           preferEphemeralSession: !!replacementId,
         });
-      } catch (err) {
-        launchFailureReason = 'open_auth_session_failed';
-        throw err;
+      let result;
+      try {
+        result = await openAuthSession();
+      } catch (firstErr) {
+        console.warn('[connect-onboarding] auth session failed to open, retrying', firstErr);
+        await waitForAppActive(APP_ACTIVE_WAIT_MS);
+        try {
+          result = await openAuthSession();
+        } catch (err) {
+          console.warn('[connect-onboarding] auth session retry failed', err);
+          launchFailureReason = 'open_auth_session_failed';
+          throw new Error(OPEN_AUTH_SESSION_FAILED_MESSAGE);
+        }
       }
+      const browserReturnedAt = Date.now();
       if (replacementId && (result.type === 'locked' || result.type === 'opened')) {
         throw new Error('The secure browser could not start. Close any other browser session and try again. Your new account setup can be resumed safely.');
       }
@@ -401,7 +433,7 @@ export default function ConnectOnboardingScreen() {
       // 3. Regardless of whether the user completed or cancelled, reconcile
       //    state with Stripe. The webhook is authoritative but this gives
       //    the UI an immediate, correct answer.
-      await verifyOnboardingStatus(result.type);
+      await verifyOnboardingStatus(result.type, browserReturnedAt);
     } catch (err) {
       const message =
         err instanceof Error && err.message
