@@ -103,5 +103,8 @@ describe('copy', () => {
     expect(describeRewardError({ message: 'bounty_reward_locked: hired', details: 'hired' }, 5)).toMatch(/You chose your helper/);
     expect(describeRewardError({ message: 'bounty_reward_not_owner', code: '42501' }, 5)).toMatch(/Only the person who posted/);
     expect(describeRewardError(new Error('Network request failed'), 5)).toMatch(/Check your connection/);
+    expect(describeRewardError({ message: 'bounty_reward_locked: honor', details: 'honor' }, 5)).toBe('There’s no money reward on this job.');
+    expect(describeRewardError({ message: 'account_suspended', code: '42501' }, 5)).toMatch(/^Your account can’t change jobs right now/);
+    expect(describeRewardError({ message: 'bounty amount 4 is below the 10 minimum' }, 5)).toBe('The reward has to be at least $10.');
   });
 });

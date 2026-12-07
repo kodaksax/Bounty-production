@@ -34,12 +34,19 @@ const NUMBER_WORDS: Record<string, string> = {
 };
 
 /**
- * Top-level domains treated as a link without http:// or www. STRONG ones
- * count in any case ("Example.COM"). WORD ones are also ordinary words, so
- * "done.Me and my brother" (a missed space before a new sentence) is not a
- * link: they count only when typed in lower case ("mysite.co").
+ * Top-level domains treated as a link without http:// or www.
+ *
+ * STRONG ones count typed in lower case or with a capital first letter
+ * ("site.com", "MyWork.Com") but not in ALL CAPS: "ASP.NET", "VB.NET",
+ * "Socket.IO" are technology names, not addresses (#1078 review). WORD ones
+ * are also ordinary words, so "done.Me and my brother" (a missed space
+ * before a new sentence) is not a link: they count only in lower case.
  */
 const STRONG_TLDS = 'com|net|org|io|ly|gg|xyz|biz';
+/** STRONG_TLDS as lower case or Capitalized, for a case-sensitive match: "com|Com|net|Net|…". */
+const STRONG_TLDS_CASED = STRONG_TLDS.split('|')
+  .flatMap((t) => [t, t[0].toUpperCase() + t.slice(1)])
+  .join('|');
 const WORD_TLDS = 'co|app|me|info|us|tv|link|site|online|shop|store|dev|edu|gov|page|website|blog|tech';
 /** Shorteners whose TLD is not in the list above. */
 const SHORTENER_HOSTS = 'goo\\.gl|is\\.gd|v\\.gd|linktr\\.ee|t\\.me|wa\\.me';
@@ -56,15 +63,17 @@ const PHONE_SHAPES = new Set(['10', '11', '3,3,4', '1,3,3,4', '3,7', '1,3,7', '6
  */
 export function normalizeForContactScan(text: string): string {
   let s = String(text ?? '').normalize('NFKC');
-  s = s.replace(/[​-‍⁠﻿]/g, '');
+  s = s.replace(/[\u200b-\u200d\u2060\ufeff]/g, '');
   s = s.replace(/\b(zero|one|two|three|four|five|six|seven|eight|nine)\b/gi, (w) => NUMBER_WORDS[w.toLowerCase()]);
   s = s.replace(/\s*[[({<]\s*(?:at|@)\s*[\])}>]\s*/gi, '@');
   s = s.replace(/\s*[[({<]\s*(?:dot|\.)\s*[\])}>]\s*/gi, '.');
   s = s.replace(/\s+dot\s+/gi, '.');
   // "john at gmail.com" (after "dot" became "."); not "worked at amazon.com", a link.
   s = s.replace(new RegExp(`\\s+at\\s+(?=(?:${EMAIL_PROVIDERS})\\.)`, 'gi'), '@');
-  // "example . com", never "by 5. Net cost": the space must come before the dot.
-  s = s.replace(/\s+\.\s*(?=(?:com|net|org)\b)/gi, '.');
+  // "example . com" (spaces on both sides), and "example .com" with the TLD
+  // in lower case. Never "by 5. Net cost" or "I know .NET well".
+  s = s.replace(/\s+\.\s+(?=(?:com|net|org)\b)/gi, '.');
+  s = s.replace(/\s+\.(?=(?:com|net|org)\b)/g, '.');
   s = s.replace(/([a-z0-9._%+-])\s*@\s*([a-z0-9])/gi, '$1@$2');
   return s;
 }
@@ -98,7 +107,8 @@ function hasLink(cased: string): boolean {
   const s = c.toLowerCase();
   return (
     /(?:https?:\/\/|www\.)\S+/.test(s) ||
-    new RegExp(`(?:^|[^a-z0-9_@])[a-z0-9-]+(?:\\.[a-z0-9-]+)*\\.(?:${STRONG_TLDS})\\b`).test(s) ||
+    // Case-sensitive: a lower-case or Capitalized TLD, never ALL CAPS ("ASP.NET").
+    new RegExp(`(?:^|[^A-Za-z0-9_@])[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)*\\.(?:${STRONG_TLDS_CASED})\\b`).test(c) ||
     // Case-sensitive on purpose: the TLD itself typed in lower case.
     new RegExp(`(?:^|[^A-Za-z0-9_@])[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)*\\.(?:${WORD_TLDS})\\b`).test(c) ||
     new RegExp(`(?:^|[^a-z0-9_])(?:${SHORTENER_HOSTS})\\b`).test(s)
@@ -141,6 +151,14 @@ export function describeTooLong(length: number): string {
   return `Your message is ${over.toLocaleString('en-US')} ${over === 1 ? 'character' : 'characters'} too long. Keep it to ${APPLICATION_MESSAGE_MAX_LENGTH.toLocaleString('en-US')}.`;
 }
 
+/**
+ * Characters as the server counts them (char_length: code points), so an
+ * emoji is one character, not the two UTF-16 units String.length gives.
+ */
+export function messageLength(text: string | null | undefined): number {
+  return Array.from(text ?? '').length;
+}
+
 export type ApplicationMessageCheck =
   | { ok: true }
   | { ok: false; reason: 'too_long'; message: string }
@@ -153,8 +171,9 @@ export type ApplicationMessageCheck =
  */
 export function checkApplicationMessage(text: string | null | undefined): ApplicationMessageCheck {
   const trimmed = (text ?? '').trim();
-  if (trimmed.length > APPLICATION_MESSAGE_MAX_LENGTH) {
-    return { ok: false, reason: 'too_long', message: describeTooLong(trimmed.length) };
+  const length = messageLength(trimmed);
+  if (length > APPLICATION_MESSAGE_MAX_LENGTH) {
+    return { ok: false, reason: 'too_long', message: describeTooLong(length) };
   }
   const kinds = findContactInfo(trimmed);
   if (kinds.length > 0) return { ok: false, reason: 'contact_info', kinds, message: describeContactInfo(kinds) };

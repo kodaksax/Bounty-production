@@ -159,7 +159,7 @@ describe('which job the call is about (#1078)', () => {
     await waitFor(() => expect(mockReveal).toHaveBeenCalled());
     const textOf = (n: any): string =>
       typeof n === 'string' ? n : Array.isArray(n) ? n.map(textOf).join(' ') : n && n.children ? textOf(n.children) : '';
-    expect(textOf(getByTestId('call-job'))).toContain('About your job: Move a couch upstairs');
+    expect(textOf(getByTestId('call-job'))).toContain('About the job: Move a couch upstairs');
   });
 
   it('leaves the line out when the title is not known', () => {

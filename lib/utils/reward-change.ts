@@ -121,8 +121,16 @@ export function describeRewardError(error: unknown, minimumAmount: number): stri
   if (/lower_with_offers/.test(text)) return 'Someone offered while you were changing it, so the reward can’t go lower now. You can still raise it.';
   if (/hired/.test(text)) return describeRewardLock('hired').text;
   if (/funds_held/.test(text)) return describeRewardLock('funds_held').text;
-  if (/not_open|honor/.test(text)) return describeRewardLock('not_open').text;
-  if (/not_owner|42501/.test(text) || e.code === '42501') return 'Only the person who posted this job can change its reward.';
+  if (/bounty_reward_locked: honor/.test(text)) return describeRewardLock('honor').text;
+  if (/not_open/.test(text)) return describeRewardLock('not_open').text;
+  // assert_account_active: retrying can't help, so never "check your connection".
+  if (/account_(?:banned|suspended|inactive)/.test(text)) {
+    return 'Your account can’t change jobs right now. Contact support if you think this is a mistake.';
+  }
+  // The posting-policy trigger (a minimum raised after the sheet opened).
+  const policyMin = text.match(/below the (\S+) minimum/);
+  if (policyMin) return `The reward has to be at least ${money(Number(policyMin[1]) || minimumAmount)}.`;
+  if (/not_owner/.test(text)) return 'Only the person who posted this job can change its reward.';
   if (/bounty_reward_invalid/.test(text)) return 'Enter an amount in dollars, like 85 or 85.50.';
   return 'We couldn’t change the reward. Check your connection and try again.';
 }

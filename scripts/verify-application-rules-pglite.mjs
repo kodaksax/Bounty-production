@@ -31,6 +31,10 @@ const { PGlite } = await import(pathToFileURL(req.resolve('@electric-sql/pglite'
 const NAME = '20261207120000_offer_message_rules_and_reward_changes';
 const MIGRATION = fs.readFileSync(`${REPO}/supabase/migrations/${NAME}.sql`, 'utf8');
 const ROLLBACK = fs.readFileSync(`${REPO}/supabase/rollbacks/production/${NAME}.down.sql`, 'utf8');
+// Review fixes on top (#1078 review): detector false positives, shared funding predicate.
+const FIX = '20261207190000_offer_rules_review_fixes';
+const FOLLOWUP = fs.readFileSync(`${REPO}/supabase/migrations/${FIX}.sql`, 'utf8');
+const FOLLOWUP_ROLLBACK = fs.readFileSync(`${REPO}/supabase/rollbacks/production/${FIX}.down.sql`, 'utf8');
 // The funding guard as production has it before this migration (last defined
 // in 20260915061000; identical on prod 2026-12-07), so the check covers its
 // offer freeze being handed to the reward guard.
@@ -62,6 +66,8 @@ const B_DONE = '10000000-0000-0000-0000-000000000007';   // cancelled, never hir
 const B_HONOR = '10000000-0000-0000-0000-000000000008';  // open honor job
 const B_REJ = '10000000-0000-0000-0000-000000000009';    // open, only a rejected offer
 const B_APPLY = '10000000-0000-0000-0000-000000000010';  // open, used by the offer-message checks
+const B_FAILED = '10000000-0000-0000-0000-000000000011'; // open, v2, only a FAILED payment row
+const B_V1PEND = '10000000-0000-0000-0000-000000000012'; // open, v1, escrow row not completed
 
 await db.exec(`
 CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN BYPASSRLS;
@@ -99,14 +105,18 @@ INSERT INTO public.bounties (id, user_id, poster_id, accepted_by, status, amount
   ('${B_DONE}', '${P}', '${P}', NULL, 'cancelled', 80, false),
   ('${B_HONOR}', '${P}', '${P}', NULL, 'open', 0, true),
   ('${B_REJ}', '${P}', NULL, NULL, 'open', 80, false),
-  ('${B_APPLY}', '${P}', '${P}', NULL, 'open', 40, false);
+  ('${B_APPLY}', '${P}', '${P}', NULL, 'open', 40, false),
+  ('${B_FAILED}', '${P}', '${P}', NULL, 'open', 50, false),
+  ('${B_V1PEND}', '${P}', '${P}', NULL, 'open', 50, false);
 INSERT INTO public.bounty_requests (id, bounty_id, hunter_id, poster_id, status, message) VALUES
   ('20000000-0000-0000-0000-000000000001', '${B_OFFERS}', '${H}', '${P}', 'pending', 'Old offer: call 443-547-5892'),
   ('20000000-0000-0000-0000-000000000002', '${B_HIRED}', '${H}', '${P}', 'accepted', 'Hired offer'),
   ('20000000-0000-0000-0000-000000000003', '${B_REJ}', '${H}', '${P}', 'rejected', NULL);
 INSERT INTO public.wallet_transactions (bounty_id, type, status) VALUES
   ('${B_ESCROW}', 'escrow', 'completed'), ('${B_HIRED}', 'escrow', 'completed');
-INSERT INTO public.bounty_payments (bounty_id, status) VALUES ('${B_V2}', 'authorized');
+INSERT INTO public.bounty_payments (bounty_id, status) VALUES ('${B_V2}', 'authorized'), ('${B_FAILED}', 'failed');
+INSERT INTO public.wallet_transactions (bounty_id, type, status) VALUES ('${B_V1PEND}', 'escrow', 'pending');
+UPDATE public.bounties SET payment_architecture_version = 2, funding_mode = 'at_post' WHERE id = '${B_FAILED}';
 INSERT INTO public.bounty_v3_funding (bounty_id, state) VALUES ('${B_V3}', 'authorized');
 UPDATE public.bounties SET funding_mode = 'at_post' WHERE id = '${B_ESCROW}';
 UPDATE public.bounties SET payment_architecture_version = 2, funding_mode = 'at_post' WHERE id = '${B_V2}';
@@ -146,7 +156,8 @@ check('so is lowering one whose only offer was turned down', /locked_by_applicat
 
 // ── Apply ──────────────────────────────────────────────────────────────────
 await db.exec(MIGRATION);
-console.log('\nMigration applied');
+await db.exec(FOLLOWUP);
+console.log('\nMigration + review fixes applied');
 
 console.log('\nContact detection: same fixture as the Jest test');
 for (const c of CASES) {
@@ -190,6 +201,12 @@ for (const [b, label] of [[B_ESCROW, 'v1 escrow'], [B_V2, 'v2 payment'], [B_V3, 
   r = await status(P, b);
   check(`${label}: locked (funds_held)`, r.value?.locked_reason === 'funds_held', r);
 }
+for (const [b, label] of [[B_FAILED, 'v2 with only a failed payment'], [B_V1PEND, 'v1 escrow row not completed']]) {
+  r = await status(P, b);
+  check(`${label}: NOT locked (no money taken)`, r.value?.locked_reason === null && r.value?.can_lower === true, r);
+}
+r = await asRole('authenticated', P, `SELECT public.rpc_set_bounty_reward($1, 40, 50)`, [B_FAILED]);
+check('...and its reward changes (funding guard agrees: no money taken)', !r.error && (await amountOf(B_FAILED)) === 40, r);
 r = await status(P, B_DONE);
 check('cancelled: locked (not_open)', r.value?.locked_reason === 'not_open', r);
 r = await status(P, B_HONOR);
@@ -276,6 +293,11 @@ r = await asRole('anon', null, `SELECT public.rpc_set_bounty_reward($1, 10, NULL
 check('anon cannot call rpc_set_bounty_reward', r.error === '42501', r);
 
 console.log('\nRollback and re-apply');
+r = await asRole('authenticated', P, `SELECT public.fn_bounty_funding_taken($1, 1)`, [B_ESCROW]);
+check('authenticated cannot call fn_bounty_funding_taken', r.error === '42501', r);
+await db.exec(FOLLOWUP_ROLLBACK);
+check('review-fix rollback drops the helper', (await fn(`SELECT count(*)::int FROM pg_proc WHERE proname = 'fn_bounty_funding_taken'`)) === 0);
+check('...and restores the first version of the detector', JSON.stringify(await fn(`SELECT public.fn_application_contact_info_kinds('I know .NET well')`)) === '["link"]');
 await db.exec(ROLLBACK);
 const leftovers = await fn(`SELECT count(*)::int FROM pg_proc WHERE proname IN ('fn_application_contact_info_kinds','fn_bounty_requests_message_rules','fn_bounty_reward_block_reason','fn_bounties_guard_reward_change','rpc_bounty_reward_status','rpc_set_bounty_reward')`);
 const cons = await fn(`SELECT count(*)::int FROM pg_constraint WHERE conname = 'bounty_requests_message_length'`);
@@ -284,9 +306,12 @@ check('rollback keeps every row', (await fn(`SELECT count(*)::int FROM public.bo
 r = await asRole('service_role', null, `UPDATE public.bounties SET amount = 120 WHERE id = $1`, [B_OFFERS]);
 check('rollback restores the offer freeze', /locked_by_applications/.test(r.message ?? ''), r);
 await db.exec(MIGRATION);
+await db.exec(FOLLOWUP);
 r = await apply('service_role', X, B_OPEN, 'www.example.com');
-check('migration re-applies after rollback', r.error === '23514', r);
+check('migrations re-apply after rollback', r.error === '23514', r);
 await db.exec(MIGRATION);
+await db.exec(FOLLOWUP);
+check('both apply twice: review fixes still in force', JSON.stringify(await fn(`SELECT public.fn_application_contact_info_kinds('ASP.NET')`)) === '[]');
 check('migration applies twice (idempotent)', (await fn(`SELECT count(*)::int FROM pg_trigger WHERE tgname LIKE 'a01_%'`)) === 2);
 
 console.log(`\n${pass} passed, ${fail} failed`);

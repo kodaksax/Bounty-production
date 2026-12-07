@@ -1419,14 +1419,17 @@ function JobDetails({
  * is changed underneath them.
  */
 function describeEditLocked(
-  bounty: Pick<Bounty, 'status'> & { accepted_by?: unknown },
+  bounty: Pick<Bounty, 'status'> & { accepted_by?: unknown; is_for_honor?: boolean | null; funding_mode?: string | null },
   applicationCount: number
 ): { title: string; message: string } {
   if (bounty.status === 'open' && !bounty.accepted_by && applicationCount > 0) {
     const who = applicationCount === 1 ? 'A hunter has' : `${applicationCount} hunters have`;
+    // Only where the Reward line is shown and can rise: not honor jobs, and
+    // not jobs paid for at posting (their money is already held).
+    const canRaise = !bounty.is_for_honor && bounty.funding_mode !== 'at_post';
     return {
       title: 'Details are locked',
-      message: `${who} applied on these terms, so they can't change now. You can still raise the reward from the Reward line. Review the applications, or cancel the bounty if you no longer need it.`,
+      message: `${who} applied on these terms, so they can't change now.${canRaise ? ' You can still raise the reward from the Reward line.' : ''} Review the applications, or cancel the bounty if you no longer need it.`,
     };
   }
   if (bounty.accepted_by || bounty.status === 'in_progress' || bounty.status === 'cancellation_requested') {

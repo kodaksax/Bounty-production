@@ -53,6 +53,7 @@ import {
   APPLICATION_MESSAGE_MAX_LENGTH,
   checkApplicationMessage,
   formatMessageCounter,
+  messageLength,
 } from '../lib/utils/application-message-rules'
 import { withAlpha } from '../lib/utils';
 import { useSingleFlightCallback } from 'hooks/useSingleFlight'
@@ -838,12 +839,12 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
                   <Text
                     style={[
                       styles.messageCounter,
-                      applicationMessage.trim().length > APPLICATION_MESSAGE_MAX_LENGTH && styles.messageErrorText,
+                      messageLength(applicationMessage.trim()) > APPLICATION_MESSAGE_MAX_LENGTH && styles.messageErrorText,
                     ]}
-                    accessibilityLabel={`${applicationMessage.trim().length} of ${APPLICATION_MESSAGE_MAX_LENGTH} characters`}
+                    accessibilityLabel={`${messageLength(applicationMessage.trim())} of ${APPLICATION_MESSAGE_MAX_LENGTH} characters`}
                     testID="offer-message-counter"
                   >
-                    {formatMessageCounter(applicationMessage.trim().length)}
+                    {formatMessageCounter(messageLength(applicationMessage.trim()))}
                   </Text>
                 </View>
               )}

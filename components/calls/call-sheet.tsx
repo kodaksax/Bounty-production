@@ -115,7 +115,7 @@ export function CallSheet(props: CallSheetProps) {
         // Who and what: the title says the person, this says the job.
         <View style={s.context} testID="call-job">
           <MaterialIcons name="work-outline" size={20} color={p.ink2} />
-          <Text style={s.contextText} numberOfLines={2}>{`About your job: ${jobTitle}`}</Text>
+          <Text style={s.contextText} numberOfLines={2}>{`About the job: ${jobTitle}`}</Text>
         </View>
       ) : null}
       {phase.kind === 'starting' ? (

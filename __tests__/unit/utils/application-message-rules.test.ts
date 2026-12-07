@@ -47,6 +47,14 @@ describe('checkApplicationMessage', () => {
     expect(text).toBe('Call 443-547-5892 or john@example.com');
   });
 
+  it('counts an emoji as one character, as the server does (code points)', () => {
+    const emoji = String.fromCodePoint(0x1f600);
+    const text = 'a'.repeat(940) + emoji.repeat(60);
+    expect(text.length).toBe(1060);
+    expect(checkApplicationMessage(text)).toEqual({ ok: true });
+    expect(checkApplicationMessage(text + 'a')).toMatchObject({ ok: false, reason: 'too_long' });
+  });
+
   it('treats an empty message as fine (the message is optional on small jobs)', () => {
     expect(checkApplicationMessage('')).toEqual({ ok: true });
     expect(checkApplicationMessage(null)).toEqual({ ok: true });

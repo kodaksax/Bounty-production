@@ -12,6 +12,7 @@ import {
   APPLICATION_MESSAGE_MAX_LENGTH,
   checkApplicationMessage,
   formatMessageCounter,
+  messageLength,
 } from '../lib/utils/application-message-rules';
 import { describeOfferSheet } from '../lib/utils/hunter-stage-copy';
 import { ConsequenceList } from './poster/blocks';
@@ -108,12 +109,14 @@ export function ApplicationPitchModal({
   const canSubmit = longEnough && messageCheck.ok;
   // A required pitch the hunter already tried to submit too short.
   const showRequiredError = showError && !longEnough;
-  const overLimit = trimmed.length > APPLICATION_MESSAGE_MAX_LENGTH;
+  // Counted as the server counts (code points): an emoji is one character.
+  const charCount = messageLength(trimmed);
+  const overLimit = charCount > APPLICATION_MESSAGE_MAX_LENGTH;
   // Under a required pitch's minimum the counter counts toward it; otherwise toward the maximum.
   const counterText =
     requirement === 'required' && !longEnough
       ? `${trimmed.length}/${PITCH_REQUIRED_MIN_LENGTH}`
-      : formatMessageCounter(trimmed.length);
+      : formatMessageCounter(charCount);
 
   const handleChangeText = (text: string) => {
     setPitch(text);
@@ -223,7 +226,7 @@ export function ApplicationPitchModal({
             )}
             <Text
               style={[styles.counter, (showRequiredError || overLimit) && styles.counterError]}
-              accessibilityLabel={`${trimmed.length} of ${APPLICATION_MESSAGE_MAX_LENGTH} characters`}
+              accessibilityLabel={`${charCount} of ${APPLICATION_MESSAGE_MAX_LENGTH} characters`}
               testID="offer-message-counter"
             >
               {counterText}

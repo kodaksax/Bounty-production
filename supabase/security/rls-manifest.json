@@ -542,6 +542,7 @@
     { "signature": "fn_application_contact_info_kinds(text)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "fn_bounty_requests_message_rules()", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "fn_bounty_reward_block_reason(uuid,numeric,boolean)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "fn_bounty_funding_taken(uuid,integer)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "fn_bounties_guard_reward_change()", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "rpc_bounty_reward_status(uuid)", "forbid_execute": ["anon", "PUBLIC"] },
     { "signature": "rpc_set_bounty_reward(uuid,numeric,numeric)", "forbid_execute": ["anon", "PUBLIC"] },
