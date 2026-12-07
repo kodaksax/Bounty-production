@@ -1,8 +1,7 @@
 import { Image } from 'expo-image';
 import React, { useEffect, useState } from 'react';
-import { StatusBar, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { API_BASE_URL } from '../../lib/config/api';
-import useScreenBackground from '../../lib/hooks/useScreenBackground';
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext';
 import type { AppTheme } from '../../lib/themes/types';
 import { withAlpha } from '../../lib/utils';
@@ -23,8 +22,6 @@ export interface BrandedSplashProps {
 export const BrandedSplash: React.FC<BrandedSplashProps> = ({ onReady }) => {
   const { theme } = useAppThemeContext();
   const styles = React.useMemo(() => makeStyles(theme), [theme]);
-	// Ensure safe area/status bar color matches branded splash
-	useScreenBackground('#00701F');
 	const { isDark } = useAppThemeContext();
 
 	const [devHealthOk, setDevHealthOk] = useState<boolean | null>(null)
@@ -92,7 +89,6 @@ export const BrandedSplash: React.FC<BrandedSplashProps> = ({ onReady }) => {
 
 	return (
 		<View style={styles.container}>
-			<StatusBar barStyle="light-content" translucent backgroundColor="rgba(0,0,0,0)" />
 			<View style={styles.content}>
 				<View style={styles.logoRow}>
 					<Image

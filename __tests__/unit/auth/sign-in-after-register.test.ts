@@ -21,7 +21,6 @@ jest.mock('lib/supabase', () => ({
 // need a native runtime or a configured backend.
 jest.mock('lib/config/api', () => ({ API_BASE_URL: 'https://example.test/functions/v1' }));
 jest.mock('lib/config', () => ({ config: { supabase: { anonKey: 'anon' } } }));
-jest.mock('lib/hooks/useScreenBackground', () => ({ __esModule: true, default: () => {} }));
 jest.mock('lib/storage', () => ({ storage: { setItem: jest.fn(), getItem: jest.fn() } }));
 jest.mock('lib/services/analytics-service', () => ({
   analyticsService: { trackEvent: jest.fn() },

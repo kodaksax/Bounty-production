@@ -51,7 +51,7 @@ import {
     TouchableOpacity,
     View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
     ConnectOnboardingResult,
@@ -104,6 +104,7 @@ const VERIFY_TIMEOUT_MS = 15000;
 
 export default function ConnectOnboardingScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const navigation = useNavigation();
   const { session, profile, isLoading: authLoading } = useAuthContext();
   // Optional entry params, set by the onboarding payout step
@@ -600,10 +601,12 @@ export default function ConnectOnboardingScreen() {
           : "Opening Stripe's secure onboarding…";
 
   return (
-    <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+    // The surface-coloured header meets the top edge and pads itself, so its
+    // colour (not the page's) runs under the status bar.
+    <SafeAreaView style={styles.container} edges={['bottom']}>
       {screenOptions}
       <Animated.View style={[styles.flexFill, fadeStyle]}>
-        <View style={styles.header}>
+        <View style={[styles.header, { paddingTop: insets.top + 12 }]}>
           <TouchableOpacity
             onPress={dismiss}
             disabled={isReplacingAccount}

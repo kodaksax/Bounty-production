@@ -17,15 +17,11 @@ import React from 'react';
 import { ScreenLoader } from '../../components/ui/screen-loader';
 import { useAppTheme } from '../../hooks/use-app-theme';
 import { useAdmin } from '../../lib/admin-context';
-import useScreenBackground from '../../lib/hooks/useScreenBackground';
 import { withReplayMask } from '../../components/replay-mask';
 
 function AdminLayout() {
   const { isAdmin, isLoading } = useAdmin();
   const { theme } = useAppTheme();
-
-  // Match the safe-area background to the themed screen background.
-  useScreenBackground(theme.background);
 
   // Show loading while checking admin status
   if (isLoading) {

@@ -25,6 +25,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import * as React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Platform, RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SettingsScreen } from "../../components/settings-screen";
 import { SkillsetEditScreen } from "../../components/skillset-edit-screen";
 import { useAuthContext } from '../../hooks/use-auth-context';
@@ -38,6 +39,7 @@ import { withAlpha } from '../../lib/utils';
 export function ProfileScreen({ onBack }: { onBack?: () => void } = {}) {
   const router = useRouter();
   const { theme } = useAppThemeContext();
+  const insets = useSafeAreaInsets();
   const styles = useMemo(() => makeStyles(theme), [theme]);
   const [isEditing, setIsEditing] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
@@ -234,12 +236,13 @@ export function ProfileScreen({ onBack }: { onBack?: () => void } = {}) {
   }
 
   return (
-    <View className="flex flex-col h-screen" style={{ backgroundColor: theme.background }}>
+    // The page colour runs under the status bar; the header starts below it.
+    <View className="flex flex-col h-screen" style={{ backgroundColor: theme.background, paddingTop: insets.top }}>
       {/* Connection Status Banner - appears at top when offline */}
       <ConnectionStatus showQueueCount={true} />
       {/* Update Message Banner */}
       {updateMessage && (
-        <View style={{ position: 'absolute', top: 60, left: 16, right: 16, zIndex: 50 }}>
+        <View style={{ position: 'absolute', top: insets.top + 60, left: 16, right: 16, zIndex: 50 }}>
           <View className="rounded-lg px-4 py-3 flex-row items-center justify-between shadow-lg" style={{ backgroundColor: theme.surfaceSecondary }}>
             <Text className="text-sm flex-1" style={{ color: theme.text }}>{updateMessage}</Text>
             <TouchableOpacity accessibilityLabel="Close" accessibilityRole="button" onPress={() => setUpdateMessage(null)}>

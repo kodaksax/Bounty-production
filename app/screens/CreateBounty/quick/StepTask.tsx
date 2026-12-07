@@ -15,9 +15,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { useIsScreenFocused } from '../../../../hooks/useRouteFocus';
-import { DEFAULT_OVERLAY_KEY, useTopInsetOverlay } from '../../../../lib/context/TopInsetOverlayContext';
-import { pageTranslateX, useTabPager } from '../../../../components/ui/tab-pager';
+import { TabStatusBarStyle } from '../../../../components/ui/tab-pager';
 import { useComposerTemplateDetails } from '../../../../lib/experiments/composer-template-details';
 import { usePaymentPromiseCopy } from '../../../../lib/experiments/payment-promise-copy';
 import { analyticsService } from '../../../../lib/services/analytics-service';
@@ -87,12 +85,13 @@ interface StepTaskProps {
   onFieldFocus?: (field: 'title' | 'description' | 'template') => void;
   /** Leaves the composer. Omit to hide the close control. */
   onClose?: () => void;
-  /** Paints the status-bar strip above the flow green so the hero reads as
-   * running to the top of the screen. Off when something (the email banner)
-   * sits between the strip and the hero. */
+  /** The hero meets the top edge of the screen, so the status bar sits on its
+   * green: light icons, and a screen-colour backdrop once it scrolls away.
+   * Off when something (the email banner) sits above the hero. */
   tintStatusBar?: boolean;
-  /** The host's top gap, which the later steps sit below. The hero pads its
-   * progress row by it so the row lands where theirs does. */
+  /** The status-bar inset, when the hero meets the top edge (the host's top
+   * gap for the later steps). The hero pads its progress row by it so the row
+   * lands where theirs does. */
   topInset?: number;
   /** Drop-off events. Omitted while the flow is preloaded off-screen. */
   telemetry?: ComposerTelemetry;
@@ -158,32 +157,14 @@ export function StepTask({ draft, onUpdate, onNext, onFieldFocus, onClose, tintS
   // Set by a tap on the disabled Next; cleared once Next is enabled.
   const [blockedTapped, setBlockedTapped] = useState(false);
 
-  // RootFrame (app/_layout.tsx) reserves the status-bar strip above all app
-  // content in the screen colour. Hand it the hero's green, translated with
-  // the scroll like the grid feed's banner, so there's no tan seam at the top.
+  // The green hero runs under the status bar (the screen is edge-to-edge and
+  // owns its top edge — lib/system-bars.ts). While it covers the bar the icons
+  // are light; once it has scrolled out from under it, a backdrop in the
+  // screen colour fades in so the card never passes beneath the clock.
   const scrollY = useRef(new Animated.Value(0)).current;
   const [heroHeight, setHeroHeight] = useState(0);
-  const setTopInsetOverlay = useTopInsetOverlay()?.setOverlay;
-  // In the tab shell's pager (the Post tab) the green slides with this page,
-  // so it never lingers over a neighbouring tab mid-swipe.
-  const tabPager = useTabPager();
-  const overlayTranslateX = useMemo(() => pageTranslateX(tabPager, 'postings'), [tabPager]);
-  const overlayKey = overlayTranslateX ? 'postings' : DEFAULT_OVERLAY_KEY;
-  // The strip is painted above every route, so it comes down while another
-  // screen is open over the tab shell (which stays mounted underneath) —
-  // otherwise that screen inherits the composer's green strip.
-  const isScreenFocused = useIsScreenFocused();
-  useEffect(() => {
-    if (!tintStatusBar || !isScreenFocused || !setTopInsetOverlay) return;
-    setTopInsetOverlay({
-      colors: [theme.primary, theme.primary],
-      height: heroHeight,
-      scrollY,
-      translateX: overlayTranslateX,
-      barColor: theme.primary,
-    }, overlayKey);
-    return () => setTopInsetOverlay(null, overlayKey);
-  }, [tintStatusBar, isScreenFocused, setTopInsetOverlay, theme.primary, heroHeight, scrollY, overlayTranslateX, overlayKey]);
+  const heroCoverLimit = Math.max(0, heroHeight - topInset);
+  const [heroCoversStatusBar, setHeroCoversStatusBar] = useState(true);
 
   const error = validateTitle(draft.title);
   const length = (draft.title || '').length;
@@ -540,7 +521,10 @@ export function StepTask({ draft, onUpdate, onNext, onFieldFocus, onClose, tintS
         onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], {
           useNativeDriver: true,
           listener: (e: { nativeEvent: { contentOffset: { y: number } } }) => {
-            geometryRef.current.scrollY = e.nativeEvent.contentOffset.y;
+            const y = e.nativeEvent.contentOffset.y;
+            geometryRef.current.scrollY = y;
+            const covers = heroHeight === 0 || y <= heroCoverLimit;
+            setHeroCoversStatusBar(prev => (prev === covers ? prev : covers));
           },
         })}
         scrollEventThrottle={16}
@@ -709,6 +693,23 @@ export function StepTask({ draft, onUpdate, onNext, onFieldFocus, onClose, tintS
           {footer}
         </View>
       ) : null}
+
+      {tintStatusBar ? (
+        <>
+          <TabStatusBarStyle tab="postings" style={heroCoversStatusBar ? 'light' : null} />
+          {/* Driven by the same JS scroll state as the icons: an interpolation
+              of the native-driven scroll value, swapped once the hero is
+              measured, never reached the native view on Android. */}
+          <View
+            pointerEvents="none"
+            testID="step-task-status-bar-backdrop"
+            style={[
+              styles.statusBarBackdrop,
+              { height: topInset, opacity: heroCoversStatusBar ? 0 : 1 },
+            ]}
+          />
+        </>
+      ) : null}
     </Animated.View>
   );
 }
@@ -723,6 +724,13 @@ function makeStyles(theme: AppTheme, scale: number) {
   const ms = (n: number) => Math.round(n * scale);
   return StyleSheet.create({
     root: { flex: 1, backgroundColor: theme.background },
+    statusBarBackdrop: {
+      position: 'absolute',
+      top: 0,
+      left: 0,
+      right: 0,
+      backgroundColor: theme.background,
+    },
     scroll: { flex: 1 },
     scrollContent: { paddingBottom: 24 },
     hero: {

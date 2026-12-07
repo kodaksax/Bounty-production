@@ -73,7 +73,6 @@ import { lastPersonMessageAt, resolveHiredPhase } from '../../../lib/utils/hired
 import { useUnresolvedDeposit } from '../../../hooks/useUnresolvedDeposit';
 import { useRejectRequest } from '../../../hooks/useRejectRequest';
 import { useRequestExpiryPolicy } from '../../../hooks/useRequestExpiryPolicy';
-import { useBackgroundColor } from '../../../lib/context/BackgroundColorContext';
 import { firstName, formatJobAmount, formatJobDay, getBountyCategoryIcon, getBountyCoverUri } from '../../../lib/my-jobs/format';
 import { describeTakeDown, readOpenJobMoney } from '../../../lib/my-jobs/take-down';
 import { useWorksBothSides } from '../../../lib/my-jobs/side-labels-store';
@@ -138,7 +137,6 @@ export default function BountyDashboard() {
   // Acting on that would redirect them off their own job before auth resolved.
   const { session, isLoading: isAuthLoading } = useAuthContext();
   const currentUserId = session?.user?.id ?? null;
-  const { pushColor, popColor } = useBackgroundColor();
   const { theme } = useAppThemeContext();
   const p = theme.poster;
   const s = useMemo(() => makeStyles(p), [p]);
@@ -311,11 +309,6 @@ export default function BountyDashboard() {
   }, [checksCharge, bounty, chargeReadAttempt]);
   const openJobCharge: OpenJobCharge | null = !checksCharge ? null : chargeRead ?? 'checking';
   const retryChargeRead = useCallback(() => setChargeReadAttempt((n) => n + 1), []);
-
-  React.useEffect(() => {
-    pushColor(theme.background);
-    return () => popColor(theme.background);
-  }, [pushColor, popColor, theme.background]);
 
   // A finished job only asks for a rating the poster hasn't given yet. The
   // stage waits for this answer, so "Send rating" never flashes for a poster

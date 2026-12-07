@@ -966,9 +966,12 @@ export function CreateBountyFlow({
     >
       <View
         className="flex-1"
-        // Step 1's hero sits flush against the status-bar strip (which it
-        // tints green); every other screen keeps the host's top gap.
-        style={{ paddingTop: !postedBountyId && currentStep === 1 ? 0 : topInset }}
+        // Step 1's green hero runs under the status bar and pads itself; every
+        // other screen — and step 1 with the email banner above the hero —
+        // keeps the host's top gap.
+        style={{
+          paddingTop: !postedBountyId && currentStep === 1 && isEmailVerified ? 0 : topInset,
+        }}
       >
         {!isEmailVerified && <EmailVerificationBanner email={userEmail} />}
 
@@ -984,10 +987,10 @@ export function CreateBountyFlow({
                 telemetry={isActive ? telemetryRef.current : undefined}
                 focusDetailOnOpen={focusDetailOnOpen && isActive}
                 onFocusDetailOnOpenDone={() => setFocusDetailOnOpen(false)}
-                // Off-screen outside the pager, tinting would turn the status
-                // bar green over whichever screen is actually showing.
+                // Off-screen outside the pager, its light status-bar icons
+                // would apply over whichever screen is actually showing.
                 tintStatusBar={isEmailVerified && (isActive || inTabPager)}
-                topInset={topInset}
+                topInset={isEmailVerified ? topInset : 0}
                 onClose={
                   onCancel
                     ? () => {

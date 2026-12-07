@@ -40,9 +40,6 @@ jest.mock('../../hooks/useApplyLocationGate', () => ({
     onSaved: jest.fn(),
   }),
 }));
-jest.mock('../../lib/context/BackgroundColorContext', () => ({
-  useBackgroundColor: () => ({ pushColor: jest.fn(), popColor: jest.fn() }),
-}));
 jest.mock('../../lib/services/auth-service', () => ({ resendVerification: jest.fn() }));
 const mockGetById = jest.fn();
 const mockGetAll = jest.fn();

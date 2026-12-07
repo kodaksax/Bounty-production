@@ -5,7 +5,6 @@ import { AppToastHost } from '../components/ui/app-toast';
 import { AppVersionGate } from '../components/app-version/app-version-gate';
 import { LaunchRouteReporter } from '../components/launch/launch-route-reporter';
 import { LaunchScreen } from '../components/launch/launch-screen';
-import { LinearGradient } from 'expo-linear-gradient';
 import {
   Inter_400Regular,
   Inter_500Medium,
@@ -17,19 +16,17 @@ import { useFonts } from 'expo-font';
 import * as Linking from 'expo-linking';
 import { Stack, useGlobalSearchParams, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import * as SystemUI from 'expo-system-ui';
 import { PostHogProvider } from 'posthog-react-native';
 import React, { useEffect, useMemo } from 'react';
-import { Animated, Platform, StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import '../global.css';
 import { useAuthContext } from '../hooks/use-auth-context';
 import { useSessionMonitor } from '../hooks/useSessionMonitor';
 import { AdminProvider } from '../lib/admin-context';
 import { BountyFormatProvider } from '../lib/bounty-format-context';
-import { COLORS } from '../lib/constants/accessibility';
-import { BackgroundColorProvider, useBackgroundColor } from '../lib/context/BackgroundColorContext';
-import { DEFAULT_OVERLAY_KEY, TopInsetOverlayProvider, useTopInsetOverlayState } from '../lib/context/TopInsetOverlayContext';
 import { NotificationProvider } from '../lib/context/notification-context';
 import { ProfileImageViewerProvider } from '../lib/context/ProfileImageViewerContext';
 import { ErrorBoundary } from '../lib/error-boundary';
@@ -38,6 +35,7 @@ import { analyticsService } from '../lib/services/analytics-service';
 import { markAppInteractive, wrapWithAppMetrics } from '../lib/services/app-metrics';
 import { startMemoryPressureWatcher } from '../lib/services/memory-pressure';
 import { StripeProvider } from '../lib/stripe-context';
+import { defaultStatusBarStyle } from '../lib/system-bars';
 import { AppThemeProvider, useAppThemeContext } from '../lib/themes/AppThemeContext';
 import { applyGlobalFont } from '../lib/themes/applyGlobalFont';
 import { WalletProvider } from '../lib/wallet-context';
@@ -127,117 +125,34 @@ if (__DEV__) {
 // Removed `metadata` export: this was a Next.js/web-only export and is a no-op on native.
 // Leaving it in can be misleading; remove to avoid confusion.
 
-// Simple luminance check to pick light/dark content for the status bar
-const getBarStyleForHex = (hex: string): 'light' | 'dark' => {
-  // strip #
-  const h = hex.replace('#', '');
-  const r = parseInt(h.substring(0, 2), 16) / 255;
-  const g = parseInt(h.substring(2, 4), 16) / 255;
-  const b = parseInt(h.substring(4, 6), 16) / 255;
-  // relative luminance
-  const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  return lum > 0.5 ? 'dark' : 'light';
-};
-
-// Keeps BackgroundColorContext (used for status-bar tinting) in sync with the
-// active theme so the status-bar color flips instantly when the user toggles.
-const ThemeSyncer = () => {
+// The app is edge-to-edge and every screen owns its own edges (see
+// lib/system-bars.ts). The root draws nothing over the status bar or the home
+// indicator: it used to paint fixed strips there in one app-wide colour, which
+// put a band of the wrong colour above any screen whose top wasn't the theme
+// background, stayed put while screens slid in and out, and stacked on top of
+// the inset most screens already add themselves (a doubled gap at the top).
+//
+// What's left here is the canvas (the theme background, seen only for a frame
+// during a transition) and the default status-bar icon colour. A screen whose
+// top isn't the theme background states its own with useStatusBarStyle.
+const RootFrame = ({ children }: { children: React.ReactNode }) => {
   const { theme } = useAppThemeContext();
-  const { setColor } = useBackgroundColor();
-  React.useEffect(() => {
-    setColor(theme.background);
-  }, [theme.background, setColor]);
-  return null;
-};
-
-const RootFrame = ({
-  children,
-  bgColor = COLORS.EMERALD_500,
-}: {
-  children: React.ReactNode;
-  bgColor?: string;
-}) => {
-  const insets = useSafeAreaInsets();
-  // A screen can hand up the gradient it draws directly below the strip (see
-  // TopInsetOverlayContext); the strip then shows that gradient's true top
-  // slice instead of a flat color, and the status-bar icons take their
-  // contrast from it.
-  //
-  // Several overlays can be up at once (the grid feed's and the Post tab's,
-  // each sliding with its page in the tab shell's pager); the bar style comes
-  // from whichever belongs to the tab mostly on screen.
-  const { overlays, focusKey } = useTopInsetOverlayState();
-  const overlayEntries = Object.entries(overlays);
-  const focusOverlay =
-    (focusKey !== null ? overlays[focusKey] : undefined) ?? overlays[DEFAULT_OVERLAY_KEY];
   // The launch screen (green, or graphite in dark mode) covers everything
   // until the first real screen is up; its status-bar icons are light.
   const launchScreenVisible = useLaunchScreenVisible();
-  const barStyle = launchScreenVisible
-    ? 'light'
-    : getBarStyleForHex(focusOverlay?.barColor ?? bgColor);
-
-  const topInsetStyle = useMemo(
-    () => ({ height: insets.top, backgroundColor: bgColor, overflow: 'hidden' as const }),
-    [insets.top, bgColor]
-  );
-  const bottomInsetStyle = useMemo(
-    () => ({ height: insets.bottom || 0, backgroundColor: bgColor }),
-    [insets.bottom, bgColor]
-  );
+  const barStyle = launchScreenVisible ? 'light' : defaultStatusBarStyle(theme.isDark);
+  // The native root view's colour: what shows for a frame behind the
+  // keyboard as it animates and around a screen while it slides. Without it
+  // that flash is the system default (white or black), not the theme.
+  useEffect(() => {
+    SystemUI.setBackgroundColorAsync(theme.background).catch(() => {});
+  }, [theme.background]);
 
   return (
-    <View style={[styles.container, { backgroundColor: bgColor }]}>
-      {/* top safe area behind status icons (time, battery, network) */}
-      <View style={topInsetStyle}>
-        {overlayEntries.map(([key, overlay]) => (
-          // Two layers: translateX may be natively driven (the tab pager's
-          // scroll) while translateY is JS-driven (the list's scroll), and
-          // one Animated.View can't mix the two.
-          <Animated.View
-            key={key}
-            pointerEvents="none"
-            style={[
-              StyleSheet.absoluteFill,
-              overlay.translateX ? { transform: [{ translateX: overlay.translateX }] } : null,
-            ]}
-          >
-            <Animated.View
-              style={{
-                position: 'absolute',
-                top: 0,
-                left: 0,
-                right: 0,
-                height: Math.max(overlay.height, insets.top),
-                transform: [
-                  {
-                    translateY: overlay.scrollY
-                      ? Animated.multiply(overlay.scrollY, -1)
-                      : 0,
-                  },
-                ],
-              }}
-            >
-              <LinearGradient
-                colors={overlay.colors}
-                start={overlay.start ?? { x: 0, y: 0 }}
-                end={overlay.end ?? { x: 1, y: 1 }}
-                style={StyleSheet.absoluteFill}
-              />
-            </Animated.View>
-          </Animated.View>
-        ))}
-      </View>
-
-      {/* app content */}
-      <View style={styles.content}>{children}</View>
-
-      {/* bottom safe area behind home indicator */}
-      <View style={bottomInsetStyle} />
-
-      {/* status bar icons only. Android is edge-to-edge (enforced since SDK 54),
-          so the bar is always translucent and the top-inset view above is what
-          shows through it; a StatusBar backgroundColor would be a no-op. */}
+    <View style={[styles.container, { backgroundColor: theme.background }]}>
+      {children}
+      {/* Icons only: on Android the bar is always translucent (edge-to-edge is
+          enforced since SDK 54), so a background colour would be a no-op. */}
       <StatusBar style={barStyle} />
     </View>
   );
@@ -274,7 +189,6 @@ const tabsScreenOptions = ({ route }: { route: { params?: object } }) => {
 // unmount/remount the entire provider tree, causing cascading state updates
 // that trigger a "Maximum update depth exceeded" error.
 const LayoutContent = () => {
-  const { color } = useBackgroundColor();
   const { theme } = useAppThemeContext();
   const rootScreenOptions = useMemo(
     () => ({
@@ -286,7 +200,7 @@ const LayoutContent = () => {
   );
 
   return (
-    <RootFrame bgColor={color}>
+    <RootFrame>
       <ErrorBoundary
         onError={(error, errorInfo) => {
           // Uncover the error screen instead of holding the launch screen.
@@ -322,7 +236,6 @@ const LayoutContent = () => {
                     <NotificationProvider>
                       <WebSocketProvider>
                         <RuntimeReporters />
-                          <ThemeSyncer />
                           <ProfileImageViewerProvider>
                             <View style={styles.inner}>
                               <Stack screenOptions={rootScreenOptions} screenLayout={rootScreenLayout}>
@@ -503,15 +416,11 @@ function RootLayout({ children }: { children: React.ReactNode }) {
           <GestureHandlerRootView style={styles.gestureRoot}>
             <AppThemeProvider>
               <BountyFormatProvider>
-                <BackgroundColorProvider>
-                  <TopInsetOverlayProvider>
-                    {/* Above the router, auth and every deep-link handler: an
-                        unsupported binary mounts none of them. */}
-                    <AppVersionGate>
-                      <LayoutContent />
-                    </AppVersionGate>
-                  </TopInsetOverlayProvider>
-                </BackgroundColorProvider>
+                {/* Above the router, auth and every deep-link handler: an
+                    unsupported binary mounts none of them. */}
+                <AppVersionGate>
+                  <LayoutContent />
+                </AppVersionGate>
               </BountyFormatProvider>
             </AppThemeProvider>
           </GestureHandlerRootView>
@@ -657,7 +566,6 @@ const styles = StyleSheet.create({
     flex: 1,
     // Add any additional styling needed for "iphone-container"
   },
-  content: { flex: 1 },
   gestureRoot: { flex: 1 },
   launchRoot: { flex: 1 },
 });

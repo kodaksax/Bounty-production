@@ -4,6 +4,7 @@ import { MaterialIcons } from "@expo/vector-icons"
 import { BrandingLogo } from "components/ui/branding-logo"
 import { useEffect, useRef, useState } from "react"
 import { Text, TextInput, TouchableOpacity, View } from "react-native"
+import { SafeAreaView } from 'react-native-safe-area-context'
 import { useAuthProfile } from '../hooks/useAuthProfile'
 import { CapabilityEditor } from './capability-editor'
 import { BOUNTY_CATEGORIES } from '../lib/constants/bounty-categories'
@@ -170,6 +171,7 @@ export function SkillsetEditScreen({ onBack, onSave }: SkillsetEditScreenProps) 
   }
 
   return (
+    <SafeAreaView edges={['top']} style={{ flex: 1, backgroundColor: theme.background }}>
     <View className="flex flex-col min-h-screen" style={{ backgroundColor: theme.background }}>
       {/* Standard Header */}
       <View className="flex-row items-center justify-between p-4 pt-8">
@@ -341,5 +343,6 @@ export function SkillsetEditScreen({ onBack, onSave }: SkillsetEditScreenProps) 
         })}
       </KeyboardAwareScrollView>
     </View>
+    </SafeAreaView>
   )
 }

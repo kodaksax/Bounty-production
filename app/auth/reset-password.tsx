@@ -11,6 +11,7 @@ import { useAppThemeContext } from 'lib/themes/AppThemeContext'
 import { isValidEmail } from 'lib/utils/password-validation'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native'
+import { SafeAreaView } from 'react-native-safe-area-context'
 import { withAlpha } from '../../lib/utils';
 
 /** Seconds to wait between reset requests */
@@ -182,6 +183,7 @@ export function ResetPasswordScreen() {
   }
 
   return (
+    <SafeAreaView edges={['top', 'bottom']} style={{ flex: 1, backgroundColor: theme.background }}>
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1 }}>
       <ScrollView contentContainerStyle={{ flexGrow: 1 }} keyboardShouldPersistTaps="handled">
       <AnimatedScreen>
@@ -356,5 +358,6 @@ export function ResetPasswordScreen() {
       </AnimatedScreen>
       </ScrollView>
     </KeyboardAvoidingView>
+    </SafeAreaView>
   )
 }

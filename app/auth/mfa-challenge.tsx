@@ -25,7 +25,6 @@ import { AnimatedScreen } from '../../components/ui/animated-screen';
 import { useTwoFactorAuth } from '../../hooks/use-two-factor-auth';
 import { clearAllSessionData } from '../../lib/auth-session-storage';
 import { signOutOnThisDevice } from '../../lib/auth/sign-out';
-import useScreenBackground from '../../lib/hooks/useScreenBackground';
 import { ROUTES } from '../../lib/routes';
 import { safeManageRedirect } from '../../lib/navigation/manage-route';
 import { PROJECT_STORAGE_KEY } from '../../lib/supabase';
@@ -34,7 +33,6 @@ import { markInitialNavigationDone } from '../initial-navigation/initialNavigati
 import { withAlpha } from '../../lib/utils';
 
 export default function MfaChallengeScreen() {
-  useScreenBackground('#097959ff');
   const router = useRouter();
   const { redirect_to: redirectToParam } = useLocalSearchParams<{ redirect_to?: string | string[] }>();
   const postLoginTarget = safeManageRedirect(redirectToParam);

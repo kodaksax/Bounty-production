@@ -17,7 +17,6 @@ import { useAuthProfile } from '../../../hooks/useAuthProfile';
 import { useNormalizedProfile } from '../../../hooks/useNormalizedProfile';
 import { useSafeBack } from '../../../hooks/useSafeBack';
 import { resendVerification } from '../../../lib/services/auth-service';
-import { useBackgroundColor } from '../../../lib/context/BackgroundColorContext';
 import { bountyRequestService } from '../../../lib/services/bounty-request-service';
 import { bountyService } from '../../../lib/services/bounty-service';
 import { markHunterActivated } from '../../../lib/analytics/lifecycle';
@@ -69,7 +68,6 @@ export default function PublicBountyDetail() {
   const goBack = useSafeBack();
   const { theme } = useAppThemeContext();
   const s = useMemo(() => makeStyles(theme), [theme]);
-  const { pushColor, popColor } = useBackgroundColor();
   const { session, isEmailVerified, isLoading: isAuthLoading } = useAuthContext();
   const currentUserId = session?.user?.id ?? null;
   const { profile: authProfile } = useAuthProfile();
@@ -119,11 +117,7 @@ export default function PublicBountyDetail() {
       setIsLoading(false);
       return;
     }
-    pushColor(theme.background);
     loadBounty(routeBountyId);
-    return () => {
-      popColor(theme.background);
-    };
   }, [routeBountyId]);
 
   /**
