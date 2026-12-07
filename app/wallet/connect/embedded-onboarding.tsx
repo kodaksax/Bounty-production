@@ -199,7 +199,7 @@ export default function ConnectOnboardingScreen() {
   );
 
   const verifyOnboardingStatus = useCallback(
-    async (browserResultType: BrowserResultType, finalizeStartedAt: number = Date.now()) => {
+    async (browserResultType: BrowserResultType, finalizeStartedAt = Date.now()) => {
       if (verifyingRef.current) return;
       verifyingRef.current = true;
       lastBrowserResultRef.current = browserResultType;
