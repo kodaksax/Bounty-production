@@ -32,10 +32,8 @@ let configErrorSeen = false;
  * OAuth client in the web client's Google Cloud project. Only a change in the
  * Google Cloud console fixes it, so a retry fails the same way.
  */
-const CONFIG_ERROR_CODES = new Set(['google_native_10', 'google_native_developer_error']);
-
 export function isGoogleConfigErrorCode(code: unknown): boolean {
-  return typeof code === 'string' && CONFIG_ERROR_CODES.has(code);
+  return code === 'google_native_10';
 }
 
 /**
