@@ -38,6 +38,19 @@
  *     which native files are generated. This app has no committed ios/ or
  *     android/ directory, so .gitignore has no bearing on the native binary.
  *
+ * Why ignorePaths: android.googleServicesFile is hashed by contents as an
+ * "expoConfigExternalFile". On EAS it is the GOOGLE_SERVICES_JSON file secret
+ * (../eas-environment-secrets/<hash>); on a developer machine or CI that file
+ * usually doesn't exist, so it is silently left out. The Android runtime
+ * version then differed between local and EAS and the build failed in
+ * "Configure expo-updates" with "Runtime version mismatch" (iOS has no
+ * googleServicesFile, so it was unaffected). Ignoring the file on both sides
+ * makes the Android fingerprint independent of whether a copy is present.
+ * It is Firebase project metadata read by the native build, not something a
+ * JS bundle depends on; replacing it still ships via a new native build.
+ * `**\/` patterns are matched with leading `../` stripped, which is what lets
+ * the EAS secret path (outside the project root) match.
+ *
  * Everything that genuinely determines native compatibility — dependencies,
  * config plugins, plugin inputs, patches, eas.json, the rest of the Expo
  * config — is still fingerprinted.
@@ -50,4 +63,5 @@ module.exports = {
     SourceSkips.ExpoConfigVersions |
     SourceSkips.PackageJsonScriptsAll |
     SourceSkips.GitIgnore,
+  ignorePaths: ['google-services.json', '**/eas-environment-secrets/**'],
 };
