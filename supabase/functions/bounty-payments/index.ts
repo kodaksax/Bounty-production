@@ -40,6 +40,8 @@ import {
   checkRefundNotHeld,
   checkReleaseHold,
   finishReviewedRelease,
+  type HoldLookupClient,
+  type HoldRpcClient,
 } from '../_shared/release-hold.ts';
 import { radarOutcomeArgs } from '../_shared/radar-outcome.ts';
 import { reserveAccountOperation, finishAccountOperation, isDefinitiveStripeRejection } from '../_shared/connect-account-operations.ts';
@@ -848,7 +850,7 @@ Deno.serve(async (req: Request) => {
       const reviewId = sanitizeText(body?.reviewId);
       let actingPosterId = userId;
       if (reviewId) {
-        const approval = await approveReleaseReview(supabaseAdmin, {
+        const approval = await approveReleaseReview(supabaseAdmin as unknown as HoldRpcClient, {
           reviewId,
           adminId: userId,
           bountyId,
@@ -858,7 +860,7 @@ Deno.serve(async (req: Request) => {
         actingPosterId = approval.posterId;
       }
       const finishIfReviewed = async () => {
-        if (reviewId) await finishReviewedRelease(supabaseAdmin, reviewId);
+        if (reviewId) await finishReviewedRelease(supabaseAdmin as unknown as HoldRpcClient, reviewId);
       };
 
       // ───────────────────────────────────────────────────────────────────
@@ -1000,7 +1002,7 @@ Deno.serve(async (req: Request) => {
 
         // Before the onboarding hold below: the review rule is about when the
         // poster tried to pay, not about when the hunter finished setting up.
-        const v3Hold = await checkReleaseHold(supabaseAdmin, {
+        const v3Hold = await checkReleaseHold(supabaseAdmin as unknown as HoldRpcClient, {
           bountyId,
           posterId: v3PosterId,
           hunterId: v3HunterId,
@@ -1592,7 +1594,7 @@ Deno.serve(async (req: Request) => {
       );
       if (radarErr) console.warn('[bounty-payments] radar outcome not stored', { code: radarErr.code });
 
-      const hold = await checkReleaseHold(supabaseAdmin, {
+      const hold = await checkReleaseHold(supabaseAdmin as unknown as HoldRpcClient, {
         bountyId,
         posterId: bp.poster_id,
         hunterId,
@@ -1860,7 +1862,7 @@ Deno.serve(async (req: Request) => {
       }
 
       // A release held for review (or rejected) keeps the money where it is.
-      const holdOnCancel = await checkRefundNotHeld(supabaseAdmin, bountyId);
+      const holdOnCancel = await checkRefundNotHeld(supabaseAdmin as unknown as HoldLookupClient, bountyId);
       if (!holdOnCancel.ok) return reply(holdOnCancel.body, holdOnCancel.status);
 
       // Escrow commitment: same rule as /wallet/refund. After a hunter is
