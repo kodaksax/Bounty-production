@@ -169,7 +169,8 @@ export interface AdminCompletionSubmission {
   hunterId?: string;
   hunterUsername?: string;
   message?: string;
-  proofItems: { label: string; url?: string }[];
+  /** `notUploaded`: only ever existed on the helper's device, so it can't be opened. */
+  proofItems: { label: string; url?: string; notUploaded?: boolean }[];
   status: string;
   posterFeedback?: string;
   revisionCount: number;
