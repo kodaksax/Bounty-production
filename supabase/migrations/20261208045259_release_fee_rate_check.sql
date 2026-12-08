@@ -2,8 +2,8 @@
 --
 -- What was wrong: from 11 to 13 Nov 2026 five production releases took a 5%
 -- platform fee instead of 8% (wallet_transactions type 'release',
--- metadata.platform_fee / (amount + platform_fee) = 0.05; one of them the
--- $530 bounty dee58e86). Nothing compared the fee a release took with the
+-- metadata.platform_fee / (amount + platform_fee) = 0.05; one of them a $530 bounty).
+-- Nothing compared the fee a release took with the
 -- rate the app shows, so it went unnoticed.
 --
 -- What this adds:
