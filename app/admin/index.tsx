@@ -114,6 +114,13 @@ const NAV_GROUPS: NavGroup[] = [
     title: 'Money',
     entries: [
       {
+        id: 'release-reviews',
+        title: 'Release Reviews',
+        description: 'Payments held until someone approves or rejects them',
+        icon: 'fact-check',
+        route: ROUTES.ADMIN.RELEASE_REVIEWS,
+      },
+      {
         id: 'transactions',
         title: 'Transactions',
         description: 'The wallet ledger: escrow, releases, refunds, payouts',

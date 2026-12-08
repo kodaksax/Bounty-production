@@ -74,6 +74,8 @@ export const ROUTES = {
     TRANSACTIONS: '/admin/transactions',
     WITHDRAWAL_RECOVERY: '/admin/withdrawal-recovery',
     BALANCE_RECONCILIATION: '/admin/balance-reconciliation',
+    /** Releases held for a person to approve or reject. */
+    RELEASE_REVIEWS: '/admin/release-reviews',
     
     // Analytics & Reporting
     ANALYTICS: '/admin/analytics',

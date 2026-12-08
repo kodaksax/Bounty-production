@@ -24,6 +24,12 @@ import {
     bountyPaymentsService,
 } from '../../../lib/services/bounty-payments-service';
 import { getHoursSinceClaimed } from '../../../lib/services/bounty-request-service';
+import {
+  RELEASE_HELD_TITLE,
+  ReleaseUnderReviewError,
+  isReleaseHeldCode,
+  isReleaseUnderReview,
+} from '../../../lib/services/release-review';
 import { bountyService } from '../../../lib/services/bounty-service';
 import { normalizeReadError } from '../../../lib/utils/read-error';
 import { describeBountyUpdateError } from '../../../lib/services/bounty-update-error';
@@ -172,6 +178,10 @@ export default function PayoutScreen() {
             /* analytics is best-effort */
           }
         } catch (releaseErr) {
+          // Held for review is not a failed payment.
+          if (releaseErr instanceof BountyPaymentError && isReleaseHeldCode(releaseErr.code)) {
+            throw new ReleaseUnderReviewError(releaseErr.message);
+          }
           try {
             await analyticsService.trackEvent('payment_failed', {
               bountyId: String(bounty.id),
@@ -280,6 +290,10 @@ export default function PayoutScreen() {
           "The payout went through, but we couldn't mark this bounty complete yet. We've refreshed it. Check back shortly."
         );
         void loadBounty();
+        return;
+      }
+      if (isReleaseUnderReview(err)) {
+        Alert.alert(RELEASE_HELD_TITLE, err.message);
         return;
       }
       Alert.alert(

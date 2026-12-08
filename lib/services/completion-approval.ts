@@ -1,5 +1,6 @@
 import { analyticsService, type AnalyticsProperties, type PaymentFailedProperties } from './analytics-service';
 import { logClientError, logClientInfo } from './monitoring';
+import { isReleaseUnderReview } from './release-review';
 import { failureEventProps } from '../utils/stripe-error';
 import { createKeyedSingleFlight } from '../interaction/single-flight';
 
@@ -108,6 +109,8 @@ async function approveAndReleaseOnce(opts: ApproveAndReleaseOptions): Promise<bo
       try {
         released = await releaseFn(bountyId, hunterId, title);
       } catch (releaseErr) {
+        // Held for review is not a failed payment.
+        if (isReleaseUnderReview(releaseErr)) throw releaseErr;
         trackRelease('payment_failed', {
           ...releaseProps,
           stage: 'release',
@@ -166,6 +169,7 @@ async function approveAndReleaseOnce(opts: ApproveAndReleaseOptions): Promise<bo
 
     return true;
   } catch (err) {
+    if (isReleaseUnderReview(err)) throw err;
     logClientError('approveAndRelease unexpected error', { error: err, bountyId, hunterId });
     // The release went through and only the approval failed: say that, in
     // our own words, rather than pass the approval's raw (database) error on
