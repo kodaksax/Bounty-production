@@ -739,7 +739,8 @@ export const adminDataClient = {
       id: row.id,
       bountyId: row.bounty_id,
       hunterId: row.hunter_id ?? undefined,
-      hunterUsername: row.hunter_id ? names.get(row.hunter_id) : undefined,
+      hunterUsername: row.hunter_id ? names?.get(row.hunter_id) : undefined,
+      namesUnavailable: names === null,
       posterId: row.poster_id ?? undefined,
       status: row.status ?? 'pending',
       message: row.message ?? undefined,
@@ -777,7 +778,8 @@ export const adminDataClient = {
       id: row.id,
       bountyId: row.bounty_id,
       hunterId: row.hunter_id ?? undefined,
-      hunterUsername: row.hunter_id ? names.get(row.hunter_id) : undefined,
+      hunterUsername: row.hunter_id ? names?.get(row.hunter_id) : undefined,
+      namesUnavailable: names === null,
       message: row.message ?? undefined,
       // `proof_items` is jsonb and has held both a bare array and a
       // `{ items: [...] }` wrapper across schema revisions; normalise so the
@@ -860,8 +862,9 @@ async function attachBountyPosterNames(items: AdminBounty[]): Promise<void> {
 
   const names = await lookupUsernames([...ids]);
   for (const b of items) {
-    b.posterUsername = b.posterUsername ?? (b.user_id ? names.get(b.user_id) : undefined);
-    b.acceptedUsername = b.acceptedBy ? names.get(b.acceptedBy) : undefined;
+    b.namesUnavailable = names === null;
+    b.posterUsername = b.posterUsername ?? (b.user_id ? names?.get(b.user_id) : undefined);
+    b.acceptedUsername = b.acceptedBy ? names?.get(b.acceptedBy) : undefined;
   }
 }
 
@@ -876,27 +879,31 @@ async function attachTransactionLabels(items: AdminTransaction[]): Promise<void>
   }
 
   const [names, titles] = await Promise.all([
-    userIds.size ? lookupUsernames([...userIds]) : Promise.resolve(new Map<string, string>()),
+    lookupUsernames([...userIds]),
     bountyIds.size ? lookupBountyTitles([...bountyIds]) : Promise.resolve(new Map<string, string>()),
   ]);
 
   for (const t of items) {
-    t.fromUsername = t.fromUserId ? names.get(t.fromUserId) : undefined;
-    t.toUsername = t.toUserId ? names.get(t.toUserId) : undefined;
+    t.fromUsername = t.fromUserId ? names?.get(t.fromUserId) : undefined;
+    t.toUsername = t.toUserId ? names?.get(t.toUserId) : undefined;
     t.bountyTitle = t.bountyId ? titles.get(t.bountyId) : undefined;
   }
 }
 
 /**
- * Best-effort username lookup. A missing or restricted profile leaves the id
- * unresolved rather than failing the list -- an operator would rather see a
- * truncated id than an error screen.
+ * Usernames for a set of ids, from `public_profiles`. `profiles` only lets a
+ * user read their own row, so reading it here resolved no name but the admin's.
+ *
+ * Returns null when the read failed, so a screen can say it couldn't check
+ * names instead of showing ids as if those people had none. The list itself
+ * still renders.
  */
-async function lookupUsernames(ids: string[]): Promise<Map<string, string>> {
+async function lookupUsernames(ids: string[]): Promise<Map<string, string> | null> {
   const map = new Map<string, string>();
+  if (ids.length === 0) return map;
   try {
     const { data, error } = await supabase
-      .from('profiles')
+      .from('public_profiles')
       .select('id, username, display_name')
       .in('id', ids);
     if (error) throw error;
@@ -904,8 +911,9 @@ async function lookupUsernames(ids: string[]): Promise<Map<string, string>> {
       const label = row.username ?? row.display_name;
       if (label) map.set(row.id, label);
     }
-  } catch {
-    /* leave ids unresolved */
+  } catch (err) {
+    console.error('[adminDataClient.lookupUsernames]', err);
+    return null;
   }
   return map;
 }
