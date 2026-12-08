@@ -108,6 +108,22 @@ describe('ConnectOnboardingScreen', () => {
     expect(typeof props.finalizeMs).toBe('number');
   });
 
+  it.each([
+    [[], 'pending'],
+    [['individual.verification.document'], 'action_required'],
+  ])('trusts submitted details over a cancelled browser result (due: %j)', async (due, expected) => {
+    openAuthSessionAsync.mockResolvedValue({ type: 'dismiss' });
+    (global.fetch as jest.Mock).mockImplementation(async (url: string) =>
+      String(url).endsWith('/connect/create-account-link')
+        ? jsonResponse({ url: 'https://connect.stripe.com/setup/x' })
+        : jsonResponse({ onboarded: false, detailsSubmitted: true, requirementsCurrentlyDue: due })
+    );
+
+    const { findByText } = render(<ConnectOnboardingScreen />);
+
+    expect(await findByText(`outcome:${expected}`)).toBeTruthy();
+  });
+
   it('retries the browser launch once when the auth session cannot start', async () => {
     openAuthSessionAsync
       .mockRejectedValueOnce(new Error('The authentication session could not be started.'))

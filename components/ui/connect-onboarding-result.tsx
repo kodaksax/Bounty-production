@@ -29,17 +29,24 @@ const STRIPE_REQUIREMENT_LABELS: Record<string, string> = {
   'individual.verification.document': 'A government-issued ID',
   'individual.verification.additional_document': 'An additional identity document',
   'individual.id_number': 'Your Social Security number (or last 4 digits)',
+  'individual.ssn_last_4': 'Your Social Security number (or last 4 digits)',
   'individual.dob.day': 'Your date of birth',
   'individual.dob.month': 'Your date of birth',
   'individual.dob.year': 'Your date of birth',
   'individual.address.line1': 'Your home address',
+  'individual.address.city': 'Your home address',
+  'individual.address.state': 'Your home address',
+  'individual.address.postal_code': 'Your home address',
   'individual.phone': 'Your phone number',
   'individual.email': 'Your email address',
   'individual.first_name': 'Your legal first name',
   'individual.last_name': 'Your legal last name',
+  'business_type': 'Your business type',
   'business_profile.url': 'A business website or description',
+  'business_profile.product_description': 'A business website or description',
   'business_profile.mcc': 'A business category',
   'tos_acceptance.date': 'Acceptance of Stripe’s terms of service',
+  'tos_acceptance.ip': 'Acceptance of Stripe’s terms of service',
 };
 
 function humanizeRequirement(code: string): string {
@@ -77,6 +84,9 @@ export interface ConnectOnboardingResultProps {
   /** verify_error: re-run just the status check */
   onRetryVerify?: () => void;
 }
+
+// Keeps the primary action above the fold when Stripe lists many fields.
+const MAX_REQUIREMENTS_SHOWN = 5;
 
 const ICONS: Record<ConnectOnboardingOutcome, keyof typeof MaterialIcons.glyphMap> = {
   success: 'check-circle',
@@ -135,6 +145,13 @@ export function ConnectOnboardingResult({
             ? "Payout setup wasn't completed."
             : "We couldn't confirm your payout status.";
 
+  const humanRequirements = useMemo(
+    () => Array.from(new Set(currentlyDue.map(humanizeRequirement))),
+    [currentlyDue]
+  );
+  const showRequirements =
+    (outcome === 'action_required' || outcome === 'cancelled') && humanRequirements.length > 0;
+
   const message =
     outcome === 'success'
       ? 'Your identity has been verified and your payout account is now active. You can now withdraw earnings whenever your balance becomes available.'
@@ -144,13 +161,10 @@ export function ConnectOnboardingResult({
           ? (humanizeDisabledReason(disabledReason) ??
             'Stripe needs a bit more information before payouts can be enabled for your account.')
           : outcome === 'cancelled'
-            ? 'You can finish verification anytime from Wallet or Settings.'
+            ? humanRequirements.length > 0
+              ? 'Stripe still needs a few details before you can get paid. Pick up where you left off, or finish anytime from Wallet.'
+              : 'You can finish verification anytime from Wallet or Settings.'
             : 'Check your connection and try again. Your Stripe account status has not changed.';
-
-  const humanRequirements = useMemo(
-    () => Array.from(new Set(currentlyDue.map(humanizeRequirement))),
-    [currentlyDue]
-  );
 
   return (
     <ScrollView
@@ -171,15 +185,20 @@ export function ConnectOnboardingResult({
         <Text style={s.title}>{title}</Text>
         <Text style={s.message}>{message}</Text>
 
-        {outcome === 'action_required' && humanRequirements.length > 0 && (
+        {showRequirements && (
           <View style={s.requirementsBox}>
             <Text style={s.requirementsHeading}>Still needed:</Text>
-            {humanRequirements.map(item => (
+            {humanRequirements.slice(0, MAX_REQUIREMENTS_SHOWN).map(item => (
               <View key={item} style={s.requirementRow}>
                 <View style={s.requirementDot} />
                 <Text style={s.requirementText}>{item}</Text>
               </View>
             ))}
+            {humanRequirements.length > MAX_REQUIREMENTS_SHOWN && (
+              <Text style={s.requirementsMore}>
+                {`and ${humanRequirements.length - MAX_REQUIREMENTS_SHOWN} more`}
+              </Text>
+            )}
           </View>
         )}
       </View>
@@ -290,6 +309,7 @@ function makeStyles(t: AppTheme) {
     requirementRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 4, gap: 10 },
     requirementDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: t.textSecondary },
     requirementText: { fontSize: 13, color: t.textSecondary, flexShrink: 1 },
+    requirementsMore: { fontSize: 13, color: t.textSecondary, paddingTop: 4, paddingLeft: 16 },
     actions: { marginTop: 24, paddingBottom: 8 },
     primaryButton: {
       flexDirection: 'row',
