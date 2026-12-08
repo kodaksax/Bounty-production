@@ -146,7 +146,9 @@ function mapUser(row: any): AdminUserSummary {
     bountiesAccepted: toNumber(stats?.bountiesAccepted),
     bountiesCompleted: toNumber(stats?.bountiesCompleted),
     totalSpent: toNumber(stats?.totalSpent),
-    totalEarned: toNumber(stats?.totalEarned),
+    // Never $0: nothing to add up arrives as null (or 0 from an older
+    // admin-profiles), and both mean there is no figure to show.
+    totalEarned: toNumber(stats?.totalEarned) > 0 ? toNumber(stats?.totalEarned) : undefined,
     balance: toNumber(row.balance),
     balanceOnHold: toNumber(row.balance_on_hold),
     balanceFrozen: row.balance_frozen === true,

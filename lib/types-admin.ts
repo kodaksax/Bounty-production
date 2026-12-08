@@ -105,7 +105,8 @@ export interface AdminUserSummary {
   bountiesAccepted: number;
   bountiesCompleted: number;
   totalSpent: Money;
-  totalEarned: Money;
+  /** Released to them, after fees. Unset when there is no figure to show. */
+  totalEarned?: Money;
   balance: Money;
   balanceOnHold: Money;
   balanceFrozen: boolean;
