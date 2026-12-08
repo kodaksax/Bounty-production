@@ -15,7 +15,7 @@
 //
 // POST body: { action: 'force_retry' | 'manual_adjustment' | 'mark_externally_settled' | 'reverse_transfer' | 'list_log' | 'compare_stripe' | 'run_stripe_balance_sync' | 'list_balance_findings' | 'acknowledge_finding', ... }
 //   force_retry:              { transactionId, reason, bankAccountId? }
-//   manual_adjustment:        { userId, amount, reason, relatedTransactionId? }
+//   manual_adjustment:        { userId, amount, reason, idempotencyKey, relatedTransactionId?, bountyId?, withdrawable? }
 //   mark_externally_settled:  { transactionId, reason, confirmedNoStripePayout, note?, balanceAdjustment? }
 //   reverse_transfer:         { transactionId, reason }
 //   list_log:                 { userId?, limit? }
@@ -61,6 +61,7 @@ function logCritical(event: string, context: Record<string, unknown>) {
 // source of truth)
 
 const MAX_ADJUSTMENT_USD = 10000; // sanity cap on a single manual adjustment; mirrors WITHDRAW_MAX_USD
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function mapStripeTransferError(err: {
   code?: string;
@@ -630,6 +631,8 @@ Deno.serve(async (req: Request) => {
     reason?: string;
     bankAccountId?: string;
     relatedTransactionId?: string;
+    /** manual_adjustment: the bounty this adjustment belongs to (shown in its money block). */
+    bountyId?: string;
     idempotencyKey?: string;
     limit?: number;
     confirmedNoStripePayout?: boolean;
@@ -1141,6 +1144,7 @@ Deno.serve(async (req: Request) => {
   // ─── manual_adjustment ───────────────────────────────────────────────────────
   if (action === 'manual_adjustment') {
     const { userId, reason, relatedTransactionId } = body;
+    const bountyId = typeof body.bountyId === 'string' && body.bountyId.trim() ? body.bountyId.trim() : null;
     const amount = Number(body.amount);
     const idempotencyKey = typeof body.idempotencyKey === 'string' ? body.idempotencyKey.trim() : '';
 
@@ -1157,6 +1161,9 @@ Deno.serve(async (req: Request) => {
     }
     if (userId === adminUser.id) {
       return jsonResponse({ error: 'You cannot adjust your own balance' }, 403);
+    }
+    if (bountyId && !UUID_RE.test(bountyId)) {
+      return jsonResponse({ error: 'bountyId must be a bounty id (UUID)' }, 400);
     }
     if (!Number.isFinite(amount) || amount === 0) {
       return jsonResponse({ error: 'amount must be a non-zero finite number' }, 400);
@@ -1186,6 +1193,9 @@ Deno.serve(async (req: Request) => {
       p_related_transaction_id: relatedTransactionId ?? null,
       // Spendable only unless the admin says it is earned money.
       p_withdrawable: body.withdrawable === true,
+      // FIN-02: links the ledger and audit rows to the bounty, so its money
+      // block shows the adjustment.
+      p_bounty_id: bountyId,
     });
 
     if (rpcError) {
@@ -1198,7 +1208,7 @@ Deno.serve(async (req: Request) => {
         amount,
         reason,
         result: 'failure',
-        metadata: { error: rpcError.message, code: rpcError.code, idempotencyKey },
+        metadata: { error: rpcError.message, code: rpcError.code, idempotencyKey, bounty_id: bountyId },
       });
       const status = rpcError.code === '23505' ? 409 : rpcError.code === '42501' ? 403 : 400;
       return jsonResponse({ error: rpcError.message || 'Balance adjustment failed', applied: false }, status);

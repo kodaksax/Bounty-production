@@ -514,6 +514,19 @@ export default function AdminBountyDetailScreen() {
               <AdminRow label="Escrow taken" value={formatMoney(financial.escrowAmount)} icon="lock" />
               <AdminRow label="Released" value={formatMoney(financial.releaseAmount)} icon="north-east" />
               <AdminRow label="Refunded" value={formatMoney(financial.refundAmount)} icon="undo" />
+              {/* FIN-02: admin balance adjustments linked to this bounty, e.g.
+                  a clawback after a release. Released above stays the
+                  original release; these show what changed afterwards. */}
+              {(financial.adjustments ?? []).map((a) => (
+                <AdminRow
+                  key={a.transactionId}
+                  label={`Admin adjustment · ${adjustmentPartyLabel(a.userId, financial)}${
+                    a.username ? ` @${a.username}` : ''
+                  }`}
+                  value={`${a.amount < 0 ? '−' : '+'}${formatMoney(Math.abs(a.amount))}`}
+                  icon="tune"
+                />
+              ))}
               <AdminRow
                 label="Stripe confirmed"
                 value={financial.stripeConfirmed ? 'Yes' : 'No'}
@@ -521,6 +534,26 @@ export default function AdminBountyDetailScreen() {
                 last
               />
             </AdminPanel>
+            {(financial.adjustments ?? []).length > 0 ? (
+              <Text
+                style={{
+                  fontSize: 13,
+                  color: theme.textSecondary,
+                  lineHeight: 18,
+                  marginBottom: theme.spacing.md,
+                }}
+              >
+                {(financial.adjustments ?? [])
+                  .map(
+                    (a) =>
+                      `${a.amount < 0 ? '−' : '+'}${formatMoney(Math.abs(a.amount))} (${adjustmentPartyLabel(
+                        a.userId,
+                        financial
+                      )}): ${a.reason ?? 'no reason recorded'}`
+                  )
+                  .join('\n')}
+              </Text>
+            ) : null}
             {isCompletedButUnverified(financial) ? (
               <View
                 style={{
@@ -693,6 +726,16 @@ export default function AdminBountyDetailScreen() {
       </ScrollView>
     </AdminScreen>
   );
+}
+
+/** Who an admin adjustment went to, in the app's words. */
+function adjustmentPartyLabel(
+  userId: string | undefined,
+  financial: Pick<AdminBountyFinancialSummary, 'posterId' | 'hunterId'>
+): string {
+  if (userId && userId === financial.posterId) return 'poster';
+  if (userId && userId === financial.hunterId) return 'helper';
+  return 'other user';
 }
 
 /**

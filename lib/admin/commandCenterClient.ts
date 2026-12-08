@@ -314,6 +314,21 @@ export function mapFinancialSummary(row: any): AdminBountyFinancialSummary | nul
     paymentRecords: toNumber(row.payment_records),
     webhookEvents: toNumber(row.webhook_events),
     escrowHoldReason: row.escrow_hold_reason ?? undefined,
+    posterId: row.poster_id ?? undefined,
+    hunterId: row.hunter_id ?? undefined,
+    adjustmentCount: toNumber(row.adjustment_count),
+    adjustmentAmount: toNumber(row.adjustment_amount),
+    adjustments: Array.isArray(row.adjustments)
+      ? row.adjustments.map((a: any) => ({
+          transactionId: String(a.transaction_id),
+          userId: a.user_id ?? undefined,
+          username: a.username ?? undefined,
+          amount: toNumber(a.amount),
+          reason: a.reason ?? undefined,
+          adminUserId: a.admin_user_id ?? undefined,
+          createdAt: a.created_at ?? undefined,
+        }))
+      : [],
   };
 }
 
