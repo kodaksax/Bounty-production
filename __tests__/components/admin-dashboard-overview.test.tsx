@@ -59,7 +59,7 @@ function overview(broken: string[] = []) {
   };
   for (const m of [
     'open_disputes', 'pending_reports', 'moderation_queue', 'moderation_alerts', 'ops_alerts',
-    'id_reviews', 'review_queue', 'reconciliation_findings', 'reconciliation_critical',
+    'ops_alerts_failing', 'ops_alerts_cleared', 'id_reviews', 'review_queue', 'reconciliation_findings', 'reconciliation_critical',
     'pending_withdrawals', 'payment_failures', 'payout_failures', 'failed_withdrawals',
     'webhook_failures', 'webhook_backlog', 'suspicious_listings', 'suspicious_offers',
   ]) {
@@ -113,6 +113,26 @@ test('one broken source says "couldn\'t check"; the rest still load', async () =
   expect(screen.getByText('Offers sent')).toBeTruthy();
   expect(screen.getByText('20')).toBeTruthy();
   expect(screen.getByText('$35.00')).toBeTruthy();
+});
+
+test('the band counts failing ops alerts, not cleared ones (OBS-01)', async () => {
+  const o = overview();
+  o.metrics.ops_alerts = { value: 3 };
+  o.metrics.ops_alerts_failing = { value: 1 };
+  o.metrics.ops_alerts_cleared = { value: 2 };
+  mockFetchOverview.mockResolvedValue(o);
+  const screen = render(<AdminDashboard />);
+  await screen.findByLabelText('1 failing ops alert');
+  expect(screen.queryByLabelText(/3 .*ops alerts/)).toBeNull();
+});
+
+test('only cleared ops alerts leave the band clear', async () => {
+  const o = overview();
+  o.metrics.ops_alerts = { value: 2 };
+  o.metrics.ops_alerts_cleared = { value: 2 };
+  mockFetchOverview.mockResolvedValue(o);
+  const screen = render(<AdminDashboard />);
+  await screen.findByText(/Nothing waiting. Checked:/);
 });
 
 test('internal accounts are a muted second number', async () => {

@@ -75,6 +75,8 @@ function rawOverview(overrides: { sources?: Record<string, unknown>; metrics?: R
       moderation_queue: { value: 0 },
       moderation_alerts: { value: 0 },
       ops_alerts: { value: 0 },
+      ops_alerts_failing: { value: 0 },
+      ops_alerts_cleared: { value: 0 },
       id_reviews: { value: 0 },
       support_cases: { value: 0 },
       review_queue: { value: 0 },
@@ -113,6 +115,13 @@ describe('a failed read is never 0', () => {
     const o = mapOverview(raw);
     expect(metricValue(o, 'ops_alerts')).toBeNull();
     expect(unavailableLabel(o, 'ops_alerts')).toBe('ops alerts');
+  });
+
+  test('an old server without ops_alerts_failing says it could not check ops alerts', () => {
+    const raw = rawOverview();
+    delete (raw.metrics as Record<string, unknown>).ops_alerts_failing;
+    const band = buildAttentionBand(mapOverview(raw), {});
+    expect(band.failed.map((f) => f.label)).toEqual(['ops alerts']);
   });
 
   test('a source that did not report at all is unavailable', () => {

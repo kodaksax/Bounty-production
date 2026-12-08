@@ -96,6 +96,8 @@ export const METRIC_SOURCE: Record<string, string> = {
   moderation_queue: 'moderation_queue',
   moderation_alerts: 'moderation_alerts',
   ops_alerts: 'ops_alerts',
+  ops_alerts_failing: 'ops_alerts',
+  ops_alerts_cleared: 'ops_alerts',
   id_reviews: 'id_reviews',
   support_cases: 'support_cases',
   review_queue: 'review_queue',
@@ -205,7 +207,7 @@ export interface AttentionItem extends AttentionSpec {
 export const ATTENTION_SPECS: Omit<AttentionSpec, 'route'>[] = [
   { id: 'disputes', metric: 'open_disputes', singular: 'open dispute', plural: 'open disputes', tone: 'error', windowed: false },
   { id: 'reconciliation', metric: 'reconciliation_findings', singular: 'unresolved reconciliation finding', plural: 'unresolved reconciliation findings', tone: 'error', windowed: false },
-  { id: 'ops-alerts', metric: 'ops_alerts', singular: 'open ops alert', plural: 'open ops alerts', tone: 'error', windowed: false },
+  { id: 'ops-alerts', metric: 'ops_alerts_failing', singular: 'failing ops alert', plural: 'failing ops alerts', tone: 'error', windowed: false },
   { id: 'moderation-alerts', metric: 'moderation_alerts', singular: 'moderation alert', plural: 'moderation alerts', tone: 'error', windowed: false },
   { id: 'payment-failures', metric: 'payment_failures', singular: 'Stripe payment failure', plural: 'Stripe payment failures', tone: 'error', windowed: true },
   { id: 'payout-failures', metric: 'payout_failures', singular: 'payout failure', plural: 'payout failures', tone: 'error', windowed: true },

@@ -3,9 +3,12 @@
 // admin_resolve_ops_alert() from
 // supabase/migrations/20261021230000_admin_alert_routing.sql.
 //
-// An alert stays open until someone resolves it. Acknowledging silences the
-// 24h reminder for 24h; resolving closes it, and if the cause is still there
-// the next 5-minute check opens a new one.
+// Reminders go out every 24h only while the condition is still failing.
+// Acknowledging silences them for 24h; resolving closes the alert, and if the
+// cause is still there the next 5-minute check opens a new one. Since
+// 20261208042910 (OBS-01) an alert that stays healthy for 24h closes itself
+// and reopens if the condition comes back within 7 days. Alerts that were
+// open before that migration (autoResolve = false) still need a person.
 import { supabase } from '../supabase';
 
 export interface OpsAlert {
@@ -19,6 +22,10 @@ export interface OpsAlert {
   clearedAt: string | null;
   acknowledgedAt: string | null;
   occurrences: number;
+  /** false only for alerts open before 20261208042910: a person resolves those. */
+  autoResolve: boolean;
+  /** Times it came back after closing itself. */
+  reopenCount: number;
   /** `detail.cause.kind` for edge-auth-or-5xx: auth | 5xx | transport | mixed. */
   causeKind: string | null;
 }
@@ -35,6 +42,8 @@ function toOpsAlert(row: Record<string, any>): OpsAlert {
     clearedAt: row.cleared_at ?? null,
     acknowledgedAt: row.acknowledged_at ?? null,
     occurrences: typeof row.occurrences === 'number' ? row.occurrences : 1,
+    autoResolve: row.auto_resolve === true,
+    reopenCount: typeof row.reopen_count === 'number' ? row.reopen_count : 0,
     causeKind: typeof cause?.kind === 'string' ? cause.kind : null,
   };
 }
