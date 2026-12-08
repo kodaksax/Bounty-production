@@ -6,7 +6,6 @@ import type { AppTheme } from '../../lib/themes/types';
 import React, { useEffect, useState, useMemo } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -16,6 +15,7 @@ import {
 } from 'react-native';
 import { AdminCard } from '../../components/admin/AdminCard';
 import { AdminHeader } from '../../components/admin/AdminHeader';
+import { errorMessage, useAdminSheet } from '../../components/admin/ConfirmSheet';
 import { ROUTES } from '../../lib/routes';
 import { supabase } from '../../lib/supabase';
 
@@ -49,6 +49,7 @@ export default function AdminBlockedUsersScreen() {
   const [totalBlocks, setTotalBlocks] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const sheet = useAdminSheet();
 
   const fetchBlockedUsers = async () => {
     setIsLoading(true);
@@ -89,39 +90,53 @@ export default function AdminBlockedUsersScreen() {
     fetchBlockedUsers();
   }, []);
 
-  const handleUnblock = async (blockerId: string, blockedId: string) => {
-    Alert.alert(
-      'Unblock User',
-      'Are you sure you want to remove this block relationship?',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Unblock',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              // blocked_users has no `id` column -- its primary key is the
-              // composite (blocker_id, blocked_id).
-              const { error: deleteError } = await supabase
-                .from('blocked_users')
-                .delete()
-                .eq('blocker_id', blockerId)
-                .eq('blocked_id', blockedId);
+  const handleUnblock = async (block: BlockedUserRelationship) => {
+    const blockerName = block.blocker?.username ? `@${block.blocker.username}` : 'Unknown account';
+    const blockedName = block.blocked?.username ? `@${block.blocked.username}` : 'Unknown account';
+    const ok = await sheet.confirm({
+      title: 'Remove this block?',
+      body: `${blockerName} will be able to see and contact ${blockedName} again.`,
+      target: [
+        { label: 'Blocked by', value: blockerName },
+        { label: 'Blocked', value: blockedName },
+        { label: 'Since', value: new Date(block.created_at).toLocaleString() },
+      ],
+      confirmLabel: 'Remove block',
+      destructive: true,
+    });
+    if (!ok) return;
+    try {
+      // blocked_users has no `id` column -- its primary key is the
+      // composite (blocker_id, blocked_id). The count is read back so a
+      // delete that row-level security filtered to nothing is not reported
+      // as a success.
+      const { error: deleteError, count } = await supabase
+        .from('blocked_users')
+        .delete({ count: 'exact' })
+        .eq('blocker_id', block.blocker_id)
+        .eq('blocked_id', block.blocked_id);
 
-              if (deleteError) {
-                Alert.alert('Error', deleteError.message);
-              } else {
-                Alert.alert('Success', 'Block relationship removed');
-                fetchBlockedUsers();
-              }
-            } catch (err) {
-              console.error('Error removing block:', err);
-              Alert.alert('Error', 'An error occurred while removing the block');
-            }
-          },
-        },
-      ]
-    );
+      if (deleteError) {
+        sheet.notify({ tone: 'error', title: "Couldn't remove the block", message: deleteError.message });
+      } else if (count === 0) {
+        sheet.notify({
+          tone: 'warning',
+          title: 'Nothing was removed',
+          message: 'No block row was deleted. It may already be gone, or this account may not be allowed to delete it.',
+        });
+        fetchBlockedUsers();
+      } else {
+        sheet.notify({ tone: 'success', title: 'Block removed', message: `${blockerName} no longer blocks ${blockedName}.` });
+        fetchBlockedUsers();
+      }
+    } catch (err) {
+      console.error('Error removing block:', err);
+      sheet.notify({
+        tone: 'error',
+        title: "Couldn't remove the block",
+        message: errorMessage(err, 'An error occurred while removing the block.'),
+      });
+    }
   };
 
   if (error && blocks.length === 0) {
@@ -206,7 +221,7 @@ export default function AdminBlockedUsersScreen() {
                 {/* Action */}
                 <TouchableOpacity
                   style={styles.unblockButton}
-                  onPress={() => handleUnblock(block.blocker_id, block.blocked_id)}
+                  onPress={() => handleUnblock(block)}
                 >
                   <MaterialIcons name="check" size={16} color={theme.success} />
                   <Text style={styles.unblockButtonText}>Remove Block</Text>

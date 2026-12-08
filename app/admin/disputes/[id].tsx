@@ -2,11 +2,10 @@
 import { MaterialIcons } from '@expo/vector-icons';
 import { useAppTheme } from '../../../hooks/use-app-theme';
 import type { AppTheme } from '../../../lib/themes/types';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
     ActivityIndicator,
-    Alert,
     StyleSheet,
     Text,
     TextInput,
@@ -15,6 +14,12 @@ import {
 } from 'react-native';
 import { AdminCard } from '../../../components/admin/AdminCard';
 import { AdminHeader } from '../../../components/admin/AdminHeader';
+import {
+  errorMessage,
+  useAdminSheet,
+  type AdminNoticeTone,
+  type SheetTargetRow,
+} from '../../../components/admin/ConfirmSheet';
 import { ROUTES } from '../../../lib/routes';
 import { useAdmin } from '../../../lib/admin-context';
 import { bountyService } from '../../../lib/services/bounty-service';
@@ -33,9 +38,36 @@ function describeSettlement(
   settlement: DisputeSettlement,
   winner: 'hunter' | 'poster'
 ): { title: string; message: string } {
+  return describeSettlementCopy(settlement, winner);
+}
+
+/** How loudly to report a settlement: a failed or unconfirmed one must not auto-dismiss. */
+function settlementTone(settlement: DisputeSettlement): AdminNoticeTone {
   switch (settlement.status) {
     case 'released':
-      return { title: 'Resolved and paid', message: 'The escrow was released to the hunter.' };
+    case 'refunded':
+      return 'success';
+    case 'already_settled':
+    case 'not_applicable':
+    case 'nothing_held':
+    case 'canceled':
+      return 'info';
+    case 'pending_confirmation':
+      return 'warning';
+    case 'failed':
+    case 'unknown':
+    default:
+      return 'error';
+  }
+}
+
+function describeSettlementCopy(
+  settlement: DisputeSettlement,
+  winner: 'hunter' | 'poster'
+): { title: string; message: string } {
+  switch (settlement.status) {
+    case 'released':
+      return { title: 'Resolved and paid', message: 'The escrow was released to the helper.' };
     case 'refunded':
       return { title: 'Resolved and refunded', message: 'The escrow was refunded to the poster.' };
     case 'already_settled':
@@ -64,7 +96,7 @@ function describeSettlement(
       return {
         title: 'Decision saved, money NOT moved',
         message:
-          `The dispute is recorded as decided for the ${winner}, but the ${winner === 'hunter' ? 'release' : 'refund'} was rejected before money moved.
+          `The dispute is recorded as decided for the ${winner === 'hunter' ? 'helper' : 'poster'}, but the ${winner === 'hunter' ? 'release' : 'refund'} was rejected before money moved.
 
 ${settlement.detail ?? 'No money moved.'}
 
@@ -89,7 +121,6 @@ export default function AdminDisputeDetailScreen() {
   const { theme } = useAppTheme();
   const styles = useMemo(() => makeStyles(theme), [theme]);
   const { id } = useLocalSearchParams<{ id: string }>();
-  const router = useRouter();
   const { isAdmin, isLoading: isAdminLoading } = useAdmin();
 
   const [data, setData] = useState<DisputeDetailData | null>(null);
@@ -99,6 +130,8 @@ export default function AdminDisputeDetailScreen() {
   const [winner, setWinner] = useState<'hunter' | 'poster' | null>(null);
   const [showResolveForm, setShowResolveForm] = useState(false);
   const [settling, setSettling] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const sheet = useAdminSheet();
 
   const loadDisputeDetails = useCallback(async () => {
     if (!isAdmin || isAdminLoading) {
@@ -108,11 +141,13 @@ export default function AdminDisputeDetailScreen() {
     
     try {
       setLoading(true);
+      setLoadError(null);
       const dispute = await disputeService.getDisputeById(id);
       
       if (!dispute) {
-        Alert.alert('Error', 'Dispute not found');
-        router.back();
+        // The screen says "Dispute not found" in place; it no longer pops
+        // back, which on web left the operator with no explanation.
+        setData(null);
         return;
       }
 
@@ -126,11 +161,33 @@ export default function AdminDisputeDetailScreen() {
       setData({ dispute, bounty, cancellation });
     } catch (error) {
       console.error('Error loading dispute details:', error);
-      Alert.alert('Error', 'Failed to load dispute details');
+      setLoadError(errorMessage(error, 'Failed to load dispute details'));
     } finally {
       setLoading(false);
     }
-  }, [id, router, isAdmin, isAdminLoading]);
+  }, [id, isAdmin, isAdminLoading]);
+
+  /** Who and what a money confirm is about: the job, the amount, the side. */
+  const disputeTarget = (side: 'hunter' | 'poster'): SheetTargetRow[] => {
+    const amount = data?.bounty?.amount;
+    return [
+      { label: 'Job', value: data?.bounty?.title || 'Unknown job' },
+      {
+        label: 'Amount',
+        value: data?.bounty?.is_for_honor
+          ? 'For honor (no money)'
+          : amount != null
+            ? `$${Number(amount).toFixed(2)}`
+            : 'Unknown',
+      },
+      {
+        label: 'Money goes to',
+        value: side === 'hunter' ? 'The helper (release)' : 'The poster (refund)',
+        tone: 'warning',
+      },
+      { label: 'Dispute', value: String(data?.dispute.id ?? ''), mono: true },
+    ];
+  };
 
   useEffect(() => {
     loadDisputeDetails();
@@ -139,17 +196,37 @@ export default function AdminDisputeDetailScreen() {
   const handleUpdateStatus = async (status: 'open' | 'under_review' | 'resolved' | 'closed') => {
     if (!data) return;
 
+    if (status === 'closed') {
+      // Ending a dispute with no decision is a trust action: confirm it.
+      const ok = await sheet.confirm({
+        title: 'Close without a decision?',
+        body: 'The dispute is closed with no winner. No money moves, and any held escrow stays held until it is settled another way.',
+        target: [
+          { label: 'Job', value: data.bounty?.title || 'Unknown job' },
+          { label: 'Dispute', value: String(data.dispute.id), mono: true },
+          { label: 'Becomes', value: 'Closed', tone: 'warning' },
+        ],
+        confirmLabel: 'Close dispute',
+        destructive: true,
+      });
+      if (!ok) return;
+    }
+
     try {
       const success = await disputeService.updateDisputeStatus(data.dispute.id, status);
       if (success) {
-        Alert.alert('Success', `Dispute marked as ${status.replace('_', ' ')}`);
+        sheet.notify({ tone: 'success', title: `Dispute marked as ${status.replace('_', ' ')}` });
         loadDisputeDetails();
       } else {
-        Alert.alert('Error', 'Failed to update dispute status');
+        sheet.notify({ tone: 'error', title: "Couldn't update the dispute", message: 'The status was not changed.' });
       }
     } catch (error) {
       console.error('Error updating status:', error);
-      Alert.alert('Error', 'An unexpected error occurred');
+      sheet.notify({
+        tone: 'error',
+        title: "Couldn't update the dispute",
+        message: errorMessage(error, 'An unexpected error occurred.'),
+      });
     }
   };
 
@@ -160,98 +237,112 @@ export default function AdminDisputeDetailScreen() {
       if (success) {
         // Not "admins notified": the admin_notifications table the service
         // writes to does not exist, so no notification is delivered.
-        Alert.alert('Escalated', 'Dispute marked as escalated.');
+        sheet.notify({ tone: 'success', title: 'Escalated', message: 'Dispute marked as escalated.' });
         loadDisputeDetails();
       } else {
-        Alert.alert('Error', 'Failed to escalate dispute');
+        sheet.notify({ tone: 'error', title: "Couldn't escalate the dispute" });
       }
     } catch (err) {
       console.error('Error escalating dispute:', err);
-      Alert.alert('Error', 'An unexpected error occurred');
+      sheet.notify({
+        tone: 'error',
+        title: "Couldn't escalate the dispute",
+        message: errorMessage(err, 'An unexpected error occurred.'),
+      });
     }
   };
 
   const handleResolveDispute = async () => {
     if (!data) {
-      Alert.alert('Error', 'Missing required information');
+      sheet.notify({ tone: 'error', title: "Can't resolve yet", message: 'The dispute has not loaded.' });
       return;
     }
 
     if (!resolution.trim()) {
-      Alert.alert('Error', 'Please provide a resolution description');
+      sheet.notify({ tone: 'error', title: "Can't resolve yet", message: 'Describe how this dispute was resolved.' });
       return;
     }
 
     if (!winner) {
-      Alert.alert('Error', 'Please select a winner: Release to Hunter or Refund to Poster');
+      sheet.notify({
+        tone: 'error',
+        title: "Can't resolve yet",
+        message: 'Choose who wins: release to the helper or refund the poster.',
+      });
       return;
     }
 
-    const winnerAction = winner === 'hunter' ? 'Release to Hunter' : 'Refund to Poster';
+    const isRelease = winner === 'hunter';
+    const ok = await sheet.confirm({
+      title: isRelease ? 'Release the money to the helper?' : 'Refund the poster?',
+      body: 'This records the decision and moves the escrow. It cannot be undone from here.',
+      target: disputeTarget(winner),
+      confirmLabel: isRelease ? 'Resolve and release' : 'Resolve and refund',
+      destructive: true,
+      typedPhrase: isRelease ? 'RELEASE' : 'REFUND',
+    });
+    if (!ok) return;
 
-    Alert.alert(
-      'Confirm Resolution',
-      `Are you sure you want to resolve this dispute?\n\nOutcome: ${winnerAction}\n\nThis action cannot be undone.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Resolve',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              setResolving(true);
-              const outcome = await disputeService.resolveDisputeWithOutcome(
-                data.dispute.id,
-                resolution,
-                winner
-              );
+    try {
+      setResolving(true);
+      const outcome = await disputeService.resolveDisputeWithOutcome(
+        data.dispute.id,
+        resolution,
+        winner
+      );
 
-              if (outcome.resolved) {
-                const { title, message } = describeSettlement(outcome.settlement, winner);
-                Alert.alert(
-                  title,
-                  message,
-                  [
-                    {
-                      text: 'OK',
-                      onPress: () => {
-                        setShowResolveForm(false);
-                        setWinner(null);
-                        loadDisputeDetails();
-                      },
-                    },
-                  ]
-                );
-              } else {
-                Alert.alert('Not resolved', outcome.error ?? 'The dispute could not be resolved. Nothing changed.');
-              }
-            } catch (error) {
-              console.error('Error resolving dispute:', error);
-              Alert.alert('Error', 'An unexpected error occurred');
-            } finally {
-              setResolving(false);
-            }
-          },
-        },
-      ]
-    );
+      if (outcome.resolved) {
+        const { title, message } = describeSettlement(outcome.settlement, winner);
+        sheet.notify({ tone: settlementTone(outcome.settlement), title, message });
+        setShowResolveForm(false);
+        setWinner(null);
+        loadDisputeDetails();
+      } else {
+        sheet.notify({
+          tone: 'error',
+          title: 'Not resolved',
+          message: outcome.error ?? 'The dispute could not be resolved. Nothing changed.',
+        });
+      }
+    } catch (error) {
+      console.error('Error resolving dispute:', error);
+      sheet.notify({
+        tone: 'error',
+        title: 'Not resolved',
+        message: errorMessage(error, 'An unexpected error occurred.'),
+      });
+    } finally {
+      setResolving(false);
+    }
   };
 
   const handleRetrySettlement = async () => {
     const decided = data?.dispute.winner;
     if (!data || (decided !== 'hunter' && decided !== 'poster')) return;
+    // This button had no confirmation at all before; it moves money.
+    const isRelease = decided === 'hunter';
+    const ok = await sheet.confirm({
+      title: isRelease ? 'Settle: release to the helper?' : 'Settle: refund the poster?',
+      body: 'This retries moving the escrow for the decision already recorded. It will not settle twice.',
+      target: disputeTarget(decided),
+      confirmLabel: isRelease ? 'Release' : 'Refund',
+      destructive: true,
+      typedPhrase: isRelease ? 'RELEASE' : 'REFUND',
+    });
+    if (!ok) return;
     try {
       setSettling(true);
       const settlement = await disputeService.retryDisputeSettlement(String(data.dispute.id));
       const { title, message } = describeSettlement(settlement, decided);
-      Alert.alert(title, message);
+      sheet.notify({ tone: settlementTone(settlement), title, message });
       loadDisputeDetails();
     } catch (error) {
       console.error('Error settling dispute:', error);
-      Alert.alert(
-        'Settlement needs reconciliation',
-        'The settlement outcome could not be confirmed. Contact support for reconciliation; do not retry.'
-      );
+      sheet.notify({
+        tone: 'error',
+        title: 'Settlement needs reconciliation',
+        message: 'The settlement outcome could not be confirmed. Contact support for reconciliation; do not retry.',
+      });
     } finally {
       setSettling(false);
     }
@@ -331,7 +422,20 @@ export default function AdminDisputeDetailScreen() {
         <AdminHeader title="Dispute Details" showBack backFallback={ROUTES.ADMIN.DISPUTES} />
         <View style={styles.errorContainer}>
           <MaterialIcons name="error-outline" size={48} color={theme.textSecondary} />
-          <Text style={styles.errorText}>Dispute not found</Text>
+          <Text style={styles.errorText}>
+            {loadError ? "Couldn't load this dispute" : 'Dispute not found'}
+          </Text>
+          {loadError ? <Text style={styles.errorText}>{loadError}</Text> : null}
+          {loadError ? (
+            <TouchableOpacity
+              onPress={loadDisputeDetails}
+              style={styles.actionButton}
+              accessibilityRole="button"
+            >
+              <MaterialIcons name="refresh" size={18} color='#FFFFFF' />
+              <Text style={styles.actionButtonText}>Retry</Text>
+            </TouchableOpacity>
+          ) : null}
         </View>
       </View>
     );
@@ -491,7 +595,7 @@ export default function AdminDisputeDetailScreen() {
                 <Text style={[styles.infoValue, { color: theme.success }]}>
                   {/* The decision, not proof that money moved: settlement is a
                       separate step that can fail (see Settle money below). */}
-                  {dispute.winner === 'hunter' ? 'Hunter' : 'Poster'}
+                  {dispute.winner === 'hunter' ? 'Helper' : 'Poster'}
                 </Text>
               </View>
             )}
@@ -511,7 +615,7 @@ export default function AdminDisputeDetailScreen() {
                   <ActivityIndicator size="small" color={theme.text} />
                 ) : (
                   <Text style={styles.actionButtonText}>
-                    Settle money ({dispute.winner === 'hunter' ? 'release to hunter' : 'refund poster'})
+                    Settle money ({dispute.winner === 'hunter' ? 'release to helper' : 'refund the poster'})
                   </Text>
                 )}
               </TouchableOpacity>
@@ -576,7 +680,7 @@ export default function AdminDisputeDetailScreen() {
                         winner === 'hunter' && styles.winnerButtonTextActive,
                       ]}
                     >
-                      Release to Hunter
+                      Release to helper
                     </Text>
                   </TouchableOpacity>
                   <TouchableOpacity
@@ -598,7 +702,7 @@ export default function AdminDisputeDetailScreen() {
                         winner === 'poster' && styles.winnerButtonTextActive,
                       ]}
                     >
-                      Refund to Poster
+                      Refund the poster
                     </Text>
                   </TouchableOpacity>
                 </View>

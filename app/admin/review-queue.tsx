@@ -7,8 +7,9 @@
 import { MaterialIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useState } from 'react';
-import { Alert, FlatList, RefreshControl, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { FlatList, RefreshControl, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { AdminHeader } from '../../components/admin/AdminHeader';
+import { errorMessage, useAdminSheet, type SheetTargetRow } from '../../components/admin/ConfirmSheet';
 import {
   AdminEmpty,
   AdminError,
@@ -30,6 +31,23 @@ import {
 } from '../../lib/admin/trustReviewQueueClient';
 import { ROUTES } from '../../lib/routes';
 
+/** The job and both people, so a money decision names who it is about. */
+function itemTarget(item: TrustReviewItem): SheetTargetRow[] {
+  return [
+    { label: 'Job', value: item.bountyTitle ?? 'Unknown job' },
+    {
+      label: 'Poster',
+      value: item.posterName ?? item.posterId ?? 'Account deleted',
+      mono: !item.posterName && !!item.posterId,
+    },
+    {
+      label: 'Helper',
+      value: item.hunterName ?? item.hunterId ?? 'None',
+      mono: !item.hunterName && !!item.hunterId,
+    },
+  ];
+}
+
 export default function AdminReviewQueueScreen() {
   const router = useRouter();
   const { theme } = useAppTheme();
@@ -37,6 +55,7 @@ export default function AdminReviewQueueScreen() {
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const sheet = useAdminSheet();
 
   const load = useCallback(async (refresh = false) => {
     if (refresh) setIsRefreshing(true);
@@ -61,50 +80,51 @@ export default function AdminReviewQueueScreen() {
         await updateTrustReviewItem(item.id, status, resolution);
         await load();
       } catch (e) {
-        Alert.alert("Couldn't update", e instanceof Error ? e.message : String(e));
+        sheet.notify({ tone: 'error', title: "Couldn't update", message: errorMessage(e, String(e)) });
       }
     },
-    [load]
+    [load, sheet]
   );
 
   const allowCashOut = useCallback(
-    (item: TrustReviewItem) => {
-      Alert.alert(
-        'Allow cash out?',
-        `The hunter can then cash out up to ${formatMoney(Number(item.facts?.amount ?? 0))} from this job. Only do this after checking the two accounts are not the same person.`,
-        [
-          { text: 'Cancel', style: 'cancel' },
-          {
-            text: 'Allow cash out',
-            onPress: async () => {
-              try {
-                const { moved } = await clearEarningsHold(item.id);
-                await load();
-                Alert.alert('Done', `${formatMoney(moved)} can now be cashed out.`);
-              } catch (e) {
-                Alert.alert("Couldn't update", e instanceof Error ? e.message : String(e));
-              }
-            },
-          },
-        ]
-      );
+    async (item: TrustReviewItem) => {
+      const amount = formatMoney(Number(item.facts?.amount ?? 0));
+      const ok = await sheet.confirm({
+        title: 'Allow cash out?',
+        body: 'Only do this after checking the two accounts are not the same person.',
+        target: [
+          ...itemTarget(item),
+          { label: 'Helper can cash out', value: `Up to ${amount}`, tone: 'warning' },
+        ],
+        confirmLabel: 'Allow cash out',
+        destructive: true,
+      });
+      if (!ok) return;
+      try {
+        const { moved } = await clearEarningsHold(item.id);
+        await load();
+        sheet.notify({ tone: 'success', title: 'Cash out allowed', message: `${formatMoney(moved)} can now be cashed out.` });
+      } catch (e) {
+        sheet.notify({ tone: 'error', title: "Couldn't update", message: errorMessage(e, String(e)) });
+      }
     },
-    [load]
+    [load, sheet]
   );
 
   const resolve = useCallback(
-    (item: TrustReviewItem) => {
-      const options = (Object.keys(TRUST_REVIEW_RESOLUTION_LABELS) as TrustReviewAdminResolution[]).map((r) => ({
-        text: TRUST_REVIEW_RESOLUTION_LABELS[r],
-        onPress: () => update(item, 'resolved', r),
-      }));
-      Alert.alert(
-        'How was this settled?',
-        'Record the outcome only after the money moved (or didn\'t need to). Resolving here does not release or refund anything.',
-        [...options, { text: 'Cancel', style: 'cancel' }]
-      );
+    async (item: TrustReviewItem) => {
+      const choice = await sheet.choose<TrustReviewAdminResolution>({
+        title: 'How was this settled?',
+        body: "Record the outcome only after the money moved (or didn't need to). Resolving here does not release or refund anything.",
+        target: itemTarget(item),
+        options: (Object.keys(TRUST_REVIEW_RESOLUTION_LABELS) as TrustReviewAdminResolution[]).map((r) => ({
+          value: r,
+          label: TRUST_REVIEW_RESOLUTION_LABELS[r],
+        })),
+      });
+      if (choice != null) await update(item, 'resolved', choice);
     },
-    [update]
+    [update, sheet]
   );
 
   if (error && items.length === 0 && !isLoading) {

@@ -11,7 +11,6 @@ import type { AppTheme } from '../../lib/themes/types';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   FlatList,
   Image,
   RefreshControl,
@@ -22,6 +21,7 @@ import {
 } from 'react-native';
 import { AdminCard } from '../../components/admin/AdminCard';
 import { AdminHeader } from '../../components/admin/AdminHeader';
+import { errorMessage, useAdminSheet, type SheetTargetRow } from '../../components/admin/ConfirmSheet';
 import { supabase } from '../../lib/supabase';
 import { withAlpha } from '../../lib/utils';
 
@@ -43,6 +43,7 @@ export default function AdminVerificationsScreen() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [actingOn, setActingOn] = useState<string | null>(null);
+  const sheet = useAdminSheet();
 
   const loadQueue = useCallback(async () => {
     setError(null);
@@ -86,34 +87,43 @@ export default function AdminVerificationsScreen() {
 
       // Optimistically remove from queue.
       setItems((prev) => prev.filter((i) => i.id !== userId));
+      sheet.notify({ tone: 'success', title: decision === 'approved' ? 'Verification approved' : 'Verification rejected' });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Review failed';
-      Alert.alert('Action Failed', msg);
+      sheet.notify({
+        tone: 'error',
+        title: decision === 'approved' ? "Couldn't approve" : "Couldn't reject",
+        message: errorMessage(err, 'Review failed'),
+      });
     } finally {
       setActingOn(null);
     }
   };
 
-  const confirmReject = (userId: string, label: string) => {
-    Alert.alert(
-      'Reject verification?',
-      `Reject the verification submission for ${label}? The user will be marked as rejected and can resubmit.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Reject', style: 'destructive', onPress: () => review(userId, 'rejected') },
-      ],
-    );
+  const reviewTarget = (userId: string, label: string, becomes: string): SheetTargetRow[] => [
+    { label: 'User', value: label },
+    { label: 'Account', value: userId, mono: true },
+    { label: 'Becomes', value: becomes, tone: becomes === 'Rejected' ? 'danger' : 'success' },
+  ];
+
+  const confirmReject = async (userId: string, label: string) => {
+    const ok = await sheet.confirm({
+      title: 'Reject verification?',
+      body: 'They are marked as rejected and can submit again.',
+      target: reviewTarget(userId, label, 'Rejected'),
+      confirmLabel: 'Reject',
+      destructive: true,
+    });
+    if (ok) await review(userId, 'rejected');
   };
 
-  const confirmApprove = (userId: string, label: string) => {
-    Alert.alert(
-      'Approve verification?',
-      `Mark ${label} as verified?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Approve', onPress: () => review(userId, 'approved') },
-      ],
-    );
+  const confirmApprove = async (userId: string, label: string) => {
+    const ok = await sheet.confirm({
+      title: 'Approve verification?',
+      body: 'Only approve after the ID and selfie match.',
+      target: reviewTarget(userId, label, 'Verified'),
+      confirmLabel: 'Approve',
+    });
+    if (ok) await review(userId, 'approved');
   };
 
   const renderEmpty = () => (

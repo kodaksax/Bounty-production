@@ -12,8 +12,9 @@
 //   - "Show archived bounties" duplicated the Bounties status filter.
 //   - "Timezone" had no formatting code reading it anywhere in the app.
 import React, { useCallback } from 'react';
-import { Alert, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { AdminHeader } from '../../../components/admin/AdminHeader';
+import { errorMessage, useAdminSheet } from '../../../components/admin/ConfirmSheet';
 import {
   AdminButton,
   AdminLoading,
@@ -42,6 +43,7 @@ function describeAutoRefresh(seconds: number): string {
 export default function AdminGeneralSettingsScreen() {
   const { theme, mode, setTheme } = useAppTheme();
   const { preferences, isLoading, update, reset } = useAdminPreferences();
+  const sheet = useAdminSheet();
 
   // Writes happen on change. There is no separate Save button precisely
   // because the old one is what made the screen dishonest.
@@ -50,77 +52,92 @@ export default function AdminGeneralSettingsScreen() {
       try {
         await update(patch);
       } catch (err) {
-        Alert.alert(
-          'Preference not saved',
-          err instanceof Error
-            ? err.message
-            : 'The preference could not be written to this device.'
-        );
+        sheet.notify({
+          tone: 'error',
+          title: 'Preference not saved',
+          message: errorMessage(err, 'The preference could not be written to this device.'),
+        });
       }
     },
-    [update]
+    [update, sheet]
   );
 
-  const pickPageSize = useCallback(() => {
-    Alert.alert('Rows per page', 'How many rows should each admin list load at a time?', [
-      ...ADMIN_PAGE_SIZE_OPTIONS.map((size) => ({
-        text: String(size),
-        onPress: () => void apply({ pageSize: size as AdminPageSizeOption }),
+  const pickPageSize = useCallback(async () => {
+    const size = await sheet.choose<AdminPageSizeOption>({
+      title: 'Rows per page',
+      body: 'How many rows should each admin list load at a time?',
+      options: ADMIN_PAGE_SIZE_OPTIONS.map((value) => ({
+        value: value as AdminPageSizeOption,
+        label: String(value),
       })),
-      { text: 'Cancel', style: 'cancel' as const },
-    ]);
-  }, [apply]);
+    });
+    if (size != null) void apply({ pageSize: size });
+  }, [apply, sheet]);
 
-  const pickAutoRefresh = useCallback(() => {
-    Alert.alert('Dashboard auto-refresh', 'How often should the dashboard reload its metrics?', [
-      ...ADMIN_AUTO_REFRESH_OPTIONS.map((seconds) => ({
-        text: describeAutoRefresh(seconds),
-        onPress: () => void apply({ autoRefreshSeconds: seconds as AdminAutoRefreshOption }),
+  const pickAutoRefresh = useCallback(async () => {
+    const seconds = await sheet.choose<AdminAutoRefreshOption>({
+      title: 'Dashboard auto-refresh',
+      body: 'How often should the dashboard reload its metrics?',
+      options: ADMIN_AUTO_REFRESH_OPTIONS.map((value) => ({
+        value: value as AdminAutoRefreshOption,
+        label: describeAutoRefresh(value),
       })),
-      { text: 'Cancel', style: 'cancel' as const },
-    ]);
-  }, [apply]);
+    });
+    if (seconds != null) void apply({ autoRefreshSeconds: seconds });
+  }, [apply, sheet]);
 
-  const pickDefaultStatus = useCallback(() => {
-    Alert.alert('Default bounty filter', 'Which status should the Bounties screen open on?', [
-      { text: 'All', onPress: () => void apply({ defaultBountyStatus: 'all' }) },
-      ...ADMIN_BOUNTY_STATUSES.map((status) => ({
-        text: status.replace(/_/g, ' '),
-        onPress: () => void apply({ defaultBountyStatus: status as AdminBountyStatus }),
-      })),
-      { text: 'Cancel', style: 'cancel' as const },
-    ]);
-  }, [apply]);
+  const pickDefaultStatus = useCallback(async () => {
+    // Eight options: the old Android alert showed the first three.
+    const status = await sheet.choose<AdminBountyStatus | 'all'>({
+      title: 'Default bounty filter',
+      body: 'Which status should the Bounties screen open on?',
+      options: [
+        { value: 'all', label: 'All' },
+        ...ADMIN_BOUNTY_STATUSES.map((value) => ({
+          value: value as AdminBountyStatus,
+          label: value.replace(/_/g, ' '),
+        })),
+      ],
+    });
+    if (status != null) void apply({ defaultBountyStatus: status });
+  }, [apply, sheet]);
 
-  const pickTheme = useCallback(() => {
-    Alert.alert('Appearance', 'The console follows the app theme.', [
-      { text: 'System', onPress: () => setTheme('system') },
-      { text: 'Light', onPress: () => setTheme('light') },
-      { text: 'Dark', onPress: () => setTheme('dark') },
-      { text: 'Cancel', style: 'cancel' as const },
-    ]);
-  }, [setTheme]);
+  const pickTheme = useCallback(async () => {
+    const next = await sheet.choose<'system' | 'light' | 'dark'>({
+      title: 'Appearance',
+      body: 'The console follows the app theme.',
+      options: [
+        { value: 'system', label: 'System' },
+        { value: 'light', label: 'Light' },
+        { value: 'dark', label: 'Dark' },
+      ],
+    });
+    if (next != null) setTheme(next);
+  }, [setTheme, sheet]);
 
-  const confirmReset = useCallback(() => {
-    Alert.alert('Reset preferences', 'Restore every console preference to its default?', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Reset',
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            await reset();
-            Alert.alert('Preferences reset', 'Console preferences are back to their defaults.');
-          } catch (err) {
-            Alert.alert(
-              'Reset failed',
-              err instanceof Error ? err.message : 'Preferences could not be reset.'
-            );
-          }
-        },
-      },
-    ]);
-  }, [reset]);
+  const confirmReset = useCallback(async () => {
+    const ok = await sheet.confirm({
+      title: 'Reset preferences?',
+      body: 'Restore every console preference on this device to its default.',
+      confirmLabel: 'Reset',
+      destructive: true,
+    });
+    if (!ok) return;
+    try {
+      await reset();
+      sheet.notify({
+        tone: 'success',
+        title: 'Preferences reset',
+        message: 'Console preferences are back to their defaults.',
+      });
+    } catch (err) {
+      sheet.notify({
+        tone: 'error',
+        title: 'Reset failed',
+        message: errorMessage(err, 'Preferences could not be reset.'),
+      });
+    }
+  }, [reset, sheet]);
 
   if (isLoading) {
     return (

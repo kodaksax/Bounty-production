@@ -15,8 +15,9 @@ import { useAppTheme } from '../../../hooks/use-app-theme';
 import type { AppTheme } from '../../../lib/themes/types';
 import { useRouter } from 'expo-router';
 import React, { useState, useMemo } from 'react';
-import { Alert, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { AdminHeader } from '../../../components/admin/AdminHeader';
+import { errorMessage, useAdminSheet } from '../../../components/admin/ConfirmSheet';
 import { ROUTES } from '../../../lib/routes';
 import { withAlpha } from '../../../lib/utils';
 
@@ -52,6 +53,7 @@ export default function AdminFeedbackScreen() {
   const feedbackTypes = useMemo(() => buildFeedbackTypes(theme), [theme]);
   const priorities = useMemo(() => buildPriorities(theme), [theme]);
   const router = useRouter();
+  const sheet = useAdminSheet();
   const [type, setType] = useState<FeedbackType>('bug');
   const [priority, setPriority] = useState<Priority>('medium');
   const [title, setTitle] = useState('');
@@ -61,11 +63,11 @@ export default function AdminFeedbackScreen() {
 
   const handleSubmit = async () => {
     if (!title.trim()) {
-      Alert.alert('Title required', 'Please enter a short title for your feedback.');
+      sheet.notify({ tone: 'error', title: 'Title required', message: 'Enter a short title for your feedback.' });
       return;
     }
     if (!description.trim()) {
-      Alert.alert('Description required', 'Please describe what happened or what you need.');
+      sheet.notify({ tone: 'error', title: 'Description required', message: 'Describe what happened or what you need.' });
       return;
     }
 
@@ -92,25 +94,31 @@ export default function AdminFeedbackScreen() {
             });
 
       if (!result.success) {
-        Alert.alert(
-          'Not submitted',
-          result.error ?? 'Your feedback could not be sent. Please try again.'
-        );
+        sheet.notify({
+          tone: 'error',
+          title: 'Not submitted',
+          message: result.error ?? 'Your feedback could not be sent. Try again.',
+        });
         return;
       }
 
-      Alert.alert(
-        'Feedback submitted',
-        type === 'feature'
-          ? 'Your feature request has been recorded.'
-          : 'Your report has been recorded and will appear in the feedback queue.',
-        [{ text: 'OK', onPress: () => router.back() }]
-      );
+      // Reported on the screen the operator goes back to.
+      sheet.notify({
+        tone: 'success',
+        title: 'Feedback submitted',
+        message:
+          type === 'feature'
+            ? 'Your feature request has been recorded.'
+            : 'Your report has been recorded and will appear in the feedback queue.',
+        keepOnNavigate: true,
+      });
+      router.back();
     } catch (err) {
-      Alert.alert(
-        'Not submitted',
-        err instanceof Error ? err.message : 'Your feedback could not be sent.'
-      );
+      sheet.notify({
+        tone: 'error',
+        title: 'Not submitted',
+        message: errorMessage(err, 'Your feedback could not be sent.'),
+      });
     } finally {
       setIsSubmitting(false);
     }

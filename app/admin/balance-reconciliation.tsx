@@ -14,7 +14,6 @@ import type { AppTheme } from '../../lib/themes/types';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -24,6 +23,8 @@ import {
 } from 'react-native';
 import { AdminCard } from '../../components/admin/AdminCard';
 import { AdminHeader } from '../../components/admin/AdminHeader';
+import { AdminErrorBanner } from '../../components/admin/AdminUI';
+import { errorMessage, useAdminSheet } from '../../components/admin/ConfirmSheet';
 import { supabase } from '../../lib/supabase';
 
 interface ReconciliationFinding {
@@ -95,6 +96,10 @@ export default function BalanceReconciliationScreen() {
   const [loading, setLoading] = useState(false);
   const [running, setRunning] = useState(false);
   const [acknowledging, setAcknowledging] = useState<string | null>(null);
+  // A failed read is shown as "couldn't check", never as an empty list: an
+  // empty "Nothing outstanding" after a failed load reads as all clear.
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const sheet = useAdminSheet();
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -103,8 +108,9 @@ export default function BalanceReconciliationScreen() {
       setFindings((data?.findings ?? []) as ReconciliationFinding[]);
       setSnapshots((data?.snapshots ?? []) as BalanceSnapshot[]);
       setFailedEvents((data?.failedWebhookEvents ?? []) as FailedWebhookEvent[]);
+      setLoadError(null);
     } catch (err) {
-      Alert.alert('Failed to load', err instanceof Error ? err.message : 'Unknown error');
+      setLoadError(errorMessage(err, 'Unknown error'));
     } finally {
       setLoading(false);
     }
@@ -118,40 +124,45 @@ export default function BalanceReconciliationScreen() {
     setRunning(true);
     try {
       const data = await callAdminWithdrawals({ action: 'run_stripe_balance_sync' });
-      Alert.alert(
-        'Sync complete',
-        `Checked ${data.accountsChecked} connected account(s), applied ${data.repairsApplied} auto-repair(s), ${data.errorCount} error(s).`
-      );
+      sheet.notify({
+        tone: data.errorCount > 0 ? 'warning' : 'success',
+        title: 'Sync complete',
+        message: `Checked ${data.accountsChecked} connected account(s), applied ${data.repairsApplied} auto-repair(s), ${data.errorCount} error(s).`,
+      });
       load();
     } catch (err) {
-      Alert.alert('Sync failed', err instanceof Error ? err.message : 'Unknown error');
+      sheet.notify({ tone: 'error', title: 'Sync failed', message: errorMessage(err, 'Unknown error') });
     } finally {
       setRunning(false);
     }
   };
 
-  const acknowledge = (finding: ReconciliationFinding) => {
-    Alert.alert(
-      'Acknowledge this finding?',
-      'This records that a human reviewed it. It does not change any balance.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Acknowledge',
-          onPress: async () => {
-            setAcknowledging(finding.id);
-            try {
-              await callAdminWithdrawals({ action: 'acknowledge_finding', findingId: finding.id });
-              load();
-            } catch (err) {
-              Alert.alert('Failed', err instanceof Error ? err.message : 'Unknown error');
-            } finally {
-              setAcknowledging(null);
-            }
-          },
-        },
-      ]
-    );
+  const acknowledge = async (finding: ReconciliationFinding) => {
+    const ok = await sheet.confirm({
+      title: 'Acknowledge this finding?',
+      body: 'This records that a person reviewed it. It does not change any balance.',
+      target: [
+        { label: 'Finding', value: finding.finding_type },
+        { label: 'Severity', value: finding.severity },
+        ...(finding.user_id ? [{ label: 'User', value: finding.user_id, mono: true }] : []),
+        { label: 'Found', value: new Date(finding.run_at).toLocaleString() },
+      ],
+      confirmLabel: 'Acknowledge',
+    });
+    if (!ok) return;
+    setAcknowledging(finding.id);
+    try {
+      await callAdminWithdrawals({ action: 'acknowledge_finding', findingId: finding.id });
+      load();
+    } catch (err) {
+      sheet.notify({
+        tone: 'error',
+        title: "Couldn't acknowledge the finding",
+        message: errorMessage(err, 'Unknown error'),
+      });
+    } finally {
+      setAcknowledging(null);
+    }
   };
 
   const unacknowledged = findings.filter(f => !f.acknowledged_at);
@@ -161,6 +172,9 @@ export default function BalanceReconciliationScreen() {
   return (
     <View style={styles.container}>
       <AdminHeader title="Balance Reconciliation" />
+      {loadError ? (
+        <AdminErrorBanner message={`Couldn't check findings: ${loadError}`} onRetry={load} />
+      ) : null}
       <ScrollView
         contentContainerStyle={styles.content}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={theme.primary} />}
@@ -210,6 +224,8 @@ export default function BalanceReconciliationScreen() {
         </View>
         {loading && findings.length === 0 ? (
           <ActivityIndicator color={theme.primary} style={{ marginTop: 12 }} />
+        ) : loadError && findings.length === 0 ? (
+          <Text style={styles.hint}>Couldn&apos;t check findings.</Text>
         ) : unacknowledged.length === 0 ? (
           <Text style={styles.hint}>Nothing outstanding.</Text>
         ) : (
@@ -245,7 +261,9 @@ export default function BalanceReconciliationScreen() {
         )}
 
         <Text style={styles.sectionTitle}>Failed Webhook Deliveries ({failedEvents.length})</Text>
-        {failedEvents.length === 0 ? (
+        {loadError && failedEvents.length === 0 ? (
+          <Text style={styles.hint}>Couldn&apos;t check webhook deliveries.</Text>
+        ) : failedEvents.length === 0 ? (
           <Text style={styles.hint}>None recorded.</Text>
         ) : (
           failedEvents.map(evt => (

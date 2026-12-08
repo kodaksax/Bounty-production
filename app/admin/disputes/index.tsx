@@ -6,7 +6,6 @@ import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
     ActivityIndicator,
-    Alert,
     RefreshControl,
     ScrollView,
     StyleSheet,
@@ -16,6 +15,7 @@ import {
 } from 'react-native';
 import { AdminCard } from '../../../components/admin/AdminCard';
 import { AdminHeader } from '../../../components/admin/AdminHeader';
+import { errorMessage, useAdminSheet } from '../../../components/admin/ConfirmSheet';
 import { ROUTES } from '../../../lib/routes';
 import { bountyService } from '../../../lib/services/bounty-service';
 import { disputeService } from '../../../lib/services/dispute-service';
@@ -31,6 +31,7 @@ export default function AdminDisputesScreen() {
   const { theme } = useAppTheme();
   const styles = useMemo(() => makeStyles(theme), [theme]);
   const router = useRouter();
+  const sheet = useAdminSheet();
   const [disputes, setDisputes] = useState<DisputeWithBounty[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -86,14 +87,18 @@ export default function AdminDisputesScreen() {
     try {
       const success = await disputeService.updateDisputeStatus(disputeId, 'under_review');
       if (success) {
-        Alert.alert('Success', 'Dispute marked as under review');
+        sheet.notify({ tone: 'success', title: 'Marked under review' });
         loadDisputes();
       } else {
-        Alert.alert('Error', 'Failed to update dispute status');
+        sheet.notify({ tone: 'error', title: "Couldn't update the dispute", message: 'The status was not changed.' });
       }
     } catch (error) {
       console.error('Error updating dispute:', error);
-      Alert.alert('Error', 'An unexpected error occurred');
+      sheet.notify({
+        tone: 'error',
+        title: "Couldn't update the dispute",
+        message: errorMessage(error, 'An unexpected error occurred.'),
+      });
     }
   };
 
