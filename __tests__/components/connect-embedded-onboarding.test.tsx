@@ -80,6 +80,14 @@ function jsonResponse(body: unknown) {
   return { ok: true, status: 200, json: async () => body };
 }
 
+function mockFetch(verifyBody: unknown) {
+  global.fetch = jest.fn(async (url: string) =>
+    String(url).endsWith('/connect/create-account-link')
+      ? jsonResponse({ url: 'https://connect.stripe.com/setup/x' })
+      : jsonResponse(verifyBody)
+  ) as unknown as typeof fetch;
+}
+
 function outcomeEvents() {
   return trackEvent.mock.calls.filter(([name]) => name === 'identity_onboarding_outcome');
 }
@@ -89,11 +97,7 @@ describe('ConnectOnboardingScreen', () => {
     jest.clearAllMocks();
     // The wallet refresh never settles: it must not hold "Finalizing…".
     mockRefreshFromApi.mockImplementation(() => new Promise(() => {}));
-    global.fetch = jest.fn(async (url: string) =>
-      String(url).endsWith('/connect/create-account-link')
-        ? jsonResponse({ url: 'https://connect.stripe.com/setup/x' })
-        : jsonResponse({ onboarded: false, detailsSubmitted: false, requirementsCurrentlyDue: ['external_account'] })
-    ) as unknown as typeof fetch;
+    mockFetch({ onboarded: false, detailsSubmitted: false, requirementsCurrentlyDue: ['external_account'] });
   });
 
   it('shows the outcome from verify-onboarding without waiting for the ancillary refresh', async () => {
@@ -113,11 +117,7 @@ describe('ConnectOnboardingScreen', () => {
     [['individual.verification.document'], 'action_required'],
   ])('trusts submitted details over a cancelled browser result (due: %j)', async (due, expected) => {
     openAuthSessionAsync.mockResolvedValue({ type: 'dismiss' });
-    (global.fetch as jest.Mock).mockImplementation(async (url: string) =>
-      String(url).endsWith('/connect/create-account-link')
-        ? jsonResponse({ url: 'https://connect.stripe.com/setup/x' })
-        : jsonResponse({ onboarded: false, detailsSubmitted: true, requirementsCurrentlyDue: due })
-    );
+    mockFetch({ onboarded: false, detailsSubmitted: true, requirementsCurrentlyDue: due });
 
     const { findByText } = render(<ConnectOnboardingScreen />);
 

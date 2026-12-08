@@ -22,21 +22,17 @@ export type ConnectOnboardingOutcome =
   | 'cancelled'
   | 'verify_error';
 
-// Common Stripe `requirements.currently_due` codes, humanized. Anything not
-// listed here falls back to a generic dot/underscore -> Title Case pass.
+// Common Stripe `requirements.currently_due` codes, humanized. A code with no
+// entry of its own uses its nearest listed parent (`individual.address.city`
+// -> `individual.address`), then a generic dot/underscore -> Title Case pass.
 const STRIPE_REQUIREMENT_LABELS: Record<string, string> = {
   'external_account': 'A linked bank account or debit card',
   'individual.verification.document': 'A government-issued ID',
   'individual.verification.additional_document': 'An additional identity document',
   'individual.id_number': 'Your Social Security number (or last 4 digits)',
   'individual.ssn_last_4': 'Your Social Security number (or last 4 digits)',
-  'individual.dob.day': 'Your date of birth',
-  'individual.dob.month': 'Your date of birth',
-  'individual.dob.year': 'Your date of birth',
-  'individual.address.line1': 'Your home address',
-  'individual.address.city': 'Your home address',
-  'individual.address.state': 'Your home address',
-  'individual.address.postal_code': 'Your home address',
+  'individual.dob': 'Your date of birth',
+  'individual.address': 'Your home address',
   'individual.phone': 'Your phone number',
   'individual.email': 'Your email address',
   'individual.first_name': 'Your legal first name',
@@ -45,12 +41,13 @@ const STRIPE_REQUIREMENT_LABELS: Record<string, string> = {
   'business_profile.url': 'A business website or description',
   'business_profile.product_description': 'A business website or description',
   'business_profile.mcc': 'A business category',
-  'tos_acceptance.date': 'Acceptance of Stripe’s terms of service',
-  'tos_acceptance.ip': 'Acceptance of Stripe’s terms of service',
+  'tos_acceptance': 'Acceptance of Stripe’s terms of service',
 };
 
 function humanizeRequirement(code: string): string {
-  if (STRIPE_REQUIREMENT_LABELS[code]) return STRIPE_REQUIREMENT_LABELS[code];
+  for (let key = code; key; key = key.slice(0, Math.max(0, key.lastIndexOf('.')))) {
+    if (STRIPE_REQUIREMENT_LABELS[key]) return STRIPE_REQUIREMENT_LABELS[key];
+  }
   const last = code.split('.').pop() ?? code;
   const spaced = last.replace(/_/g, ' ');
   return spaced.charAt(0).toUpperCase() + spaced.slice(1);
@@ -149,8 +146,11 @@ export function ConnectOnboardingResult({
     () => Array.from(new Set(currentlyDue.map(humanizeRequirement))),
     [currentlyDue]
   );
-  const showRequirements =
-    (outcome === 'action_required' || outcome === 'cancelled') && humanRequirements.length > 0;
+  const hasRequirements = humanRequirements.length > 0;
+  const showRequirements = (outcome === 'action_required' || outcome === 'cancelled') && hasRequirements;
+  const cancelledMessage = hasRequirements
+    ? 'Stripe still needs a few details before you can get paid. Pick up where you left off, or finish anytime from Wallet.'
+    : 'You can finish verification anytime from Wallet or Settings.';
 
   const message =
     outcome === 'success'
@@ -161,9 +161,7 @@ export function ConnectOnboardingResult({
           ? (humanizeDisabledReason(disabledReason) ??
             'Stripe needs a bit more information before payouts can be enabled for your account.')
           : outcome === 'cancelled'
-            ? humanRequirements.length > 0
-              ? 'Stripe still needs a few details before you can get paid. Pick up where you left off, or finish anytime from Wallet.'
-              : 'You can finish verification anytime from Wallet or Settings.'
+            ? cancelledMessage
             : 'Check your connection and try again. Your Stripe account status has not changed.';
 
   return (
