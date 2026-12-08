@@ -101,6 +101,8 @@ export interface AdminUserSummary {
   joinDate: string;
   lastSeenAt?: string;
   verificationStatus?: 'unverified' | 'pending' | 'verified' | 'trusted';
+  /** `profiles.stripe_identity_status`: where the Stripe ID check stands. */
+  stripeIdentityStatus?: string;
   bountiesPosted: number;
   bountiesAccepted: number;
   bountiesCompleted: number;
@@ -223,7 +225,8 @@ export interface AdminBountyFilters extends AdminPagination {
 
 export interface AdminUserFilters extends AdminPagination {
   status?: AdminUserStatus | 'all';
-  verificationStatus?: 'unverified' | 'pending' | 'verified' | 'trusted' | 'all';
+  /** Filters on `profiles.id_verification_status`. */
+  verificationStatus?: 'unverified' | 'pending' | 'verified' | 'rejected' | 'all';
   /** Free-text match against username/display name/email. */
   search?: string;
 }
