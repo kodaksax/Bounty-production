@@ -82,6 +82,8 @@ function rawOverview(overrides: { sources?: Record<string, unknown>; metrics?: R
       review_queue: { value: 0 },
       reconciliation_findings: { value: 0 },
       reconciliation_critical: { value: 0 },
+      reconciliation_open_total: { value: 0 },
+      listing_findings: { value: 0 },
       pending_withdrawals: { value: 0 },
       payment_failures: { value: 0 },
       payout_failures: { value: 0 },

@@ -138,8 +138,11 @@ expected AS (
   UNION ALL SELECT 'id_reviews', 'value', count(*) FROM public.profiles WHERE id_verification_status = 'pending'
   UNION ALL SELECT 'support_cases', 'value', count(*) FROM public.support_cases WHERE status IN ('open', 'contacted')
   UNION ALL SELECT 'review_queue', 'value', count(*) FROM public.trust_review_queue WHERE status IN ('open', 'in_progress')
-  UNION ALL SELECT 'reconciliation_findings', 'value', count(*) FROM public.reconciliation_findings WHERE resolved_at IS NULL
-  UNION ALL SELECT 'reconciliation_critical', 'value', count(*) FROM public.reconciliation_findings WHERE resolved_at IS NULL AND severity = 'critical'
+  -- FIN-09: money findings only; the band is open, unacknowledged, non-info.
+  UNION ALL SELECT 'reconciliation_findings', 'value', count(*) FROM public.reconciliation_findings WHERE resolved_at IS NULL AND finding_type NOT IN ('bounty_location_not_geocoded', 'bounty_liquidity_no_candidates', 'bounty_geocode_result') AND acknowledged_at IS NULL AND severity <> 'info'
+  UNION ALL SELECT 'reconciliation_critical', 'value', count(*) FROM public.reconciliation_findings WHERE resolved_at IS NULL AND finding_type NOT IN ('bounty_location_not_geocoded', 'bounty_liquidity_no_candidates', 'bounty_geocode_result') AND severity = 'critical'
+  UNION ALL SELECT 'reconciliation_open_total', 'value', count(*) FROM public.reconciliation_findings WHERE resolved_at IS NULL AND finding_type NOT IN ('bounty_location_not_geocoded', 'bounty_liquidity_no_candidates', 'bounty_geocode_result')
+  UNION ALL SELECT 'listing_findings', 'value', count(*) FROM public.reconciliation_findings WHERE resolved_at IS NULL AND finding_type IN ('bounty_location_not_geocoded', 'bounty_liquidity_no_candidates', 'bounty_geocode_result')
   UNION ALL SELECT 'suspicious_listings', 'value', count(*) FROM public.admin_suspicious_listings()
   UNION ALL SELECT 'suspicious_offers', 'value', count(*) FROM public.admin_suspicious_applications()
   UNION ALL SELECT 'pending_withdrawals', 'value', count(*) FROM public.wallet_transactions WHERE type::text = 'withdrawal' AND status::text = 'pending'
