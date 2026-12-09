@@ -12,6 +12,7 @@
 // server-side by the admin-profiles Edge Function.
 import { supabase } from '../supabase';
 import { parseBountyAttachments, type ParsedBountyAttachments } from './bounty-attachments';
+import { normalizeProofItems } from './proof-items';
 import {
   ADMIN_PAGE_SIZE,
   type AdminBounty,
@@ -779,9 +780,6 @@ export const adminDataClient = {
       hunterId: row.hunter_id ?? undefined,
       hunterUsername: row.hunter_id ? names.get(row.hunter_id) : undefined,
       message: row.message ?? undefined,
-      // `proof_items` is jsonb and has held both a bare array and a
-      // `{ items: [...] }` wrapper across schema revisions; normalise so the
-      // screen never crashes on the older shape.
       proofItems: normalizeProofItems(row.proof_items),
       status: row.status ?? 'pending',
       posterFeedback: row.poster_feedback ?? undefined,
@@ -814,35 +812,6 @@ export const adminDataClient = {
     return { posted, hunting, activeAsPoster };
   },
 };
-
-/**
- * `completion_submissions.proof_items` is untyped jsonb written by several
- * app versions: an array of strings, an array of `{ url, type }` objects, or a
- * `{ items: [...] }` wrapper. Normalise to a display-ready list rather than
- * letting an older row crash the screen.
- */
-function normalizeProofItems(raw: unknown): { label: string; url?: string }[] {
-  const list = Array.isArray(raw)
-    ? raw
-    : raw && typeof raw === 'object' && Array.isArray((raw as any).items)
-      ? (raw as any).items
-      : [];
-
-  return (list as unknown[]).map((item, index) => {
-    if (typeof item === 'string') return { label: item, url: item };
-    if (item && typeof item === 'object') {
-      const obj = item as Record<string, unknown>;
-      const url = typeof obj.url === 'string' ? obj.url : undefined;
-      const label =
-        (typeof obj.name === 'string' && obj.name) ||
-        (typeof obj.type === 'string' && obj.type) ||
-        url ||
-        `Attachment ${index + 1}`;
-      return { label: String(label), url };
-    }
-    return { label: `Attachment ${index + 1}` };
-  });
-}
 
 /**
  * Resolve poster/hunter usernames for a page of bounties in a single round
