@@ -592,7 +592,7 @@ function BountyThreadScreen() {
   // "Send a message" from the call sheet just closes it: the chat is here.
   const callOtherId = role === 'poster' ? (counterpart?.id ? String(counterpart.id) : params.with ?? null) : posterId;
   const callName = firstName(otherName) ?? other.name;
-  const call = useCallLauncher({ bountyId, otherUserId: callOtherId, otherName: callName, onMessage: () => {} });
+  const call = useCallLauncher({ bountyId, otherUserId: callOtherId, otherName: callName, jobTitle: bounty?.title ?? null, onMessage: () => {} });
 
   // The pay-at-accept gate takes over the screen while open, exactly as on
   // the old Requests list.
