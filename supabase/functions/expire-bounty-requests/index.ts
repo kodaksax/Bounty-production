@@ -23,6 +23,7 @@
 // modes emit the same `application_expired` event, told apart by `reason`.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { bearerToken, secretMatches } from '../_shared/secret-compare.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -92,11 +93,10 @@ Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
 
   try {
-    const authHeader = req.headers.get('Authorization') ?? '';
-    const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : '';
+    const bearer = bearerToken(req.headers.get('Authorization'));
     const cronSecret = Deno.env.get('EXPIRE_BOUNTY_REQUESTS_CRON_SECRET') ?? '';
 
-    if (!cronSecret || bearer !== cronSecret) {
+    if (!secretMatches(bearer, cronSecret)) {
       return jsonResponse({ error: 'unauthorized' }, 401);
     }
 
