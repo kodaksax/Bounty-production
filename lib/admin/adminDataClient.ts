@@ -11,6 +11,7 @@
 // `user_id`/`receiver_id`) and the per-user aggregates are computed
 // server-side by the admin-profiles Edge Function.
 import { supabase } from '../supabase';
+import { deriveVerificationStatus } from '../utils/verification-badges';
 import { parseBountyAttachments, type ParsedBountyAttachments } from './bounty-attachments';
 import { normalizeProofItems } from './proof-items';
 import {
@@ -142,7 +143,19 @@ function mapUser(row: any): AdminUserSummary {
     avatar: row.avatar ?? undefined,
     joinDate: row.created_at ?? new Date().toISOString(),
     lastSeenAt: row.last_seen_at ?? row.last_session_at ?? undefined,
-    verificationStatus: row.verification_status ?? 'unverified',
+    // Not `profiles.verification_status`: that column is 'pending' for everyone.
+    // `email_confirmed` lives in auth, so this never reads as 'trusted'.
+    verificationStatus: deriveVerificationStatus({
+      stripe_identity_status: row.stripe_identity_status ?? undefined,
+      id_verification_status: row.id_verification_status ?? undefined,
+      phone_verified: row.phone_verified === true,
+      age_verified: row.age_verified === true,
+      username: row.username,
+      display_name: row.display_name,
+      avatar_url: row.avatar,
+      bio: row.about ?? row.bio,
+    }),
+    stripeIdentityStatus: row.stripe_identity_status ?? undefined,
     bountiesPosted: toNumber(stats?.bountiesPosted),
     bountiesAccepted: toNumber(stats?.bountiesAccepted),
     bountiesCompleted: toNumber(stats?.bountiesCompleted),
