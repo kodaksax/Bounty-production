@@ -49,6 +49,12 @@ import { TrustSafetyNotice } from './ui/trust-safety-notice'
 import { trustSafetyStrings } from '../lib/strings/trust-safety'
 import { getApplicationSafetyMessage } from '../lib/utils/bounty-lifecycle'
 import { detectOffPlatformRisk } from '../lib/utils/off-platform-risk'
+import {
+  APPLICATION_MESSAGE_MAX_LENGTH,
+  checkApplicationMessage,
+  formatMessageCounter,
+  messageLength,
+} from '../lib/utils/application-message-rules'
 import { withAlpha } from '../lib/utils';
 import { useSingleFlightCallback } from 'hooks/useSingleFlight'
 import { OFFER_COPY } from '../lib/strings/offer-copy'
@@ -147,6 +153,11 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
   // isn't verified: offer the fix rather than a dead-end alert.
   const [showIdRequirementModal, setShowIdRequirementModal] = useState(false)
   const [applicationMessage, setApplicationMessage] = useState('')
+  // The server's reason the last send was refused for the message (#1078);
+  // cleared as soon as they edit it.
+  const [messageServerError, setMessageServerError] = useState<string | null>(null)
+  const messageCheck = checkApplicationMessage(applicationMessage)
+  const messageError = !messageCheck.ok ? messageCheck.message : messageServerError
   // SBA-02: ZIP before applying to in-person work with no saved location.
   const applyLocationGate = useApplyLocationGate(currentUserId)
   const messagesEndRef = useRef<ScrollView>(null)
@@ -571,6 +582,13 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
       return
     }
 
+    // Too long, or contact details before hiring (#1078): the reason is
+    // already showing under the box, and the text stays for them to fix.
+    if (!messageCheck.ok) {
+      claimFailed('validation')
+      return
+    }
+
     if (!confirmed) {
       // The ZIP prompt (if needed) comes first, so the saved point is on the
       // profile before the insert measures distance from it.
@@ -679,6 +697,10 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
       )
       if (failure.kind === 'id_required') {
         setShowIdRequirementModal(true)
+        return
+      }
+      if (failure.kind === 'message') {
+        setMessageServerError(failure.message)
         return
       }
       if (failure.kind === 'unconfirmed') {
@@ -796,15 +818,37 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
                   placeholder={OFFER_COPY.messagePlaceholder}
                   placeholderTextColor={theme.textDisabled}
                   value={applicationMessage}
-                  onChangeText={setApplicationMessage}
+                  onChangeText={(text) => {
+                    setApplicationMessage(text)
+                    if (messageServerError) setMessageServerError(null)
+                  }}
                   multiline
-                  numberOfLines={3}
-                  maxLength={300}
+                  numberOfLines={4}
+                  scrollEnabled
                   textAlignVertical="top"
                   editable={!isApplying}
+                  accessibilityHint={OFFER_COPY.messageRules(APPLICATION_MESSAGE_MAX_LENGTH)}
+                  testID="offer-message-input"
                 />
               )}
-              {!hasApplied && detectOffPlatformRisk(applicationMessage) && (
+              {!hasApplied && (
+                <View style={styles.messageMeta}>
+                  <Text style={[styles.messageRules, !!messageError && styles.messageErrorText]} testID="offer-message-error">
+                    {messageError ?? OFFER_COPY.messageRules(APPLICATION_MESSAGE_MAX_LENGTH)}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.messageCounter,
+                      messageLength(applicationMessage.trim()) > APPLICATION_MESSAGE_MAX_LENGTH && styles.messageErrorText,
+                    ]}
+                    accessibilityLabel={`${messageLength(applicationMessage.trim())} of ${APPLICATION_MESSAGE_MAX_LENGTH} characters`}
+                    testID="offer-message-counter"
+                  >
+                    {formatMessageCounter(messageLength(applicationMessage.trim()))}
+                  </Text>
+                </View>
+              )}
+              {!hasApplied && !messageError && detectOffPlatformRisk(applicationMessage) && (
                 <TrustSafetyNotice message={trustSafetyStrings.profile} urgent />
               )}
               {!hasApplied && !isOwnBounty && takeHomeReady && !!toldEitherWay && (
@@ -1529,9 +1573,31 @@ function makeStyles(theme: AppTheme) {
     color: theme.text,
     fontSize: 17,
     padding: 12,
-    minHeight: 72,
-    marginBottom: 10,
+    minHeight: 96,
+    maxHeight: 220,
+    marginBottom: 6,
     textAlignVertical: 'top',
+  },
+  messageMeta: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    marginBottom: 10,
+  },
+  messageRules: {
+    flex: 1,
+    fontSize: 14,
+    lineHeight: 20,
+    color: theme.textSecondary,
+  },
+  messageErrorText: {
+    color: theme.error,
+    fontWeight: '600',
+  },
+  messageCounter: {
+    fontSize: 14,
+    lineHeight: 20,
+    color: theme.textSecondary,
   },
   });
 }

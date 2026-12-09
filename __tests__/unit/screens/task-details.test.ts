@@ -5,12 +5,15 @@
 
 import {
   detailsSourceFor,
+  isOwnTemplateExample,
   isTemplateExample,
   UNEDITED_EXAMPLE_ERROR,
   validateTaskDetail,
 } from 'app/screens/CreateBounty/quick/taskDetails';
 import { stepTaskBlockedNotice, stepTaskHint } from 'app/screens/CreateBounty/quick/stepTaskCopy';
+import { TASK_TEMPLATES } from 'app/screens/CreateBounty/quick/taskTemplates';
 import { isComposerTemplateDetailsOn } from 'lib/experiments/composer-template-details';
+import { validateDescription } from 'lib/utils/bounty-validation';
 
 const WALK_EXAMPLE = 'One 30-minute walk for a friendly lab, Saturday morning';
 const fromTemplate = { title: 'Walk my dog', detailExampleId: 'walk_dog' };
@@ -29,12 +32,30 @@ describe('isTemplateExample', () => {
 });
 
 describe('validateTaskDetail', () => {
-  it('refuses the unedited example under any title', () => {
-    expect(validateTaskDetail({ ...fromTemplate, description: WALK_EXAMPLE })).toBe(UNEDITED_EXAMPLE_ERROR);
+  it("passes a template's own unedited example under that template's title", () => {
+    expect(validateTaskDetail({ ...fromTemplate, description: WALK_EXAMPLE })).toBeNull();
+    expect(validateTaskDetail({ ...fromTemplate, description: `  ${WALK_EXAMPLE} ` })).toBeNull();
+  });
+
+  it('refuses an unedited example under a typed title or another template', () => {
     expect(validateTaskDetail({ title: 'Fix my bike chain', description: WALK_EXAMPLE })).toBe(
       UNEDITED_EXAMPLE_ERROR
     );
+    expect(validateTaskDetail({ title: 'Help me move in', description: WALK_EXAMPLE, detailExampleId: 'walk_dog' })).toBe(
+      UNEDITED_EXAMPLE_ERROR
+    );
   });
+
+  it.each(TASK_TEMPLATES.map((t) => [t.id, t]))(
+    '%s: its example passes step 1 and the 20-letter rule the server can enforce',
+    (_id, template) => {
+      const draft = { title: template.title, description: template.detailExample, detailExampleId: template.id };
+      expect(isOwnTemplateExample(draft)).toBe(true);
+      expect(validateTaskDetail(draft)).toBeNull();
+      // posting_policy_config.require_in_person_description applies this one.
+      expect(validateDescription(template.detailExample)).toBeNull();
+    }
+  );
 
   it('passes any edit of the example under a template title, even a short one', () => {
     expect(validateTaskDetail({ ...fromTemplate, description: 'Sunday 8am' })).toBeNull();

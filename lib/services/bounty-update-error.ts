@@ -102,6 +102,18 @@ export function describeBountyUpdateError(
       : "This change isn't supported yet. Update the app and try again.";
   }
 
+  // ── Reward (a01_bounties_guard_reward_change, #1078) ────────────────────
+  if (message.includes('bounty_reward_locked')) {
+    if (message.includes('lower_with_offers')) {
+      return "People offered at this reward, so it can't go lower. You can raise it, or lower it once you've answered their offers.";
+    }
+    if (message.includes('funds_held')) {
+      return "Your payment for this job is already held, so the reward can't change. To change it, take the job down for a refund and post it again.";
+    }
+    if (message.includes('hired')) return "You chose a helper at this reward, so it can't change.";
+    return "This job has ended, so its reward can't change.";
+  }
+
   // ── Funding (trg_bounties_enforce_funding_before_work) ───────────────────
   if (message.includes('bounty_amount_locked_by_applications') || message.includes('bounty_honor_flag_locked_by_applications')) {
     return "Hunters have already applied at this reward, so it can't change now. Hire one of them, or cancel this bounty and post a new one.";

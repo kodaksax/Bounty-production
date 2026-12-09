@@ -1,0 +1,313 @@
+{
+  "_comment": "Offer-message contact rules (GitHub #1078). Run by __tests__/unit/utils/application-message-rules.test.ts (lib/utils/application-message-rules.ts) and by scripts/verify-application-rules-pglite.mjs (fn_application_contact_info_kinds), so the client and the server agree. kinds = what must be removed; [] = allowed.",
+  "cases": [
+    {
+      "text": "Call me at (443) 547-5892",
+      "kinds": [
+        "phone"
+      ]
+    },
+    {
+      "text": "my cell is 443-547-5892",
+      "kinds": [
+        "phone"
+      ]
+    },
+    {
+      "text": "4435475892",
+      "kinds": [
+        "phone"
+      ]
+    },
+    {
+      "text": "443.547.5892 anytime",
+      "kinds": [
+        "phone"
+      ]
+    },
+    {
+      "text": "443 547 5892",
+      "kinds": [
+        "phone"
+      ]
+    },
+    {
+      "text": "+1 443 547 5892",
+      "kinds": [
+        "phone"
+      ]
+    },
+    {
+      "text": "1-443-547-5892",
+      "kinds": [
+        "phone"
+      ]
+    },
+    {
+      "text": "+44 20 7946 0958",
+      "kinds": [
+        "phone"
+      ]
+    },
+    {
+      "text": "four four three five four seven five eight nine two",
+      "kinds": [
+        "phone"
+      ]
+    },
+    {
+      "text": "4 4 3 5 4 7 5 8 9 2",
+      "kinds": [
+        "phone"
+      ]
+    },
+    {
+      "text": "Ｃall ４４３５４７５８９２",
+      "kinds": [
+        "phone"
+      ]
+    },
+    {
+      "text": "text me at 547-5892",
+      "kinds": [
+        "phone"
+      ]
+    },
+    {
+      "text": "name@example.com",
+      "kinds": [
+        "email"
+      ]
+    },
+    {
+      "text": "Reach me: John.Smith+jobs@Example.co.uk",
+      "kinds": [
+        "email"
+      ]
+    },
+    {
+      "text": "john at gmail dot com",
+      "kinds": [
+        "email"
+      ]
+    },
+    {
+      "text": "john(at)gmail(dot)com",
+      "kinds": [
+        "email"
+      ]
+    },
+    {
+      "text": "john [at] gmail [dot] com",
+      "kinds": [
+        "email"
+      ]
+    },
+    {
+      "text": "john @ gmail . com",
+      "kinds": [
+        "email"
+      ]
+    },
+    {
+      "text": "email john@gmail",
+      "kinds": [
+        "email"
+      ]
+    },
+    {
+      "text": "www.example.com",
+      "kinds": [
+        "link"
+      ]
+    },
+    {
+      "text": "https://example.com/portfolio",
+      "kinds": [
+        "link"
+      ]
+    },
+    {
+      "text": "http://localhost:3000",
+      "kinds": [
+        "link"
+      ]
+    },
+    {
+      "text": "see example dot com",
+      "kinds": [
+        "link"
+      ]
+    },
+    {
+      "text": "my work is at example . com",
+      "kinds": [
+        "link"
+      ]
+    },
+    {
+      "text": "example[.]com",
+      "kinds": [
+        "link"
+      ]
+    },
+    {
+      "text": "Portfolio: MyWork.Com",
+      "kinds": [
+        "link"
+      ]
+    },
+    {
+      "text": "bit.ly/abc123",
+      "kinds": [
+        "link"
+      ]
+    },
+    {
+      "text": "linktr.ee/johnfixes",
+      "kinds": [
+        "link"
+      ]
+    },
+    {
+      "text": "goo.gl/xyz",
+      "kinds": [
+        "link"
+      ]
+    },
+    {
+      "text": "check johnsplumbing.co for reviews",
+      "kinds": [
+        "link"
+      ]
+    },
+    {
+      "text": "Call 443-547-5892 or email me@site.com, photos at site.com/work",
+      "kinds": [
+        "phone",
+        "email",
+        "link"
+      ]
+    },
+    {
+      "text": "I can do the $218 repair quote you mentioned.",
+      "kinds": []
+    },
+    {
+      "text": "I have a 14-foot trailer and a 2x4 rack.",
+      "kinds": []
+    },
+    {
+      "text": "Done 1,250 sq ft of drywall, 3 rooms, 2 baths.",
+      "kinds": []
+    },
+    {
+      "text": "Available 12/15/2026 from 9:30-11:45 am",
+      "kinds": []
+    },
+    {
+      "text": "Starting 2026-12-07 10:30, about 3 hours",
+      "kinds": []
+    },
+    {
+      "text": "Prices run $150 - $200 for this size.",
+      "kinds": []
+    },
+    {
+      "text": "Zip 21201-1234, I'm 5 miles away",
+      "kinds": []
+    },
+    {
+      "text": "sizes 10 12 14 16 18 all fit",
+      "kinds": []
+    },
+    {
+      "text": "I worked 2019-2023, 2024 at a moving company",
+      "kinds": []
+    },
+    {
+      "text": "I have 15 years experience and 200 5-star reviews.",
+      "kinds": []
+    },
+    {
+      "text": "I'll be done by 5. Net cost to you is the reward.",
+      "kinds": []
+    },
+    {
+      "text": "I can come today.Me and my brother have a truck.",
+      "kinds": []
+    },
+    {
+      "text": "Done.Us two can lift it.",
+      "kinds": []
+    },
+    {
+      "text": "I worked at Yahoo for 5 years and at Amazon after.",
+      "kinds": []
+    },
+    {
+      "text": "Polka dot dress repair? I can sew it.",
+      "kinds": []
+    },
+    {
+      "text": "e.g. sanding, i.e. the deck, U.S. made stain",
+      "kinds": []
+    },
+    {
+      "text": "I wrote deploy.sh and app.js scripts before, plus logo.ai files.",
+      "kinds": []
+    },
+    {
+      "text": "Meet @ 5pm? I have 1 truck and 2 dollies.",
+      "kinds": []
+    },
+    {
+      "text": "No one else needs to help, one person is enough.",
+      "kinds": []
+    },
+    {
+      "text": "Part number 220-1500 fits this model.",
+      "kinds": []
+    },
+    {
+      "text": "I have 8 years of ASP.NET experience",
+      "kinds": []
+    },
+    {
+      "text": "Built apps in VB.NET and ADO.NET",
+      "kinds": []
+    },
+    {
+      "text": "Realtime chat with Socket.IO",
+      "kinds": []
+    },
+    {
+      "text": "I know .NET well and can start Monday.",
+      "kinds": []
+    },
+    {
+      "text": "Example.COM in capitals is let through (tech names win)",
+      "kinds": []
+    },
+    {
+      "text": "see my site at example .com",
+      "kinds": [
+        "link"
+      ]
+    },
+    {
+      "text": "portfolio on socket.io lowercase is a real address",
+      "kinds": [
+        "link"
+      ]
+    },
+    {
+      "text": "I code in C# and .NET Core",
+      "kinds": []
+    },
+    {
+      "text": "",
+      "kinds": []
+    }
+  ]
+}

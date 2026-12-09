@@ -252,11 +252,14 @@ describe('post_validation_shown on Task', () => {
     expect(eventsNamed('post_validation_shown')).toEqual([]);
   });
 
-  it('fires template_example once the poster taps the disabled Next over the example', () => {
+  // A template's own example passes Next (2026-12-07); the rule now only
+  // fires for an example left under a title the poster typed.
+  it('fires template_example once the poster taps the disabled Next over an example under a typed title', () => {
     const { getByLabelText, getByTestId } = render(
       <StepTaskHarness telemetry={createComposerTelemetry()} />
     );
     fireEvent.press(getByLabelText('Walk my dog, suggested $20'));
+    fireEvent.changeText(getByLabelText(TITLE_LABEL), 'Walk my two beagles');
 
     fireEvent.press(getByTestId(BLOCKED_TAP));
 
@@ -265,9 +268,10 @@ describe('post_validation_shown on Task', () => {
     ]);
   });
 
-  it('fires template_example when the field loses focus with the example unchanged', () => {
+  it('fires template_example when the field loses focus with the example unchanged under a typed title', () => {
     const { getByLabelText } = render(<StepTaskHarness telemetry={createComposerTelemetry()} />);
     fireEvent.press(getByLabelText('Walk my dog, suggested $20'));
+    fireEvent.changeText(getByLabelText(TITLE_LABEL), 'Walk my two beagles');
     expect(eventsNamed('post_validation_shown')).toEqual([]);
 
     fireEvent(getByLabelText(DETAIL_LABEL), 'blur');
