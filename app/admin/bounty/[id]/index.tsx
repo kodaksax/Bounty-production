@@ -300,12 +300,15 @@ export default function AdminBountyDetailScreen() {
         let warnFailed: string | null = null;
         if (warnPoster) {
           try {
-            await adminDataClient.sendWarning({
+            const warned = await adminDataClient.sendWarning({
               userId: bounty.user_id,
               bountyId: bounty.id,
               violationType,
               message: `Your bounty "${sanitizeMessageText(bounty.title)}" was removed for violating our community guidelines (${violationType.replace(/_/g, ' ')}). Please review our guidelines before posting again.`,
             });
+            if (!warned.notified) {
+              warnFailed = 'The warning is on their record, but the poster was not notified.';
+            }
           } catch (warnErr) {
             // The removal already succeeded — report the partial outcome
             // rather than a blanket failure, so the operator knows the bounty
