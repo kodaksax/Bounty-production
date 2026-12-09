@@ -531,6 +531,93 @@ describe('closed (deleted) old Stripe account', () => {
     expect(h.profile.stripe_connect_account_id).toBe('acct_old');
   });
 
+  describe('deleted Express account: retrieve is denied, account links say it is missing (#1108)', () => {
+    const deniedError = (id: string) => ({
+      type: 'StripePermissionError',
+      message: `The provided key 'sk_live_***' does not have access to account '${id}' (or that account does not exist). Application access may have been revoked.`,
+    });
+
+    function deletedAccountHarness() {
+      const h = replacementHarness();
+      const live = h.stripe.accounts.retrieve.getMockImplementation();
+      h.stripe.accounts.retrieve.mockImplementation(async (id: string) => {
+        if (id === 'acct_old') throw deniedError(id);
+        return live(id);
+      });
+      const link = h.stripe.accountLinks.create.getMockImplementation();
+      h.stripe.accountLinks.create.mockImplementation(async (params: any) => {
+        if (params.account === 'acct_old') throw goneError('acct_old');
+        return link(params);
+      });
+      const findingUpdates: Array<{ patch: any; filters: Array<[string, unknown]> }> = [];
+      const from = h.db.from.getMockImplementation();
+      h.db.from.mockImplementation((table: string) => {
+        if (table !== 'reconciliation_findings') return from(table);
+        const entry = { patch: null as any, filters: [] as Array<[string, unknown]> };
+        const query: any = {
+          update: (patch: unknown) => { entry.patch = patch; findingUpdates.push(entry); return query; },
+          eq: (key: string, value: unknown) => { entry.filters.push([key, value]); return query; },
+          is: (key: string, value: unknown) => { entry.filters.push([key, value]); return query; },
+          then: (resolve: any) => Promise.resolve({ data: null, error: null }).then(resolve),
+        };
+        return query;
+      });
+      return { ...h, findingUpdates };
+    }
+
+    test('recognises only an access-denied error naming the account', () => {
+      expect(operations.isConnectedAccountAccessDeniedError(deniedError('acct_old'), 'acct_old')).toBe(true);
+      expect(operations.isConnectedAccountAccessDeniedError(deniedError('acct_other'), 'acct_old')).toBe(false);
+      expect(operations.isConnectedAccountAccessDeniedError({ type: 'StripePermissionError', message: 'restricted key lacks permission' }, 'acct_old')).toBe(false);
+      expect(operations.isConnectedAccountAccessDeniedError({ type: 'StripeAuthenticationError', message: 'Expired API Key provided' }, 'acct_old')).toBe(false);
+    });
+
+    test('prepare starts the replacement and closes only that account\'s unreadable finding', async () => {
+      const h = deletedAccountHarness();
+      const response = await h.request({ confirmed: true }, 'test-session', 'prepare-account-replacement');
+      expect(response.status).toBe(200);
+      expect(h.db.rpc).toHaveBeenCalledWith('begin_connect_account_replacement', expect.objectContaining({
+        p_user_id: 'user', p_account_id: 'acct_old', p_country: 'US',
+      }));
+      expect(h.findingUpdates).toHaveLength(1);
+      expect(h.findingUpdates[0].patch).toEqual(expect.objectContaining({ resolved_at: expect.any(String) }));
+      expect(h.findingUpdates[0].filters).toEqual(expect.arrayContaining([
+        ['finding_type', 'stripe_account_unreadable'],
+        ['user_id', 'user'],
+        ['details->>accountId', 'acct_old'],
+        ['resolved_at', null],
+      ]));
+    });
+
+    test('replace-account swaps to a new account and keeps the ledger balance', async () => {
+      const h = deletedAccountHarness();
+      const response = await h.request();
+      expect(response.status).toBe(200);
+      expect(h.stripe.payouts.list).not.toHaveBeenCalled();
+      expect(h.stripe.accounts.create).toHaveBeenCalledTimes(1);
+      expect(h.profile.stripe_connect_account_id).toBe('acct_new');
+      expect(h.profile.balance).toBe(123);
+    });
+
+    test('a denied account that account links also refuse still fails closed', async () => {
+      const h = deletedAccountHarness();
+      h.stripe.accountLinks.create.mockRejectedValue(deniedError('acct_old'));
+      const response = await h.request({ confirmed: true }, 'test-session', 'prepare-account-replacement');
+      expect(response.status).toBe(503);
+      expect((await response.json()).code).toBe('platform_unavailable');
+      expect(h.db.rpc).not.toHaveBeenCalledWith('begin_connect_account_replacement', expect.anything());
+      expect(h.findingUpdates).toHaveLength(0);
+    });
+
+    test('a broken platform key is still a platform outage', async () => {
+      const h = deletedAccountHarness();
+      h.stripe.balance.retrieve.mockRejectedValue({ type: 'StripeAuthenticationError', message: 'Expired API Key provided' });
+      const response = await h.request({ confirmed: true }, 'test-session', 'prepare-account-replacement');
+      expect(response.status).toBe(503);
+      expect(h.db.rpc).not.toHaveBeenCalledWith('begin_connect_account_replacement', expect.anything());
+    });
+  });
+
   test.each(['create-account-link', 'create-account-session'])(
     '/%s points the hunter to replacement instead of a platform outage',
     async route => {
