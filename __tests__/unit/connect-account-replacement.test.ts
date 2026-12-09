@@ -604,7 +604,7 @@ describe('closed (deleted) old Stripe account', () => {
       h.stripe.accountLinks.create.mockRejectedValue(deniedError('acct_old'));
       const response = await h.request({ confirmed: true }, 'test-session', 'prepare-account-replacement');
       expect(response.status).toBe(503);
-      expect((await response.json()).code).toBe('platform_unavailable');
+      expect((await response.json()).code).toBe('connect_account_unreachable');
       expect(h.db.rpc).not.toHaveBeenCalledWith('begin_connect_account_replacement', expect.anything());
       expect(h.findingUpdates).toHaveLength(0);
     });
@@ -632,6 +632,96 @@ describe('closed (deleted) old Stripe account', () => {
       expect(body.error).toMatch(/Replace Stripe Account/);
     }
   );
+});
+
+describe('paging admins when the platform Stripe key is rejected', () => {
+  const platformKeyError = {
+    type: 'StripeAuthenticationError',
+    message: "Invalid API Key provided: sk_live_*********Kbn0uX",
+  };
+  const accountDenied = {
+    type: 'StripePermissionError',
+    message: "The provided key 'sk_live_***' does not have access to account 'acct_old' (or that account does not exist). Application access may have been revoked.",
+  };
+
+  function pagingHarness(recentPage: boolean) {
+    const h = replacementHarness();
+    const from = h.db.from.getMockImplementation();
+    h.db.from.mockImplementation((table: string) => {
+      if (table !== 'admin_alert_deliveries') return from(table);
+      const query: any = {
+        select: () => query, eq: () => query, gte: () => query,
+        limit: () => query,
+        then: (resolve: any) => Promise.resolve({ data: recentPage ? [{ id: 1 }] : [], error: null }).then(resolve),
+      };
+      return query;
+    });
+    const pages = () => h.db.rpc.mock.calls.filter(([name]: [string]) => name === 'fn_notify_admins');
+    return { ...h, pages };
+  }
+
+  test('a rejected platform key pages admins once and tells the hunter the truth', async () => {
+    const h = pagingHarness(false);
+    h.stripe.balance.retrieve.mockRejectedValue(platformKeyError);
+    h.stripe.accounts.retrieve.mockRejectedValue({ type: 'StripeInvalidRequestError', message: "No such account: 'acct_old'." });
+    const response = await h.request({ confirmed: true }, 'test-session', 'prepare-account-replacement');
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ code: 'platform_unavailable', retryable: false });
+    expect(h.pages()).toHaveLength(1);
+    expect(h.pages()[0][1]).toMatchObject({
+      p_type: 'connect_platform_unavailable', p_severity: 'critical',
+      p_data: expect.objectContaining({ route: '/prepare-account-replacement', stripeErrorType: 'StripeAuthenticationError' }),
+    });
+  });
+
+  test('the page never carries the Stripe message or key', async () => {
+    const h = pagingHarness(false);
+    h.stripe.balance.retrieve.mockRejectedValue(platformKeyError);
+    h.stripe.accounts.retrieve.mockRejectedValue({ type: 'StripeInvalidRequestError', message: "No such account: 'acct_old'." });
+    await h.request({ confirmed: true }, 'test-session', 'prepare-account-replacement');
+    expect(JSON.stringify(h.pages()[0][1])).not.toMatch(/sk_live|Kbn0uX|Invalid API Key/);
+  });
+
+  test('a page was already sent recently, so no second page', async () => {
+    const h = pagingHarness(true);
+    h.stripe.balance.retrieve.mockRejectedValue(platformKeyError);
+    h.stripe.accounts.retrieve.mockRejectedValue({ type: 'StripeInvalidRequestError', message: "No such account: 'acct_old'." });
+    const response = await h.request({ confirmed: true }, 'test-session', 'prepare-account-replacement');
+    expect(response.status).toBe(503);
+    expect(h.pages()).toHaveLength(0);
+  });
+
+  test('a denial scoped to the hunter account is not an outage: no page, no false promise', async () => {
+    const h = pagingHarness(false);
+    h.stripe.accounts.retrieve.mockRejectedValue(accountDenied);
+    h.stripe.accountLinks.create.mockRejectedValue(accountDenied);
+    const response = await h.request({ confirmed: true }, 'test-session', 'prepare-account-replacement');
+    const body = await response.json();
+    expect(response.status).toBe(503);
+    expect(body).toMatchObject({ code: 'connect_account_unreachable', retryable: true });
+    expect(body.error).not.toMatch(/team has been notified/i);
+    expect(h.pages()).toHaveLength(0);
+  });
+
+  test('a failure to page never changes the response', async () => {
+    const h = pagingHarness(false);
+    const rpc = h.db.rpc.getMockImplementation();
+    h.db.rpc.mockImplementation(async (name: string, args: any) => {
+      if (name === 'fn_notify_admins') throw new Error('database unavailable');
+      return rpc(name, args);
+    });
+    h.stripe.balance.retrieve.mockRejectedValue(platformKeyError);
+    h.stripe.accounts.retrieve.mockRejectedValue({ type: 'StripeInvalidRequestError', message: "No such account: 'acct_old'." });
+    const response = await h.request({ confirmed: true }, 'test-session', 'prepare-account-replacement');
+    expect(response.status).toBe(503);
+    expect((await response.json()).code).toBe('platform_unavailable');
+  });
+
+  test('recognises only permission errors that name one account', () => {
+    expect(operations.isAccountScopedPermissionError(accountDenied)).toBe(true);
+    expect(operations.isAccountScopedPermissionError(platformKeyError)).toBe(false);
+    expect(operations.isAccountScopedPermissionError({ type: 'StripePermissionError', message: 'The provided key does not have the required permissions' })).toBe(false);
+  });
 });
 
 describe('replacement blocker reasons', () => {

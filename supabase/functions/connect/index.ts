@@ -52,6 +52,7 @@ import {
   isDefinitiveDatabaseRejection,
   isConnectedAccountGoneError,
   isConnectedAccountAccessDeniedError,
+  isAccountScopedPermissionError,
   ConnectedAccountGoneError,
   AccountOperationBlockedError,
   withdrawalAccountMatches,
@@ -662,8 +663,24 @@ function mapPlatformError(error: unknown): {
   };
   const type = (error as { type?: string })?.type ?? '';
 
+  // Stripe refused access to this hunter's own connected account (deleted, or
+  // application access revoked). The platform key is fine, so this is not an
+  // outage and nobody is paged for it; saying "our team has been notified"
+  // would be untrue. Retryable: the account may come back, and Payout Methods
+  // still offers replacement.
+  if (isAccountScopedPermissionError(error)) {
+    return {
+      error:
+        'We could not reach your payout account just now. Please try again, and contact support if this keeps happening.',
+      code: 'connect_account_unreachable',
+      status: 503,
+      retryable: true,
+    };
+  }
+
   // Platform credential / permission problems. The hunter cannot fix these and
-  // a retry reproduces them, so mark them non-retryable.
+  // a retry reproduces them, so mark them non-retryable. Admins are paged for
+  // these in the top-level catch (notifyAdminsPlatformUnavailable).
   if (type === 'StripeAuthenticationError' || type === 'StripePermissionError') {
     return {
       error:
@@ -695,6 +712,52 @@ function mapPlatformError(error: unknown): {
     status: 500,
     retryable: true,
   };
+}
+
+const PLATFORM_UNAVAILABLE_ALERT_TYPE = 'connect_platform_unavailable';
+const PLATFORM_UNAVAILABLE_PAGE_INTERVAL_MS = 30 * 60 * 1000;
+
+/**
+ * Pages the admins when the platform's own Stripe credential is rejected, the
+ * condition that tells hunters "our team has been notified". Until this ran,
+ * that sentence was untrue: the error was logged and nothing else happened.
+ *
+ * Throttled to one page per interval using the delivery log fn_notify_admins
+ * already writes, so a broken key does not email an admin on every hunter tap.
+ * Never throws and never changes the response: a failure to page is logged.
+ * The Stripe message is deliberately left out: it carries a masked key.
+ */
+async function notifyAdminsPlatformUnavailable(
+  supabase: SupabaseClient,
+  info: { route: string; requestId: string; stripeErrorType: string }
+): Promise<void> {
+  try {
+    const since = new Date(Date.now() - PLATFORM_UNAVAILABLE_PAGE_INTERVAL_MS).toISOString();
+    const { data: recent, error: recentError } = await supabase
+      .from('admin_alert_deliveries')
+      .select('id')
+      .eq('alert_type', PLATFORM_UNAVAILABLE_ALERT_TYPE)
+      .gte('created_at', since)
+      .limit(1);
+    if (recentError) {
+      console.error('[connect] could not check recent platform-unavailable pages', recentError.message);
+      return;
+    }
+    if (recent && recent.length > 0) return;
+    const { error: pageError } = await supabase.rpc('fn_notify_admins', {
+      p_type: PLATFORM_UNAVAILABLE_ALERT_TYPE,
+      p_severity: 'critical',
+      p_title: '[Ops] Payouts unavailable: Stripe rejected the platform key',
+      p_body:
+        'Hunters are seeing "Payouts are temporarily unavailable" because Stripe rejected the platform credential used by the connect function. ' +
+        'Check the Stripe key and its permissions. ' +
+        `Route ${info.route}, Stripe error ${info.stripeErrorType}, request ${info.requestId}.`,
+      p_data: { route: info.route, requestId: info.requestId, stripeErrorType: info.stripeErrorType },
+    });
+    if (pageError) console.error('[connect] could not page admins', pageError.message);
+  } catch (pageErr) {
+    console.error('[connect] could not page admins', pageErr instanceof Error ? pageErr.message : String(pageErr));
+  }
 }
 
 /**
@@ -4579,6 +4642,13 @@ async function handleConnectRequest(req: Request, guard: WithdrawalGuardContext)
     // to the client — map it to a safe, human message instead.
     console.error('[connect edge fn] Error:', error);
     const mapped = mapPlatformError(error);
+    if (mapped.code === 'platform_unavailable') {
+      await notifyAdminsPlatformUnavailable(supabase, {
+        route: subPath,
+        requestId,
+        stripeErrorType: (error as { type?: string })?.type ?? 'unknown',
+      });
+    }
     return jsonResponse(
       { error: mapped.error, code: mapped.code, retryable: mapped.retryable },
       mapped.status

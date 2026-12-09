@@ -334,7 +334,7 @@ describe('connect edge function — top-level error sanitization', () => {
   test('final catch maps unexpected errors instead of returning error.message', () => {
     const catchStart = connectSource.indexOf('} catch (error: unknown) {');
     expect(catchStart).toBeGreaterThan(-1);
-    const catchBlock = connectSource.slice(catchStart, catchStart + 500);
+    const catchBlock = connectSource.slice(catchStart, catchStart + 900);
     expect(catchBlock).toContain('const mapped = mapPlatformError(error);');
     expect(catchBlock).toContain(
       '{ error: mapped.error, code: mapped.code, retryable: mapped.retryable }'
