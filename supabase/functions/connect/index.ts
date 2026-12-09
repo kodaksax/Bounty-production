@@ -51,6 +51,7 @@ import {
   isDefinitiveStripeRejection,
   isDefinitiveDatabaseRejection,
   isConnectedAccountGoneError,
+  isConnectedAccountAccessDeniedError,
   ConnectedAccountGoneError,
   AccountOperationBlockedError,
   withdrawalAccountMatches,
@@ -700,6 +701,13 @@ function mapPlatformError(error: unknown): {
  * Retrieves a connected account, returning null only when Stripe explicitly
  * reports that the account does not exist. Ambiguous permission errors fail
  * closed because they may indicate revoked application access to a live account.
+ *
+ * A deleted Express account does not answer GET /v1/accounts/:id with "No such
+ * account": it answers with the ambiguous permission error. Account-link
+ * creation, which names the account in the request body instead, does answer
+ * "No such account" for a deleted account (issue #1108). So when the retrieve
+ * is denied, ask that second question before giving up; a definite "No such
+ * account" is the same proof the other routes already accept.
  */
 async function retrieveConnectedAccount(
   stripe: Stripe,
@@ -708,10 +716,33 @@ async function retrieveConnectedAccount(
   try {
     return await stripe.accounts.retrieve(accountId);
   } catch (err) {
-    if (!isConnectedAccountGoneError(err, accountId)) throw err;
+    if (!isConnectedAccountGoneError(err, accountId) &&
+      !(isConnectedAccountAccessDeniedError(err, accountId) &&
+        await stripeSaysAccountMissing(stripe, accountId))) {
+      throw err;
+    }
     await stripe.balance.retrieve();
     console.warn('[connect] stored connected account is no longer reachable', { accountId });
     return null;
+  }
+}
+
+/**
+ * True only when Stripe answers an account-link request for this account with
+ * "No such account". Any other outcome, a link included, means the account may
+ * still exist, so the caller keeps failing closed. A link created here is never
+ * returned to anyone and expires on its own.
+ */
+async function stripeSaysAccountMissing(stripe: Stripe, accountId: string): Promise<boolean> {
+  try {
+    await stripe.accountLinks.create({
+      account: accountId, type: 'account_onboarding',
+      refresh_url: `${CONNECT_LINK_BASE_URL}/wallet/connect/refresh`,
+      return_url: `${CONNECT_LINK_BASE_URL}/wallet/connect/return`,
+    });
+    return false;
+  } catch (probeErr) {
+    return isConnectedAccountGoneError(probeErr, accountId);
   }
 }
 
@@ -1698,6 +1729,27 @@ async function handleConnectRequest(req: Request, guard: WithdrawalGuardContext)
         typeof body.country === 'string' ? body.country.trim().toUpperCase() : '';
       const country = oldAccount?.country ??
         (/^[A-Z]{2}$/.test(requestedCountry) ? requestedCountry : 'US');
+      if (!oldAccount) {
+        // Reconciliation flags an account it cannot read as
+        // stripe_account_unreadable, and any open warning blocks replacement.
+        // Stripe has just confirmed this account no longer exists, which
+        // explains that finding, so close it. Only that finding type, only for
+        // this account: every other finding still blocks.
+        const { error: findingError } = await supabase.from('reconciliation_findings')
+          .update({
+            resolved_at: new Date().toISOString(),
+            resolution: 'Stripe reports the connected account no longer exists; hunter is replacing it.',
+          })
+          .eq('finding_type', 'stripe_account_unreadable')
+          .eq('user_id', userId)
+          .eq('details->>accountId', profile.stripe_connect_account_id)
+          .is('resolved_at', null);
+        if (findingError) {
+          console.warn('[connect/prepare-account-replacement] could not close unreadable-account finding', {
+            userId, error: findingError.message,
+          });
+        }
+      }
       const { data, error } = await supabase.rpc('begin_connect_account_replacement', {
         p_user_id: userId, p_account_id: profile.stripe_connect_account_id,
         p_country: country, p_manual_payouts: CONNECT_MANUAL_PAYOUTS,
