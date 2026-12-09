@@ -15,6 +15,7 @@
  */
 
 import { Platform } from 'react-native';
+import { isGoogleConfigErrorCode } from './google-native';
 
 export type SocialAuthMethod = 'google' | 'apple';
 
@@ -64,7 +65,8 @@ export function describeAuthError(error: unknown): {
 
 /**
  * The message shown after a failed social sign-in. Every message says what to
- * do next: try again, or use email.
+ * do next: try again, or use email. A Google configuration error (see
+ * isGoogleConfigErrorCode) cannot succeed on retry, so it points to email only.
  */
 export function socialAuthRetryMessage(
   method: SocialAuthMethod,
@@ -81,6 +83,9 @@ export function socialAuthRetryMessage(
   }
   if (method === 'apple') {
     return "Apple sign-in didn't finish. Please tap Continue with Apple to try again. If it keeps happening, check you're signed in to iCloud in Settings, or use email.";
+  }
+  if (isGoogleConfigErrorCode((error as { code?: unknown } | undefined)?.code)) {
+    return 'Google sign-in does not work on this device at this time. Please use email to continue.';
   }
   return 'Google sign-in closed before it finished. Please tap Continue with Google to try again, or use email.';
 }
