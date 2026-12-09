@@ -95,11 +95,15 @@ describe('resumeStepForDraft', () => {
   it('still reopens on Compensation for a draft that only lacks an amount', () => {
     expect(resumeStepForDraft(draft({ ...pinned, amount: 0 }))).toBe(3);
   });
-  it("treats a template's unedited example as an unfinished task", () => {
+  it("counts a template's unedited example as a finished task only under that template", () => {
     const example = 'One 30-minute walk for a friendly lab, Saturday morning';
-    const untouched = draft({ ...pinned, description: example, detailExampleId: 'walk_dog' });
-    expect(resumeStepForDraft(untouched)).toBe(1);
-    expect(incompleteFieldsForStep('Task', untouched)).toEqual(['description']);
+    const untouched = draft({ ...pinned, title: 'Walk my dog', description: example, detailExampleId: 'walk_dog' });
+    expect(resumeStepForDraft(untouched)).toBe(3);
+    expect(incompleteFieldsForStep('Task', untouched)).toEqual([]);
+    // Under a typed title the example describes another job.
+    const retitled = { ...untouched, title: 'Walk my two beagles' };
+    expect(resumeStepForDraft(retitled)).toBe(1);
+    expect(incompleteFieldsForStep('Task', retitled)).toEqual(['description']);
   });
 
   it('moves past Task once the example was edited, even to under 20 letters', () => {
