@@ -27,6 +27,8 @@ import {
 import { useAppTheme } from '../../hooks/use-app-theme';
 import { useAdminMetrics } from '../../hooks/useAdminMetrics';
 import { useAdminPreferences } from '../../lib/admin/adminPreferences';
+import { adminDataClient } from '../../lib/admin/adminDataClient';
+import { legacyIdAttention, type LegacyIdQueueState } from '../../lib/admin/legacyIdQueue';
 import { moderationClient } from '../../lib/admin/moderationClient';
 import { ROUTES } from '../../lib/routes';
 import type { AdminMetrics } from '../../lib/types-admin';
@@ -167,6 +169,13 @@ const NAV_GROUPS: NavGroup[] = [
         icon: 'report',
         route: ROUTES.ADMIN.REPORTS,
       },
+      {
+        id: 'id-verifications',
+        title: 'ID Verifications (legacy)',
+        description: 'Old manual ID submissions. New checks run in the app through Stripe',
+        icon: 'badge',
+        route: ROUTES.ADMIN.VERIFICATIONS,
+      },
     ],
   },
   {
@@ -209,8 +218,19 @@ const NAV_GROUPS: NavGroup[] = [
   },
 ];
 
+interface AttentionItem {
+  id: string;
+  count: number;
+  label: string;
+  /** Replaces "<count> <label>s waiting" (used for "couldn't check" rows). */
+  text?: string;
+  icon: IconName;
+  tone: 'error' | 'warning';
+  onPress: () => void;
+}
+
 /** Queues that mean "an operator has to do something", in priority order. */
-function attentionItems(metrics: AdminMetrics, router: ReturnType<typeof useRouter>) {
+function attentionItems(metrics: AdminMetrics, router: ReturnType<typeof useRouter>): AttentionItem[] {
   return [
     {
       id: 'disputes',
@@ -287,8 +307,40 @@ export default function AdminDashboard() {
     };
   }, []);
 
+  // Legacy manual ID queue (UX-01). Its own read, like moderation above, but a
+  // failure is shown as "couldn't check", never as an empty queue.
+  const [legacyId, setLegacyId] = useState<LegacyIdQueueState>({ kind: 'loading' });
+  useEffect(() => {
+    let cancelled = false;
+    adminDataClient
+      .fetchLegacyIdQueueSummary()
+      .then((summary) => {
+        if (!cancelled) setLegacyId({ kind: 'ok', summary });
+      })
+      .catch(() => {
+        if (!cancelled) setLegacyId({ kind: 'error' });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const attention = useMemo(() => {
-    const base = metrics ? attentionItems(metrics, router) : [];
+    const base: AttentionItem[] = metrics ? attentionItems(metrics, router) : [];
+    const legacy = legacyIdAttention(legacyId);
+    const legacyItems: AttentionItem[] = legacy
+      ? [
+          {
+            id: legacy.id,
+            count: legacy.count,
+            label: legacy.label,
+            text: legacy.text,
+            icon: (legacy.id === 'legacy-id-queue-error' ? 'help-outline' : 'badge') as IconName,
+            tone: legacy.tone,
+            onPress: () => router.push(ROUTES.ADMIN.VERIFICATIONS as never),
+          },
+        ]
+      : [];
     const modItems = [
       moderation.alerts > 0 && {
         id: 'moderation-alerts',
@@ -306,9 +358,9 @@ export default function AdminDashboard() {
         tone: 'warning' as const,
         onPress: () => router.push(ROUTES.ADMIN.MODERATION as never),
       },
-    ].filter(Boolean) as typeof base;
-    return [...modItems, ...base];
-  }, [metrics, moderation, router]);
+    ].filter(Boolean) as AttentionItem[];
+    return [...modItems, ...base, ...legacyItems];
+  }, [metrics, moderation, legacyId, router]);
 
   const go = useCallback((route: string) => router.push(route as never), [router]);
 
@@ -355,7 +407,9 @@ export default function AdminDashboard() {
                       key={item.id}
                       onPress={item.onPress}
                       accessibilityRole="button"
-                      accessibilityLabel={`${item.count} ${item.label}${item.count === 1 ? '' : 's'}`}
+                      accessibilityLabel={
+                        item.text ?? `${item.count} ${item.label}${item.count === 1 ? '' : 's'}`
+                      }
                       style={[
                         styles.attentionRow,
                         {
@@ -369,9 +423,15 @@ export default function AdminDashboard() {
                     >
                       <MaterialIcons name={item.icon} size={22} color={color} />
                       <Text style={[styles.attentionText, { color: theme.text }]}>
-                        <Text style={{ fontWeight: '700' }}>{item.count}</Text>{' '}
-                        {item.label}
-                        {item.count === 1 ? '' : 's'} waiting
+                        {item.text ? (
+                          item.text
+                        ) : (
+                          <>
+                            <Text style={{ fontWeight: '700' }}>{item.count}</Text>{' '}
+                            {item.label}
+                            {item.count === 1 ? '' : 's'} waiting
+                          </>
+                        )}
                       </Text>
                       <MaterialIcons name="chevron-right" size={22} color={color} />
                     </TouchableOpacity>
