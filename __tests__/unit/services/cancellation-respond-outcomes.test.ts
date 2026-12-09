@@ -8,10 +8,11 @@
  *  - PAY-09: "the bounty has been cancelled" only when it was; a refund that
  *    ran before a failed write is reported as issued.
  *  - POS-11: a failed read can be told apart from "no request".
+ *  - #1112: reopening for other hunters reports why the server refused.
  */
 jest.mock('../../../lib/supabase', () => ({
   isSupabaseConfigured: true,
-  supabase: { from: jest.fn() },
+  supabase: { from: jest.fn(), rpc: jest.fn() },
 }));
 jest.mock('../../../lib/utils/error-logger', () => ({
   logger: { error: jest.fn(), warn: jest.fn(), warning: jest.fn(), info: jest.fn(), debug: jest.fn() },
@@ -25,6 +26,7 @@ jest.mock('../../../lib/services/bounty-service', () => ({
 
 import { cancellationService } from '../../../lib/services/cancellation-service';
 import { bountyService } from '../../../lib/services/bounty-service';
+import { analyticsService } from '../../../lib/services/analytics-service';
 import { supabase } from '../../../lib/supabase';
 
 const pending = { id: 'c1', bountyId: 'b1', requesterId: 'h1', requesterType: 'hunter' as const, status: 'pending' as const };
@@ -198,5 +200,66 @@ describe('getCancellationByBountyId', () => {
   it('no request is still null with throwOnError', async () => {
     readChain({ data: null, error: null });
     expect(await cancellationService.getCancellationByBountyId('b1', { throwOnError: true })).toBeNull();
+  });
+});
+
+describe('reopenAfterHunterCancellation (#1112)', () => {
+  function rpcResult(result: { data: unknown; error: unknown }) {
+    const single = jest.fn(async () => result);
+    (supabase.rpc as jest.Mock).mockReturnValue({ single });
+  }
+
+  it('calls the server once and counts the hunter\'s withdrawal', async () => {
+    rpcResult({ data: { id: 'c1', bounty_id: 'b1', requester_id: 'h1', status: 'accepted' }, error: null });
+
+    const outcome = await cancellationService.reopenAfterHunterCancellation('c1', 'Thanks anyway');
+
+    expect(outcome).toEqual({ reopened: true });
+    expect(supabase.rpc).toHaveBeenCalledWith('reopen_bounty_after_hunter_cancellation', {
+      p_cancellation_id: 'c1',
+      p_response_message: 'Thanks anyway',
+    });
+    // Nothing is written from the client: the RPC does the whole change.
+    expect(supabase.from).not.toHaveBeenCalled();
+    expect(cancellationService.updateUserStats).toHaveBeenCalledWith('h1', 'withdrawal');
+    expect(analyticsService.trackEvent).toHaveBeenCalledWith('cancellation_request_answered', {
+      bounty_id: 'b1',
+      cancellation_id: 'c1',
+      answer: 'reopen',
+    });
+  });
+
+  it.each([
+    ['reopen_not_supported_for_card_payment', 'card_payment'],
+    ['reopen_blocked_by_open_dispute', 'dispute_open'],
+    ['reopen_blocked_refund_in_progress', 'refund_in_progress'],
+    ['reopen_blocked_work_submitted', 'work_submitted'],
+    ['reopen_requires_held_escrow', 'no_escrow'],
+  ])('%s is reported as refusal %s', async (message, refusal) => {
+    rpcResult({ data: null, error: { code: 'P0001', message } });
+
+    const outcome = await cancellationService.reopenAfterHunterCancellation('c1');
+
+    expect(outcome).toEqual(expect.objectContaining({ reopened: false, refusal }));
+    expect(cancellationService.updateUserStats).not.toHaveBeenCalled();
+  });
+
+  it('an already answered request is notPending', async () => {
+    rpcResult({ data: null, error: { code: 'P0001', message: 'cancellation_not_pending' } });
+    expect(await cancellationService.reopenAfterHunterCancellation('c1')).toEqual({ reopened: false, notPending: true });
+  });
+
+  it('a server without the function says reopening is unavailable', async () => {
+    rpcResult({ data: null, error: { code: 'PGRST202', message: 'Could not find the function' } });
+    expect(await cancellationService.reopenAfterHunterCancellation('c1')).toEqual(
+      expect.objectContaining({ reopened: false, refusal: 'unavailable' })
+    );
+  });
+
+  it('a dropped connection is unknown, not failed', async () => {
+    rpcResult({ data: null, error: { code: '', message: 'TypeError: Network request failed' } });
+    expect(await cancellationService.reopenAfterHunterCancellation('c1')).toEqual(
+      expect.objectContaining({ reopened: false, unknown: true })
+    );
   });
 });

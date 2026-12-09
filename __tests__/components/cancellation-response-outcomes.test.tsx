@@ -8,6 +8,7 @@
  *  - PAY-09: never "the bounty has been cancelled" when it wasn't; a refund
  *    issued before a failed write is reported as issued.
  *  - POS-12: one answer per tap, however many times it's pressed.
+ *  - #1112: a wallet-funded job can be reopened for other hunters instead.
  */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import React from 'react';
@@ -30,11 +31,15 @@ jest.mock('lib/services/bounty-service', () => ({ bountyService: { getById: (...
 const mockGetRequest = jest.fn();
 const mockAccept = jest.fn();
 const mockReject = jest.fn();
+const mockReopen = jest.fn();
+let mockReopenEnabled = false;
+jest.mock('lib/cancellation/reopen-flag', () => ({ useReopenAfterCancellationEnabled: () => mockReopenEnabled }));
 jest.mock('lib/services/cancellation-service', () => ({
   cancellationService: {
     getCancellationByBountyId: (...a: unknown[]) => mockGetRequest(...a),
     acceptCancellationWithOutcome: (...a: unknown[]) => mockAccept(...a),
     rejectCancellationWithOutcome: (...a: unknown[]) => mockReject(...a),
+    reopenAfterHunterCancellation: (...a: unknown[]) => mockReopen(...a),
   },
 }));
 const mockCancelPayment = jest.fn();
@@ -46,7 +51,7 @@ const mockShowToast = jest.fn();
 jest.mock('../../lib/toast', () => ({ showToast: (...a: unknown[]) => mockShowToast(...a) }));
 jest.mock('lucide-react-native', () => {
   const Icon = () => null;
-  return { ArrowLeft: Icon, AlertCircle: Icon, CheckCircle: Icon, XCircle: Icon, HelpCircle: Icon, Phone: Icon, Mail: Icon, Flag: Icon };
+  return { ArrowLeft: Icon, AlertCircle: Icon, CheckCircle: Icon, XCircle: Icon, HelpCircle: Icon, Phone: Icon, Mail: Icon, Flag: Icon, RotateCcw: Icon };
 });
 
 import CancellationResponseScreen from '../../app/bounty/[id]/cancellation-response';
@@ -70,6 +75,7 @@ function acceptCallingRefund(after: (refunded: boolean) => object) {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockReopenEnabled = false;
   mockGetBounty.mockResolvedValue(JOB);
   mockGetRequest.mockResolvedValue(REQUEST);
   jest.spyOn(Alert, 'alert').mockImplementation(() => {});
@@ -203,5 +209,74 @@ describe('accepting', () => {
       expect(mockShowToast).toHaveBeenCalledWith(expect.objectContaining({ message: 'This request was already answered.' }))
     );
     await waitFor(() => expect(mockGetRequest).toHaveBeenCalledTimes(2));
+  });
+});
+
+describe('reopening for other hunters (#1112)', () => {
+  const WALLET_JOB = { ...JOB, payment_architecture_version: 1, is_for_honor: false };
+
+  beforeEach(() => {
+    mockReopenEnabled = true;
+    mockGetBounty.mockResolvedValue(WALLET_JOB);
+  });
+
+  async function openAndReopen() {
+    render(<CancellationResponseScreen />);
+    fireEvent.press(await screen.findByText('Reopen for other hunters', ALL));
+    await confirmButton('Reopen')();
+  }
+
+  it('reopens without refunding, and says the money is still held', async () => {
+    mockReopen.mockResolvedValue({ reopened: true });
+
+    await openAndReopen();
+
+    expect(mockReopen).toHaveBeenCalledWith('c-1', undefined);
+    expect(mockAccept).not.toHaveBeenCalled();
+    expect(mockRefundEscrow).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(Alert.alert).toHaveBeenCalledWith(
+        'Bounty reopened',
+        "It's open to other hunters again, and your $40.00 is still held for the next one.",
+        expect.any(Array)
+      )
+    );
+  });
+
+  it('a server refusal is explained, not retried', async () => {
+    mockReopen.mockResolvedValue({ reopened: false, refusal: 'work_submitted' });
+
+    await openAndReopen();
+
+    await waitFor(() =>
+      expect(Alert.alert).toHaveBeenCalledWith(
+        "Couldn't reopen the bounty",
+        expect.stringMatching(/already submitted work/),
+        expect.any(Array)
+      )
+    );
+  });
+
+  it('is hidden while the flag is off', async () => {
+    mockReopenEnabled = false;
+    render(<CancellationResponseScreen />);
+    expect(await screen.findByText('Accept Cancellation', ALL)).toBeTruthy();
+    expect(screen.queryByText('Reopen for other hunters', ALL)).toBeNull();
+  });
+
+  it('is hidden for a job paid by card', async () => {
+    mockGetBounty.mockResolvedValue(JOB);
+    render(<CancellationResponseScreen />);
+    expect(await screen.findByText('Accept Cancellation', ALL)).toBeTruthy();
+    expect(screen.queryByText('Reopen for other hunters', ALL)).toBeNull();
+  });
+
+  it('an answered request that reopened the job says so, not "cancelled"', async () => {
+    mockGetBounty.mockResolvedValue({ ...WALLET_JOB, status: 'open', accepted_by: null });
+    mockGetRequest.mockResolvedValue({ ...REQUEST, status: 'accepted', refundAmount: 0 });
+    render(<CancellationResponseScreen />);
+    expect(
+      await screen.findByText('This cancellation request was accepted and the bounty was reopened for other hunters.', ALL)
+    ).toBeTruthy();
   });
 });

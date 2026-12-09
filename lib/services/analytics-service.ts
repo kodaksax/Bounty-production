@@ -606,6 +606,11 @@ export type AnalyticsEvent =
   | 'rating_skipped'
   | 'review_submitted'
   | 'bounty_cancelled'
+  // The poster answered a hunter's cancellation request. `answer` is 'refund'
+  // (accept: escrow back, bounty cancelled), 'reopen' (hunter released, bounty
+  // open again with escrow kept, #1112) or 'reject' (hunter keeps the job).
+  // Fired by lib/services/cancellation-service.ts once the answer is saved.
+  | 'cancellation_request_answered'
   // Fired once a bounty row is actually removed from the poster's active view
   // (hard delete, or a soft delete to status='deleted' when payment records
   // must be preserved). Carries `is_for_honor` and `amount` so a deletion that

@@ -279,6 +279,25 @@ export function describeHunterStage(input: HunterStageInput, now: Date = new Dat
       };
 
     case 'rejected': {
+      // This helper asked to cancel and the poster reopened the job for
+      // others. Checked first: the job may already have a new helper.
+      if (input.requestRejectionSource === 'system_hunter_cancelled') {
+        return {
+          ...base,
+          screenId: 'X.1',
+          stageKey: 'not_chosen',
+          side: 'offered',
+          step: JOB_STEP.choosing,
+          stage: 'Not going ahead',
+          now: 'You left this job.',
+          means: `${Poster} accepted your cancellation and reopened it for other hunters.`,
+          money: { kind: 'none', text: 'Nothing was charged to you.' },
+          after: null,
+          primary: action('find_work', 'Find more work', 'primary'),
+          secondary: [action('remove', 'Remove from my list', 'text')],
+          show: NO_BLOCKS,
+        };
+      }
       // Someone else was hired: the job names its helper, or has moved past
       // choosing. A hire closes the other offers as 'system_bounty_closed',
       // the same source as a cancel, so the source alone can't tell them apart.

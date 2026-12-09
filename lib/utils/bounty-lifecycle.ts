@@ -903,7 +903,9 @@ function resolveHunter(args: {
           explanation:
             requestRejectionSource === 'system_bounty_closed'
               ? 'This bounty is no longer available, so your application closed automatically.'
-              : requestRejectionSource === 'system_poster_absent'
+              : requestRejectionSource === 'system_hunter_cancelled'
+                ? `${poster} accepted your cancellation and reopened the bounty for other hunters.`
+                : requestRejectionSource === 'system_poster_absent'
                 ? `${poster} hasn't been active on Bounty, so your application closed automatically. This wasn't a rejection.`
                 : `${poster} didn't make a decision in time, so your application closed automatically. This wasn't a rejection.`,
           nextStep: 'There are other bounties open now.',

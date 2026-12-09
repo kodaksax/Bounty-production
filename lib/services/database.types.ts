@@ -191,7 +191,7 @@ export type BountyRequest = {
   user_id?: string | null;  // legacy column; prefer hunter_id
   status: "pending" | "accepted" | "rejected";
   // Who/what rejected it. Any system_* value means no poster decision was made.
-  rejection_source?: "poster" | "system_expiry" | "system_bounty_closed" | "system_poster_absent" | null;
+  rejection_source?: "poster" | "system_expiry" | "system_bounty_closed" | "system_poster_absent" | "system_hunter_cancelled" | null;
   message?: string | null;  // optional pitch/cover message from the hunter
   // Server-stamped at application time (SBA-02). Whole miles from the hunter
   // to the job's approximate point; 0 = under 1 mile; null = online job or a
