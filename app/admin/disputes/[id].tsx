@@ -158,8 +158,8 @@ export default function AdminDisputeDetailScreen() {
     try {
       const success = await disputeService.escalateDispute(data.dispute.id, 'Escalated by admin via UI');
       if (success) {
-        // Not "admins notified": the admin_notifications table the service
-        // writes to does not exist, so no notification is delivered.
+        // The page to admins is sent by the trigger on bounty_disputes.escalated
+        // (20261208130000), not by this screen, so the copy stays about the flag.
         Alert.alert('Escalated', 'Dispute marked as escalated.');
         loadDisputeDetails();
       } else {
