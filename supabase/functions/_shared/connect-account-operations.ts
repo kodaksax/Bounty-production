@@ -81,6 +81,19 @@ export function isConnectedAccountGoneError(error: unknown, accountId: string): 
   return message.includes(accountId) && /\bno such account\b/i.test(message);
 }
 
+/**
+ * True when Stripe refuses access to this specific connected account. On its
+ * own this is ambiguous (deleted account, or revoked application access to a
+ * live one); callers must get a definite "No such account" before treating the
+ * account as gone.
+ */
+export function isConnectedAccountAccessDeniedError(error: unknown, accountId: string): boolean {
+  const e = error as { type?: string; message?: string; raw?: { message?: string } } | null;
+  if (e?.type !== 'StripePermissionError') return false;
+  const message = e?.message ?? e?.raw?.message ?? '';
+  return message.includes(accountId) && /does not have access to account/i.test(message);
+}
+
 export function isDefinitiveDatabaseRejection(error: unknown): boolean {
   return ['23505', '23514', 'P0001', 'P0002'].includes(
     (error as { code?: string } | null)?.code ?? ''
