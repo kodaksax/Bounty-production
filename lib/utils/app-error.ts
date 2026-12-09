@@ -185,6 +185,12 @@ export function isUserCancellation(error: unknown): boolean {
   return /\b(user (cancel+ed|canceled|aborted)|cancel+ed by (the )?user)\b/i.test(str(error));
 }
 
+/** PostgREST could not find the RPC (not deployed to this database yet). */
+export function isMissingFunction(error: unknown): boolean {
+  const code = String((error as { code?: unknown } | null)?.code ?? '');
+  return code === 'PGRST202' || code === '42883';
+}
+
 /** Timeouts, aborts and dropped connections: the server's answer never arrived. */
 export function isTransportFailure(error: unknown): boolean {
   if (!error) return false;

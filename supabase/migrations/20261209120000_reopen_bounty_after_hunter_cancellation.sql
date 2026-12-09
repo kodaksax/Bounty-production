@@ -24,7 +24,9 @@
 --       accepted_request_id cleared;
 --     * the escrow stays exactly where it is;
 --     * a bounty.reopened row is written to bounty_events and the hunter is
---       told they were released.
+--       told they were released. It sits beside the generic
+--       bounty.status_changed row the bounties trigger writes, and carries
+--       what that one can't: the cancellation and the departed hunter.
 --
 -- MONEY
 -- -----
@@ -173,7 +175,6 @@ BEGIN
   END IF;
 
   IF v_bounty.status::text <> 'cancellation_requested'
-     OR v_bounty.accepted_by IS NULL
      OR v_cancel.requester_type IS DISTINCT FROM 'hunter'
      OR v_cancel.requester_id IS DISTINCT FROM v_bounty.accepted_by
   THEN

@@ -512,8 +512,10 @@ function CancellationResponseScreen() {
     const isAccepted = cancellation.status === 'accepted';
     const isRejected = cancellation.status === 'rejected';
     const isDisputed = cancellation.status === 'disputed';
-    // Reopening records the answer as accepted with nothing refunded.
-    const isReopened = isAccepted && cancellation.refundAmount != null && Number(cancellation.refundAmount) === 0;
+    // Reopening records the answer as accepted with nothing refunded, and
+    // leaves the bounty live rather than cancelled.
+    const isReopened =
+      isAccepted && cancellation.refundAmount != null && Number(cancellation.refundAmount) === 0 && bounty.status !== 'cancelled';
     
     return (
       <View className="flex-1 items-center justify-center p-6" style={{ backgroundColor: theme.background }}>

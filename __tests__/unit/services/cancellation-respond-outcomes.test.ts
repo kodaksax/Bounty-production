@@ -256,10 +256,9 @@ describe('reopenAfterHunterCancellation (#1112)', () => {
     );
   });
 
-  it('a dropped connection is unknown, not failed', async () => {
-    rpcResult({ data: null, error: { code: '', message: 'TypeError: Network request failed' } });
-    expect(await cancellationService.reopenAfterHunterCancellation('c1')).toEqual(
-      expect.objectContaining({ reopened: false, unknown: true })
-    );
+  it('any other failure passes its error on for the screen to classify', async () => {
+    const dropped = { code: '', message: 'TypeError: Network request failed' };
+    rpcResult({ data: null, error: dropped });
+    expect(await cancellationService.reopenAfterHunterCancellation('c1')).toEqual({ reopened: false, error: dropped });
   });
 });

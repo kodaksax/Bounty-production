@@ -1,7 +1,7 @@
 import { isSupabaseConfigured, supabase } from 'lib/supabase';
 import { logger } from 'lib/utils/error-logger';
 import type { BountyCancellation } from '../types';
-import { isTransportFailure } from '../utils/app-error';
+import { isMissingFunction, isTransportFailure } from '../utils/app-error';
 import { analyticsService } from './analytics-service';
 import { bountyService } from './bounty-service';
 import type { Bounty } from './database.types';
@@ -71,8 +71,6 @@ export interface ReopenAfterCancellationOutcome {
   /** The request was already answered; nothing was done here. */
   notPending?: boolean;
   refusal?: ReopenRefusal;
-  /** The reopen may have been saved before the connection dropped. */
-  unknown?: boolean;
   error?: unknown;
 }
 
@@ -549,20 +547,19 @@ export const cancellationService = {
         .single();
 
       if (error) {
-        const code = String((error as { code?: unknown }).code ?? '');
         const message = String((error as { message?: unknown }).message ?? '');
         if (message.includes('cancellation_not_pending')) {
           return { reopened: false, notPending: true };
         }
         const refusal = REOPEN_REFUSALS.find(([marker]) => message.includes(marker))?.[1];
         if (refusal) {
-          return { reopened: false, refusal, error };
+          return { reopened: false, refusal };
         }
-        if (code === 'PGRST202' || code === '42883') {
-          return { reopened: false, refusal: 'unavailable', error };
+        if (isMissingFunction(error)) {
+          return { reopened: false, refusal: 'unavailable' };
         }
         logger.error('Error reopening bounty after cancellation', { error, cancellationId });
-        return { reopened: false, unknown: isTransportFailure(error), error };
+        return { reopened: false, error };
       }
 
       const row = data as { bounty_id: string | number; requester_id: string };
@@ -573,7 +570,7 @@ export const cancellationService = {
     } catch (err) {
       const error = err instanceof Error ? err : new Error('Unknown error');
       logger.error('Error in reopenAfterHunterCancellation', { cancellationId, error: { message: error.message } });
-      return { reopened: false, unknown: isTransportFailure(err), error: err };
+      return { reopened: false, error: err };
     }
   },
 
@@ -582,15 +579,11 @@ export const cancellationService = {
     cancellationId: string,
     answer: 'reopen' | 'refund' | 'reject'
   ): Promise<void> {
-    try {
-      await analyticsService.trackEvent('cancellation_request_answered', {
-        bounty_id: String(bountyId),
-        cancellation_id: cancellationId,
-        answer,
-      });
-    } catch {
-      // The answer is recorded even if analytics tracking fails.
-    }
+    await analyticsService.trackEvent('cancellation_request_answered', {
+      bounty_id: String(bountyId),
+      cancellation_id: cancellationId,
+      answer,
+    });
   },
 
   /**
