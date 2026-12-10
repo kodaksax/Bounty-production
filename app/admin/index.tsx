@@ -238,6 +238,7 @@ const WINDOW_LABEL = Object.fromEntries(OVERVIEW_WINDOWS.map((w) => [w.id, w.lab
 const ATTENTION_ROUTES: Record<string, string> = {
   disputes: ROUTES.ADMIN.DISPUTES,
   reconciliation: ROUTES.ADMIN.BALANCE_RECONCILIATION,
+  'listing-findings': ROUTES.ADMIN.BALANCE_RECONCILIATION,
   'ops-alerts': ROUTES.ADMIN.COMMAND_CENTER,
   'moderation-alerts': ROUTES.ADMIN.MODERATION,
   'payment-failures': ROUTES.ADMIN.COMMAND_CENTER,

@@ -260,7 +260,9 @@ describe('reconciliation edge function wiring', () => {
   });
 
   it('alerts when a run report cannot be written', () => {
-    expect(indexSource).toContain("const { error: reportWriteErr } = await supabase.from('reconciliation_reports').insert(");
+    expect(indexSource).toContain("let { error: reportWriteErr } = await supabase.from('reconciliation_reports').insert(reportRow);");
+    // FIN-09: what the run compared is stored with the report.
+    expect(indexSource).toMatch(/compared_items: comparedItems,\s*accounts_checked: accountsChecked,/);
     expect(indexSource).toMatch(/if \(reportWriteErr\) \{\s*[\s\S]{0,200}alert\('CRITICAL', 'reconciliation_report_write_failed'/);
   });
 });

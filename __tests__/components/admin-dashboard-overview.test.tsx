@@ -59,7 +59,7 @@ function overview(broken: string[] = []) {
   };
   for (const m of [
     'open_disputes', 'pending_reports', 'moderation_queue', 'moderation_alerts', 'ops_alerts',
-    'ops_alerts_failing', 'ops_alerts_cleared', 'id_reviews', 'review_queue', 'reconciliation_findings', 'reconciliation_critical',
+    'ops_alerts_failing', 'ops_alerts_cleared', 'id_reviews', 'review_queue', 'reconciliation_findings', 'reconciliation_critical', 'reconciliation_open_total', 'listing_findings',
     'pending_withdrawals', 'payment_failures', 'payout_failures', 'failed_withdrawals',
     'webhook_failures', 'webhook_backlog', 'suspicious_listings', 'suspicious_offers',
   ]) {
@@ -133,6 +133,15 @@ test('only cleared ops alerts leave the band clear', async () => {
   mockFetchOverview.mockResolvedValue(o);
   const screen = render(<AdminDashboard />);
   await screen.findByText(/Nothing waiting. Checked:/);
+});
+
+test('listing problems are their own warning, not money (FIN-09)', async () => {
+  const o = overview();
+  o.metrics.listing_findings = { value: 2 };
+  mockFetchOverview.mockResolvedValue(o);
+  const screen = render(<AdminDashboard />);
+  await screen.findByLabelText('2 listing problems (no map point or no nearby helpers)');
+  expect(screen.queryByLabelText(/money finding/)).toBeNull();
 });
 
 test('internal accounts are a muted second number', async () => {

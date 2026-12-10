@@ -103,6 +103,8 @@ export const METRIC_SOURCE: Record<string, string> = {
   review_queue: 'review_queue',
   reconciliation_findings: 'reconciliation',
   reconciliation_critical: 'reconciliation',
+  reconciliation_open_total: 'reconciliation',
+  listing_findings: 'reconciliation',
   pending_withdrawals: 'withdrawals',
   suspicious_listings: 'suspicious',
   suspicious_offers: 'suspicious',
@@ -206,13 +208,15 @@ export interface AttentionItem extends AttentionSpec {
  */
 export const ATTENTION_SPECS: Omit<AttentionSpec, 'route'>[] = [
   { id: 'disputes', metric: 'open_disputes', singular: 'open dispute', plural: 'open disputes', tone: 'error', windowed: false },
-  { id: 'reconciliation', metric: 'reconciliation_findings', singular: 'unresolved reconciliation finding', plural: 'unresolved reconciliation findings', tone: 'error', windowed: false },
+  // Money findings nobody has acknowledged (FIN-09); listing problems are separate and not money.
+  { id: 'reconciliation', metric: 'reconciliation_findings', singular: 'money finding nobody has picked up', plural: 'money findings nobody has picked up', tone: 'error', windowed: false },
   { id: 'ops-alerts', metric: 'ops_alerts_failing', singular: 'failing ops alert', plural: 'failing ops alerts', tone: 'error', windowed: false },
   { id: 'moderation-alerts', metric: 'moderation_alerts', singular: 'moderation alert', plural: 'moderation alerts', tone: 'error', windowed: false },
   { id: 'payment-failures', metric: 'payment_failures', singular: 'Stripe payment failure', plural: 'Stripe payment failures', tone: 'error', windowed: true },
   { id: 'payout-failures', metric: 'payout_failures', singular: 'payout failure', plural: 'payout failures', tone: 'error', windowed: true },
   { id: 'failed-withdrawals', metric: 'failed_withdrawals', singular: 'failed withdrawal', plural: 'failed withdrawals', tone: 'error', windowed: true },
   { id: 'webhook-failures', metric: 'webhook_failures', singular: 'failed Stripe webhook', plural: 'failed Stripe webhooks', tone: 'error', windowed: true },
+  { id: 'listing-findings', metric: 'listing_findings', singular: 'listing problem (no map point or no nearby helpers)', plural: 'listing problems (no map point or no nearby helpers)', tone: 'warning', windowed: false },
   { id: 'review-queue', metric: 'review_queue', singular: 'job in the review queue', plural: 'jobs in the review queue', tone: 'warning', windowed: false },
   { id: 'moderation-queue', metric: 'moderation_queue', singular: 'listing to review', plural: 'listings to review', tone: 'warning', windowed: false },
   { id: 'reports', metric: 'pending_reports', singular: 'pending report', plural: 'pending reports', tone: 'warning', windowed: false },

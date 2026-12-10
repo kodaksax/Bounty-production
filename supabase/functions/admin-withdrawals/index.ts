@@ -1777,18 +1777,36 @@ Deno.serve(async (req: Request) => {
     if (!findingId) {
       return jsonResponse({ error: 'findingId is required' }, 400);
     }
-    const { data: updated, error: ackErr } = await supabase
+    // Acknowledge only (FIN-09): this used to set resolved_at too, so
+    // "acknowledge" closed the finding. It now records that someone has it and
+    // leaves it open; closing is admin_resolve_reconciliation_finding (note
+    // required), or automatic once a withdrawal settles in Stripe. Kept for
+    // app builds that still call this action. An already-acknowledged finding
+    // keeps its first acknowledgement.
+    const { data: existing, error: readErr } = await supabase
       .from('reconciliation_findings')
-      .update({
-        acknowledged_at: new Date().toISOString(),
-        acknowledged_by: adminUser.id,
-        resolution: resolution ?? null,
-        resolved_at: new Date().toISOString(),
-        resolved_by: adminUser.id,
-      })
+      .select('id, acknowledged_at')
       .eq('id', findingId)
-      .select()
       .maybeSingle();
+    if (readErr) {
+      console.error('[admin-withdrawals] Failed to read finding', { findingId, error: readErr });
+      return jsonResponse({ error: 'Failed to acknowledge finding' }, 500);
+    }
+    if (!existing) {
+      return jsonResponse({ error: 'Finding not found' }, 404);
+    }
+    const { data: updated, error: ackErr } = (existing as { acknowledged_at?: string | null }).acknowledged_at
+      ? await supabase.from('reconciliation_findings').select().eq('id', findingId).maybeSingle()
+      : await supabase
+          .from('reconciliation_findings')
+          .update({
+            acknowledged_at: new Date().toISOString(),
+            acknowledged_by: adminUser.id,
+            acknowledge_note: resolution ?? null,
+          })
+          .eq('id', findingId)
+          .select()
+          .maybeSingle();
     if (ackErr) {
       console.error('[admin-withdrawals] Failed to acknowledge finding', { findingId, error: ackErr });
       return jsonResponse({ error: 'Failed to acknowledge finding' }, 500);
