@@ -531,7 +531,7 @@
     { "signature": "apply_refund_tx(uuid,uuid,numeric)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "apply_refund(uuid,numeric,text,text,text,jsonb)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "apply_dispute_loss_transaction(uuid,numeric,text,text,text)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
-    { "signature": "admin_apply_balance_adjustment(uuid,uuid,numeric,text,text,uuid,boolean)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "admin_apply_balance_adjustment(uuid,uuid,numeric,text,text,uuid,boolean,uuid)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "begin_legacy_withdrawal(uuid,numeric,text,text,text,text,numeric,jsonb)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "fail_legacy_withdrawal(uuid,uuid,text,text,jsonb)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "retry_failed_withdrawal(uuid,uuid,numeric)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
