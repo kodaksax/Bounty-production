@@ -115,6 +115,17 @@ describe('social-auth-failure helpers', () => {
     expect(out.error_message).not.toContain('privaterelay');
     expect(out.error_message!.length).toBeLessThanOrEqual(200);
   });
+
+  it('points a Google configuration error to email, not to a retry', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { socialAuthRetryMessage } = require('../../../lib/auth/social-auth-failure');
+    const configError = socialAuthRetryMessage('google', 'prompt', { code: 'google_native_10' });
+    expect(configError).toMatch(/use email/i);
+    expect(configError).not.toMatch(/try again|closed before/i);
+    expect(socialAuthRetryMessage('google', 'prompt', { code: 'google_native_threw' })).toMatch(
+      /closed before it finished/
+    );
+  });
 });
 
 describe('browser Google flow', () => {
@@ -165,22 +176,6 @@ describe('native Google picker on Android', () => {
     expect(failures()[0]).toMatchObject({ prompt_kind: 'native', user_initiated: true });
     expect(result.current.error).toBeNull();
     expect(result.current.loading).toBe(false);
-  });
-
-  it('reports a DEVELOPER_ERROR (SHA-1 mismatch) with its code and a retry message', async () => {
-    nativeSignIn.mockRejectedValue(Object.assign(new Error('DEVELOPER_ERROR'), { code: '10' }));
-    const useSocialAuth = loadHook('android');
-    const { result } = renderHook(() => useSocialAuth());
-    await act(async () => {
-      await result.current.promptGoogleSignIn();
-    });
-    expect(failures()[0]).toMatchObject({
-      error_code: 'google_native_10',
-      prompt_kind: 'native',
-      user_initiated: false,
-    });
-    expect(result.current.error).toMatch(/try again/i);
-    expect(signInWithIdToken).not.toHaveBeenCalled();
   });
 
   it('shows Google with only the web client ID set: the picker never uses the Android one', () => {
@@ -273,5 +268,31 @@ describe('Apple failures say which side failed', () => {
     });
     expect(failures()).toHaveLength(0);
     expect(result.current.error).toBeNull();
+  });
+});
+
+// Last in the file: a configuration error turns Google off for the rest of the
+// module's life (the app session), so it would hide Google in later tests.
+describe('native Google DEVELOPER_ERROR', () => {
+  it('reports the code, points to email, and hides Google for the session', async () => {
+    nativeSignIn.mockRejectedValue(Object.assign(new Error('DEVELOPER_ERROR'), { code: '10' }));
+    const useSocialAuth = loadHook('android');
+    const { result } = renderHook(() => useSocialAuth());
+    expect(result.current.isGoogleConfigured).toBe(true);
+    await act(async () => {
+      await result.current.promptGoogleSignIn();
+    });
+    expect(failures()[0]).toMatchObject({
+      error_code: 'google_native_10',
+      prompt_kind: 'native',
+      user_initiated: false,
+    });
+    expect(result.current.error).toMatch(/use email/i);
+    expect(result.current.error).not.toMatch(/closed before/i);
+    expect(signInWithIdToken).not.toHaveBeenCalled();
+    expect(result.current.isGoogleConfigured).toBe(false);
+
+    const { result: later } = renderHook(() => useSocialAuth());
+    expect(later.current.isGoogleConfigured).toBe(false);
   });
 });

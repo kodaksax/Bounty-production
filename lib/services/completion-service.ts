@@ -215,7 +215,9 @@ export const completionService = {
             ...submission,
             status: 'pending',
             submitted_at: new Date().toISOString(),
-            proof_items: JSON.stringify(submission.proof_items),
+            // The column is jsonb: send the list itself. Stringifying it stored
+            // a JSON string, which server readers count as no proof at all.
+            proof_items: submission.proof_items ?? [],
           })
           .select('*')
           .single();
