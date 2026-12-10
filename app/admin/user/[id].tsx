@@ -107,12 +107,20 @@ export default function AdminUserDetailScreen() {
       if (!user) return;
       setPendingAction('warn');
       try {
-        await adminDataClient.sendWarning({
+        const result = await adminDataClient.sendWarning({
           userId: user.id,
           violationType,
           message: `Your account has received a warning for: ${reasonLabel}. Please review our community guidelines to avoid further action.`,
         });
-        Alert.alert('Warning sent', `A warning was recorded against @${user.username}.`);
+        // "Sent" only when the record AND the notice both landed (COM-01).
+        if (result.notified) {
+          Alert.alert('Warning sent', `@${user.username} was sent a warning and it was recorded.`);
+        } else {
+          Alert.alert(
+            'Warning recorded, not sent',
+            `The warning is on @${user.username}'s record, but they were not notified${result.notifyError ? ` (${result.notifyError})` : ''}. Do not send it again: that would record a second warning.`
+          );
+        }
       } catch (err) {
         Alert.alert(
           'Warning not sent',
@@ -141,12 +149,22 @@ export default function AdminUserDetailScreen() {
       if (!user) return;
       setPendingAction(status);
       try {
-        await adminDataClient.updateUserStatus(user.id, status, reason);
+        const result = await adminDataClient.updateUserStatus(user.id, status, reason);
         // Only reflect the new status once the server confirmed it -- an
         // optimistic flip here would leave an operator believing a ban landed
         // when the Edge Function rejected it.
         setUser((prev) => (prev ? { ...prev, status } : prev));
-        Alert.alert(`User ${verb}`, `@${user.username} has been ${verb.toLowerCase()}.`);
+        // Suspend/ban also notify the person; restoring sends nothing. Never
+        // say they were told unless the notice was written (COM-01).
+        const told = status === 'suspended' || status === 'banned';
+        Alert.alert(
+          `User ${verb}`,
+          told && !result.notified
+            ? `@${user.username} has been ${verb.toLowerCase()}, but they could not be notified${result.notifyError ? ` (${result.notifyError})` : ''}.`
+            : told
+              ? `@${user.username} has been ${verb.toLowerCase()} and was sent a notice.`
+              : `@${user.username} has been ${verb.toLowerCase()}.`
+        );
       } catch (err) {
         Alert.alert(
           'Action failed',
@@ -282,7 +300,11 @@ export default function AdminUserDetailScreen() {
             <AdminRow label="Current balance" value={formatMoney(user.balance)} icon="account-balance-wallet" />
             <AdminRow label="On hold" value={formatMoney(user.balanceOnHold)} icon="lock" />
             <AdminRow label="Total spent" value={money(user.totalSpent)} icon="trending-down" />
-            <AdminRow label="Total earned" value={money(user.totalEarned)} icon="trending-up" />
+            <AdminRow
+              label="Total earned"
+              value={user.totalEarned == null ? '—' : formatMoney(user.totalEarned)}
+              icon="trending-up"
+            />
             <AdminRow
               label="Payouts enabled"
               value={user.payoutsEnabled == null ? '—' : user.payoutsEnabled ? 'Yes' : 'No'}
@@ -296,6 +318,13 @@ export default function AdminUserDetailScreen() {
               last
             />
           </AdminPanel>
+          {user.totalEarned == null ? (
+            <Text style={{ fontSize: 12, color: theme.textSecondary, lineHeight: 18 }}>
+              {user.statsLoaded
+                ? 'Total earned shows — when there is no released payment to add up, or one has no recorded amount.'
+                : "Couldn't check earnings."}
+            </Text>
+          ) : null}
         </AdminSection>
 
         {/* ── Related records — the screen used to have none of these ─── */}

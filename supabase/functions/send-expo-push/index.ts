@@ -8,6 +8,7 @@
 
 // Use an explicit Deno std URL to ensure the Supabase bundler can resolve it
 import { serve } from 'https://deno.land/std@0.203.0/http/server.ts'
+import { secretMatches } from '../_shared/secret-compare.ts'
 
 // This function accepts an arbitrary array of { to, title, body, data } and
 // forwards it verbatim to Expo — there is no per-recipient ownership check,
@@ -28,7 +29,7 @@ serve(async (req) => {
   }
   const authHeader = req.headers.get('Authorization')
   const presentedToken = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : ''
-  if (presentedToken !== SERVICE_ROLE_KEY) {
+  if (!secretMatches(presentedToken, SERVICE_ROLE_KEY)) {
     return new Response('Unauthorized', { status: 401 })
   }
 

@@ -1,0 +1,38 @@
+// Probe for scripts/verify-admin-revocation-mfa-staging.js --edge=admin-auth-probe
+//
+// NOT a production function. To use it on STAGING only:
+//   mkdir supabase/functions/admin-auth-probe
+//   cp scripts/verify-admin-revocation-mfa-staging.probe.ts.txt supabase/functions/admin-auth-probe/index.ts
+//   supabase functions deploy admin-auth-probe --project-ref gwumwpoomwvkjyibdmpj --use-api --no-verify-jwt --yes
+//   node scripts/verify-admin-revocation-mfa-staging.js --edge=admin-auth-probe
+//   supabase functions delete admin-auth-probe --project-ref gwumwpoomwvkjyibdmpj
+//   rm -r supabase/functions/admin-auth-probe
+// It runs the real shared modules in the real Deno runtime against real GoTrue
+// and the live flag, without redeploying (and clobbering) any real function.
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { requireAdmin } from '../_shared/admin-auth.ts'
+import { bearerMatchesSecret, secretMatches } from '../_shared/secret-compare.ts'
+
+const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { 'Content-Type': 'application/json' } })
+
+Deno.serve(async (req: Request) => {
+  const url = new URL(req.url)
+  const key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
+  const presented = (req.headers.get('Authorization') ?? '').replace(/^Bearer /, '')
+  if (url.searchParams.get('mode') === 'service') {
+    // Lengths and booleans only, never the secret.
+    return json({
+      bearer: bearerMatchesSecret(req.headers.get('Authorization'), key),
+      raw: secretMatches(presented, key),
+      strictEq: presented === key,
+      envLen: key?.length ?? 0,
+      presentedLen: presented.length,
+    })
+  }
+  if (url.searchParams.get('mode') === 'pair') {
+    return json({ eq: secretMatches(req.headers.get('x-a'), req.headers.get('x-b')) })
+  }
+  const supabase = createClient(Deno.env.get('SUPABASE_URL')!, key!, { auth: { autoRefreshToken: false, persistSession: false } })
+  const r = await requireAdmin(supabase, req.headers.get('Authorization'))
+  return r.ok ? json({ ok: true, aal: r.claims.aal }) : json(r.body, r.status)
+})
