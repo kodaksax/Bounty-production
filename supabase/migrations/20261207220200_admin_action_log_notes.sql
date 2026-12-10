@@ -28,13 +28,17 @@ CREATE INDEX IF NOT EXISTS idx_admin_action_log_corrects
   ON public.admin_action_log (corrects_action_id)
   WHERE corrects_action_id IS NOT NULL;
 
+-- The list also carries 'release_review_approve' / 'release_review_reject'
+-- from 20261209120000_release_review_hold.sql, so this CHECK and that one are
+-- identical and either migration can be applied after the other without
+-- removing the other's action types.
 ALTER TABLE public.admin_action_log DROP CONSTRAINT IF EXISTS admin_action_log_action_type_check;
 ALTER TABLE public.admin_action_log ADD CONSTRAINT admin_action_log_action_type_check
   CHECK (action_type = ANY (ARRAY[
     'force_retry_withdrawal', 'manual_balance_adjustment', 'mark_externally_settled_withdrawal',
     'reverse_stripe_transfer', 'run_stripe_balance_sync', 'acknowledge_reconciliation_finding',
     'account_status_change', 'role_change', 'id_verification_review', 'clear_earnings_hold',
-    'correction_note'
+    'correction_note', 'release_review_approve', 'release_review_reject'
   ]));
 
 ALTER TABLE public.admin_action_log DROP CONSTRAINT IF EXISTS admin_action_log_note_link_check;
