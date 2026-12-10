@@ -21,7 +21,6 @@ import {
 } from '../../lib/admin/commandCenterClient';
 
 const {
-  mapOverview,
   mapEvent,
   mapAnomaly,
   mapFinancialSummary,
@@ -265,59 +264,7 @@ describe('anomaly mapping', () => {
   });
 });
 
-// ─── Overview ────────────────────────────────────────────────────────────
-
-describe('marketplace overview', () => {
-  test('maps every headline number the founder screen renders', () => {
-    const overview = mapOverview({
-      since: '2026-08-27T12:00:00Z',
-      generated_at: '2026-08-28T12:00:00Z',
-      new_bounties: 4,
-      new_posters: 2,
-      new_hunters: 3,
-      applications: 11,
-      accepts: 5,
-      completions: 2,
-      completed_gmv: '120.50',
-      verified_gmv: '20.00',
-      escrow_held: '75.00',
-      pending_financial_events: 6,
-      payout_failures: 1,
-      suspicious_listings: 3,
-      suspicious_applications: 2,
-      open_anomalies: 61,
-    });
-    expect(overview).toMatchObject({
-      newBounties: 4,
-      newPosters: 2,
-      newHunters: 3,
-      applications: 11,
-      accepts: 5,
-      completions: 2,
-      completedGmv: 120.5,
-      verifiedGmv: 20,
-      escrowHeld: 75,
-      pendingFinancialEvents: 6,
-      payoutFailures: 1,
-      suspiciousListings: 3,
-      suspiciousApplications: 2,
-      openAnomalies: 61,
-    });
-  });
-
-  test('an absent number is zero, never NaN or undefined', () => {
-    const overview = mapOverview({});
-    expect(overview.completedGmv).toBe(0);
-    expect(overview.verifiedGmv).toBe(0);
-    expect(Number.isNaN(overview.payoutFailures)).toBe(false);
-  });
-
-  test('verified GMV is never inflated to match completed GMV', () => {
-    const overview = mapOverview({ completed_gmv: '500', verified_gmv: null });
-    expect(overview.completedGmv).toBe(500);
-    expect(overview.verifiedGmv).toBe(0);
-  });
-});
+// The headline numbers moved to admin_overview(); see admin-overview-client.test.ts.
 
 // ─── Bounty detail ───────────────────────────────────────────────────────
 
@@ -418,23 +365,9 @@ describe('client wiring', () => {
     // admin_assert_role() raises 42501 for a non-admin JWT. The client must
     // not swallow that into a plausible-looking empty dashboard.
     rpc.mockReturnValue(Promise.resolve({ data: null, error: { message: 'admin role required' } }));
-    await expect(commandCenterClient.fetchOverview()).rejects.toThrow('admin role required');
     await expect(commandCenterClient.fetchAnomalies()).rejects.toThrow('admin role required');
     await expect(commandCenterClient.fetchFeed()).rejects.toThrow('admin role required');
     await expect(commandCenterClient.fetchBountyDetail('b1')).rejects.toThrow('admin role required');
     await expect(commandCenterClient.fetchBountyTimeline('b1')).rejects.toThrow('admin role required');
-  });
-
-  test('a null overview payload does not crash the screen', async () => {
-    rpc.mockReturnValue(ok(null));
-    await expect(commandCenterClient.fetchOverview()).resolves.toMatchObject({ newBounties: 0 });
-  });
-
-  test('the overview window is sent as an ISO timestamp', async () => {
-    rpc.mockReturnValue(ok({}));
-    await commandCenterClient.fetchOverview(new Date('2026-08-27T00:00:00Z'));
-    expect(rpc).toHaveBeenCalledWith('admin_marketplace_overview', {
-      p_since: '2026-08-27T00:00:00.000Z',
-    });
   });
 });

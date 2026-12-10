@@ -1,23 +1,35 @@
 // app/admin/index.tsx - Admin Dashboard (operational overview)
 //
-// This screen used to be a 12-item horizontal carousel of undifferentiated
-// icon tiles followed by two stat lists. Reaching "Disputes" meant swiping
-// past six unrelated destinations, nothing indicated which areas needed
-// attention, and the escrow figure was hardcoded to $0.00. It is now an
-// operational overview: an "needs attention" band that only appears when a
-// queue is non-empty, real headline numbers, and destinations grouped by the
-// job being done.
+// Every number on this screen comes from two server-side RPCs,
+// admin_overview() and admin_completion_funnel() (Admin Operations Audit
+// 2026-12-01: DATA-01/02/03/12/14, UX-06). The screen used to count profiles,
+// bounties and wallet rows from the client: RLS limited profiles to the
+// admin's own row, nothing separated internal/test accounts, held money was
+// client arithmetic, and a failed read became 0 and an "all clear".
+//
+// Now:
+//  - every tile states its window, and windows are UTC;
+//  - external accounts are the headline, internal is a muted second number;
+//  - a source that cannot be read says "Couldn't check <source>";
+//  - the attention band is unresolved queues plus failures in the window, and
+//    its empty state names every source it checked;
+//  - all-time totals that drive no action (Bounties, Users, Transactions,
+//    Escrow lifetime, the status breakdown) are gone.
 import { MaterialIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { AdminHeader } from '../../components/admin/AdminHeader';
 import {
-  AdminEmpty,
+  AttentionBandView,
+  CompletionFunnelPanel,
+  OverviewTile,
+} from '../../components/admin/AdminOverviewParts';
+import {
   AdminError,
   AdminErrorBanner,
+  AdminFilterChips,
   AdminLoading,
-  AdminMetricTile,
   AdminPanel,
   AdminScreen,
   AdminSection,
@@ -25,13 +37,18 @@ import {
   withAlpha,
 } from '../../components/admin/AdminUI';
 import { useAppTheme } from '../../hooks/use-app-theme';
-import { useAdminMetrics } from '../../hooks/useAdminMetrics';
+import { useAdminOverview } from '../../hooks/useAdminOverview';
+import {
+  buildAttentionBand,
+  formatUtcRange,
+  metricValue,
+  OVERVIEW_WINDOWS,
+  resolveWindow,
+  type AdminHeldMetric,
+  type OverviewWindowId,
+} from '../../lib/admin/adminOverviewClient';
 import { useAdminPreferences } from '../../lib/admin/adminPreferences';
-import { adminDataClient } from '../../lib/admin/adminDataClient';
-import { legacyIdAttention, type LegacyIdQueueState } from '../../lib/admin/legacyIdQueue';
-import { moderationClient } from '../../lib/admin/moderationClient';
 import { ROUTES } from '../../lib/routes';
-import type { AdminMetrics } from '../../lib/types-admin';
 
 type IconName = keyof typeof MaterialIcons.glyphMap;
 
@@ -80,7 +97,7 @@ const NAV_GROUPS: NavGroup[] = [
       {
         id: 'liquidity-board',
         title: 'Liquidity Board',
-        description: 'Open demand that is stuck: no location, no applications, unopened, no hire, gone-dark posters',
+        description: 'Open demand that is stuck: no location, no offers, unopened, no hire, gone-dark posters',
         icon: 'waves',
         route: ROUTES.ADMIN.LIQUIDITY_BOARD,
       },
@@ -169,13 +186,6 @@ const NAV_GROUPS: NavGroup[] = [
         icon: 'report',
         route: ROUTES.ADMIN.REPORTS,
       },
-      {
-        id: 'id-verifications',
-        title: 'ID Verifications (legacy)',
-        description: 'Old manual ID submissions. New checks run in the app through Stripe',
-        icon: 'badge',
-        route: ROUTES.ADMIN.VERIFICATIONS,
-      },
     ],
   },
   {
@@ -218,59 +228,36 @@ const NAV_GROUPS: NavGroup[] = [
   },
 ];
 
-interface AttentionItem {
-  id: string;
-  count: number;
-  label: string;
-  /** Replaces "<count> <label>s waiting" (used for "couldn't check" rows). */
-  text?: string;
-  icon: IconName;
-  tone: 'error' | 'warning';
-  onPress: () => void;
-}
+const WINDOW_IDS = OVERVIEW_WINDOWS.map((w) => w.id) as OverviewWindowId[];
+const WINDOW_LABEL = Object.fromEntries(OVERVIEW_WINDOWS.map((w) => [w.id, w.label])) as Record<
+  OverviewWindowId,
+  string
+>;
 
-/** Queues that mean "an operator has to do something", in priority order. */
-function attentionItems(metrics: AdminMetrics, router: ReturnType<typeof useRouter>): AttentionItem[] {
-  return [
-    {
-      id: 'disputes',
-      count: metrics.openDisputes,
-      label: 'open dispute',
-      icon: 'gavel' as IconName,
-      tone: 'error' as const,
-      onPress: () => router.push(ROUTES.ADMIN.DISPUTES as never),
-    },
-    {
-      id: 'failed-tx',
-      count: metrics.failedTransactions,
-      label: 'failed transaction',
-      icon: 'error-outline' as IconName,
-      tone: 'error' as const,
-      onPress: () => router.push(ROUTES.ADMIN.WITHDRAWAL_RECOVERY as never),
-    },
-    {
-      id: 'reports',
-      count: metrics.pendingReports,
-      label: 'pending report',
-      icon: 'report' as IconName,
-      tone: 'warning' as const,
-      onPress: () => router.push(ROUTES.ADMIN.REPORTS as never),
-    },
-    {
-      id: 'withdrawals',
-      count: metrics.pendingWithdrawals,
-      label: 'pending withdrawal',
-      icon: 'payments' as IconName,
-      tone: 'warning' as const,
-      onPress: () => router.push(ROUTES.ADMIN.TRANSACTIONS as never),
-    },
-  ].filter((item) => item.count > 0);
-}
+/** Where each attention item goes. Support cases have no admin screen yet. */
+const ATTENTION_ROUTES: Record<string, string> = {
+  disputes: ROUTES.ADMIN.DISPUTES,
+  reconciliation: ROUTES.ADMIN.BALANCE_RECONCILIATION,
+  'listing-findings': ROUTES.ADMIN.BALANCE_RECONCILIATION,
+  'ops-alerts': ROUTES.ADMIN.COMMAND_CENTER,
+  'moderation-alerts': ROUTES.ADMIN.MODERATION,
+  'payment-failures': ROUTES.ADMIN.COMMAND_CENTER,
+  'payout-failures': ROUTES.ADMIN.WITHDRAWAL_RECOVERY,
+  'failed-withdrawals': ROUTES.ADMIN.WITHDRAWAL_RECOVERY,
+  'webhook-failures': ROUTES.ADMIN.COMMAND_CENTER,
+  'review-queue': ROUTES.ADMIN.REVIEW_QUEUE,
+  'moderation-queue': ROUTES.ADMIN.MODERATION,
+  reports: ROUTES.ADMIN.REPORTS,
+  'id-reviews': ROUTES.ADMIN.VERIFICATIONS,
+  withdrawals: ROUTES.ADMIN.TRANSACTIONS,
+};
 
 export default function AdminDashboard() {
   const router = useRouter();
   const { theme } = useAppTheme();
-  const { metrics, isLoading, error, refetch } = useAdminMetrics();
+  const [windowId, setWindowId] = useState<OverviewWindowId>('30d');
+  const { overview, funnel, isLoading, isRefreshing, error, funnelError, refetch } =
+    useAdminOverview(windowId);
   const { preferences } = useAdminPreferences();
 
   // Auto-refresh is an operator preference (Settings -> Console preferences).
@@ -285,93 +272,24 @@ export default function AdminDashboard() {
     return () => clearInterval(timer);
   }, [preferences.autoRefreshSeconds]);
 
-  // Moderation queue depth is fetched independently of the shared metrics
-  // contract so the dashboard degrades silently if the moderation migration
-  // is not applied yet.
-  const [moderation, setModeration] = useState<{ openQueue: number; alerts: number }>({
-    openQueue: 0,
-    alerts: 0,
-  });
-  useEffect(() => {
-    let cancelled = false;
-    moderationClient
-      .fetchMetrics()
-      .then((m) => {
-        if (!cancelled) setModeration({ openQueue: m.openQueue, alerts: m.unacknowledgedAlerts });
-      })
-      .catch(() => {
-        if (!cancelled) setModeration({ openQueue: 0, alerts: 0 });
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  // Legacy manual ID queue (UX-01). Its own read, like moderation above, but a
-  // failure is shown as "couldn't check", never as an empty queue.
-  const [legacyId, setLegacyId] = useState<LegacyIdQueueState>({ kind: 'loading' });
-  useEffect(() => {
-    let cancelled = false;
-    adminDataClient
-      .fetchLegacyIdQueueSummary()
-      .then((summary) => {
-        if (!cancelled) setLegacyId({ kind: 'ok', summary });
-      })
-      .catch(() => {
-        if (!cancelled) setLegacyId({ kind: 'error' });
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  const attention = useMemo(() => {
-    const base: AttentionItem[] = metrics ? attentionItems(metrics, router) : [];
-    const legacy = legacyIdAttention(legacyId);
-    const legacyItems: AttentionItem[] = legacy
-      ? [
-          {
-            id: legacy.id,
-            count: legacy.count,
-            label: legacy.label,
-            text: legacy.text,
-            icon: (legacy.id === 'legacy-id-queue-error' ? 'help-outline' : 'badge') as IconName,
-            tone: legacy.tone,
-            onPress: () => router.push(ROUTES.ADMIN.VERIFICATIONS as never),
-          },
-        ]
-      : [];
-    const modItems = [
-      moderation.alerts > 0 && {
-        id: 'moderation-alerts',
-        count: moderation.alerts,
-        label: 'moderation alert',
-        icon: 'notifications-active' as IconName,
-        tone: 'error' as const,
-        onPress: () => router.push(ROUTES.ADMIN.MODERATION as never),
-      },
-      moderation.openQueue > 0 && {
-        id: 'moderation-queue',
-        count: moderation.openQueue,
-        label: 'listing to review',
-        icon: 'shield' as IconName,
-        tone: 'warning' as const,
-        onPress: () => router.push(ROUTES.ADMIN.MODERATION as never),
-      },
-    ].filter(Boolean) as AttentionItem[];
-    return [...modItems, ...base, ...legacyItems];
-  }, [metrics, moderation, legacyId, router]);
-
   const go = useCallback((route: string) => router.push(route as never), [router]);
 
-  // Hard failure with nothing to show — the only case that takes over the screen.
-  if (error && !metrics) {
+  const band = useMemo(() => buildAttentionBand(overview, ATTENTION_ROUTES), [overview]);
+  const range = overview
+    ? formatUtcRange(overview.window.from, overview.window.to)
+    : (() => {
+        const w = resolveWindow(windowId);
+        return formatUtcRange(w.from, w.to);
+      })();
+  const windowTitle = `${WINDOW_LABEL[windowId]} · ${range}`;
+
+  if (error && !overview) {
     return (
       <AdminScreen>
         <AdminHeader title="Dashboard" backFallback={ROUTES.TABS.BOUNTY_APP} />
         <AdminError
           title="Couldn't load the dashboard"
-          message="The platform metrics could not be read. This usually means the session expired or the database is unreachable."
+          message="admin_overview could not be read. This usually means the session expired, the account is not an admin, or the migration is not applied in this environment."
           detail={error}
           onRetry={refetch}
         />
@@ -379,154 +297,131 @@ export default function AdminDashboard() {
     );
   }
 
+  const held = overview?.metrics.held as AdminHeldMetric | undefined;
+  const removed = metricValue(overview, 'removed_by_moderation');
+  const inProgress = metricValue(overview, 'in_progress_now');
+  const unopened = metricValue(overview, 'offers_unopened_24h');
+  const notVerified = metricValue(overview, 'completed_not_verified');
+
   return (
     <AdminScreen>
       <AdminHeader title="Dashboard" backFallback={ROUTES.TABS.BOUNTY_APP} />
+      <AdminFilterChips
+        options={WINDOW_IDS}
+        value={windowId}
+        onChange={setWindowId}
+        labelFor={(id) => WINDOW_LABEL[id]}
+      />
       {/* A refresh that fails while data is already on screen degrades to a
           banner rather than replacing good rows with an error page. */}
-      {error && metrics ? <AdminErrorBanner message={error} onRetry={refetch} /> : null}
+      {error && overview ? <AdminErrorBanner message={error} onRetry={refetch} /> : null}
 
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={{ padding: theme.spacing.lg, paddingBottom: 48 }}
         refreshControl={
-          <RefreshControl refreshing={isLoading && !!metrics} onRefresh={refetch} tintColor={theme.primary} />
+          <RefreshControl refreshing={isRefreshing} onRefresh={refetch} tintColor={theme.primary} />
         }
       >
-        {isLoading && !metrics ? (
-          <AdminLoading label="Loading platform metrics…" />
-        ) : metrics ? (
+        {isLoading && !overview ? (
+          <AdminLoading label="Loading the overview…" />
+        ) : (
           <>
             {/* ── Needs attention ─────────────────────────────────────── */}
-            {attention.length > 0 ? (
-              <AdminSection title="Needs attention">
-                {attention.map((item) => {
-                  const color = item.tone === 'error' ? theme.error : theme.warning;
-                  return (
-                    <TouchableOpacity
-                      key={item.id}
-                      onPress={item.onPress}
-                      accessibilityRole="button"
-                      accessibilityLabel={
-                        item.text ?? `${item.count} ${item.label}${item.count === 1 ? '' : 's'}`
-                      }
-                      style={[
-                        styles.attentionRow,
-                        {
-                          backgroundColor: withAlpha(color, 0.12),
-                          borderColor: withAlpha(color, 0.35),
-                          borderRadius: theme.radius.lg,
-                          padding: theme.spacing.lg,
-                          marginBottom: theme.spacing.sm,
-                        },
-                      ]}
-                    >
-                      <MaterialIcons name={item.icon} size={22} color={color} />
-                      <Text style={[styles.attentionText, { color: theme.text }]}>
-                        {item.text ? (
-                          item.text
-                        ) : (
-                          <>
-                            <Text style={{ fontWeight: '700' }}>{item.count}</Text>{' '}
-                            {item.label}
-                            {item.count === 1 ? '' : 's'} waiting
-                          </>
-                        )}
-                      </Text>
-                      <MaterialIcons name="chevron-right" size={22} color={color} />
-                    </TouchableOpacity>
-                  );
-                })}
-              </AdminSection>
-            ) : (
-              <AdminSection title="Needs attention">
-                <AdminPanel>
-                  <View style={styles.allClear}>
-                    <MaterialIcons name="check-circle-outline" size={20} color={theme.success} />
-                    <Text style={{ color: theme.textSecondary, fontSize: 14, flex: 1 }}>
-                      No disputes, reports, failed transactions or pending withdrawals.
-                    </Text>
-                  </View>
-                </AdminPanel>
-              </AdminSection>
-            )}
+            <AdminSection
+              title="Needs attention"
+              subtitle={`Queues: unresolved now. Failures: ${range}.`}
+            >
+              <AttentionBandView
+                band={band}
+                windowLabel={WINDOW_LABEL[windowId]}
+                onOpen={go}
+                onRetry={refetch}
+              />
+            </AdminSection>
 
-            {/* ── Headline numbers ────────────────────────────────────── */}
-            <AdminSection title="Marketplace">
+            {/* ── Marketplace, in the window ──────────────────────────── */}
+            <AdminSection title="Marketplace" subtitle={`${windowTitle} · external accounts`}>
               <View style={styles.tiles}>
-                <AdminMetricTile
-                  label="Bounties"
-                  value={metrics.totalBounties}
-                  icon="work"
-                  hint={`${metrics.openBounties} open · ${metrics.inProgressBounties} in progress`}
+                <OverviewTile
+                  overview={overview}
+                  metric="published"
+                  label="Bounties published"
+                  icon="add-circle-outline"
+                  hint={removed == null ? undefined : `${removed.toLocaleString()} removed by moderation`}
                   onPress={() => go(ROUTES.ADMIN.BOUNTIES)}
                 />
-                <AdminMetricTile
-                  label="Users"
-                  value={metrics.totalUsers}
-                  icon="people"
-                  onPress={() => go(ROUTES.ADMIN.USERS)}
-                />
-                <AdminMetricTile
-                  label="Completed"
-                  value={metrics.completedBounties}
+                <OverviewTile overview={overview} metric="offers" label="Offers sent" icon="how-to-reg" />
+                <OverviewTile overview={overview} metric="hires" label="Helpers hired" icon="handshake" />
+                <OverviewTile
+                  overview={overview}
+                  metric="verified_completions"
+                  label="Verified completions"
                   icon="check-circle"
-                  tone="success"
-                />
-                <AdminMetricTile
-                  label="Open applications"
-                  value={metrics.pendingRequests}
-                  icon="how-to-reg"
-                  hint="Awaiting a poster's decision"
+                  tone={(n) => (n > 0 ? 'success' : 'neutral')}
+                  hint={
+                    notVerified == null
+                      ? undefined
+                      : `${notVerified.toLocaleString()} marked completed, not verified (now)`
+                  }
                 />
               </View>
             </AdminSection>
 
-            <AdminSection title="Money">
+            {/* ── Right now ───────────────────────────────────────────── */}
+            <AdminSection title="Right now" subtitle="Live state, not windowed · external accounts">
               <View style={styles.tiles}>
-                {/* Was hardcoded to 0. Both figures are now derived from the
-                    completed wallet ledger. */}
-                <AdminMetricTile
-                  label="Escrow held"
-                  value={formatMoney(metrics.heldEscrowVolume)} 
+                <OverviewTile
+                  overview={overview}
+                  metric="open_now"
+                  label="Open bounties"
+                  icon="work"
+                  hint={inProgress == null ? undefined : `${inProgress.toLocaleString()} in progress`}
+                  onPress={() => go(ROUTES.ADMIN.LIQUIDITY_BOARD)}
+                />
+                <OverviewTile
+                  overview={overview}
+                  metric="offers_waiting"
+                  label="Offers waiting on a poster"
+                  icon="hourglass-empty"
+                  tone={(n) => (n > 0 ? 'warning' : 'neutral')}
+                  hint={unopened == null ? undefined : `${unopened.toLocaleString()} unopened for 24h+`}
+                  onPress={() => go(ROUTES.ADMIN.LIQUIDITY_BOARD)}
+                />
+                <OverviewTile
+                  overview={overview}
+                  metric="held"
+                  label="Money held"
                   icon="lock"
-                  tone="warning"
-                  hint="Currently held for users"
-                />
-                <AdminMetricTile
-                  label="Escrow lifetime"
-                  value={formatMoney(metrics.totalEscrowVolume)}
-                  icon="savings"
-                  hint="All time funded"
-                />
-                <AdminMetricTile
-                  label="Transactions"
-                  value={metrics.totalTransactions}
-                  icon="receipt-long"
-                  onPress={() => go(ROUTES.ADMIN.TRANSACTIONS)}
-                />
-                <AdminMetricTile
-                  label="Failed"
-                  value={metrics.failedTransactions}
-                  icon="error-outline"
-                  tone={metrics.failedTransactions > 0 ? 'error' : 'neutral'}
-                  onPress={() => go(ROUTES.ADMIN.WITHDRAWAL_RECOVERY)}
+                  money
+                  tone={(n) => (n > 0 ? 'warning' : 'neutral')}
+                  hint={
+                    held && metricValue(overview, 'held') != null
+                      ? `wallet ${formatMoney(held.v1)} · Stripe ${formatMoney(held.v2 + held.v3)}`
+                      : undefined
+                  }
+                  onPress={() => go(ROUTES.ADMIN.ANOMALIES)}
                 />
               </View>
             </AdminSection>
 
-            {/* Bounty status breakdown. The old dashboard listed four of the
-                seven statuses, so the per-status rows never summed to the
-                total and cancelled/deleted bounties were invisible. */}
-            <AdminSection title="Bounty status breakdown">
-              <AdminPanel>
-                <StatusLine label="Open" value={metrics.openBounties} total={metrics.totalBounties} />
-                <StatusLine label="In progress" value={metrics.inProgressBounties} total={metrics.totalBounties} />
-                <StatusLine label="Completed" value={metrics.completedBounties} total={metrics.totalBounties} />
-                <StatusLine label="Archived" value={metrics.archivedBounties} total={metrics.totalBounties} />
-                <StatusLine label="Cancelled" value={metrics.cancelledBounties} total={metrics.totalBounties} />
-                <StatusLine label="Deleted" value={metrics.deletedBounties} total={metrics.totalBounties} last />
-              </AdminPanel>
+            {/* ── Central metric ──────────────────────────────────────── */}
+            <AdminSection
+              title="Verified completion"
+              subtitle={`Bounties published ${WINDOW_LABEL[windowId].toLowerCase()} · ${range} · external accounts`}
+            >
+              {funnel ? (
+                <CompletionFunnelPanel funnel={funnel} />
+              ) : funnelError ? (
+                <AdminPanel>
+                  <TouchableOpacity onPress={refetch} accessibilityRole="button" style={styles.inline}>
+                    <MaterialIcons name="help-outline" size={20} color={theme.warning} />
+                    <Text style={{ color: theme.warning, fontSize: 14, flex: 1 }}>
+                      Couldn&apos;t check the completion funnel. Tap to retry.
+                    </Text>
+                  </TouchableOpacity>
+                </AdminPanel>
+              ) : null}
             </AdminSection>
 
             {/* ── Destinations, grouped by responsibility ─────────────── */}
@@ -572,59 +467,9 @@ export default function AdminDashboard() {
               </AdminSection>
             ))}
           </>
-        ) : (
-          <AdminEmpty
-            icon="query-stats"
-            title="No metrics yet"
-            description="Nothing has been recorded on the platform so far."
-            actionLabel="Refresh"
-            onAction={refetch}
-          />
         )}
       </ScrollView>
     </AdminScreen>
-  );
-}
-
-function StatusLine({
-  label,
-  value,
-  total,
-  last,
-}: {
-  label: string;
-  value: number;
-  total: number;
-  last?: boolean;
-}) {
-  const { theme } = useAppTheme();
-  const pct = total > 0 ? Math.round((value / total) * 100) : 0;
-  return (
-    <View
-      style={[
-        styles.statusLine,
-        {
-          paddingVertical: theme.spacing.md,
-          borderBottomWidth: last ? 0 : StyleSheet.hairlineWidth,
-          borderBottomColor: theme.border,
-        },
-      ]}
-    >
-      <Text style={{ fontSize: 14, color: theme.textSecondary, width: 110 }}>{label}</Text>
-      <View style={[styles.bar, { backgroundColor: theme.surfaceSecondary, borderRadius: theme.radius.full }]}>
-        <View
-          style={{
-            width: `${pct}%`,
-            height: '100%',
-            backgroundColor: theme.primary,
-            borderRadius: theme.radius.full,
-          }}
-        />
-      </View>
-      <Text style={{ fontSize: 14, fontWeight: '600', color: theme.text, width: 52, textAlign: 'right' }}>
-        {value.toLocaleString()}
-      </Text>
-    </View>
   );
 }
 
@@ -635,14 +480,7 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: 12,
   },
-  attentionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    borderWidth: 1,
-  },
-  attentionText: { flex: 1, fontSize: 15 },
-  allClear: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  inline: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   navRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -653,15 +491,5 @@ const styles = StyleSheet.create({
     height: 36,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  statusLine: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  bar: {
-    flex: 1,
-    height: 6,
-    overflow: 'hidden',
   },
 });

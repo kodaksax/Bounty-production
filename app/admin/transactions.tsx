@@ -35,6 +35,7 @@ import {
 } from '../../components/admin/AdminUI';
 import { useAppTheme } from '../../hooks/use-app-theme';
 import { useAdminTransactions } from '../../hooks/useAdminTransactions';
+import { releaseFee, releaseFeeLabel } from '../../lib/admin/releaseFee';
 import { ROUTES } from '../../lib/routes';
 import {
   ADMIN_TRANSACTION_STATUSES,
@@ -203,6 +204,7 @@ const TransactionRow = React.memo(function TransactionRow({
   const icon = TYPE_ICONS[item.type] ?? 'swap-horiz';
   // Failed rows earn a visible left edge — they are the ones an operator has
   // to act on, and they used to look identical to every completed row.
+  const fee = item.type === 'release' ? releaseFee(item.amount, item.platformFee, item.createdAt) : null;
   const accent =
     item.status === 'failed' ? theme.error : item.status === 'pending' ? theme.warning : theme.border;
 
@@ -281,6 +283,14 @@ const TransactionRow = React.memo(function TransactionRow({
         <Text style={{ fontSize: 12, color: theme.textDisabled }}>
           {formatRelative(item.createdAt)}
         </Text>
+        {fee ? (
+          <Text
+            style={{ fontSize: 12, color: fee.wrongRate ? theme.warning : theme.textDisabled, fontWeight: fee.wrongRate ? '700' : '400' }}
+            accessibilityLabel={`Platform ${releaseFeeLabel(fee)}`}
+          >
+            {releaseFeeLabel(fee)}
+          </Text>
+        ) : null}
         {item.payoutMethod ? (
           <Text style={{ fontSize: 12, color: theme.textDisabled }}>via {item.payoutMethod}</Text>
         ) : null}
