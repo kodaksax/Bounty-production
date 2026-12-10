@@ -59,148 +59,45 @@ describe('Report Service', () => {
     });
   });
 
-  describe('Admin Notification Creation', () => {
-    it('should create admin notification when reporting a bounty', async () => {
-      const reportChain = createMockQueryChain({ error: null });
-      const notificationChain = createMockQueryChain({ error: null });
+  // SEC-08: the client used to insert into `admin_notifications`, a table that
+  // never existed (the error was swallowed, so no admin was ever told). Admins
+  // are now paged by the AFTER INSERT trigger on public.reports
+  // (20261208130000_admin_notify_on_report_and_dispute_escalation.sql), which
+  // runs for every writer. The service must write only the report.
+  describe('Admin paging is done by a database trigger (SEC-08)', () => {
+    const cases: Array<[string, () => Promise<{ success: boolean }>]> = [
+      ['bounty', () => reportService.reportBounty('bounty-123', 'fraud', 'This is a scam')],
+      ['user', () => reportService.reportUser('user-456', 'harassment', 'Threatening messages')],
+      ['message', () => reportService.reportMessage('msg-789', 'spam', 'Promotional spam')],
+      ['rating', () => reportService.reportRating('rating-1', 'inappropriate', 'Rude')],
+    ];
 
-      let tableCallOrder: string[] = [];
+    it.each(cases)('reporting a %s writes only to `reports`', async (_name, run) => {
+      const reportChain = createMockQueryChain({ error: null });
+      const tables: string[] = [];
       supabase.from.mockImplementation((table: string) => {
-        tableCallOrder.push(table);
-        if (table === 'reports') return reportChain;
-        if (table === 'admin_notifications') return notificationChain;
+        tables.push(table);
         return reportChain;
       });
 
-      const result = await reportService.reportBounty('bounty-123', 'fraud', 'This is a scam');
+      const result = await run();
 
       expect(result.success).toBe(true);
-      expect(tableCallOrder).toContain('reports');
-      expect(tableCallOrder).toContain('admin_notifications');
+      expect(tables).toEqual(['reports']);
+      expect(reportChain.insert).toHaveBeenCalledTimes(1);
     });
 
-    it('should create admin notification when reporting a user', async () => {
+    it('never reaches for the nonexistent admin_notifications table', async () => {
       const reportChain = createMockQueryChain({ error: null });
-      const notificationChain = createMockQueryChain({ error: null });
-
-      let tableCallOrder: string[] = [];
+      const tables: string[] = [];
       supabase.from.mockImplementation((table: string) => {
-        tableCallOrder.push(table);
-        if (table === 'reports') return reportChain;
-        if (table === 'admin_notifications') return notificationChain;
-        return reportChain;
-      });
-
-      const result = await reportService.reportUser('user-456', 'harassment', 'Threatening messages');
-
-      expect(result.success).toBe(true);
-      expect(tableCallOrder).toContain('reports');
-      expect(tableCallOrder).toContain('admin_notifications');
-    });
-
-    it('should create admin notification when reporting a message', async () => {
-      const reportChain = createMockQueryChain({ error: null });
-      const notificationChain = createMockQueryChain({ error: null });
-
-      let tableCallOrder: string[] = [];
-      supabase.from.mockImplementation((table: string) => {
-        tableCallOrder.push(table);
-        if (table === 'reports') return reportChain;
-        if (table === 'admin_notifications') return notificationChain;
-        return reportChain;
-      });
-
-      const result = await reportService.reportMessage('msg-789', 'spam', 'Promotional spam');
-
-      expect(result.success).toBe(true);
-      expect(tableCallOrder).toContain('reports');
-      expect(tableCallOrder).toContain('admin_notifications');
-    });
-
-    it('should set high priority for fraud reports', async () => {
-      const reportChain = createMockQueryChain({ error: null });
-      let capturedNotification: any = null;
-      const notificationChain = {
-        insert: jest.fn().mockImplementation((data: any) => {
-          capturedNotification = data;
-          return Promise.resolve({ error: null });
-        }),
-      };
-
-      supabase.from.mockImplementation((table: string) => {
-        if (table === 'reports') return reportChain;
-        if (table === 'admin_notifications') return notificationChain;
+        tables.push(table);
         return reportChain;
       });
 
       await reportService.reportBounty('bounty-123', 'fraud', 'Scam detected');
 
-      expect(capturedNotification).toBeTruthy();
-      expect(capturedNotification.priority).toBe('high');
-    });
-
-    it('should set high priority for harassment reports', async () => {
-      const reportChain = createMockQueryChain({ error: null });
-      let capturedNotification: any = null;
-      const notificationChain = {
-        insert: jest.fn().mockImplementation((data: any) => {
-          capturedNotification = data;
-          return Promise.resolve({ error: null });
-        }),
-      };
-
-      supabase.from.mockImplementation((table: string) => {
-        if (table === 'reports') return reportChain;
-        if (table === 'admin_notifications') return notificationChain;
-        return reportChain;
-      });
-
-      await reportService.reportUser('user-123', 'harassment', 'Bullying behavior');
-
-      expect(capturedNotification).toBeTruthy();
-      expect(capturedNotification.priority).toBe('high');
-    });
-
-    it('should set normal priority for spam reports', async () => {
-      const reportChain = createMockQueryChain({ error: null });
-      let capturedNotification: any = null;
-      const notificationChain = {
-        insert: jest.fn().mockImplementation((data: any) => {
-          capturedNotification = data;
-          return Promise.resolve({ error: null });
-        }),
-      };
-
-      supabase.from.mockImplementation((table: string) => {
-        if (table === 'reports') return reportChain;
-        if (table === 'admin_notifications') return notificationChain;
-        return reportChain;
-      });
-
-      await reportService.reportBounty('bounty-123', 'spam', 'Promotional content');
-
-      expect(capturedNotification).toBeTruthy();
-      expect(capturedNotification.priority).toBe('normal');
-    });
-
-    it('should not block report submission if notification creation fails', async () => {
-      const reportChain = createMockQueryChain({ error: null });
-      const notificationChain = createMockQueryChain({ error: { message: 'Notification table error' } });
-
-      supabase.from.mockImplementation((table: string) => {
-        if (table === 'reports') return reportChain;
-        if (table === 'admin_notifications') return notificationChain;
-        return reportChain;
-      });
-
-      // Console warn should be called but report should still succeed
-      const consoleSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
-      
-      const result = await reportService.reportBounty('bounty-123', 'fraud', 'Test');
-
-      expect(result.success).toBe(true);
-      
-      consoleSpy.mockRestore();
+      expect(tables).not.toContain('admin_notifications');
     });
   });
 
@@ -308,11 +205,9 @@ describe('Report Service', () => {
 
     it('should successfully submit a bounty report', async () => {
       const reportChain = createMockQueryChain({ error: null });
-      const notificationChain = createMockQueryChain({ error: null });
 
       supabase.from.mockImplementation((table: string) => {
         if (table === 'reports') return reportChain;
-        if (table === 'admin_notifications') return notificationChain;
         return reportChain;
       });
 
@@ -335,11 +230,9 @@ describe('Report Service', () => {
     // failing against the live schema (PostgREST rejects unknown columns).
     it('should insert reporter_id (not user_id) matching the live reports schema', async () => {
       const reportChain = createMockQueryChain({ error: null });
-      const notificationChain = createMockQueryChain({ error: null });
 
       supabase.from.mockImplementation((table: string) => {
         if (table === 'reports') return reportChain;
-        if (table === 'admin_notifications') return notificationChain;
         return reportChain;
       });
 

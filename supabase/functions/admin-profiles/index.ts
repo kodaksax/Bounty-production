@@ -16,6 +16,7 @@
 //              | 'listAccountStatusLog', id?, status?, role?, verificationStatus?, reason? }
 
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { requireAdmin } from '../_shared/admin-auth.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -70,7 +71,8 @@ async function attachStats(
       bountiesAccepted: Number(stat.bounties_accepted ?? 0),
       bountiesCompleted: Number(stat.bounties_completed ?? 0),
       totalSpent: Number(stat.total_spent ?? 0),
-      totalEarned: Number(stat.total_earned ?? 0),
+      // Null means there was nothing to add up. It must not become 0.
+      totalEarned: stat.total_earned == null ? null : Number(stat.total_earned),
     });
   }
 
@@ -83,9 +85,62 @@ async function attachStats(
       bountiesAccepted: 0,
       bountiesCompleted: 0,
       totalSpent: 0,
-      totalEarned: 0,
+      totalEarned: null,
     },
   }));
+}
+
+/** GoTrue has no permanent ban; ~100 years is the conventional stand-in. */
+const BAN_DURATION = '876000h';
+
+type AuthStatusEffect = {
+  /** 'set' on ban, 'cleared' on suspend/restore, null if it was not reached. */
+  ban: 'set' | 'cleared' | null;
+  /** Sessions ended (suspend/ban), 0 on restore, null if not reached. */
+  sessionsRevoked: number | null;
+  error?: string;
+};
+
+/**
+ * SEC-02: make suspend and ban real at the auth level, not only in
+ * profiles.account_status.
+ *
+ *   banned    -> auth.users.banned_until set (refresh and sign-in refused),
+ *                every session ended.
+ *   suspended -> any auth ban cleared, every session ended. On next sign-in
+ *                the app shows the suspended screen (RLS blocks writes).
+ *   active    -> any auth ban cleared.
+ *
+ * Idempotent: repeating the same status re-applies the same state.
+ */
+async function applyAccountStatusToAuth(
+  supabase: SupabaseClient,
+  userId: string,
+  status: 'active' | 'suspended' | 'banned'
+): Promise<AuthStatusEffect> {
+  const result: AuthStatusEffect = { ban: null, sessionsRevoked: null };
+
+  const { error: banError } = await supabase.auth.admin.updateUserById(userId, {
+    ban_duration: status === 'banned' ? BAN_DURATION : 'none',
+  });
+  if (banError) {
+    return { ...result, error: `auth ban update failed: ${banError.message}` };
+  }
+  result.ban = status === 'banned' ? 'set' : 'cleared';
+
+  if (status === 'active') {
+    result.sessionsRevoked = 0;
+    return result;
+  }
+
+  const { data: revoked, error: revokeError } = await supabase.rpc('fn_revoke_user_sessions', {
+    p_user_id: userId,
+  });
+  if (revokeError) {
+    return { ...result, error: `session revoke failed: ${revokeError.message}` };
+  }
+  result.sessionsRevoked = Number(revoked ?? 0);
+  return result;
 }
 
 Deno.serve(async (req: Request) => {
@@ -102,29 +157,13 @@ Deno.serve(async (req: Request) => {
     auth: { autoRefreshToken: false, persistSession: false },
   });
 
-  // Authenticate caller and verify admin role -- identical to admin-withdrawals.
-  const authHeader = req.headers.get('Authorization');
-  if (!authHeader?.startsWith('Bearer ')) {
-    return jsonResponse({ error: 'Missing or invalid authorization header' }, 401);
+  // Authenticate caller and verify admin role. One shared check that matches
+  // public.is_admin() exactly (live record, not banned, aal2 when required).
+  const adminAuth = await requireAdmin(supabase, req.headers.get('Authorization'));
+  if (!adminAuth.ok) {
+    return jsonResponse(adminAuth.body, adminAuth.status);
   }
-  const token = authHeader.substring(7);
-  const {
-    data: { user: adminUser },
-    error: authError,
-  } = await supabase.auth.getUser(token);
-  if (authError || !adminUser) {
-    return jsonResponse({ error: 'Invalid or expired token' }, 401);
-  }
-  const roles = adminUser.app_metadata?.roles;
-  const hasAdminRole = Array.isArray(roles)
-    ? roles.includes('admin')
-    : typeof roles === 'string'
-      ? roles === 'admin'
-      : false;
-  const isAdmin = adminUser.app_metadata?.role === 'admin' || hasAdminRole;
-  if (!isAdmin) {
-    return jsonResponse({ error: 'Forbidden: admin access required' }, 403);
-  }
+  const adminUser = adminAuth.user;
 
   let body: {
     action?: string;
@@ -228,7 +267,10 @@ Deno.serve(async (req: Request) => {
   // Now fully enforced app-wide (RLS + SECURITY DEFINER RPCs + client-side
   // sign-in gate) -- see 20260726000000_enforce_account_status.sql -- and
   // every change is written to admin_action_log for audit purposes (a
-  // `reason` is required for exactly that purpose).
+  // `reason` is required for exactly that purpose). Since SEC-02 (audit
+  // 2026-12-01) the change also reaches auth: ban sets banned_until, suspend
+  // and ban end every session, restore clears the ban. See
+  // applyAccountStatusToAuth above.
   if (action === 'updateStatus') {
     const { id, status, reason } = body;
     if (!id) {
@@ -278,13 +320,21 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ error: 'Failed to update user status' }, 500);
     }
 
+    const auth = await applyAccountStatusToAuth(supabase, id, status);
+
     const { error: logError } = await supabase.from('admin_action_log').insert({
       admin_user_id: adminUser.id,
       action_type: 'account_status_change',
       target_user_id: id,
       reason: reason.trim(),
       result: 'success',
-      metadata: { old_status: oldStatus, new_status: status },
+      metadata: {
+        old_status: oldStatus,
+        new_status: status,
+        auth_ban: auth.ban,
+        sessions_revoked: auth.sessionsRevoked,
+        ...(auth.error ? { auth_error: auth.error } : {}),
+      },
     });
     if (logError) {
       // Non-blocking: the status change already succeeded. Log loudly so
@@ -292,8 +342,24 @@ Deno.serve(async (req: Request) => {
       console.error('[admin-profiles] updateStatus: audit log insert failed', { id, status, error: logError });
     }
 
-    console.log('[admin-profiles] account status updated', { targetUserId: id, status, adminUserId: adminUser.id });
-    return jsonResponse({ id: data.id, status: data.account_status });
+    if (auth.error) {
+      // The status is saved (and enforced by RLS and the app's status gate),
+      // but the auth-level ban or sign-out did not happen. Repeating the same
+      // change is safe and re-applies both.
+      console.error('[admin-profiles] updateStatus: auth enforcement failed', { id, status, error: auth.error });
+      return jsonResponse(
+        {
+          error: 'Status saved, but signing the user out did not finish. Try the same change again.',
+          id: data.id,
+          status: data.account_status,
+          auth,
+        },
+        502
+      );
+    }
+
+    console.log('[admin-profiles] account status updated', { targetUserId: id, status, adminUserId: adminUser.id, auth });
+    return jsonResponse({ id: data.id, status: data.account_status, auth });
   }
 
   // ─── updateRole ─────────────────────────────────────────────────────────

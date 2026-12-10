@@ -23,6 +23,8 @@ import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import Stripe from 'https://esm.sh/stripe@14.21.0?target=deno';
 // @ts-ignore: Allow runtime URL import for Deno/edge function.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { requireAdmin } from '../_shared/admin-auth.ts';
+import { secretMatches } from '../_shared/secret-compare.ts';
 // The pure decision logic, imported rather than copied. Supabase bundles the whole
 // function directory, and relative local imports resolve fine -- eight other functions in
 // this repo already use them (e.g. notifications/index.ts imports './handler.ts',
@@ -182,15 +184,16 @@ serve(async (req: Request) => {
   // JWT. Health is readable by either; running is restricted to cron/admin
   // so a reconciliation pass cannot be triggered as a denial-of-service.
   // ---------------------------------------------------------------------
-  const isCron = !!cronSecret && bearer === cronSecret;
-  let isAdmin = false;
-  if (!isCron && bearer) {
-    const { data: userData } = await supabase.auth.getUser(bearer);
-    const role = (userData?.user?.app_metadata as { role?: string } | undefined)?.role;
-    isAdmin = role === 'admin';
-  }
-  if (!isCron && !isAdmin) {
-    return jsonResponse({ error: 'Unauthorized' }, 401);
+  const isCron = secretMatches(bearer, cronSecret);
+  if (!isCron) {
+    // Same admin check as every other admin function (matches is_admin()).
+    const adminAuth = await requireAdmin(supabase, authHeader);
+    if (!adminAuth.ok) {
+      // A real admin who only needs MFA, or a failed settings read, is told
+      // so; everyone else keeps the uniform 401 this function always gave.
+      if (adminAuth.body.code) return jsonResponse(adminAuth.body, adminAuth.status);
+      return jsonResponse({ error: 'Unauthorized' }, 401);
+    }
   }
 
   // =====================================================================

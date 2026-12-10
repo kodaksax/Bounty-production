@@ -46,6 +46,19 @@ export interface SendWarningParams {
 }
 
 /**
+ * What an admin action that also tells the user actually did. The record (the
+ * warning row, the status change) and the notice are two writes: the UI may
+ * say "sent" only when `notified` is true, and must say "recorded, but not
+ * delivered" otherwise.
+ */
+export interface AdminNoticeResult {
+  /** The send_system_notification call succeeded (in-app row + outbox row). */
+  notified: boolean;
+  /** Why it did not, when it did not. Safe to show an operator. */
+  notifyError?: string;
+}
+
+/**
  * Typed outcomes for an admin moderation action, so the UI can show accurate
  * copy instead of one generic "failed" message. Mirrors the error codes
  * `admin_moderation_transition` raises server-side:
@@ -159,7 +172,9 @@ function mapUser(row: any): AdminUserSummary {
     bountiesAccepted: toNumber(stats?.bountiesAccepted),
     bountiesCompleted: toNumber(stats?.bountiesCompleted),
     totalSpent: toNumber(stats?.totalSpent),
-    totalEarned: toNumber(stats?.totalEarned),
+    // Never $0: nothing to add up arrives as null (or 0 from an older
+    // admin-profiles), and both mean there is no figure to show.
+    totalEarned: toNumber(stats?.totalEarned) > 0 ? toNumber(stats?.totalEarned) : undefined,
     balance: toNumber(row.balance),
     balanceOnHold: toNumber(row.balance_on_hold),
     balanceFrozen: row.balance_frozen === true,
@@ -203,6 +218,41 @@ function mapTransaction(row: any): AdminTransaction {
 const ACTIVE_BOUNTY_STATUSES: AdminBountyStatus[] = ['open', 'in_progress'];
 
 // Admin data client – all methods require an active admin session (enforced by Supabase RLS)
+/**
+ * Tell a user about an admin action through the one supported path,
+ * send_system_notification (in-app notification row + push outbox row). An
+ * admin JWT is allowed to send 'account_warning' / 'account_restricted' (see
+ * 20261013120000_system_notification_caller_guard.sql). Never throws: the
+ * record the caller just wrote must not be reported as failed because the
+ * notice was.
+ */
+async function sendAccountNotice(
+  userId: string,
+  type: 'account_warning' | 'account_restricted',
+  notice: { title: string; body: string; data?: Record<string, unknown> }
+): Promise<AdminNoticeResult> {
+  try {
+    const { error } = await supabase.rpc('send_system_notification', {
+      p_user_id: userId,
+      p_type: type,
+      p_title: notice.title,
+      p_body: notice.body,
+      p_data: notice.data ?? null,
+    });
+    if (error) {
+      console.error('[adminDataClient.sendAccountNotice]', type, error);
+      return { notified: false, notifyError: error.message };
+    }
+    return { notified: true };
+  } catch (err) {
+    console.error('[adminDataClient.sendAccountNotice]', type, err);
+    return {
+      notified: false,
+      notifyError: err instanceof Error ? err.message : 'The notification could not be sent.',
+    };
+  }
+}
+
 export const adminDataClient = {
   // Dashboard and Command Center numbers moved to the admin_overview() RPC
   // (lib/admin/adminOverviewClient.ts). The client-side counts that lived
@@ -529,12 +579,35 @@ export const adminDataClient = {
   // profiles is `auth.uid() = id`, so this failed for a different admin's
   // target user regardless. Now routed through the service-role
   // admin-profiles function, matching every other admin-panel write path.
-  async updateUserStatus(id: string, status: AdminUserSummary['status'], reason: string): Promise<void> {
+  //
+  // Suspend and ban also tell the user (COM-01): before this, the status
+  // changed and the person found out only by being locked out. The status
+  // change is the source of truth; if the notice fails the status still
+  // stands and the result says `notified: false` so the UI does not claim
+  // otherwise. Restoring ('active') sends nothing: there is no allowed
+  // notification type for it.
+  async updateUserStatus(
+    id: string,
+    status: AdminUserSummary['status'],
+    reason: string
+  ): Promise<AdminNoticeResult> {
     const { data, error } = await supabase.functions.invoke('admin-profiles', {
       body: { action: 'updateStatus', id, status, reason },
     });
     if (error) throw new Error(error.message);
     if (data?.error) throw new Error(data.error);
+
+    if (status !== 'suspended' && status !== 'banned') {
+      return { notified: false };
+    }
+    return sendAccountNotice(id, 'account_restricted', {
+      title: status === 'banned' ? 'Your account has been closed' : 'Your account has been suspended',
+      body:
+        status === 'banned'
+          ? 'Your Bounty account was closed for breaking our community guidelines. If you think this is a mistake, contact support from the sign-in screen.'
+          : 'Your Bounty account was suspended for breaking our community guidelines. If you think this is a mistake, contact support from the sign-in screen.',
+      data: { accountStatus: status },
+    });
   },
 
   // Grant or revoke a user's `admin` role. `role: 'admin'` grants; `role:
@@ -552,7 +625,13 @@ export const adminDataClient = {
   },
 
   // Send a guideline warning to a user
-  async sendWarning(params: SendWarningParams): Promise<void> {
+  //
+  // Two writes: the admin_warnings record, then the user's notice
+  // (send_system_notification 'account_warning'). Throws only if the record
+  // fails. Returns `notified: false` when the record exists but the notice
+  // did not go out -- 11 warnings were once recorded with 0 notices because
+  // nothing ever sent one, while the screen said "Warning sent".
+  async sendWarning(params: SendWarningParams): Promise<AdminNoticeResult> {
     const { data: sessionData } = await supabase.auth.getSession();
     const session = sessionData?.session;
     const adminId = session?.user?.id;
@@ -581,6 +660,15 @@ export const adminDataClient = {
       .single();
 
     if (insertError) throw new Error(insertError.message);
+
+    return sendAccountNotice(params.userId, 'account_warning', {
+      title: 'A warning about your account',
+      body: params.message,
+      data: {
+        violationType: params.violationType,
+        ...(params.bountyId ? { bountyId: params.bountyId } : {}),
+      },
+    });
   },
 
   // Fetch transactions (read-only) with filtering, search and pagination.
@@ -653,7 +741,8 @@ export const adminDataClient = {
       id: row.id,
       bountyId: row.bounty_id,
       hunterId: row.hunter_id ?? undefined,
-      hunterUsername: row.hunter_id ? names.get(row.hunter_id) : undefined,
+      hunterUsername: row.hunter_id ? names?.get(row.hunter_id) : undefined,
+      namesUnavailable: names === null,
       posterId: row.poster_id ?? undefined,
       status: row.status ?? 'pending',
       message: row.message ?? undefined,
@@ -691,7 +780,8 @@ export const adminDataClient = {
       id: row.id,
       bountyId: row.bounty_id,
       hunterId: row.hunter_id ?? undefined,
-      hunterUsername: row.hunter_id ? names.get(row.hunter_id) : undefined,
+      hunterUsername: row.hunter_id ? names?.get(row.hunter_id) : undefined,
+      namesUnavailable: names === null,
       message: row.message ?? undefined,
       proofItems: normalizeProofItems(row.proof_items),
       status: row.status ?? 'pending',
@@ -742,8 +832,9 @@ async function attachBountyPosterNames(items: AdminBounty[]): Promise<void> {
 
   const names = await lookupUsernames([...ids]);
   for (const b of items) {
-    b.posterUsername = b.posterUsername ?? (b.user_id ? names.get(b.user_id) : undefined);
-    b.acceptedUsername = b.acceptedBy ? names.get(b.acceptedBy) : undefined;
+    b.namesUnavailable = names === null;
+    b.posterUsername = b.posterUsername ?? (b.user_id ? names?.get(b.user_id) : undefined);
+    b.acceptedUsername = b.acceptedBy ? names?.get(b.acceptedBy) : undefined;
   }
 }
 
@@ -758,27 +849,31 @@ async function attachTransactionLabels(items: AdminTransaction[]): Promise<void>
   }
 
   const [names, titles] = await Promise.all([
-    userIds.size ? lookupUsernames([...userIds]) : Promise.resolve(new Map<string, string>()),
+    lookupUsernames([...userIds]),
     bountyIds.size ? lookupBountyTitles([...bountyIds]) : Promise.resolve(new Map<string, string>()),
   ]);
 
   for (const t of items) {
-    t.fromUsername = t.fromUserId ? names.get(t.fromUserId) : undefined;
-    t.toUsername = t.toUserId ? names.get(t.toUserId) : undefined;
+    t.fromUsername = t.fromUserId ? names?.get(t.fromUserId) : undefined;
+    t.toUsername = t.toUserId ? names?.get(t.toUserId) : undefined;
     t.bountyTitle = t.bountyId ? titles.get(t.bountyId) : undefined;
   }
 }
 
 /**
- * Best-effort username lookup. A missing or restricted profile leaves the id
- * unresolved rather than failing the list -- an operator would rather see a
- * truncated id than an error screen.
+ * Usernames for a set of ids, from `public_profiles`. `profiles` only lets a
+ * user read their own row, so reading it here resolved no name but the admin's.
+ *
+ * Returns null when the read failed, so a screen can say it couldn't check
+ * names instead of showing ids as if those people had none. The list itself
+ * still renders.
  */
-async function lookupUsernames(ids: string[]): Promise<Map<string, string>> {
+async function lookupUsernames(ids: string[]): Promise<Map<string, string> | null> {
   const map = new Map<string, string>();
+  if (ids.length === 0) return map;
   try {
     const { data, error } = await supabase
-      .from('profiles')
+      .from('public_profiles')
       .select('id, username, display_name')
       .in('id', ids);
     if (error) throw error;
@@ -786,8 +881,9 @@ async function lookupUsernames(ids: string[]): Promise<Map<string, string>> {
       const label = row.username ?? row.display_name;
       if (label) map.set(row.id, label);
     }
-  } catch {
-    /* leave ids unresolved */
+  } catch (err) {
+    console.error('[adminDataClient.lookupUsernames]', err);
+    return null;
   }
   return map;
 }
