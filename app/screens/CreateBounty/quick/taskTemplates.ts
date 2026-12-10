@@ -14,8 +14,10 @@ export interface TaskTemplate {
   icon: IconName;
   /** Example answer to "What exactly, and when?" for this template. With the
    * composer-template-details flag on, a template tap writes it into an empty
-   * details field as editable draft text; Next stays disabled until it is
-   * changed (quick/taskDetails.ts). With the flag off it is the placeholder. */
+   * details field as editable draft text and goes on to step 2; under this
+   * template's title it counts as the answer (quick/taskDetails.ts). Keep it
+   * over 20 characters: the server's in-person description rule needs that.
+   * With the flag off it is the placeholder. */
   detailExample: string;
 }
 

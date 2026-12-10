@@ -84,10 +84,11 @@ interface VerifyOnboardingResponse {
   disabledReason?: string | null;
 }
 
-// Stripe's own truth (charges_enabled && payouts_enabled) always wins, even
-// over a "cancelled" browser result — covers the case where the account was
-// already fully onboarded (e.g. a webhook landed between sessions) and the
-// user just closed a redundant onboarding screen.
+// Stripe's own truth always wins over the browser result. Fully onboarded
+// accounts (e.g. a webhook landed between sessions) show success, and
+// submitted details show pending / action-required even when the browser
+// reports a cancel. iOS's auth session never catches the https universal
+// link return, so it reports cancel/dismiss after a real submission too.
 function deriveOutcome(args: {
   browserResultType: BrowserResultType;
   onboarded: boolean;
@@ -95,9 +96,8 @@ function deriveOutcome(args: {
   currentlyDue: string[];
 }): ConnectOnboardingOutcome {
   if (args.onboarded) return 'success';
+  if (args.detailsSubmitted) return args.currentlyDue.length > 0 ? 'action_required' : 'pending';
   if (args.browserResultType !== 'success') return 'cancelled';
-  if (args.currentlyDue.length > 0) return 'action_required';
-  if (args.detailsSubmitted) return 'pending';
   return 'action_required';
 }
 
