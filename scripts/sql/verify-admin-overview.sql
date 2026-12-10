@@ -133,6 +133,8 @@ expected AS (
   UNION ALL SELECT 'moderation_queue', 'value', count(*) FROM public.bounty_moderation WHERE state IN ('flagged', 'under_review')
   UNION ALL SELECT 'moderation_alerts', 'value', count(*) FROM public.moderation_alerts WHERE acknowledged_at IS NULL
   UNION ALL SELECT 'ops_alerts', 'value', count(*) FROM public.ops_alerts WHERE resolved_at IS NULL
+  UNION ALL SELECT 'ops_alerts_failing', 'value', count(*) FROM public.ops_alerts WHERE resolved_at IS NULL AND cleared_at IS NULL
+  UNION ALL SELECT 'ops_alerts_cleared', 'value', count(*) FROM public.ops_alerts WHERE resolved_at IS NULL AND cleared_at IS NOT NULL
   UNION ALL SELECT 'id_reviews', 'value', count(*) FROM public.profiles WHERE id_verification_status = 'pending'
   UNION ALL SELECT 'support_cases', 'value', count(*) FROM public.support_cases WHERE status IN ('open', 'contacted')
   UNION ALL SELECT 'review_queue', 'value', count(*) FROM public.trust_review_queue WHERE status IN ('open', 'in_progress')
