@@ -8,6 +8,12 @@ import { AppModal, useModalContentHeight } from './ui/app-modal';
 import { TrustSafetyNotice } from './ui/trust-safety-notice';
 import { trustSafetyStrings } from '../lib/strings/trust-safety';
 import { detectOffPlatformRisk } from '../lib/utils/off-platform-risk';
+import {
+  APPLICATION_MESSAGE_MAX_LENGTH,
+  checkApplicationMessage,
+  formatMessageCounter,
+  messageLength,
+} from '../lib/utils/application-message-rules';
 import { describeOfferSheet } from '../lib/utils/hunter-stage-copy';
 import { ConsequenceList } from './poster/blocks';
 import { PosterButton } from './poster/poster-button';
@@ -96,9 +102,21 @@ export function ApplicationPitchModal({
   const trimmed = pitch.trim();
   const isForHonor = !!bounty.is_for_honor;
 
-  const canSubmit = requirement !== 'required' || trimmed.length >= PITCH_REQUIRED_MIN_LENGTH;
+  const longEnough = requirement !== 'required' || trimmed.length >= PITCH_REQUIRED_MIN_LENGTH;
+  // Too long, or a phone number / email / link before hiring (#1078). Shown
+  // as they type; the text is never trimmed or rewritten for them.
+  const messageCheck = checkApplicationMessage(pitch);
+  const canSubmit = longEnough && messageCheck.ok;
   // A required pitch the hunter already tried to submit too short.
-  const showRequiredError = showError && !canSubmit;
+  const showRequiredError = showError && !longEnough;
+  // Counted as the server counts (code points): an emoji is one character.
+  const charCount = messageLength(trimmed);
+  const overLimit = charCount > APPLICATION_MESSAGE_MAX_LENGTH;
+  // Under a required pitch's minimum the counter counts toward it; otherwise toward the maximum.
+  const counterText =
+    requirement === 'required' && !longEnough
+      ? `${trimmed.length}/${PITCH_REQUIRED_MIN_LENGTH}`
+      : formatMessageCounter(charCount);
 
   const handleChangeText = (text: string) => {
     setPitch(text);
@@ -115,7 +133,7 @@ export function ApplicationPitchModal({
     // no feedback and no signal.
     if (!canSubmit) {
       setShowError(true);
-      onPitchBlocked?.(trimmed.length);
+      if (!longEnough) onPitchBlocked?.(trimmed.length);
       return;
     }
     if (trimmed.length > 0) {
@@ -183,6 +201,9 @@ export function ApplicationPitchModal({
             {requirement === 'required' && <Text style={styles.requiredTag}>Required</Text>}
           </View>
           <Text style={styles.pitchPrompt}>{prompt}</Text>
+          <Text style={styles.rulesHint} testID="offer-message-rules">
+            {OFFER_COPY.messageRules(APPLICATION_MESSAGE_MAX_LENGTH)}
+          </Text>
           <TextInput
             value={pitch}
             onChangeText={handleChangeText}
@@ -190,28 +211,41 @@ export function ApplicationPitchModal({
             placeholderTextColor={theme.textDisabled}
             multiline
             numberOfLines={2}
-            style={styles.input}
+            scrollEnabled
+            style={[styles.input, !messageCheck.ok && styles.inputError]}
             editable={!isSubmitting}
             accessibilityLabel={OFFER_COPY.pitchLabel}
-            accessibilityHint={prompt}
+            accessibilityHint={`${prompt} ${OFFER_COPY.messageRules(APPLICATION_MESSAGE_MAX_LENGTH)}`}
+            testID="offer-message-input"
           />
-          {detectOffPlatformRisk(pitch) && (
+          <View style={styles.requiredFooter}>
+            {showRequiredError && (
+              <Text style={styles.errorHint} accessibilityRole="alert" accessibilityLiveRegion="assertive">
+                {OFFER_COPY.pitchTooShort(PITCH_REQUIRED_MIN_LENGTH)}
+              </Text>
+            )}
+            <Text
+              style={[styles.counter, (showRequiredError || overLimit) && styles.counterError]}
+              accessibilityLabel={`${charCount} of ${APPLICATION_MESSAGE_MAX_LENGTH} characters`}
+              testID="offer-message-counter"
+            >
+              {counterText}
+            </Text>
+          </View>
+          {!messageCheck.ok ? (
+            <Text
+              style={styles.errorHint}
+              accessibilityRole="alert"
+              accessibilityLiveRegion="assertive"
+              testID="offer-message-error"
+            >
+              {messageCheck.message}
+            </Text>
+          ) : detectOffPlatformRisk(pitch) ? (
             <TrustSafetyNotice message={trustSafetyStrings.profile} urgent />
-          )}
+          ) : null}
           {requirement === 'encouraged' && trimmed.length === 0 && (
             <Text style={styles.encouragedHint}>{OFFER_COPY.pitchEncouraged}</Text>
-          )}
-          {requirement === 'required' && (
-            <View style={styles.requiredFooter}>
-              {showRequiredError && (
-                <Text style={styles.errorHint} accessibilityRole="alert" accessibilityLiveRegion="assertive">
-                  {OFFER_COPY.pitchTooShort(PITCH_REQUIRED_MIN_LENGTH)}
-                </Text>
-              )}
-              <Text style={[styles.counter, showRequiredError && styles.counterError]}>
-                {trimmed.length}/{PITCH_REQUIRED_MIN_LENGTH}
-              </Text>
-            </View>
           )}
           </View>
           <ToldEitherWay text={sheet.toldEitherWay} />
@@ -323,7 +357,9 @@ function makeStyles(theme: AppTheme) {
     },
     input: {
       minHeight: 56,
-      maxHeight: 120,
+      // Starts compact and grows with a long note (up to 1,000 characters),
+      // then scrolls inside, so "Send offer" stays on screen.
+      maxHeight: 220,
       borderWidth: 1,
       borderColor: theme.border,
       borderRadius: 12,
@@ -333,6 +369,15 @@ function makeStyles(theme: AppTheme) {
       color: theme.text,
       textAlignVertical: 'top',
       backgroundColor: theme.surfaceSecondary,
+    },
+    inputError: {
+      borderColor: theme.error,
+    },
+    rulesHint: {
+      fontSize: 14,
+      lineHeight: 20,
+      color: theme.textSecondary,
+      marginBottom: 8,
     },
     encouragedHint: {
       fontSize: 14,

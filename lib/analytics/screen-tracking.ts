@@ -34,7 +34,11 @@
 // the background, so nothing here blocks the UI thread.
 import { screen as posthogScreen } from '../posthog';
 
-export type NavigationSource = 'tab' | 'push' | 'deep_link' | 'back' | 'notification';
+// 'tab' is a tab-bar tap (or another in-app tab switch); 'swipe' is the tab
+// shell's pager settling on a new tab after a horizontal drag. Before
+// 2026-12-07 both were 'tab', so an accidental swipe off the Post tab could
+// not be told from a tap on Home.
+export type NavigationSource = 'tab' | 'swipe' | 'push' | 'deep_link' | 'back' | 'notification';
 
 /**
  * How long a screen must stay on top to count as a view. 750 ms is the
