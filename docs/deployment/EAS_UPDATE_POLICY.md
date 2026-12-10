@@ -107,7 +107,7 @@ The job:
   mismatch means the code being published relies on native code/config the shipped binary doesn't
   have — the fix is a new native build, not a smaller OTA update, and no amount of rollout-percentage
   tuning makes that safe.
-- Checks only the selected platforms, then publishes with `eas update --branch production --environment production --platform <platform> --message "..." --rollout-percentage N --non-interactive --json`.
+- Checks only the selected platforms, then publishes with `eas update --branch production --environment production --platform <platform> --message "..." --non-interactive --json`, adding `--rollout-percentage N` only when N is below 100 (EAS accepts 0-99; a full rollout is the flag left out).
 - Runs on Node 20: `eas update` bundles locally with Metro, and react-native/metro 0.83 require
   Node >= 20.19.4.
 - Records triggering actor, commit SHA, branch, timestamp, channel, rollout percentage, and message
