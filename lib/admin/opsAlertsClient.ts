@@ -50,6 +50,20 @@ export async function fetchOpenOpsAlerts(): Promise<OpsAlert[]> {
   return (data ?? []).map(toOpsAlert);
 }
 
+/**
+ * How many alerts are open right now (not resolved). Throws on any failure so a
+ * caller can say "couldn't check" instead of showing 0.
+ */
+export async function countOpenOpsAlerts(): Promise<number> {
+  const { count, error } = await supabase
+    .from('ops_alerts')
+    .select('id', { count: 'exact', head: true })
+    .is('resolved_at', null);
+  if (error) throw new Error(error.message);
+  if (typeof count !== 'number') throw new Error('No count returned');
+  return count;
+}
+
 export async function acknowledgeOpsAlert(id: string): Promise<void> {
   const { error } = await supabase.rpc('admin_ack_ops_alert', { p_alert_id: id });
   if (error) throw new Error(error.message);

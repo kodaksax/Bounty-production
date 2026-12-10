@@ -6,6 +6,11 @@ import { HUNTER_CAPABILITIES_ENABLED } from '../feature-flags';
 import { isSupabaseConfigured, supabase } from 'lib/supabase';
 import { getAccountStatusErrorMessage } from 'lib/utils/account-status-errors';
 import { APPLICATION_CLOSED_CODE } from 'lib/utils/apply-failure';
+import {
+  APPLICATION_MESSAGE_INVALID_CODE,
+  checkApplicationMessage,
+  describeServerMessageRefusal,
+} from 'lib/utils/application-message-rules';
 import { normalizeError } from 'lib/utils/app-error';
 import { sortApplicantsLocalFirst } from 'lib/utils/applicant-distance';
 import { getApiBase } from 'lib/utils/dev-host';
@@ -623,6 +628,14 @@ export const bountyRequestService = {
         normalizedRequest.hunter_id = normalizedRequest.user_id;
       }
 
+      // Offer-message rules (#1078): the same check the server's trigger
+      // makes, so every caller gets the same words before a round trip. The
+      // text is never rewritten; the caller keeps it for the hunter to fix.
+      const messageCheck = checkApplicationMessage(normalizedRequest.message);
+      if (!messageCheck.ok) {
+        return { success: false, error: messageCheck.message, code: APPLICATION_MESSAGE_INVALID_CODE };
+      }
+
       // Debug: log normalized payload so we can inspect what is sent to backend/Supabase
       if (typeof __DEV__ !== 'undefined' && __DEV__) {
       }
@@ -723,6 +736,12 @@ export const bountyRequestService = {
                 }
               })()
           );
+          // Refused by the offer-message trigger or its length CHECK (an
+          // older client, or a rule this build doesn't know yet).
+          const messageRefusal = describeServerMessageRefusal(pgError);
+          if (messageRefusal) {
+            return { success: false, error: messageRefusal, code: APPLICATION_MESSAGE_INVALID_CODE };
+          }
           const isUniqueViolation =
             pgError?.code === '23505' ||
             /duplicate|unique|unique_bounty_user/i.test(detailedMessage);

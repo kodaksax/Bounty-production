@@ -254,10 +254,13 @@ function LiveStep({
   initial = {},
   onNext = jest.fn(),
   onPatch = jest.fn(),
+  onTemplateAdvance,
 }: {
   initial?: Record<string, unknown>;
   onNext?: () => void;
   onPatch?: (patch: Record<string, unknown>) => void;
+  /** Omitted: a template tap stays on step 1 (as before 2026-12-07). */
+  onTemplateAdvance?: (template: { id: string }) => void;
 }) {
   const [draft, setDraft] = useState<any>({
     title: '',
@@ -276,6 +279,7 @@ function LiveStep({
         setDraft((d: any) => ({ ...d, ...patch }));
       }}
       onNext={onNext}
+      onTemplateAdvance={onTemplateAdvance}
       step={1}
       totalSteps={3}
     />
@@ -285,6 +289,7 @@ function LiveStep({
 const WALK_EXAMPLE = 'One 30-minute walk for a friendly lab, Saturday morning';
 const MOVE_EXAMPLE = 'Carry boxes and a couch up 2 flights, Saturday 10am to 1pm';
 const EXAMPLE_LABEL = 'Example — change it to your task';
+const OWN_EXAMPLE_LABEL = 'Example from the template — edit anything that’s different';
 
 describe('StepTask template example as draft text (composer-template-details)', () => {
   beforeEach(() => {
@@ -292,7 +297,7 @@ describe('StepTask template example as draft text (composer-template-details)', 
     mockTemplateDetailsOn = true;
   });
 
-  it('writes the example into an empty field, focuses it and selects all of it', async () => {
+  it('without onTemplateAdvance: writes the example into an empty field, focuses it and selects all of it', async () => {
     const focused: string[] = [];
     const selections: [number, number][] = [];
     const createNodeMock = (element: React.ReactElement) => ({
@@ -307,7 +312,7 @@ describe('StepTask template example as draft text (composer-template-details)', 
     const field = getByLabelText(DETAIL_LABEL);
     expect(field.props.value).toBe(WALK_EXAMPLE);
     expect(field.props.selectTextOnFocus).toBe(true);
-    expect(getByText(EXAMPLE_LABEL)).toBeTruthy();
+    expect(getByText(OWN_EXAMPLE_LABEL)).toBeTruthy();
     expect(focused).toEqual([DETAIL_LABEL]);
     await waitFor(() => expect(selections).toEqual([[0, WALK_EXAMPLE.length]]));
   });
@@ -335,33 +340,35 @@ describe('StepTask template example as draft text (composer-template-details)', 
     expect(getByLabelText(DETAIL_LABEL).props.value).toBe(MOVE_EXAMPLE);
   });
 
-  it('keeps Next disabled while the details are still the example, and says why when tapped', () => {
+  it("enables Next with the template's own example untouched (Back from step 2)", () => {
     const onNext = jest.fn();
-    const { getByLabelText, getByTestId } = render(<LiveStep onNext={onNext} />);
-    fireEvent.press(getByLabelText('Walk my dog, suggested $20'));
+    const { getByLabelText, getByTestId, getByText } = render(
+      <LiveStep onNext={onNext} initial={{ title: 'Walk my dog', description: `${WALK_EXAMPLE}  `, detailExampleId: 'walk_dog' }} />
+    );
+    expect(getByText(OWN_EXAMPLE_LABEL)).toBeTruthy();
+    expect(nextDisabled(getByLabelText)).toBe(false);
+    expect(getByTestId('step-task-hint')).toHaveTextContent('Location and reward come next');
+    fireEvent.press(getByLabelText('Next'));
+    expect(onNext).toHaveBeenCalledTimes(1);
+  });
 
+  it('keeps Next disabled for an example left under a typed title, and says why', () => {
+    const onNext = jest.fn();
+    const { getByLabelText, getByTestId, getByText, queryByText } = render(<LiveStep onNext={onNext} />);
+    fireEvent.press(getByLabelText('Walk my dog, suggested $20'));
+    fireEvent.changeText(getByLabelText('What do you need done?'), 'Walk my two beagles');
+
+    expect(getByText(EXAMPLE_LABEL)).toBeTruthy();
     expect(nextDisabled(getByLabelText)).toBe(true);
     expect(getByTestId('step-task-hint')).toHaveTextContent('Change the example to continue');
+    // No red line until the field loses focus.
+    expect(queryByText(UNEDITED_EXAMPLE_ERROR)).toBeNull();
+    fireEvent(getByLabelText(DETAIL_LABEL), 'blur');
+    expect(queryByText(UNEDITED_EXAMPLE_ERROR)).toBeTruthy();
 
     fireEvent.press(getByTestId('blocked-tap-capture'));
     expect(onNext).not.toHaveBeenCalled();
     expect(getByTestId('step-task-hint')).toHaveTextContent('Change the example to what you need, and when');
-  });
-
-  it('does not count added spaces as an edit', () => {
-    const { getByLabelText } = render(
-      <LiveStep initial={{ title: 'Walk my dog', description: `${WALK_EXAMPLE}  `, detailExampleId: 'walk_dog' }} />
-    );
-    expect(nextDisabled(getByLabelText)).toBe(true);
-  });
-
-  it('shows no red line at the tap; it waits for the field to lose focus', () => {
-    const { getByLabelText, queryByText } = render(<LiveStep />);
-    fireEvent.press(getByLabelText('Walk my dog, suggested $20'));
-    expect(queryByText(UNEDITED_EXAMPLE_ERROR)).toBeNull();
-
-    fireEvent(getByLabelText(DETAIL_LABEL), 'blur');
-    expect(queryByText(UNEDITED_EXAMPLE_ERROR)).toBeTruthy();
   });
 
   it('enables Next after one edit, even under 20 letters', () => {
@@ -409,6 +416,115 @@ describe('StepTask template example as draft text (composer-template-details)', 
     expect(field.props.placeholder).toBe(WALK_EXAMPLE);
     expect(queryByText(EXAMPLE_LABEL)).toBeNull();
     fireEvent.changeText(field, 'Sunday 8am');
+    expect(nextDisabled(getByLabelText)).toBe(true);
+  });
+});
+
+describe('StepTask template tap advances to step 2 (2026-12-07)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockTemplateDetailsOn = true;
+  });
+
+  it('fills title, category, price and the editable example, then advances once the draft has landed', async () => {
+    const seen: { id: string; title: string; description: string }[] = [];
+    function Probe() {
+      const [draft, setDraft] = useState<any>({ title: '', description: '', amount: 0, isForHonor: false, category: 'other', workType: 'in_person' });
+      return (
+        <StepTask
+          draft={draft}
+          onUpdate={(patch) => setDraft((d: any) => ({ ...d, ...patch }))}
+          onNext={jest.fn()}
+          onTemplateAdvance={(t) => seen.push({ id: t.id, title: draft.title, description: draft.description })}
+          step={1}
+          totalSteps={3}
+        />
+      );
+    }
+    const { getByLabelText } = render(<Probe />);
+
+    fireEvent.press(getByLabelText('Mount my TV, suggested $35'));
+
+    await waitFor(() => expect(seen).toHaveLength(1));
+    // The host is called after the filled-in draft rendered, so it reads it.
+    expect(seen[0]).toEqual({
+      id: 'mount_tv',
+      title: 'Mount my TV',
+      description: '55-inch TV on drywall, mount included, any weekday after 5pm',
+    });
+    expect(mockTrackEvent).toHaveBeenCalledWith('category_selected', expect.objectContaining({ method: 'template', template_id: 'mount_tv' }));
+  });
+
+  it('does not focus the details or open the keyboard on the way out', async () => {
+    const { focused, createNodeMock } = focusRecorder();
+    const onTemplateAdvance = jest.fn();
+    const { getByLabelText } = render(<LiveStep onTemplateAdvance={onTemplateAdvance} />, { createNodeMock });
+
+    fireEvent.press(getByLabelText('Walk my dog, suggested $20'));
+
+    await waitFor(() => expect(onTemplateAdvance).toHaveBeenCalledTimes(1));
+    expect(focused).toEqual([]);
+  });
+
+  it('a rapid second tap does nothing: one patch, one advance', async () => {
+    const onTemplateAdvance = jest.fn();
+    const onPatch = jest.fn();
+    const { getByLabelText } = render(<LiveStep onTemplateAdvance={onTemplateAdvance} onPatch={onPatch} />);
+
+    fireEvent.press(getByLabelText('Walk my dog, suggested $20'));
+    fireEvent.press(getByLabelText('Help me move in, suggested $90'));
+    fireEvent.press(getByLabelText('Walk my dog, suggested $20'));
+
+    await waitFor(() => expect(onTemplateAdvance).toHaveBeenCalledTimes(1));
+    expect(onTemplateAdvance.mock.calls[0][0].id).toBe('walk_dog');
+    expect(onPatch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['Hold my spot in the merch line, suggested $25', 'hold_merch_line'],
+    ['Take lecture notes for me, suggested $20', 'lecture_notes'],
+    ['Help me move in, suggested $90', 'help_move_in'],
+    ['Design an artwork, suggested $100', 'design_artwork'],
+  ])('%s advances', async (label, id) => {
+    const onTemplateAdvance = jest.fn();
+    const { getByLabelText } = render(<LiveStep onTemplateAdvance={onTemplateAdvance} />);
+    fireEvent.press(getByLabelText(label));
+    await waitFor(() => expect(onTemplateAdvance).toHaveBeenCalledTimes(1));
+    expect(onTemplateAdvance.mock.calls[0][0].id).toBe(id);
+  });
+
+  it("keeps the poster's own details and advances when they already pass", async () => {
+    const onTemplateAdvance = jest.fn();
+    const onPatch = jest.fn();
+    const own = 'Two boxes up to the 3rd floor, Sunday after 2pm';
+    const { getByLabelText } = render(
+      <LiveStep initial={{ description: own }} onTemplateAdvance={onTemplateAdvance} onPatch={onPatch} />
+    );
+    fireEvent.press(getByLabelText('Help me move in, suggested $90'));
+    await waitFor(() => expect(onTemplateAdvance).toHaveBeenCalledTimes(1));
+    expect(onPatch.mock.calls[0][0]).not.toHaveProperty('description');
+  });
+
+  it("stays on step 1, on the details, when the poster's own details are too short", async () => {
+    const { focused, createNodeMock } = focusRecorder();
+    const onTemplateAdvance = jest.fn();
+    const { getByLabelText, getByText } = render(
+      <LiveStep initial={{ description: 'abc' }} onTemplateAdvance={onTemplateAdvance} />,
+      { createNodeMock }
+    );
+    fireEvent.press(getByLabelText('Walk my dog, suggested $20'));
+    await waitFor(() => expect(focused).toEqual([DETAIL_LABEL]));
+    expect(onTemplateAdvance).not.toHaveBeenCalled();
+    expect(getByText('17 more letters')).toBeTruthy();
+  });
+
+  it('with the flag off, a template tap stays on step 1 (nothing to advance with)', async () => {
+    mockTemplateDetailsOn = false;
+    const onTemplateAdvance = jest.fn();
+    const { getByLabelText } = render(<LiveStep onTemplateAdvance={onTemplateAdvance} />);
+    fireEvent.press(getByLabelText('Walk my dog, suggested $20'));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(onTemplateAdvance).not.toHaveBeenCalled();
     expect(nextDisabled(getByLabelText)).toBe(true);
   });
 });

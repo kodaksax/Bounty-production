@@ -3,9 +3,17 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { useAppTheme } from '../../../hooks/use-app-theme';
 import type { AppTheme } from '../../../lib/themes/types';
 import { useRouter } from 'expo-router';
-import React, { useMemo } from 'react';
+import Constants from 'expo-constants';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Linking, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { AdminHeader } from '../../../components/admin/AdminHeader';
+import { countOpenOpsAlerts } from '../../../lib/admin/opsAlertsClient';
+import {
+  consoleInfoRows,
+  opsAlertsRow,
+  type OpsAlertCountState,
+} from '../../../lib/admin/supportHub';
+import { SUPPORT_EMAIL } from '../../../lib/constants/support';
 import { ROUTES } from '../../../lib/routes';
 
 interface SupportLink {
@@ -35,30 +43,69 @@ const supportLinks: SupportLink[] = [
   {
     id: 'contact',
     title: 'Contact Support',
-    description: 'Get help from our support team',
+    description: SUPPORT_EMAIL,
     icon: 'email',
-    externalUrl: 'mailto:support@bountyexpo.com',
+    externalUrl: `mailto:${SUPPORT_EMAIL}`,
   },
   {
-    id: 'status',
-    title: 'System Status',
-    description: 'Check platform status and incidents',
+    id: 'ops-alerts',
+    title: 'Open ops alerts',
+    description: 'Job health and edge failures that are still open',
     icon: 'monitor-heart',
-    externalUrl: 'https://status.bountyexpo.com',
+    route: ROUTES.ADMIN.COMMAND_CENTER,
   },
 ];
 
-const quickResources = [
-  { id: 'docs', title: 'Admin Documentation', icon: 'menu-book' },
-  { id: 'api', title: 'API Reference', icon: 'code' },
-  { id: 'changelog', title: 'Release Notes', icon: 'update' },
-  { id: 'security', title: 'Security Guidelines', icon: 'security' },
-];
+// The "Quick Resources" tiles (Admin Documentation, API Reference, Release
+// Notes, Security Guidelines) had no handler and pointed at nothing, and the
+// "Emergency Support" card dialled tel:+1-555-BOUNTY. Both are removed rather
+// than left looking like working links (UX-10).
 
 export default function AdminSupportScreen() {
   const { theme } = useAppTheme();
   const styles = useMemo(() => makeStyles(theme), [theme]);
   const router = useRouter();
+
+  // Real values only (UX-10): what this running app can verify about itself,
+  // and the live count of open ops alerts. A failed read says so; it never
+  // shows 0 or "Operational".
+  const infoRows = useMemo(
+    () =>
+      consoleInfoRows({
+        version: Constants.nativeAppVersion || Constants.expoConfig?.version,
+        build:
+          Constants.nativeBuildVersion ||
+          (Constants.expoConfig as any)?.ios?.buildNumber ||
+          (Constants.expoConfig as any)?.android?.versionCode,
+        environment:
+          process.env.EXPO_PUBLIC_ENVIRONMENT || (Constants.expoConfig?.extra as any)?.APP_ENV,
+        supabaseUrl: process.env.EXPO_PUBLIC_SUPABASE_URL,
+      }),
+    []
+  );
+  const [opsAlerts, setOpsAlerts] = useState<OpsAlertCountState>({ kind: 'loading' });
+  useEffect(() => {
+    let cancelled = false;
+    countOpenOpsAlerts()
+      .then((count) => {
+        if (!cancelled) setOpsAlerts({ kind: 'ok', count });
+      })
+      .catch(() => {
+        if (!cancelled) setOpsAlerts({ kind: 'error' });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  const opsRow = opsAlertsRow(opsAlerts);
+  const opsColor =
+    opsRow.tone === 'ok'
+      ? theme.success
+      : opsRow.tone === 'error'
+        ? theme.error
+        : opsRow.tone === 'warning'
+          ? theme.warning
+          : theme.textSecondary;
 
   const handlePress = (item: SupportLink) => {
     if (item.route) {
@@ -101,60 +148,26 @@ export default function AdminSupportScreen() {
           </View>
         </View>
 
-        {/* Quick Resources */}
+        {/* Admin Info: real values only (UX-10) */}
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Quick Resources</Text>
-          <View style={styles.resourcesGrid}>
-            {quickResources.map((resource) => (
-              <TouchableOpacity key={resource.id} style={styles.resourceCard}>
-                <MaterialIcons name={resource.icon as any} size={24} color={theme.primary} />
-                <Text style={styles.resourceTitle}>{resource.title}</Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-        </View>
-
-        {/* Admin Info */}
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Admin Panel Info</Text>
+          <Text style={styles.sectionTitle}>This app</Text>
           <View style={styles.infoCard}>
-            <View style={styles.infoRow}>
-              <Text style={styles.infoLabel}>Version</Text>
-              <Text style={styles.infoValue}>1.0.0</Text>
-            </View>
-            <View style={styles.infoRow}>
-              <Text style={styles.infoLabel}>Build</Text>
-              <Text style={styles.infoValue}>2024.11.26</Text>
-            </View>
-            <View style={styles.infoRow}>
-              <Text style={styles.infoLabel}>Environment</Text>
-              <Text style={styles.infoValue}>Production</Text>
-            </View>
-            <View style={styles.infoRow}>
-              <Text style={styles.infoLabel}>API Status</Text>
-              <View style={styles.statusBadge}>
-                <View style={styles.statusDot} />
-                <Text style={styles.statusText}>Operational</Text>
+            {infoRows.map((row) => (
+              <View key={row.id} style={styles.infoRow}>
+                <Text style={styles.infoLabel}>{row.label}</Text>
+                <Text style={styles.infoValue}>{row.value}</Text>
               </View>
+            ))}
+            <View style={styles.infoRow}>
+              <Text style={styles.infoLabel}>Open ops alerts</Text>
+              <Text
+                style={[styles.infoValue, { color: opsColor }]}
+                accessibilityLabel={`Open ops alerts: ${opsRow.text}`}
+              >
+                {opsRow.text}
+              </Text>
             </View>
           </View>
-        </View>
-
-        {/* Emergency Contact */}
-        <View style={styles.emergencyCard}>
-          <MaterialIcons name="warning" size={24} color={theme.warning} />
-          <View style={styles.emergencyContent}>
-            <Text style={styles.emergencyTitle}>Emergency Support</Text>
-            <Text style={styles.emergencyText}>
-              For critical issues, contact the on-call engineer
-            </Text>
-          </View>
-          <TouchableOpacity 
-            style={styles.emergencyButton}
-            onPress={() => Linking.openURL('tel:+1-555-BOUNTY')}
-          >
-            <MaterialIcons name="phone" size={20} color={theme.text} />
-          </TouchableOpacity>
         </View>
 
         {/* Bottom padding */}
@@ -221,27 +234,6 @@ const makeStyles = (theme: AppTheme) =>
     fontSize: 13,
     color: theme.textSecondary,
   },
-  resourcesGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 12,
-  },
-  resourceCard: {
-    width: '48%',
-    backgroundColor: theme.surface,
-    borderRadius: 12,
-    padding: 16,
-    borderWidth: 1,
-    ...theme.insetBorder, // pressed-in edge: dark top → light bottom
-    alignItems: 'center',
-    gap: 8,
-  },
-  resourceTitle: {
-    fontSize: 13,
-    fontWeight: '500',
-    color: theme.text,
-    textAlign: 'center',
-  },
   infoCard: {
     backgroundColor: theme.surface,
     borderRadius: 12,
@@ -263,53 +255,5 @@ const makeStyles = (theme: AppTheme) =>
     fontSize: 14,
     color: theme.text,
     fontWeight: '500',
-  },
-  statusBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  statusDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: theme.success,
-  },
-  statusText: {
-    fontSize: 14,
-    color: theme.success,
-    fontWeight: '500',
-  },
-  emergencyCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(255,193,7,0.1)',
-    borderRadius: 12,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: 'rgba(255,193,7,0.3)',
-    gap: 12,
-    marginTop: 8,
-  },
-  emergencyContent: {
-    flex: 1,
-  },
-  emergencyTitle: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: theme.warning,
-    marginBottom: 2,
-  },
-  emergencyText: {
-    fontSize: 12,
-    color: theme.textSecondary,
-  },
-  emergencyButton: {
-    width: 40,
-    height: 40,
-    backgroundColor: 'rgba(255,193,7,0.2)',
-    borderRadius: 20,
-    justifyContent: 'center',
-    alignItems: 'center',
   },
 });
