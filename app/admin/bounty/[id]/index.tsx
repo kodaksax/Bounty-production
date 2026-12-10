@@ -50,6 +50,7 @@ import type {
   AdminBountyFinancialSummary,
   AdminBountyRelations,
   AdminBountyStatus,
+  AdminCommandBountyDetail,
 } from '../../../../lib/types-admin';
 
 type IconName = keyof typeof MaterialIcons.glyphMap;
@@ -139,6 +140,11 @@ export default function AdminBountyDetailScreen() {
   // `bounties.status` is the MARKETPLACE status and says nothing about whether
   // money moved. Best-effort, so a missing ledger never blanks the screen.
   const [financial, setFinancial] = useState<AdminBountyFinancialSummary | null>(null);
+  // admin_bounty_detail() also names both people and says whether their
+  // accounts are restricted. 'failed' is kept apart from "not loaded yet".
+  const [parties, setParties] = useState<
+    Pick<AdminCommandBountyDetail, 'poster' | 'hunter'> | 'failed' | null
+  >(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [pendingAction, setPendingAction] = useState<string | null>(null);
@@ -182,10 +188,14 @@ export default function AdminBountyDetailScreen() {
           commandCenterClient
             .fetchBountyDetail(id)
             .then((detail) => {
-              if (isCurrent()) setFinancial(detail?.financial ?? null);
+              if (!isCurrent()) return;
+              setFinancial(detail?.financial ?? null);
+              setParties({ poster: detail?.poster, hunter: detail?.hunter });
             })
             .catch(() => {
-              if (isCurrent() && !silent) setFinancial(null);
+              if (!isCurrent() || silent) return;
+              setFinancial(null);
+              setParties('failed');
             });
         }
       } catch (err) {
@@ -407,6 +417,9 @@ export default function AdminBountyDetailScreen() {
   // same thing for this button's purposes: nothing left to remove.
   const isRemoved = bounty.status === 'archived' || bounty.status === 'deleted';
   const holdReason = financial?.escrowHoldReason;
+  const poster = parties === 'failed' ? undefined : parties?.poster;
+  const helper = parties === 'failed' ? undefined : parties?.hunter;
+  const nameFallback = (role: string) => (bounty.namesUnavailable ? "Couldn't check name" : role);
   const isLockedByHold = (transition: Transition) =>
     holdReason != null && !transition.settlesEscrow && ESCROW_GUARDED_STATUSES.has(transition.status);
 
@@ -549,25 +562,34 @@ export default function AdminBountyDetailScreen() {
           <AdminPanel style={{ paddingVertical: 0 }}>
             <AdminLinkRow
               icon="person"
-              label={bounty.posterUsername ?? 'Poster'}
-              detail={bounty.user_id ? `Poster · ${shortId(bounty.user_id)}` : undefined}
+              label={poster?.username ?? bounty.posterUsername ?? nameFallback('Poster')}
+              detail={bounty.user_id ? partyDetail('Poster', bounty.user_id, poster) : undefined}
               onPress={() => router.push(ROUTES.ADMIN.USER_DETAIL(bounty.user_id) as never)}
               disabled={!bounty.user_id}
               disabledHint="This bounty has no poster on record"
             />
             <AdminLinkRow
               icon="handyman"
-              label={bounty.acceptedUsername ?? (bounty.acceptedBy ? 'Hunter' : 'No hunter assigned')}
-              detail={bounty.acceptedBy ? `Hunter · ${shortId(bounty.acceptedBy)}` : undefined}
+              label={
+                bounty.acceptedBy
+                  ? (helper?.username ?? bounty.acceptedUsername ?? nameFallback('Helper'))
+                  : 'No helper hired'
+              }
+              detail={bounty.acceptedBy ? partyDetail('Helper', bounty.acceptedBy, helper) : undefined}
               onPress={() =>
                 bounty.acceptedBy &&
                 router.push(ROUTES.ADMIN.USER_DETAIL(bounty.acceptedBy) as never)
               }
               disabled={!bounty.acceptedBy}
-              disabledHint="Nobody has been accepted for this bounty yet"
+              disabledHint="Nobody has been hired for this bounty yet"
               last
             />
           </AdminPanel>
+          {parties === 'failed' ? (
+            <Text style={{ fontSize: 12, color: theme.warning, lineHeight: 18 }}>
+              Couldn&apos;t check account status for these people.
+            </Text>
+          ) : null}
         </AdminSection>
 
         {/* ── Related records ────────────────────────────────────────── */}
@@ -575,7 +597,7 @@ export default function AdminBountyDetailScreen() {
           <AdminPanel style={{ paddingVertical: 0 }}>
             <AdminLinkRow
               icon="how-to-reg"
-              label="Applications"
+              label="Offers"
               detail={
                 relations
                   ? `${relations.pendingRequestCount} pending of ${relations.requestCount}`
@@ -585,7 +607,7 @@ export default function AdminBountyDetailScreen() {
               onPress={() =>
                 router.push(`${ROUTES.ADMIN.BOUNTY_REQUESTS(bounty.id)}` as never)
               }
-              disabledHint="No hunter has applied to this bounty"
+              disabledHint="Nobody has made an offer on this bounty"
             />
             <AdminLinkRow
               icon="receipt-long"
@@ -600,7 +622,7 @@ export default function AdminBountyDetailScreen() {
             <AdminLinkRow
               icon="assignment-turned-in"
               label="Completion submissions"
-              detail="Proof of work submitted by the hunter"
+              detail="Proof of work sent by the helper"
               count={relations?.completionSubmissionCount}
               onPress={() =>
                 router.push(`${ROUTES.ADMIN.BOUNTY_COMPLETIONS(bounty.id)}` as never)
@@ -693,6 +715,18 @@ export default function AdminBountyDetailScreen() {
       </ScrollView>
     </AdminScreen>
   );
+}
+
+/** "Helper · 1a2b3c4d · suspended · high risk": only what is out of the ordinary. */
+function partyDetail(
+  role: string,
+  id: string,
+  party?: { accountStatus?: string; riskLevel?: string }
+): string {
+  const parts = [role, shortId(id)];
+  if (party?.accountStatus && party.accountStatus !== 'active') parts.push(party.accountStatus);
+  if (party?.riskLevel && party.riskLevel !== 'low') parts.push(`${party.riskLevel} risk`);
+  return parts.join(' · ');
 }
 
 /**
