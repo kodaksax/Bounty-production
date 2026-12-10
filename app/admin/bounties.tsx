@@ -261,7 +261,7 @@ const BountyRow = React.memo(function BountyRow({
           <View style={styles.metaItem}>
             <MaterialIcons name="person" size={14} color={theme.textSecondary} />
             <Text style={{ fontSize: 12, color: theme.textSecondary }} numberOfLines={1}>
-              {item.posterUsername ?? 'Unknown poster'}
+              {item.posterUsername ?? (item.namesUnavailable ? "Couldn't check name" : 'Unknown poster')}
             </Text>
           </View>
         ) : null}

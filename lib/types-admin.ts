@@ -137,6 +137,8 @@ export interface AdminBounty {
   /** Hunter (`bounties.accepted_by`). */
   acceptedBy?: string;
   acceptedUsername?: string;
+  /** True when the name lookup failed, so a missing name means "not checked". */
+  namesUnavailable?: boolean;
   completedAt?: string;
   deadline?: string;
   isStale?: boolean;
@@ -156,6 +158,7 @@ export interface AdminBountyRequest {
   bountyId: string;
   hunterId?: string;
   hunterUsername?: string;
+  namesUnavailable?: boolean;
   posterId?: string;
   status: 'pending' | 'accepted' | 'rejected';
   message?: string;
@@ -170,6 +173,7 @@ export interface AdminCompletionSubmission {
   bountyId: string;
   hunterId?: string;
   hunterUsername?: string;
+  namesUnavailable?: boolean;
   message?: string;
   /** `notUploaded`: only ever existed on the helper's device, so it can't be opened. */
   proofItems: { label: string; url?: string; notUploaded?: boolean }[];
