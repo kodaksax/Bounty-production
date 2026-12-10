@@ -69,6 +69,7 @@ export default function AdminWithdrawalRecoveryScreen() {
   const [adjustAmount, setAdjustAmount] = useState('');
   const [adjustReason, setAdjustReason] = useState('');
   const [adjustRelatedTx, setAdjustRelatedTx] = useState('');
+  const [adjustBountyId, setAdjustBountyId] = useState('');
   // Off by default: an adjustment is spendable in the app only. Tick it only
   // for money the user earned (e.g. a release that never landed).
   const [adjustWithdrawable, setAdjustWithdrawable] = useState(false);
@@ -173,6 +174,7 @@ export default function AdminWithdrawalRecoveryScreen() {
               amountNum,
               adjustReason.trim(),
               adjustRelatedTx.trim(),
+              adjustBountyId.trim(),
               adjustWithdrawable,
             ].join('|');
             if (adjustmentKeyRef.current?.fingerprint !== fingerprint) {
@@ -185,6 +187,7 @@ export default function AdminWithdrawalRecoveryScreen() {
                 amount: amountNum,
                 reason: adjustReason.trim(),
                 relatedTransactionId: adjustRelatedTx.trim() || undefined,
+                bountyId: adjustBountyId.trim() || undefined,
                 idempotencyKey: adjustmentKeyRef.current.key,
                 withdrawable: adjustWithdrawable,
               });
@@ -200,6 +203,7 @@ export default function AdminWithdrawalRecoveryScreen() {
               setAdjustAmount('');
               setAdjustReason('');
               setAdjustRelatedTx('');
+              setAdjustBountyId('');
               setAdjustWithdrawable(false);
               loadLog();
             } catch (err) {
@@ -401,6 +405,14 @@ export default function AdminWithdrawalRecoveryScreen() {
             placeholderTextColor={theme.textDisabled}
             value={adjustRelatedTx}
             onChangeText={setAdjustRelatedTx}
+            autoCapitalize="none"
+          />
+          <TextInput
+            style={styles.input}
+            placeholder="Bounty ID (optional, shows on that bounty's money block)"
+            placeholderTextColor={theme.textDisabled}
+            value={adjustBountyId}
+            onChangeText={setAdjustBountyId}
             autoCapitalize="none"
           />
           <TextInput

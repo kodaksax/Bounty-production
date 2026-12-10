@@ -30,6 +30,7 @@
 // admins).
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { bearerMatchesSecret } from '../_shared/secret-compare.ts';
 import {
   forwardReportSubmittedEvents,
   type PostHogEvent,
@@ -78,7 +79,7 @@ Deno.serve(async (req: Request) => {
   // Require the service role key as a bearer token (verify_jwt is off at the
   // gateway, so this check is the auth boundary for the function itself).
   const auth = req.headers.get('Authorization') ?? '';
-  if (auth !== `Bearer ${serviceRoleKey}`) {
+  if (!bearerMatchesSecret(auth, serviceRoleKey)) {
     return jsonResponse({ error: 'Unauthorized' }, 401);
   }
 

@@ -1,5 +1,6 @@
 // eslint-disable-next-line import/no-unresolved
 import { createClient } from 'npm:@supabase/supabase-js@2';
+import { bearerMatchesSecret } from '../_shared/secret-compare.ts';
 import {
   buildSignupCompletedEvent,
   isMissingRelationError,
@@ -24,7 +25,7 @@ Deno.serve(async request => {
   const posthogKey = Deno.env.get('POSTHOG_PROJECT_API_KEY');
   const authorization = request.headers.get('Authorization');
 
-  if (!supabaseUrl || !serviceRoleKey || authorization !== `Bearer ${serviceRoleKey}`) {
+  if (!supabaseUrl || !serviceRoleKey || !bearerMatchesSecret(authorization, serviceRoleKey)) {
     return jsonResponse({ error: 'Unauthorized' }, 401);
   }
 

@@ -77,6 +77,36 @@ function isSelfOnly(expr) {
   return re.test(e);
 }
 
+/**
+ * Permissive policies for `cmd` that are OR'd together for some client role.
+ *
+ * Postgres combines only the policies that apply to the querying role, so a
+ * policy TO anon and a policy TO authenticated never widen each other (SEC-04
+ * splits ratings' reputation read exactly that way, because is_admin() has no
+ * anon EXECUTE). A policy TO public applies to both client roles. Policies
+ * for other roles (service_role bypasses RLS anyway) are not client-facing.
+ *
+ * Returns each overlapping set once (a set shared by anon and authenticated,
+ * e.g. two TO public policies, is reported a single time).
+ */
+function overlappingPermissive(policies, cmd) {
+  const permissive = policies.filter(
+    (p) => p.permissive === 'PERMISSIVE' && expandCommands(p.cmd).includes(cmd)
+  );
+  const sets = new Map();
+  for (const role of CLIENT_ROLES) {
+    const applies = permissive.filter((p) => {
+      const roles = normRoles(p.roles);
+      return roles.includes(role) || roles.includes('public');
+    });
+    if (applies.length > 1) {
+      const names = applies.map((p) => p.policyname).sort();
+      sets.set(names.join('\u0000'), applies);
+    }
+  }
+  return [...sets.values()];
+}
+
 function policyKey(p) {
   return JSON.stringify([
     p.policyname,
@@ -146,10 +176,7 @@ function analyze(snapshot, manifest) {
     }
 
     for (const cmd of spec.commands || COMMANDS) {
-      const permissive = live.filter(
-        (p) => p.permissive === 'PERMISSIVE' && expandCommands(p.cmd).includes(cmd)
-      );
-      if (permissive.length > 1) {
+      for (const permissive of overlappingPermissive(live, cmd)) {
         errors.push(
           `${table}: ${permissive.length} permissive ${cmd} policies (${permissive
             .map((p) => p.policyname)
@@ -223,10 +250,7 @@ function analyze(snapshot, manifest) {
   // ── Tier 2: ratchet over every public table ─────────────────────────────
   for (const [table, policies] of byTable) {
     for (const cmd of COMMANDS) {
-      const n = policies.filter(
-        (p) => p.permissive === 'PERMISSIVE' && expandCommands(p.cmd).includes(cmd)
-      ).length;
-      if (n > 1) findings.push(`multi_permissive:${table}:${cmd}`);
+      if (overlappingPermissive(policies, cmd).length > 0) findings.push(`multi_permissive:${table}:${cmd}`);
     }
 
     const hasSensitive = snapshot.columns.some(

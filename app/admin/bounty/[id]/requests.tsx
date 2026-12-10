@@ -54,7 +54,7 @@ export default function AdminBountyRequestsScreen() {
       try {
         setRequests(await adminDataClient.fetchBountyRequests(id));
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to load applications');
+        setError(err instanceof Error ? err.message : 'Failed to load offers');
       } finally {
         setIsLoading(false);
         setIsRefreshing(false);
@@ -72,7 +72,10 @@ export default function AdminBountyRequestsScreen() {
       <AdminPanel>
         <View style={styles.header}>
           <Text style={{ flex: 1, fontSize: 16, fontWeight: '600', color: theme.text }}>
-            {item.hunterUsername ?? `Hunter ${shortId(item.hunterId)}`}
+            {item.hunterUsername ??
+              (item.namesUnavailable
+                ? `Couldn't check name · ${shortId(item.hunterId)}`
+                : `Helper ${shortId(item.hunterId)}`)}
           </Text>
           <AdminStatusBadge status={item.status} type="request" />
         </View>
@@ -97,12 +100,12 @@ export default function AdminBountyRequestsScreen() {
               marginTop: theme.spacing.sm,
             }}
           >
-            No message was included with this application.
+            No message was included with this offer.
           </Text>
         )}
 
         <Text style={{ fontSize: 12, color: theme.textDisabled, marginTop: theme.spacing.md }}>
-          Applied {formatRelative(item.createdAt)}
+          Offered {formatRelative(item.createdAt)}
           {item.acceptedAt ? ` · Accepted ${formatDateTime(item.acceptedAt)}` : ''}
           {item.rejectedAt ? ` · Rejected ${formatDateTime(item.rejectedAt)}` : ''}
         </Text>
@@ -111,7 +114,7 @@ export default function AdminBountyRequestsScreen() {
           <View style={{ marginTop: theme.spacing.sm }}>
             <AdminLinkRow
               icon="person"
-              label="View hunter"
+              label="View helper"
               detail={shortId(item.hunterId)}
               onPress={() => router.push(ROUTES.ADMIN.USER_DETAIL(item.hunterId!) as never)}
               last
@@ -126,21 +129,21 @@ export default function AdminBountyRequestsScreen() {
   return (
     <AdminScreen>
       <AdminHeader
-        title="Applications"
-        subtitle="Hunters who applied to this bounty"
+        title="Offers"
+        subtitle="Helpers who made an offer on this bounty"
         showBack
         backFallback={id ? ROUTES.ADMIN.BOUNTY_DETAIL(id) : ROUTES.ADMIN.BOUNTIES}
       />
 
       {error && requests.length === 0 ? (
         <AdminError
-          title="Couldn't load applications"
-          message="The applications for this bounty could not be read."
+          title="Couldn't load offers"
+          message="The offers on this bounty could not be read."
           detail={error}
           onRetry={() => load()}
         />
       ) : isLoading ? (
-        <AdminLoading label="Loading applications…" />
+        <AdminLoading label="Loading offers…" />
       ) : (
         <FlatList
           data={requests}
@@ -152,8 +155,8 @@ export default function AdminBountyRequestsScreen() {
           ListEmptyComponent={
             <AdminEmpty
               icon="how-to-reg"
-              title="No applications"
-              description="No hunter has applied to this bounty yet. Applications appear here as soon as one is submitted."
+              title="No offers"
+              description="Nobody has made an offer on this bounty yet. Offers appear here as soon as one is sent."
               actionLabel="Refresh"
               onAction={() => load()}
             />
@@ -169,8 +172,8 @@ export default function AdminBountyRequestsScreen() {
                   lineHeight: 18,
                 }}
               >
-                Read-only. Accepting an application runs the hunter-assignment flow and is done by
-                the poster in the app.
+                Read-only. Accepting an offer hires the helper, and the poster does that in the
+                app.
               </Text>
             ) : null
           }
