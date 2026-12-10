@@ -13,6 +13,7 @@
 import { supabase } from '../supabase';
 import { deriveVerificationStatus } from '../utils/verification-badges';
 import { parseBountyAttachments, type ParsedBountyAttachments } from './bounty-attachments';
+import { parseLegacyIdQueueSummary, type LegacyIdQueueSummary } from './legacyIdQueue';
 import { normalizeProofItems } from './proof-items';
 import {
   ADMIN_PAGE_SIZE,
@@ -608,6 +609,35 @@ export const adminDataClient = {
           : 'Your Bounty account was suspended for breaking our community guidelines. If you think this is a mistake, contact support from the sign-in screen.',
       data: { accountStatus: status },
     });
+  },
+
+  // How many people are still waiting in the legacy manual ID-review queue
+  // (UX-01). admin_assert_role() gates the RPC server-side. Throws on any
+  // failure: the caller must show "couldn't check", never 0.
+  async fetchLegacyIdQueueSummary(): Promise<LegacyIdQueueSummary> {
+    const { data, error } = await supabase.rpc('admin_legacy_id_queue_summary');
+    if (error) throw new Error(error.message);
+    return parseLegacyIdQueueSummary(data);
+  },
+
+  // Reject one legacy ID submission. One transaction server-side: marks it
+  // rejected + reviewed, writes the audit row and sends the user a notice that
+  // points to the in-app ID check -- or does none of it. `idempotent: true`
+  // means it was already rejected and nothing was sent again.
+  async rejectLegacyIdSubmission(userId: string, notes?: string): Promise<{ idempotent: boolean }> {
+    const { data, error } = await supabase.rpc('admin_reject_legacy_id_submission', {
+      p_user_id: userId,
+      p_notes: notes?.trim() ? notes.trim() : null,
+    });
+    if (error) {
+      if (error.code === '42501') throw new Error("You don't have permission to do this.");
+      if (error.code === '55000') {
+        throw new Error('This is no longer a pending legacy submission. Refresh the queue.');
+      }
+      console.error('[adminDataClient.rejectLegacyIdSubmission]', error);
+      throw new Error("We couldn't reject this submission. Please try again.");
+    }
+    return { idempotent: (data as { idempotent?: boolean } | null)?.idempotent === true };
   },
 
   // Grant or revoke a user's `admin` role. `role: 'admin'` grants; `role:
