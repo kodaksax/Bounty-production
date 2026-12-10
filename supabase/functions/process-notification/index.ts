@@ -11,6 +11,7 @@
 
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { webManageLink } from '../_shared/web-links.ts'
+import { bearerMatchesSecret } from '../_shared/secret-compare.ts'
 import { createReplyContext, replyAddressFor, resolveReplyDomain } from '../_shared/reply-context.ts'
 import { isTargetingOutbox, processTargetingOutbox } from './targeting-delivery.ts'
 import {
@@ -850,7 +851,7 @@ Deno.serve(async (req: Request) => {
     if (!supabaseUrl || !serviceRoleKey) return jsonResponse({ error: 'Supabase Edge Function is not configured' }, 500)
     // This worker sends on behalf of arbitrary recipients. Only the internal
     // drain/webhook service credential may invoke processing (never user JWTs).
-    if (req.headers.get('authorization') !== ['Bearer', serviceRoleKey].join(' ')) {
+    if (!bearerMatchesSecret(req.headers.get('authorization'), serviceRoleKey)) {
       return jsonResponse({ error: 'Unauthorized' }, 401)
     }
 

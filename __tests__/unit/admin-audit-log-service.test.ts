@@ -110,6 +110,54 @@ describe('auditLogService.getAuditLogs', () => {
     expect(logs![0].description).toContain('Failed attempt');
   });
 
+  test('a correction note is listed and attached to the entry it corrects (FIN-02)', async () => {
+    tableData.admin_action_log = {
+      data: [
+        {
+          id: 'note-1',
+          admin_user_id: 'admin-1',
+          action_type: 'correction_note',
+          target_user_id: 'user-1',
+          target_transaction_id: null,
+          amount: null,
+          reason: 'Run by the owner, not by this account.',
+          result: 'success',
+          metadata: { corrects_action_type: 'manual_balance_adjustment' },
+          created_at: NOW,
+          target_bounty_id: 'bounty-1',
+          corrects_action_id: 'adj-1',
+        },
+        {
+          id: 'adj-1',
+          admin_user_id: 'not-an-admin',
+          action_type: 'manual_balance_adjustment',
+          target_user_id: 'user-1',
+          target_transaction_id: null,
+          amount: -503.5,
+          reason: 'clawback',
+          result: 'success',
+          metadata: {},
+          created_at: new Date(Date.now() - 3600_000).toISOString(),
+          target_bounty_id: 'bounty-1',
+          corrects_action_id: null,
+        },
+      ],
+      error: null,
+    };
+
+    const { logs } = await auditLogService.getAuditLogs();
+    const note = logs!.find((l) => l.sourceId === 'note-1')!;
+    const original = logs!.find((l) => l.sourceId === 'adj-1')!;
+    expect(note.description).toContain('Correction note on manual balance adjustment adj-1');
+    expect(note.description).toContain('Run by the owner');
+    // The original keeps its recorded actor; the note is attached, not merged.
+    expect(original.actorId).toBe('not-an-admin');
+    expect(original.notes).toEqual([
+      { id: 'note-1', text: 'Run by the owner, not by this account.', actorId: 'admin-1', timestamp: NOW },
+    ]);
+    expect(original.metadata?.bounty_id).toBe('bounty-1');
+  });
+
   test('reports a source that could not be read instead of implying no activity', async () => {
     tableData.dispute_audit_log = { data: null, error: { message: 'permission denied' } };
     const result = await auditLogService.getAuditLogs();

@@ -15,7 +15,7 @@
 //
 // POST body: { action: 'force_retry' | 'manual_adjustment' | 'mark_externally_settled' | 'reverse_transfer' | 'list_log' | 'compare_stripe' | 'run_stripe_balance_sync' | 'list_balance_findings' | 'acknowledge_finding', ... }
 //   force_retry:              { transactionId, reason, bankAccountId? }
-//   manual_adjustment:        { userId, amount, reason, relatedTransactionId? }
+//   manual_adjustment:        { userId, amount, reason, idempotencyKey, relatedTransactionId?, bountyId?, withdrawable? }
 //   mark_externally_settled:  { transactionId, reason, confirmedNoStripePayout, note?, balanceAdjustment? }
 //   reverse_transfer:         { transactionId, reason }
 //   list_log:                 { userId?, limit? }
@@ -33,6 +33,8 @@ import { reserveAccountOperation, finishAccountOperation, isDefinitiveStripeReje
 import type { Profile, WalletTransaction } from '../_shared/types.ts';
 import { mayAdminReopenFailedWithdrawal } from '../_shared/payout-state.ts';
 import { writePayoutAudit } from '../_shared/payout-audit.ts';
+import { requireAdmin } from '../_shared/admin-auth.ts';
+import { bearerToken, secretMatches } from '../_shared/secret-compare.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -61,6 +63,7 @@ function logCritical(event: string, context: Record<string, unknown>) {
 // source of truth)
 
 const MAX_ADJUSTMENT_USD = 10000; // sanity cap on a single manual adjustment; mirrors WITHDRAW_MAX_USD
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function mapStripeTransferError(err: {
   code?: string;
@@ -167,15 +170,6 @@ async function logAdminAction(
     // point — a failed audit-log write must not silently disappear.
     logCritical('failed to write admin_action_log entry', { entry, error });
   }
-}
-
-function safeCompare(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let res = 0;
-  for (let i = 0; i < a.length; i++) {
-    res |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  }
-  return res === 0;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -630,6 +624,8 @@ Deno.serve(async (req: Request) => {
     reason?: string;
     bankAccountId?: string;
     relatedTransactionId?: string;
+    /** manual_adjustment: the bounty this adjustment belongs to (shown in its money block). */
+    bountyId?: string;
     idempotencyKey?: string;
     limit?: number;
     confirmedNoStripePayout?: boolean;
@@ -656,8 +652,8 @@ Deno.serve(async (req: Request) => {
   // below; every other action always requires a real admin login.
   if (action === 'run_stripe_balance_sync') {
     const cronSecret = Deno.env.get('RECONCILIATION_CRON_SECRET');
-    const providedToken = authHeader?.startsWith('Bearer ') ? authHeader.substring(7) : null;
-    if (cronSecret && providedToken && safeCompare(providedToken, cronSecret)) {
+    const providedToken = bearerToken(authHeader);
+    if (providedToken && secretMatches(providedToken, cronSecret)) {
       const result = await runStripeBalanceSync(supabase, null);
       return jsonResponse(result);
     }
@@ -667,28 +663,13 @@ Deno.serve(async (req: Request) => {
     // identity in admin_action_log).
   }
 
-  // Authenticate caller and verify admin role — identical to admin-review-id.
-  if (!authHeader?.startsWith('Bearer ')) {
-    return jsonResponse({ error: 'Missing or invalid authorization header' }, 401);
+  // Authenticate caller and verify admin role. One shared check that matches
+  // public.is_admin() exactly (live record, not banned, aal2 when required).
+  const adminAuth = await requireAdmin(supabase, authHeader);
+  if (!adminAuth.ok) {
+    return jsonResponse(adminAuth.body, adminAuth.status);
   }
-  const token = authHeader.substring(7);
-  const {
-    data: { user: adminUser },
-    error: authError,
-  } = await supabase.auth.getUser(token);
-  if (authError || !adminUser) {
-    return jsonResponse({ error: 'Invalid or expired token' }, 401);
-  }
-  const roles = adminUser.app_metadata?.roles;
-  const hasAdminRole = Array.isArray(roles)
-    ? roles.includes('admin')
-    : typeof roles === 'string'
-      ? roles === 'admin'
-      : false;
-  const isAdmin = adminUser.app_metadata?.role === 'admin' || hasAdminRole;
-  if (!isAdmin) {
-    return jsonResponse({ error: 'Forbidden: admin access required' }, 403);
-  }
+  const adminUser = adminAuth.user;
 
   if (action === 'run_stripe_balance_sync') {
     const result = await runStripeBalanceSync(supabase, adminUser.id);
@@ -1141,6 +1122,7 @@ Deno.serve(async (req: Request) => {
   // ─── manual_adjustment ───────────────────────────────────────────────────────
   if (action === 'manual_adjustment') {
     const { userId, reason, relatedTransactionId } = body;
+    const bountyId = typeof body.bountyId === 'string' && body.bountyId.trim() ? body.bountyId.trim() : null;
     const amount = Number(body.amount);
     const idempotencyKey = typeof body.idempotencyKey === 'string' ? body.idempotencyKey.trim() : '';
 
@@ -1157,6 +1139,9 @@ Deno.serve(async (req: Request) => {
     }
     if (userId === adminUser.id) {
       return jsonResponse({ error: 'You cannot adjust your own balance' }, 403);
+    }
+    if (bountyId && !UUID_RE.test(bountyId)) {
+      return jsonResponse({ error: 'bountyId must be a bounty id (UUID)' }, 400);
     }
     if (!Number.isFinite(amount) || amount === 0) {
       return jsonResponse({ error: 'amount must be a non-zero finite number' }, 400);
@@ -1186,6 +1171,9 @@ Deno.serve(async (req: Request) => {
       p_related_transaction_id: relatedTransactionId ?? null,
       // Spendable only unless the admin says it is earned money.
       p_withdrawable: body.withdrawable === true,
+      // FIN-02: links the ledger and audit rows to the bounty, so its money
+      // block shows the adjustment.
+      p_bounty_id: bountyId,
     });
 
     if (rpcError) {
@@ -1198,7 +1186,7 @@ Deno.serve(async (req: Request) => {
         amount,
         reason,
         result: 'failure',
-        metadata: { error: rpcError.message, code: rpcError.code, idempotencyKey },
+        metadata: { error: rpcError.message, code: rpcError.code, idempotencyKey, bounty_id: bountyId },
       });
       const status = rpcError.code === '23505' ? 409 : rpcError.code === '42501' ? 403 : 400;
       return jsonResponse({ error: rpcError.message || 'Balance adjustment failed', applied: false }, status);

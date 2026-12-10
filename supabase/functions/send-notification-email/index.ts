@@ -34,6 +34,7 @@
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { emailBountyCta } from '../_shared/web-links.ts'
+import { secretMatches } from '../_shared/secret-compare.ts'
 import { V2_TEMPLATES, buildNoticeSend, buildTeamAlertSend, getTheAppBlock, isDesignV2Enabled } from '../_shared/email-design-v2.ts'
 
 const corsHeaders = {
@@ -379,7 +380,7 @@ Deno.serve(async (req: Request) => {
 
   const authHeader = req.headers.get('Authorization')
   const presentedToken = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : ''
-  if (presentedToken !== serviceRoleKey) return jsonResponse({ error: 'Unauthorized' }, 401)
+  if (!secretMatches(presentedToken, serviceRoleKey)) return jsonResponse({ error: 'Unauthorized' }, 401)
 
   let payload: any
   try {

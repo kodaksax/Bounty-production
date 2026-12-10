@@ -36,41 +36,10 @@ export const REPORT_REASONS: ReportReason[] = [
   { id: 'fraud', label: 'Scam or fraud' },
 ];
 
-/**
- * Send admin notification about a new report
- * This creates a notification record for admins to review
- */
-async function notifyAdminsOfReport(
-  contentType: ReportContentType,
-  contentId: string,
-  reason: ReportReasonId,
-  reporterId: string
-): Promise<void> {
-  try {
-    // Create an admin notification record (if notifications table exists)
-    // This is a best-effort notification - don't block the report submission
-    const { error } = await supabase.from('admin_notifications').insert({
-      type: 'new_report',
-      title: `New ${contentType} report: ${reason}`,
-      message: `A ${contentType} has been reported for ${reason}. Content ID: ${contentId}`,
-      content_type: contentType,
-      content_id: contentId,
-      reporter_id: reporterId,
-      priority: reason === 'fraud' || reason === 'harassment' ? 'high' : 'normal',
-      read: false,
-      created_at: new Date().toISOString(),
-    });
-
-    if (error) {
-      // Log but don't throw - notification is non-critical
-      console.error('Could not create admin notification:', error.message);
-    } else {
-    }
-  } catch (err) {
-    // Silently fail for notifications - the report itself is what matters
-    console.error('Admin notification failed:', err);
-  }
-}
+// Admins are paged by the AFTER INSERT trigger on public.reports
+// (trg_reports_notify_admins -> fn_notify_admins, 20261208130000). There used
+// to be a client insert into `admin_notifications` here; that table never
+// existed and the error was swallowed, so nobody was ever notified.
 
 export const reportService = {
   /**
@@ -101,8 +70,6 @@ export const reportService = {
         return { success: false, error: error.message };
       }
 
-      // Send admin notification
-      await notifyAdminsOfReport('bounty', String(bountyId), reason, userId);
 
       return { success: true };
     } catch (error) {
@@ -142,8 +109,6 @@ export const reportService = {
         return { success: false, error: error.message };
       }
 
-      // Send admin notification
-      await notifyAdminsOfReport('profile', userId, reason, reporterId);
 
       return { success: true };
     } catch (error) {
@@ -183,8 +148,6 @@ export const reportService = {
         return { success: false, error: error.message };
       }
 
-      // Send admin notification
-      await notifyAdminsOfReport('message', messageId, reason, userId);
 
       return { success: true };
     } catch (error) {
@@ -226,7 +189,6 @@ export const reportService = {
         return { success: false, error: error.message };
       }
 
-      await notifyAdminsOfReport('rating', ratingId, reason, userId);
 
       return { success: true };
     } catch (error) {

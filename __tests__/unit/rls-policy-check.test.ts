@@ -96,6 +96,55 @@ describe('rls-policy-check rules', () => {
     expect(errors.filter((e) => /permissive (INSERT|UPDATE) policies/.test(e))).toHaveLength(2);
   });
 
+  describe('permissive policies are counted per client role', () => {
+    // One SELECT policy TO authenticated and one TO anon never OR together for
+    // a single requester (SEC-04 splits ratings' reputation read this way).
+    function withSelects(...roles: string[]) {
+      const snap = baseSnapshot();
+      const m: any = manifest();
+      roles.forEach((roles, i) => {
+        const p = {
+          tablename: 'bounty_disputes', policyname: `select_${i}`, permissive: 'PERMISSIVE',
+          cmd: 'SELECT', roles, qual: `(x = ${i})`, with_check: null,
+        };
+        snap.policies.push(p);
+        m.protected.bounty_disputes.policies.push({ ...p, roles: roles.replace(/[{}]/g, '').split(',') });
+      });
+      return analyze(snap, m).errors;
+    }
+
+    it('accepts one SELECT policy per role (authenticated + anon)', () => {
+      expect(withSelects('{authenticated}', '{anon}')).toEqual([]);
+    });
+
+    it('still fails two permissive SELECT policies for the same role', () => {
+      expect(withSelects('{authenticated}', '{authenticated}')).toEqual([
+        expect.stringContaining('2 permissive SELECT policies (select_0, select_1)'),
+      ]);
+    });
+
+    it('treats a policy TO public as applying to both client roles, reported once', () => {
+      expect(withSelects('{public}', '{public}')).toEqual([
+        expect.stringContaining('2 permissive SELECT policies'),
+      ]);
+      expect(withSelects('{public}', '{anon}')).toEqual([
+        expect.stringContaining('2 permissive SELECT policies (select_0, select_1)'),
+      ]);
+    });
+
+    it('ignores a service_role policy next to the client one (RLS is bypassed for it)', () => {
+      expect(withSelects('{authenticated}', '{service_role}')).toEqual([]);
+    });
+
+    it('applies the same rule to the ratchet on unprotected tables', () => {
+      const snap = baseSnapshot();
+      snap.policies.push({ ...snap.policies[2], policyname: 'notes_select_anon', roles: '{anon}' });
+      expect(analyze(snap, manifest()).findings).not.toContain('multi_permissive:notes:SELECT');
+      snap.policies.push({ ...snap.policies[2], policyname: 'notes_select_public', roles: '{public}' });
+      expect(analyze(snap, manifest()).findings).toContain('multi_permissive:notes:SELECT');
+    });
+  });
+
   it('flags unexpected and missing grants on protected tables', () => {
     const snap = baseSnapshot();
     snap.grants.push({ table_name: 'bounty_disputes', grantee: 'anon', privilege_type: 'UPDATE' });
