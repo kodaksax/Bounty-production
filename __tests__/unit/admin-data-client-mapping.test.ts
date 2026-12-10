@@ -83,7 +83,7 @@ describe('mapUser', () => {
     const mapped = mapUser(profileRow);
     expect(mapped.statsLoaded).toBe(false);
     expect(mapped.bountiesPosted).toBe(0);
-    expect(mapped.totalEarned).toBe(0);
+    expect(mapped.totalEarned).toBeUndefined();
   });
 
   test('uses the aggregate when the Edge Function supplied one', () => {
@@ -117,6 +117,13 @@ describe('mapUser', () => {
     });
     expect(mapped.statsLoaded).toBe(true);
     expect(mapped.bountiesPosted).toBe(0);
+  });
+
+  test.each([null, 0, undefined])('never reports $0 earned (server sent %p)', (totalEarned) => {
+    // UX-03: nothing to add up is "no figure", not a measured zero.
+    const mapped = mapUser({ ...profileRow, __stats: { totalEarned } });
+    expect(mapped.statsLoaded).toBe(true);
+    expect(mapped.totalEarned).toBeUndefined();
   });
 
   test('reads account_status, not the non-existent status column', () => {

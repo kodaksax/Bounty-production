@@ -282,7 +282,11 @@ export default function AdminUserDetailScreen() {
             <AdminRow label="Current balance" value={formatMoney(user.balance)} icon="account-balance-wallet" />
             <AdminRow label="On hold" value={formatMoney(user.balanceOnHold)} icon="lock" />
             <AdminRow label="Total spent" value={money(user.totalSpent)} icon="trending-down" />
-            <AdminRow label="Total earned" value={money(user.totalEarned)} icon="trending-up" />
+            <AdminRow
+              label="Total earned"
+              value={user.totalEarned == null ? '—' : formatMoney(user.totalEarned)}
+              icon="trending-up"
+            />
             <AdminRow
               label="Payouts enabled"
               value={user.payoutsEnabled == null ? '—' : user.payoutsEnabled ? 'Yes' : 'No'}
@@ -296,6 +300,13 @@ export default function AdminUserDetailScreen() {
               last
             />
           </AdminPanel>
+          {user.totalEarned == null ? (
+            <Text style={{ fontSize: 12, color: theme.textSecondary, lineHeight: 18 }}>
+              {user.statsLoaded
+                ? 'Total earned shows — when there is no released payment to add up, or one has no recorded amount.'
+                : "Couldn't check earnings."}
+            </Text>
+          ) : null}
         </AdminSection>
 
         {/* ── Related records — the screen used to have none of these ─── */}

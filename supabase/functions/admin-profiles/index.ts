@@ -71,7 +71,8 @@ async function attachStats(
       bountiesAccepted: Number(stat.bounties_accepted ?? 0),
       bountiesCompleted: Number(stat.bounties_completed ?? 0),
       totalSpent: Number(stat.total_spent ?? 0),
-      totalEarned: Number(stat.total_earned ?? 0),
+      // Null means there was nothing to add up. It must not become 0.
+      totalEarned: stat.total_earned == null ? null : Number(stat.total_earned),
     });
   }
 
@@ -84,7 +85,7 @@ async function attachStats(
       bountiesAccepted: 0,
       bountiesCompleted: 0,
       totalSpent: 0,
-      totalEarned: 0,
+      totalEarned: null,
     },
   }));
 }
