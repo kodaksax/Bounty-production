@@ -192,6 +192,8 @@ export interface AdminTransaction {
   description?: string;
   stripePaymentIntentId?: string;
   payoutMethod?: string;
+  /** `metadata.platform_fee` on release rows: the fee the platform kept. */
+  platformFee?: number;
 }
 
 // Filter options for admin lists

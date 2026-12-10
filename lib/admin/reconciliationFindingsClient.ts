@@ -158,6 +158,7 @@ const TITLES: Record<string, string> = {
   connect_account_balance_drift: "Helper's Stripe balance doesn't match",
   platform_balance_drift: "Platform Stripe balance doesn't match",
   stripe_account_unreadable: "Couldn't read a helper's Stripe account",
+  release_fee_rate_mismatch: 'Release fee is not 8%',
   bounty_location_not_geocoded: 'Bounty address has no map point',
   bounty_liquidity_no_candidates: 'No nearby helpers for a bounty',
 };

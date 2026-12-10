@@ -209,6 +209,8 @@ function mapTransaction(row: any): AdminTransaction {
     description: row.description ?? undefined,
     stripePaymentIntentId: row.stripe_payment_intent_id ?? undefined,
     payoutMethod: row.payout_method ?? undefined,
+    platformFee:
+      row.platform_fee != null && Number.isFinite(Number(row.platform_fee)) ? Number(row.platform_fee) : undefined,
   };
 }
 
@@ -677,7 +679,8 @@ export const adminDataClient = {
     let query = supabase
       .from('wallet_transactions')
       .select(
-        'id, type, amount, bounty_id, description, status, created_at, user_id, receiver_id, stripe_payment_intent_id, payout_method',
+        // platform_fee: what a release took (FIN-08), shown on the row.
+        'id, type, amount, bounty_id, description, status, created_at, user_id, receiver_id, stripe_payment_intent_id, payout_method, platform_fee:metadata->>platform_fee',
         { count: 'exact' }
       )
       .order('created_at', { ascending: false })
