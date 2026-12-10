@@ -15,9 +15,39 @@
 import React from 'react';
 import { act, render, waitFor } from '@testing-library/react-native';
 
-jest.mock('expo-router', () => ({
-  useRouter: () => ({ push: jest.fn() }),
-}));
+const mockPush = jest.fn();
+// Stands in for the tab shell's route focus: the effect passed to
+// useFocusEffect runs while focused, and its cleanup runs on blur.
+const mockScreenFocus = {
+  effect: null as null | (() => void | (() => void)),
+  cleanup: null as null | void | (() => void),
+  focused: true,
+  blur() {
+    this.focused = false;
+    if (typeof this.cleanup === 'function') this.cleanup();
+    this.cleanup = null;
+  },
+  focus() {
+    this.focused = true;
+    this.cleanup = this.effect?.();
+  },
+};
+jest.mock('expo-router', () => {
+  const { useEffect } = require('react');
+  return {
+    useRouter: () => ({ push: mockPush }),
+    useFocusEffect: (effect: () => void | (() => void)) => {
+      useEffect(() => {
+        mockScreenFocus.effect = effect;
+        if (mockScreenFocus.focused) mockScreenFocus.cleanup = effect();
+        return () => {
+          if (typeof mockScreenFocus.cleanup === 'function') mockScreenFocus.cleanup();
+          mockScreenFocus.cleanup = null;
+        };
+      }, [effect]);
+    },
+  };
+});
 
 // Extend the existing react-native mock (from jest.setup.js) with AppState
 // rather than replacing the entire module — replacing it would drop View,
@@ -329,5 +359,66 @@ describe('MomentsProvider — a single activation presents at most once', () => 
 
     first.unmount();
     other.unmount();
+  });
+});
+
+// Tapping "Verify now" on the wallet tab pushed the verification explainer,
+// and the payout prompt opened over it a frame later: the provider still saw
+// the wallet tab, so stripe_connect_onboarding qualified at once.
+describe('MomentsProvider — accepting a moment that navigates holds the queue', () => {
+  const { momentsService } = require('../../../../lib/moments/momentsService');
+
+  beforeEach(() => {
+    latest = null;
+    mockPush.mockClear();
+    mockScreenFocus.focused = true;
+    (momentsService.markShown as jest.Mock).mockClear();
+    mockProfile.id_verification_status = 'unverified';
+  });
+  afterEach(() => {
+    mockProfile.id_verification_status = 'verified';
+    jest.useRealTimers();
+  });
+
+  async function acceptIdentityVerification(beforeAccept?: () => void) {
+    await waitFor(() => expect(latest?.activeMoment?.type).toBe('identity_verification'));
+    elapse(1000);
+    beforeAccept?.();
+    await act(async () => {
+      await latest!.accept();
+    });
+    expect(mockPush).toHaveBeenCalledWith('/verification/onboarding-explainer');
+  }
+
+  it('shows nothing over the pushed screen until the user comes back to the tab shell', async () => {
+    const { rerender } = render(<Root activeScreen="wallet" />);
+    await acceptIdentityVerification();
+    expect(latest?.activeMoment).toBeNull();
+
+    await act(async () => {
+      mockScreenFocus.blur();
+    });
+    await act(async () => {
+      rerender(<Root activeScreen="wallet" />);
+    });
+    expect(latest?.activeMoment).toBeNull();
+    expect(momentsService.markShown).not.toHaveBeenCalledWith('user-1', 'stripe_connect_onboarding');
+
+    await act(async () => {
+      mockScreenFocus.focus();
+    });
+    await waitFor(() => expect(latest?.activeMoment?.type).toBe('stripe_connect_onboarding'));
+  });
+
+  it('lets go if the accepted action never left the tab shell', async () => {
+    render(<Root activeScreen="wallet" />);
+    await acceptIdentityVerification(() => jest.useFakeTimers({ doNotFake: ['Date'] }));
+    expect(latest?.activeMoment).toBeNull();
+
+    await act(async () => {
+      jest.advanceTimersByTime(2000);
+    });
+    jest.useRealTimers();
+    await waitFor(() => expect(latest?.activeMoment?.type).toBe('stripe_connect_onboarding'));
   });
 });

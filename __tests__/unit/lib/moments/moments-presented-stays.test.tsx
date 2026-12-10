@@ -13,6 +13,7 @@ import { act, render, waitFor } from '@testing-library/react-native';
 const mockPush = jest.fn();
 jest.mock('expo-router', () => ({
   useRouter: () => ({ push: mockPush }),
+  useFocusEffect: jest.fn(),
 }));
 
 beforeAll(() => {

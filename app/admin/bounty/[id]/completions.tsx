@@ -151,7 +151,7 @@ export default function AdminBountyCompletionsScreen() {
               onPress={() => openProof(proof.url)}
               disabled={!proof.url}
               accessibilityRole={proof.url ? 'link' : 'text'}
-              accessibilityLabel={proof.label}
+              accessibilityLabel={proof.notUploaded ? `${proof.label}, not uploaded` : proof.label}
               style={[styles.proofRow, { marginTop: theme.spacing.sm, opacity: proof.url ? 1 : 0.6 }]}
             >
               <MaterialIcons
@@ -165,6 +165,9 @@ export default function AdminBountyCompletionsScreen() {
               >
                 {proof.label}
               </Text>
+              {proof.notUploaded ? (
+                <Text style={{ fontSize: 12, color: theme.warning }}>not uploaded</Text>
+              ) : null}
               {proof.url ? (
                 <MaterialIcons name="open-in-new" size={14} color={theme.primary} />
               ) : null}

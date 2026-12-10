@@ -229,11 +229,15 @@ function BountyAppInner() {
   // 'notification' when opened from a notification deep link, 'push'
   // otherwise; later same-session tab switches are always 'tab').
   const isFirstActiveScreenReport = useRef(true)
+  // Set when the pager (a swipe) commits the tab, cleared once reported, so
+  // the report below says 'swipe' rather than 'tab' for it.
+  const committedBySwipeRef = useRef(false)
   useEffect(() => {
     const navSource = isFirstActiveScreenReport.current
       ? (source === 'notification' ? 'notification' : 'push')
-      : 'tab'
+      : committedBySwipeRef.current ? 'swipe' : 'tab'
     isFirstActiveScreenReport.current = false
+    committedBySwipeRef.current = false
     trackShellTabView(screenNameForBountyAppTab(activeScreen), { source: navSource })
     // Only the tab identity should retrigger this — `source` is read once,
     // on the very first report.
@@ -321,9 +325,12 @@ function BountyAppInner() {
     setActiveScreenState(key)
   }, [setBar])
 
+  // Only the pager's own scroll callbacks commit through here (a swipe).
   const commitIndex = useCallback((idx: number) => {
     const key = swipeOrderRef.current[idx]
-    if (key) commitScreen(key)
+    if (!key) return
+    if (activeRef.current !== key) committedBySwipeRef.current = true
+    commitScreen(key)
   }, [commitScreen])
 
   const scrollToIndex = useCallback((idx: number, animated: boolean) => {
