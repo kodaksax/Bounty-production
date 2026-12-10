@@ -3,8 +3,9 @@
  * This drives the REAL StepTask and the REAL useBountyDraft (over an in-memory
  * storage) through the composer, to prove the answer survives what drafts
  * have always survived: going on to step 2 and back, and leaving and
- * returning to the composer. It also checks a template tap no longer
- * advances on its own. Later steps are stubbed.
+ * returning to the composer. It also checks that a template tap fills in the
+ * example and advances to step 2 on its own (2026-12-07), and that step 2's
+ * Edit comes back to it. Later steps are stubbed.
  */
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
@@ -78,6 +79,11 @@ jest.mock('app/screens/CreateBounty/quick/StepWhere', () => ({
         <TouchableOpacity accessibilityLabel="stub-where-back" onPress={props.onBack}>
           <Text>Back</Text>
         </TouchableOpacity>
+        {props.onEditTask ? (
+          <TouchableOpacity accessibilityLabel="stub-where-edit-task" onPress={props.onEditTask}>
+            <Text>Edit</Text>
+          </TouchableOpacity>
+        ) : null}
       </View>
     );
   },
@@ -104,28 +110,49 @@ beforeEach(() => {
 });
 
 describe('step 1 details in the composer draft', () => {
-  it('a template tap stays on step 1; the details persist through Next, Back and a remount', async () => {
-    const first = render(<CreateBountyFlow entryPoint="test" entryKind="tab_visit" />);
+  it('a template tap fills the example and goes to step 2; Edit, Back and a remount keep the details', async () => {
+    const first = render(<CreateBountyFlow entryPoint="test" entryKind="tab_visit" isActive />);
     await waitFor(() => expect(screen.getByLabelText('Walk my dog, suggested $20')).toBeTruthy());
 
     fireEvent.press(screen.getByLabelText('Walk my dog, suggested $20'));
-    await waitFor(() => expect(savedDraft().title).toBe('Walk my dog'));
 
-    // Still on step 1, with the template's example written in as draft text
-    // and Next held until the poster changes it.
-    await waitFor(() => expect(savedDraft().description).toBe(EXAMPLE));
-    expect(savedDraft().detailExampleId).toBe('walk_dog');
-    expect(screen.queryByText('StepWhere')).toBeNull();
-    expect(screen.getByLabelText('Next').props.accessibilityState).toEqual({ disabled: true });
+    // Straight to step 2, with the template's example saved as the details.
+    await waitFor(() => expect(screen.getByText('StepWhere')).toBeTruthy());
+    expect(savedDraft()).toEqual(
+      expect.objectContaining({ title: 'Walk my dog', description: EXAMPLE, detailExampleId: 'walk_dog', amount: 20 })
+    );
+    const trackEvent = analyticsService.trackEvent as jest.Mock;
+    const completed = trackEvent.mock.calls.filter(([e]) => e === 'post_step_completed');
+    expect(completed).toHaveLength(1);
+    expect(completed[0][1]).toEqual(
+      expect.objectContaining({
+        step_index: 1,
+        advance_trigger: 'template',
+        template_id: 'walk_dog',
+        details_source: 'template_example',
+        example_edited: false,
+      })
+    );
+    expect(trackEvent.mock.calls.filter(([e]) => e === 'post_title_typed')[0][1]).toEqual(
+      expect.objectContaining({ char_count: 'Walk my dog'.length })
+    );
+
+    // Edit on step 2 comes back to step 1 with the example, Next enabled.
+    fireEvent.press(screen.getByLabelText('stub-where-edit-task'));
+    await waitFor(() => expect(screen.getByLabelText(DETAIL_LABEL).props.value).toBe(EXAMPLE));
+    expect(screen.getByLabelText('Next').props.accessibilityState).toEqual({ disabled: false });
 
     await act(async () => {
       fireEvent.changeText(screen.getByLabelText(DETAIL_LABEL), DETAIL);
     });
     await waitFor(() => expect(savedDraft().description).toBe(DETAIL));
-    expect(screen.getByLabelText('Next').props.accessibilityState).toEqual({ disabled: false });
 
     fireEvent.press(screen.getByLabelText('Next'));
     await waitFor(() => expect(screen.getByText('StepWhere')).toBeTruthy());
+    const nextCompleted = trackEvent.mock.calls.filter(([e]) => e === 'post_step_completed');
+    expect(nextCompleted[nextCompleted.length - 1][1]).toEqual(
+      expect.objectContaining({ advance_trigger: 'next', details_source: 'template_edited', example_edited: true })
+    );
 
     fireEvent.press(screen.getByLabelText('stub-where-back'));
     await waitFor(() => expect(screen.getByLabelText(DETAIL_LABEL).props.value).toBe(DETAIL));
