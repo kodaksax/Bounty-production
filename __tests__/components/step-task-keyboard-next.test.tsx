@@ -237,7 +237,8 @@ describe('a template tap', () => {
     fireEvent(getByLabelText(DETAIL_LABEL), 'focus');
     const pinned = getByTestId(PINNED);
     expect(within(pinned).getByLabelText('Next')).toBeTruthy();
-    // The template's example is in the field, so the hint asks for a change.
-    expect(within(pinned).getByTestId('step-task-hint')).toHaveTextContent('Change the example to continue');
+    // The template's own example is in the field and counts (a host that
+    // passes onTemplateAdvance has already moved on to step 2 by now).
+    expect(within(pinned).getByTestId('step-task-hint')).toHaveTextContent('Location and reward come next');
   });
 });
