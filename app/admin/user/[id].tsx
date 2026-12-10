@@ -35,6 +35,7 @@ import {
 import { useAppTheme } from '../../../hooks/use-app-theme';
 import type { ViolationType } from '../../../lib/admin/adminDataClient';
 import { adminDataClient } from '../../../lib/admin/adminDataClient';
+import { identityState } from '../../../lib/admin/identity-state';
 import { ROUTES } from '../../../lib/routes';
 import type { AdminUserSummary } from '../../../lib/types-admin';
 
@@ -237,6 +238,11 @@ export default function AdminUserDetailScreen() {
             label={user.verificationStatus ?? 'unverified'}
             tone={verified ? 'success' : 'warning'}
             icon={verified ? 'verified' : 'pending'}
+          />
+          <AdminBadge
+            label={identityState(user.stripeIdentityStatus).label}
+            tone={identityState(user.stripeIdentityStatus).tone}
+            icon="badge"
           />
           {user.balanceFrozen ? <AdminBadge label="Balance frozen" tone="info" icon="ac-unit" /> : null}
           {user.deletedAt ? <AdminBadge label="Deleted" tone="error" icon="delete" /> : null}

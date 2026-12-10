@@ -28,7 +28,10 @@ describe('application safety notices', () => {
     expect(queryByText(trustSafetyStrings.profile)).toBeNull();
   });
 
-  it.each(['Pay me using Venmo', 'Text me at 415-555-1234'])(
+  // A phone number, email or link is now refused outright with its own reason
+  // (#1078; application-message-rules-ui.test.tsx), so the advisory covers
+  // the rest, such as paying off the app.
+  it.each(['Pay me using Venmo', "Let's chat on WhatsApp"])(
     'shows a contextual warning only while the pitch is flagged: %s',
     pitch => {
       const { getByLabelText, getByText, queryByText } = renderApplication();

@@ -106,7 +106,7 @@ const HELP_SECTIONS: HelpSection[] = [
         body: [
           '"Remove for violation" on a bounty detail screen archives the bounty so it no longer appears in the marketplace. You choose a violation reason first.',
           '"Remove + warn poster" additionally records a warning against the poster in admin_warnings. If the removal succeeds but the warning fails, the screen says so explicitly rather than reporting a blanket success — the bounty is gone but the poster was not told.',
-          'Removal does not move money. If the bounty has escrow against it, settle that separately from the Transactions screen or through the dispute flow.',
+          'Removal does not move money. If the bounty has escrow against it, settle that separately through the dispute flow. The Transactions screen is read-only: it shows what happened, it cannot move money.',
         ],
       },
       {
@@ -116,7 +116,7 @@ const HELP_SECTIONS: HelpSection[] = [
         body: [
           'The status buttons on a bounty detail screen change the bounty’s lifecycle state only. Marking a bounty "completed" here does not release escrow to the hunter.',
           'Escrow release runs through the completion flow, which the poster drives in the app; refunds and dispute outcomes run through their own flows. This separation is deliberate: those paths carry the payment side effects and their audit trail.',
-          'If you need money to move, use Transactions, Withdrawal Recovery or Disputes — not a status flip.',
+          'Money only moves through Withdrawal Recovery (a stuck payout) or Disputes (a decided outcome). Transactions is read-only. A status flip is never the way.',
         ],
       },
     ],
