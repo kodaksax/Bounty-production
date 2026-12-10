@@ -27,7 +27,9 @@ import {
 } from '../_shared/release-authorization.ts';
 import {
     deriveSettlementState,
+    describeEscrowOutcome,
     describeSettlement,
+    type EscrowOutcome,
     type SettlementState,
 } from '../_shared/settlement-state.ts';
 import type { ApplyDepositResult, Profile, WalletTransaction } from '../_shared/types.ts';
@@ -856,6 +858,38 @@ Deno.serve(async (req: Request) => {
           );
         }
 
+        // An escrow row's outcome lives on another row: a release is the
+        // hunter's, so it is never in the poster's own list. Look it up per
+        // bounty, so a settled hold stops reading "Held". Best-effort: on a
+        // lookup error the rows keep their plain "Held" wording.
+        const escrowBountyIds = Array.from(
+          new Set(
+            (transactions ?? [])
+              .filter((tx: WalletTransaction) => tx.type === 'escrow' && tx.bounty_id)
+              .map((tx: WalletTransaction) => String(tx.bounty_id))
+          )
+        );
+        const escrowOutcomes = new Map<string, EscrowOutcome>();
+        if (escrowBountyIds.length > 0) {
+          const { data: settledRows, error: settledErr } = await supabase
+            .from('wallet_transactions')
+            .select('bounty_id, type')
+            .in('bounty_id', escrowBountyIds)
+            .in('type', ['release', 'refund'])
+            .eq('status', 'completed');
+          if (settledErr) {
+            console.error('[wallet] escrow outcome lookup failed:', settledErr);
+          } else {
+            for (const s of (settledRows ?? []) as Array<{ bounty_id: string; type: string }>) {
+              const key = String(s.bounty_id);
+              // A release wins over a refund (a partial refund can sit beside it).
+              if (s.type === 'release' || !escrowOutcomes.has(key)) {
+                escrowOutcomes.set(key, s.type === 'release' ? 'released' : 'refunded');
+              }
+            }
+          }
+        }
+
         const formattedTransactions = (transactions ?? []).map((tx: WalletTransaction) => {
           const row = tx as WalletTransaction & {
             settlement_state?: SettlementState | null;
@@ -881,7 +915,11 @@ Deno.serve(async (req: Request) => {
               stripeRefundId: row.stripe_refund_id,
             });
 
-          const described = describeSettlement(tx.type, settlementState);
+          const escrowOutcome =
+            tx.type === 'escrow' && tx.bounty_id ? escrowOutcomes.get(String(tx.bounty_id)) : undefined;
+          const described = escrowOutcome
+            ? describeEscrowOutcome(escrowOutcome)
+            : describeSettlement(tx.type, settlementState);
 
           return {
             id: tx.id,
@@ -900,6 +938,7 @@ Deno.serve(async (req: Request) => {
               settlementLabel: described.label,
               settlementDetail: described.detail,
               settlementTone: described.tone,
+              ...(escrowOutcome ? { escrowOutcome } : {}),
               bounty_id: tx.bounty_id,
             },
           };

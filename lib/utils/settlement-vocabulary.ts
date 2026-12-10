@@ -111,6 +111,29 @@ export function describeSettlement(
   }
 }
 
+/**
+ * What became of the money an escrow row held, once the job settled. The
+ * poster's own transaction list has no release row (that row is the
+ * hunter's), so without this an escrow row read "Held ... until the bounty is
+ * completed" forever after the poster approved and paid. Never says "Paid":
+ * a release credits the hunter's Bounty balance; it is not a bank payout.
+ */
+export type EscrowOutcome = 'released' | 'refunded';
+
+export function describeEscrowOutcome(outcome: EscrowOutcome): SettlementDescription {
+  return outcome === 'released'
+    ? {
+        label: 'Released',
+        detail: 'Released to the hunter when the work was approved.',
+        tone: 'neutral',
+      }
+    : {
+        label: 'No longer held',
+        detail: 'This hold ended. The refund shows what came back to your balance.',
+        tone: 'neutral',
+      };
+}
+
 /** Guard for any UI about to claim settlement. */
 export function mayDescribeAsPaid(state: SettlementState | null | undefined): boolean {
   return state === 'stripe_settled';

@@ -443,7 +443,14 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               // fetched from the API, causing releaseFunds to fail silently on restart.
               const settledBountyIds = new Set<string>(
                 (txData.transactions as any[])
-                  .filter((tx: any) => tx.type === 'release' || tx.type === 'refund')
+                  // The poster never has the release row (it is the hunter's);
+                  // the server marks their escrow row with escrowOutcome instead.
+                  .filter(
+                    (tx: any) =>
+                      tx.type === 'release' ||
+                      tx.type === 'refund' ||
+                      (tx.type === 'escrow' && !!tx.details?.escrowOutcome)
+                  )
                   .map((tx: any) => String(tx.details?.bounty_id ?? ''))
                   .filter(Boolean)
               );
