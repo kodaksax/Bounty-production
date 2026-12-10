@@ -268,6 +268,7 @@ export default function HunterFlowIndex() {
     bountyId: routeBountyId,
     otherUserId: posterId,
     otherName: posterFirst ?? 'the poster',
+    jobTitle: bounty?.title ?? null,
     onMessage: openThread,
   });
 

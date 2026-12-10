@@ -29,6 +29,7 @@ import {
 } from '../../components/admin/AdminUI';
 import { useAppTheme } from '../../hooks/use-app-theme';
 import { useAdminUsers } from '../../hooks/useAdminUsers';
+import { identityState } from '../../lib/admin/identity-state';
 import { ROUTES } from '../../lib/routes';
 import { ADMIN_USER_STATUSES, type AdminUserStatus, type AdminUserSummary } from '../../lib/types-admin';
 
@@ -196,6 +197,12 @@ const UserRow = React.memo(function UserRow({
           <Text style={{ fontSize: 12, color: theme.textSecondary }}>
             {item.verificationStatus ?? 'unverified'}
           </Text>
+          <Text
+            style={{ fontSize: 12, color: theme.textSecondary }}
+            accessibilityLabel={`Stripe Identity: ${item.stripeIdentityStatus ?? 'unknown'}`}
+          >
+            · {identityState(item.stripeIdentityStatus).label}
+          </Text>
         </View>
         {item.balanceFrozen ? (
           <View style={styles.metaItem}>
@@ -235,6 +242,7 @@ const styles = StyleSheet.create({
   },
   footer: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 12,
   },

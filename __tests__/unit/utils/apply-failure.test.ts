@@ -38,3 +38,17 @@ describe('classifyApplyFailure', () => {
     expect(f.message).not.toMatch(/PGRST|JWT/);
   });
 });
+
+describe('offer message refusals (#1078)', () => {
+  it('keep the sheet open with the reason, as "Edit your message"', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { APPLICATION_MESSAGE_INVALID_CODE } = require('../../../lib/utils/application-message-rules');
+    const f = classifyApplyFailure('Remove the email address from your message.', APPLICATION_MESSAGE_INVALID_CODE);
+    expect(f).toEqual({
+      kind: 'message',
+      title: 'Edit your message',
+      message: 'Remove the email address from your message.',
+      retryable: true,
+    });
+  });
+});
