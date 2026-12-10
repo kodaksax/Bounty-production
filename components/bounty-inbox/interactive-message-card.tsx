@@ -27,6 +27,7 @@ import { useHapticFeedback } from '../../lib/haptic-feedback';
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext';
 import type { AppTheme } from '../../lib/themes/types';
 import { MESSAGE_FONT_SIZE } from '../MessageBubble';
+import { ExpandableText } from '../ui/expandable-text';
 import { withAlpha } from '../../lib/utils';
 import { SHARED_THREAD_DETAIL } from '../../lib/utils/shared-job-copy';
 import { POSTER_THREAD_COPY, posterThreadHelper } from '../../lib/utils/poster-stage-copy';
@@ -335,9 +336,20 @@ export function InteractiveMessageCard({
           </View>
         )}
         {!stacked && !!note && (
-          <Text style={s.note} numberOfLines={event.kind === 'posted' ? 3 : 6}>
-            {note}
-          </Text>
+          event.kind === 'applied' ? (
+            // An offer message can be 1,000 characters (#1078): readable in full.
+            <ExpandableText
+              text={note}
+              numberOfLines={6}
+              style={s.note}
+              toggleStyle={{ color: '#fff', textDecorationLine: 'underline' }}
+              testID="thread-offer-note"
+            />
+          ) : (
+            <Text style={s.note} numberOfLines={event.kind === 'posted' ? 3 : 6}>
+              {note}
+            </Text>
+          )
         )}
 
         {event.action === 'accept_or_decline' ? (

@@ -174,7 +174,9 @@ Deno.serve(async (req: Request) => {
       query = query.eq('account_status', body.status);
     }
     if (body.verificationStatus && body.verificationStatus !== 'all') {
-      query = query.eq('verification_status', body.verificationStatus);
+      // `verification_status` is 'pending' for every profile; this is the
+      // column the ID check and manual review actually write.
+      query = query.eq('id_verification_status', body.verificationStatus);
     }
 
     // Free-text search across the three fields an operator actually has to
