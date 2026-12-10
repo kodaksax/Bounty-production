@@ -292,6 +292,10 @@ export interface AuditLogEntry {
   metadata?: Record<string, unknown>;
   ipAddress?: string;
   severity: 'info' | 'warning' | 'critical';
+  /** The row id in its source table (admin_action_log only, for now). */
+  sourceId?: string;
+  /** Append-only correction notes attached to this admin_action_log entry. */
+  notes?: { id: string; text: string; actorId?: string; timestamp: string }[];
 }
 
 export interface AuditLogFilters {
@@ -456,6 +460,25 @@ export interface AdminBountyFinancialSummary {
    * admin_set_bounty_status() refuses to end or reopen the bounty while set.
    */
   escrowHoldReason?: string;
+  posterId?: string;
+  hunterId?: string;
+  /** Admin balance adjustments linked to this bounty (FIN-02). */
+  adjustmentCount: number;
+  /** Signed net of those adjustments across everyone. */
+  adjustmentAmount: Money;
+  /** Each linked adjustment, oldest first. Only admin_bounty_detail returns these. */
+  adjustments: AdminBountyAdjustment[];
+}
+
+export interface AdminBountyAdjustment {
+  transactionId: string;
+  userId?: string;
+  username?: string;
+  /** Signed: positive credits the user, negative debits them. */
+  amount: Money;
+  reason?: string;
+  adminUserId?: string;
+  createdAt?: string;
 }
 
 export interface AdminCommandBountyDetail {
