@@ -114,6 +114,15 @@ describe('submitCompletion server refusals (HUN-09)', () => {
     await expect(completionService.submitCompletion(submission)).rejects.toThrow('Network request failed');
   });
 
+  it('stores the proof list as JSON, not as a string of JSON (OPS-03)', async () => {
+    const { insert } = mockTable(
+      [{ data: null, error: null }],
+      { data: { id: 's3', ...submission, status: 'pending' }, error: null }
+    );
+    await completionService.submitCompletion(submission);
+    expect(insert).toHaveBeenCalledWith(expect.objectContaining({ proof_items: [proof] }));
+  });
+
   it('a successful insert whose proof list comes back as an array is still a success', async () => {
     const row = { id: 's2', ...submission, status: 'pending', proof_items: [proof] };
     mockTable([{ data: null, error: null }], { data: row, error: null });

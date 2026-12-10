@@ -14,6 +14,7 @@ import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import type { IconName } from '../../lib/my-jobs/types';
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext';
 import { FOCUS, type PosterPalette } from '../../lib/themes/poster-palette';
+import { ExpandableText } from '../ui/expandable-text';
 import { SectionLabel } from './blocks';
 import { useWhatBountyChecks, WhatBountyChecksLink } from './id-check';
 
@@ -189,6 +190,9 @@ export function PeopleStrip({
 }
 
 // ── ApplicantProfile ─────────────────────────────────────────────────────
+/** Past this, the note is set in body size rather than as a large quote. */
+const LONG_NOTE_CHARS = 160;
+
 export interface ApplicantFact {
   icon: IconName;
   text: string;
@@ -226,7 +230,20 @@ export function ApplicantProfile({
           {since ? <Text style={s.applicantSince}>{since}</Text> : null}
         </View>
       </View>
-      {note ? <Text style={s.applicantNote}>{note}</Text> : null}
+      {note ? (
+        // A short note reads as a quote; a long one (up to 1,000 characters,
+        // #1078) in body size, a few lines at a time, so the facts stay close.
+        <View>
+          <ExpandableText
+            text={note}
+            numberOfLines={8}
+            collapseAfterChars={320}
+            style={note.length > LONG_NOTE_CHARS ? s.applicantNoteLong : s.applicantNote}
+            toggleStyle={{ color: p.gt }}
+            testID="applicant-note"
+          />
+        </View>
+      ) : null}
       <View>
         <Text style={s.factsLabel}>{`WHAT WE KNOW ABOUT ${first.toUpperCase()}`}</Text>
         {facts.map((fact) => (
@@ -270,6 +287,7 @@ function makeStyles(p: PosterPalette) {
     applicantNameText: { color: p.ink, fontSize: 27, fontWeight: '800', letterSpacing: -0.4 },
     applicantSince: { color: p.ink2, fontSize: 15 },
     applicantNote: { color: p.ink, fontSize: 20, lineHeight: 29, fontWeight: '600' },
+    applicantNoteLong: { color: p.ink, fontSize: 17, lineHeight: 26, fontWeight: '500' },
     factsLabel: { color: p.gt, fontSize: FOCUS.label, fontWeight: '800', letterSpacing: FOCUS.labelTracking, paddingBottom: 6 },
     factRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: FOCUS.buttonText, borderTopWidth: 1, borderTopColor: p.line },
     factBody: { flex: 1, paddingVertical: 4 },
