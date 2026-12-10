@@ -11,6 +11,9 @@
  *                 the screen stops offering an action that cannot work.
  *  - id_required  The poster requires ID verification (the bounty_requests
  *                 BEFORE INSERT trigger, 20260915053615). Offer verification.
+ *  - message      The offer message broke a rule (too long, or contact
+ *                 details before hiring; #1078). Keep the sheet open with the
+ *                 text and say what to change.
  *  - unconfirmed  The connection dropped; the offer may or may not have been
  *                 saved. Sending again is safe: bounty_requests is unique per
  *                 (bounty_id, hunter_id) and a repeat resolves to the pending
@@ -18,9 +21,10 @@
  *  - rejected     Anything else the server refused, with the mapped copy.
  */
 import { isTransportFailure } from './app-error';
+import { APPLICATION_MESSAGE_INVALID_CODE } from './application-message-rules';
 import { getUserFriendlyError } from './error-messages';
 
-export type ApplyFailureKind = 'closed' | 'id_required' | 'unconfirmed' | 'rejected';
+export type ApplyFailureKind = 'closed' | 'id_required' | 'message' | 'unconfirmed' | 'rejected';
 
 export interface ApplyFailure {
   kind: ApplyFailureKind;
@@ -63,6 +67,9 @@ export function classifyApplyFailure(error: unknown, code?: string | null): Appl
   const text = messageOf(input);
   if (isTransportFailure(input)) {
     return { kind: 'unconfirmed', ...APPLY_UNCONFIRMED_COPY, retryable: true };
+  }
+  if (code === APPLICATION_MESSAGE_INVALID_CODE) {
+    return { kind: 'message', title: 'Edit your message', message: text, retryable: true };
   }
   if (code === APPLICATION_CLOSED_CODE) {
     return { kind: 'closed', title: 'Offer already sent', message: text, retryable: false };

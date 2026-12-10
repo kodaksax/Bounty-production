@@ -10,7 +10,7 @@
  * state-derived evaluation, or call momentsService.enqueue() for
  * event-triggered moments (see registry.ts).
  */
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import {
     createContext,
     useCallback,
@@ -134,6 +134,22 @@ function resolvePrimaryRole(
 
 /** The tab-shell key for the Post tab (the bounty composer). */
 const POST_SCREEN = 'postings';
+
+/**
+ * How long a navigation hold waits for the user to actually leave the host
+ * screen. If the accepted action never took them anywhere, the hold lets go
+ * rather than keeping every later moment off for the rest of the session.
+ */
+const NAVIGATION_HOLD_FALLBACK_MS = 2000;
+
+/**
+ * Set when an accepted moment sends the user to another screen ('route') or
+ * to the composer ('composer'). `away` turns true once they have left.
+ */
+interface NavigationHold {
+  kind: 'route' | 'composer';
+  away: boolean;
+}
 
 const MomentsContext = createContext<MomentsContextValue | null>(null);
 
@@ -286,6 +302,16 @@ export function MomentsProvider({
   onContinueToRef.current = onContinueTo;
   const onOpenComposerRef = useRef(onOpenComposer);
   onOpenComposerRef.current = onOpenComposer;
+  // Accepting a moment that navigates or opens the composer holds the queue
+  // until the user is back on the host screen. Without it the next moment
+  // qualified at once (activeScreen still names the tab the prompt opened on)
+  // and its sheet opened on top of the screen just pushed.
+  const navigationHoldRef = useRef<NavigationHold | null>(null);
+  const [navigationHeld, setNavigationHeld] = useState(false);
+  const releaseNavigationHold = useCallback(() => {
+    navigationHoldRef.current = null;
+    setNavigationHeld(false);
+  }, []);
   // Read by the auto-expire effect, which must leave the moment on screen alone.
   const activeMomentRef = useRef(activeMoment);
   activeMomentRef.current = activeMoment;
@@ -457,6 +483,7 @@ export function MomentsProvider({
     setLocPermission('undetermined');
     setActiveMoment(null);
     setActiveContent(null);
+    releaseNavigationHold();
     backfillAttemptedForUserRef.current = null;
     refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -697,6 +724,7 @@ export function MomentsProvider({
     // A context that is briefly unavailable (the profile reloading) says
     // nothing about the moment on screen.
     if (!ctx) return;
+    if (navigationHeld) return;
 
     const next = evaluateNextMoment(ctx, states);
     setActiveMoment(prev => {
@@ -714,7 +742,39 @@ export function MomentsProvider({
       }
       return next;
     });
-  }, [states, buildContext, userId, isPrimary, suppressed, eligibilityFixEnabled]);
+  }, [states, buildContext, userId, isPrimary, suppressed, eligibilityFixEnabled, navigationHeld]);
+
+  // A pushed route blurs the host screen; focusing it again means the user
+  // came back.
+  useFocusEffect(
+    useCallback(() => {
+      const hold = navigationHoldRef.current;
+      if (hold?.kind === 'route' && hold.away) releaseNavigationHold();
+      return () => {
+        const current = navigationHoldRef.current;
+        if (current?.kind === 'route') current.away = true;
+      };
+    }, [releaseNavigationHold])
+  );
+
+  // The composer is a tab in the same shell, so leaving it is a tab change.
+  useEffect(() => {
+    const hold = navigationHoldRef.current;
+    if (hold?.kind !== 'composer') return;
+    if (activeScreen === POST_SCREEN || targetScreen === POST_SCREEN) {
+      hold.away = true;
+    } else if (hold.away) {
+      releaseNavigationHold();
+    }
+  }, [activeScreen, targetScreen, releaseNavigationHold]);
+
+  useEffect(() => {
+    if (!navigationHeld) return;
+    const timer = setTimeout(() => {
+      if (navigationHoldRef.current && !navigationHoldRef.current.away) releaseNavigationHold();
+    }, NAVIGATION_HOLD_FALLBACK_MS);
+    return () => clearTimeout(timer);
+  }, [navigationHeld, releaseNavigationHold]);
 
   // Present (mark shown) whenever a new moment becomes active.
   useEffect(() => {
@@ -831,6 +891,11 @@ export function MomentsProvider({
         metadata: { ...existing.metadata, startedAt: existing.metadata?.startedAt ?? startedAt },
       }));
       momentsService.markStarted(userId, def.type);
+      navigationHoldRef.current = {
+        kind: action.type === 'composer' ? 'composer' : 'route',
+        away: action.type === 'composer' && screensRef.current.activeScreen === POST_SCREEN,
+      };
+      setNavigationHeld(true);
       if (action.type === 'composer') {
         onOpenComposerRef.current?.(action.entryPoint);
       } else {

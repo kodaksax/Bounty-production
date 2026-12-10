@@ -37,6 +37,8 @@ export interface CallSheetProps {
   otherUserId: string;
   /** First name, as the rest of the job pages say it. */
   otherName: string;
+  /** The job the call is about, shown at the top of the sheet (#1078). */
+  jobTitle?: string | null;
   entryPoint: CallEntryPoint;
   /** Closes the sheet and opens the chat with them. */
   onMessage?: () => void;
@@ -47,7 +49,7 @@ export interface CallSheetProps {
 }
 
 export function CallSheet(props: CallSheetProps) {
-  const { visible, onClose, bountyId, otherUserId, otherName, entryPoint, onMessage, onReport, onSettled } = props;
+  const { visible, onClose, bountyId, otherUserId, otherName, jobTitle, entryPoint, onMessage, onReport, onSettled } = props;
   const { theme } = useAppThemeContext();
   const p = theme.poster;
   const s = useMemo(() => makeStyles(p), [p]);
@@ -109,6 +111,13 @@ export function CallSheet(props: CallSheetProps) {
 
   return (
     <PosterSheet visible={visible} title={title} onClose={onClose} testID="call-sheet">
+      {jobTitle ? (
+        // Who and what: the title says the person, this says the job.
+        <View style={s.context} testID="call-job">
+          <MaterialIcons name="work-outline" size={20} color={p.ink2} />
+          <Text style={s.contextText} numberOfLines={2}>{`About the job: ${jobTitle}`}</Text>
+        </View>
+      ) : null}
       {phase.kind === 'starting' ? (
         <View style={s.row} accessibilityLiveRegion="polite">
           <MaterialIcons name="phone" size={28} color={p.ink2} />
@@ -223,5 +232,7 @@ function makeStyles(p: PosterPalette) {
     row: { flexDirection: 'row', alignItems: 'center', gap: 12 },
     body: { flex: 1, color: p.ink, fontSize: 17, lineHeight: 24 },
     actions: { gap: 8, marginTop: 4 },
+    context: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    contextText: { flex: 1, color: p.ink2, fontSize: 15, lineHeight: 21 },
   });
 }
