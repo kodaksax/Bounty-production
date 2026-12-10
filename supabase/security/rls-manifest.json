@@ -210,7 +210,19 @@
       "required_triggers": []
     },
     "profiles": {
-      "commands": [],
+      "commands": ["UPDATE", "DELETE"],
+      "policies": [
+        {
+          "policyname": "profiles_update_own",
+          "cmd": "UPDATE",
+          "permissive": "PERMISSIVE",
+          "roles": [
+            "authenticated"
+          ],
+          "qual": "(auth.uid() = id)",
+          "with_check": "((auth.uid() = id) AND is_account_active(auth.uid()))"
+        }
+      ],
       "required_triggers": [
         "trg_prevent_client_writes_to_protected_profile_columns",
         "guard_connect_account_identity",
@@ -1155,7 +1167,6 @@
       "multi_permissive:platform_reserves:SELECT",
       "multi_permissive:profiles:INSERT",
       "multi_permissive:profiles:SELECT",
-      "multi_permissive:profiles:UPDATE",
       "multi_permissive:remediation_workflows:SELECT",
       "multi_permissive:remediation_workflows:UPDATE",
       "multi_permissive:reports:SELECT",
