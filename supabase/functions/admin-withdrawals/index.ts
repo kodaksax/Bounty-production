@@ -33,6 +33,8 @@ import { reserveAccountOperation, finishAccountOperation, isDefinitiveStripeReje
 import type { Profile, WalletTransaction } from '../_shared/types.ts';
 import { mayAdminReopenFailedWithdrawal } from '../_shared/payout-state.ts';
 import { writePayoutAudit } from '../_shared/payout-audit.ts';
+import { requireAdmin } from '../_shared/admin-auth.ts';
+import { bearerToken, secretMatches } from '../_shared/secret-compare.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -168,15 +170,6 @@ async function logAdminAction(
     // point — a failed audit-log write must not silently disappear.
     logCritical('failed to write admin_action_log entry', { entry, error });
   }
-}
-
-function safeCompare(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let res = 0;
-  for (let i = 0; i < a.length; i++) {
-    res |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  }
-  return res === 0;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -659,8 +652,8 @@ Deno.serve(async (req: Request) => {
   // below; every other action always requires a real admin login.
   if (action === 'run_stripe_balance_sync') {
     const cronSecret = Deno.env.get('RECONCILIATION_CRON_SECRET');
-    const providedToken = authHeader?.startsWith('Bearer ') ? authHeader.substring(7) : null;
-    if (cronSecret && providedToken && safeCompare(providedToken, cronSecret)) {
+    const providedToken = bearerToken(authHeader);
+    if (providedToken && secretMatches(providedToken, cronSecret)) {
       const result = await runStripeBalanceSync(supabase, null);
       return jsonResponse(result);
     }
@@ -670,28 +663,13 @@ Deno.serve(async (req: Request) => {
     // identity in admin_action_log).
   }
 
-  // Authenticate caller and verify admin role — identical to admin-review-id.
-  if (!authHeader?.startsWith('Bearer ')) {
-    return jsonResponse({ error: 'Missing or invalid authorization header' }, 401);
+  // Authenticate caller and verify admin role. One shared check that matches
+  // public.is_admin() exactly (live record, not banned, aal2 when required).
+  const adminAuth = await requireAdmin(supabase, authHeader);
+  if (!adminAuth.ok) {
+    return jsonResponse(adminAuth.body, adminAuth.status);
   }
-  const token = authHeader.substring(7);
-  const {
-    data: { user: adminUser },
-    error: authError,
-  } = await supabase.auth.getUser(token);
-  if (authError || !adminUser) {
-    return jsonResponse({ error: 'Invalid or expired token' }, 401);
-  }
-  const roles = adminUser.app_metadata?.roles;
-  const hasAdminRole = Array.isArray(roles)
-    ? roles.includes('admin')
-    : typeof roles === 'string'
-      ? roles === 'admin'
-      : false;
-  const isAdmin = adminUser.app_metadata?.role === 'admin' || hasAdminRole;
-  if (!isAdmin) {
-    return jsonResponse({ error: 'Forbidden: admin access required' }, 403);
-  }
+  const adminUser = adminAuth.user;
 
   if (action === 'run_stripe_balance_sync') {
     const result = await runStripeBalanceSync(supabase, adminUser.id);

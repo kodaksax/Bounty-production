@@ -240,7 +240,11 @@ describe('reconciliation edge function wiring', () => {
 
   it('requires cron secret or admin role', () => {
     expect(indexSource).toContain('RECONCILIATION_CRON_SECRET');
-    expect(indexSource).toContain("role === 'admin'");
+    // The cron secret is compared in constant time; the admin check is the one
+    // shared with every admin function (_shared/admin-auth.ts, matches is_admin()).
+    expect(indexSource).toContain('secretMatches(bearer, cronSecret)');
+    expect(indexSource).toContain('requireAdmin(supabase, authHeader)');
+    expect(indexSource).not.toMatch(/bearer === cronSecret/);
     expect(indexSource).toContain("jsonResponse({ error: 'Unauthorized' }, 401)");
   });
 
