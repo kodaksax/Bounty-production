@@ -51,6 +51,8 @@ import {
   isDefinitiveStripeRejection,
   isDefinitiveDatabaseRejection,
   isConnectedAccountGoneError,
+  isConnectedAccountAccessDeniedError,
+  isAccountScopedPermissionError,
   ConnectedAccountGoneError,
   AccountOperationBlockedError,
   withdrawalAccountMatches,
@@ -661,8 +663,24 @@ function mapPlatformError(error: unknown): {
   };
   const type = (error as { type?: string })?.type ?? '';
 
+  // Stripe refused access to this hunter's own connected account (deleted, or
+  // application access revoked). The platform key is fine, so this is not an
+  // outage and nobody is paged for it; saying "our team has been notified"
+  // would be untrue. Retryable: the account may come back, and Payout Methods
+  // still offers replacement.
+  if (isAccountScopedPermissionError(error)) {
+    return {
+      error:
+        'We could not reach your payout account just now. Please try again, and contact support if this keeps happening.',
+      code: 'connect_account_unreachable',
+      status: 503,
+      retryable: true,
+    };
+  }
+
   // Platform credential / permission problems. The hunter cannot fix these and
-  // a retry reproduces them, so mark them non-retryable.
+  // a retry reproduces them, so mark them non-retryable. Admins are paged for
+  // these in the top-level catch (notifyAdminsPlatformUnavailable).
   if (type === 'StripeAuthenticationError' || type === 'StripePermissionError') {
     return {
       error:
@@ -696,10 +714,63 @@ function mapPlatformError(error: unknown): {
   };
 }
 
+const PLATFORM_UNAVAILABLE_ALERT_TYPE = 'connect_platform_unavailable';
+const PLATFORM_UNAVAILABLE_PAGE_INTERVAL_MS = 30 * 60 * 1000;
+
+/**
+ * Pages the admins when the platform's own Stripe credential is rejected, the
+ * condition that tells hunters "our team has been notified". Until this ran,
+ * that sentence was untrue: the error was logged and nothing else happened.
+ *
+ * Throttled to one page per interval using the delivery log fn_notify_admins
+ * already writes, so a broken key does not email an admin on every hunter tap.
+ * Never throws and never changes the response: a failure to page is logged.
+ * The Stripe message is deliberately left out: it carries a masked key.
+ */
+async function notifyAdminsPlatformUnavailable(
+  supabase: SupabaseClient,
+  info: { route: string; requestId: string; stripeErrorType: string }
+): Promise<void> {
+  try {
+    const since = new Date(Date.now() - PLATFORM_UNAVAILABLE_PAGE_INTERVAL_MS).toISOString();
+    const { data: recent, error: recentError } = await supabase
+      .from('admin_alert_deliveries')
+      .select('id')
+      .eq('alert_type', PLATFORM_UNAVAILABLE_ALERT_TYPE)
+      .gte('created_at', since)
+      .limit(1);
+    if (recentError) {
+      console.error('[connect] could not check recent platform-unavailable pages', recentError.message);
+      return;
+    }
+    if (recent && recent.length > 0) return;
+    const { error: pageError } = await supabase.rpc('fn_notify_admins', {
+      p_type: PLATFORM_UNAVAILABLE_ALERT_TYPE,
+      p_severity: 'critical',
+      p_title: '[Ops] Payouts unavailable: Stripe rejected the platform key',
+      p_body:
+        'Hunters are seeing "Payouts are temporarily unavailable" because Stripe rejected the platform credential used by the connect function. ' +
+        'Check the Stripe key and its permissions. ' +
+        `Route ${info.route}, Stripe error ${info.stripeErrorType}, request ${info.requestId}.`,
+      p_data: { route: info.route, requestId: info.requestId, stripeErrorType: info.stripeErrorType },
+    });
+    if (pageError) console.error('[connect] could not page admins', pageError.message);
+  } catch (pageErr) {
+    console.error('[connect] could not page admins', pageErr instanceof Error ? pageErr.message : String(pageErr));
+  }
+}
+
 /**
  * Retrieves a connected account, returning null only when Stripe explicitly
  * reports that the account does not exist. Ambiguous permission errors fail
  * closed because they may indicate revoked application access to a live account.
+ *
+ * A deleted Express account does not answer GET /v1/accounts/:id with "No such
+ * account": it answers with the ambiguous permission error. Account-link
+ * creation, which names the account in the request body instead, does answer
+ * "No such account" for a deleted account (issue #1108). So when the retrieve
+ * is denied, ask that second question before giving up; a definite "No such
+ * account" is the same proof the other routes already accept.
  */
 async function retrieveConnectedAccount(
   stripe: Stripe,
@@ -708,10 +779,33 @@ async function retrieveConnectedAccount(
   try {
     return await stripe.accounts.retrieve(accountId);
   } catch (err) {
-    if (!isConnectedAccountGoneError(err, accountId)) throw err;
+    if (!isConnectedAccountGoneError(err, accountId) &&
+      !(isConnectedAccountAccessDeniedError(err, accountId) &&
+        await stripeSaysAccountMissing(stripe, accountId))) {
+      throw err;
+    }
     await stripe.balance.retrieve();
     console.warn('[connect] stored connected account is no longer reachable', { accountId });
     return null;
+  }
+}
+
+/**
+ * True only when Stripe answers an account-link request for this account with
+ * "No such account". Any other outcome, a link included, means the account may
+ * still exist, so the caller keeps failing closed. A link created here is never
+ * returned to anyone and expires on its own.
+ */
+async function stripeSaysAccountMissing(stripe: Stripe, accountId: string): Promise<boolean> {
+  try {
+    await stripe.accountLinks.create({
+      account: accountId, type: 'account_onboarding',
+      refresh_url: `${CONNECT_LINK_BASE_URL}/wallet/connect/refresh`,
+      return_url: `${CONNECT_LINK_BASE_URL}/wallet/connect/return`,
+    });
+    return false;
+  } catch (probeErr) {
+    return isConnectedAccountGoneError(probeErr, accountId);
   }
 }
 
@@ -1698,6 +1792,27 @@ async function handleConnectRequest(req: Request, guard: WithdrawalGuardContext)
         typeof body.country === 'string' ? body.country.trim().toUpperCase() : '';
       const country = oldAccount?.country ??
         (/^[A-Z]{2}$/.test(requestedCountry) ? requestedCountry : 'US');
+      if (!oldAccount) {
+        // Reconciliation flags an account it cannot read as
+        // stripe_account_unreadable, and any open warning blocks replacement.
+        // Stripe has just confirmed this account no longer exists, which
+        // explains that finding, so close it. Only that finding type, only for
+        // this account: every other finding still blocks.
+        const { error: findingError } = await supabase.from('reconciliation_findings')
+          .update({
+            resolved_at: new Date().toISOString(),
+            resolution: 'Stripe reports the connected account no longer exists; hunter is replacing it.',
+          })
+          .eq('finding_type', 'stripe_account_unreadable')
+          .eq('user_id', userId)
+          .eq('details->>accountId', profile.stripe_connect_account_id)
+          .is('resolved_at', null);
+        if (findingError) {
+          console.warn('[connect/prepare-account-replacement] could not close unreadable-account finding', {
+            userId, error: findingError.message,
+          });
+        }
+      }
       const { data, error } = await supabase.rpc('begin_connect_account_replacement', {
         p_user_id: userId, p_account_id: profile.stripe_connect_account_id,
         p_country: country, p_manual_payouts: CONNECT_MANUAL_PAYOUTS,
@@ -4527,6 +4642,13 @@ async function handleConnectRequest(req: Request, guard: WithdrawalGuardContext)
     // to the client — map it to a safe, human message instead.
     console.error('[connect edge fn] Error:', error);
     const mapped = mapPlatformError(error);
+    if (mapped.code === 'platform_unavailable') {
+      await notifyAdminsPlatformUnavailable(supabase, {
+        route: subPath,
+        requestId,
+        stripeErrorType: (error as { type?: string })?.type ?? 'unknown',
+      });
+    }
     return jsonResponse(
       { error: mapped.error, code: mapped.code, retryable: mapped.retryable },
       mapped.status

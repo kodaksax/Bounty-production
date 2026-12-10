@@ -150,3 +150,21 @@ it('a failure offers Try again', async () => {
   fireEvent.press(await findByTestId('call-retry'));
   await waitFor(() => expect(mockDial).toHaveBeenCalled());
 });
+
+describe('which job the call is about (#1078)', () => {
+  it('names the job under the title, so both people know what the call is for', async () => {
+    mockReveal.mockResolvedValue({ ok: true, phone: '+12025550102' });
+    const { getByTestId } = renderSheet({ jobTitle: 'Move a couch upstairs' });
+    expect(getByTestId('call-job')).toBeTruthy();
+    await waitFor(() => expect(mockReveal).toHaveBeenCalled());
+    const textOf = (n: any): string =>
+      typeof n === 'string' ? n : Array.isArray(n) ? n.map(textOf).join(' ') : n && n.children ? textOf(n.children) : '';
+    expect(textOf(getByTestId('call-job'))).toContain('About the job: Move a couch upstairs');
+  });
+
+  it('leaves the line out when the title is not known', () => {
+    mockReveal.mockReturnValue(new Promise(() => {}));
+    const { queryByTestId } = renderSheet();
+    expect(queryByTestId('call-job')).toBeNull();
+  });
+});
