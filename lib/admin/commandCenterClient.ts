@@ -21,7 +21,6 @@ import {
   type AdminFeedFilters,
   type AdminFinancialStatus,
   type AdminLedgerEvent,
-  type AdminMarketplaceOverview,
   type AdminSuspiciousApplication,
   type AdminSuspiciousListing,
 } from '../types-admin';
@@ -234,38 +233,6 @@ function normalizeSeverity(value: unknown): AdminAnomalySeverity {
 
 // ─── Row mappers (exported for tests) ─────────────────────────────────────
 
-export function mapOverview(row: any): AdminMarketplaceOverview {
-  const r = row ?? {};
-  return {
-    since: r.since ?? new Date(0).toISOString(),
-    generatedAt: r.generated_at ?? new Date().toISOString(),
-    newBounties: toNumber(r.new_bounties),
-    newPosters: toNumber(r.new_posters),
-    newHunters: toNumber(r.new_hunters),
-    newSignups: toNumber(r.new_signups),
-    applications: toNumber(r.applications),
-    accepts: toNumber(r.accepts),
-    completions: toNumber(r.completions),
-    completedGmv: toNumber(r.completed_gmv),
-    verifiedGmv: toNumber(r.verified_gmv),
-    completedGmvLifetime: toNumber(r.completed_gmv_lifetime),
-    verifiedGmvLifetime: toNumber(r.verified_gmv_lifetime),
-    escrowHeld: toNumber(r.escrow_held),
-    pendingFinancialEvents: toNumber(r.pending_financial_events),
-    unverifiedCompletions: toNumber(r.unverified_completions),
-    payoutFailures: toNumber(r.payout_failures),
-    payoutFailuresLifetime: toNumber(r.payout_failures_lifetime),
-    suspiciousListings: toNumber(r.suspicious_listings),
-    suspiciousApplications: toNumber(r.suspicious_applications),
-    openDisputes: toNumber(r.open_disputes),
-    pendingReports: toNumber(r.pending_reports),
-    pendingWithdrawals: toNumber(r.pending_withdrawals),
-    unprocessedWebhooks: toNumber(r.unprocessed_webhooks),
-    failedWebhooks: toNumber(r.failed_webhooks),
-    openAnomalies: toNumber(r.open_anomalies),
-  };
-}
-
 export function mapEvent(row: any): AdminLedgerEvent {
   return {
     id: row.id,
@@ -387,15 +354,8 @@ function unwrap<T>({ data, error }: { data: T; error: { message?: string } | nul
 }
 
 export const commandCenterClient = {
-  /** Headline numbers for a rolling window. Defaults to the last 24 hours. */
-  async fetchOverview(since?: Date | string): Promise<AdminMarketplaceOverview> {
-    const p_since =
-      since instanceof Date
-        ? since.toISOString()
-        : (since ?? new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString());
-    const data = unwrap(await supabase.rpc('admin_marketplace_overview', { p_since }));
-    return mapOverview(data);
-  },
+  // Headline numbers: adminOverviewClient.fetchOverview() (admin_overview RPC).
+  // admin_marketplace_overview() stays in the database for older admin builds.
 
   /** Chronological activity feed, newest first, keyset-paginated. */
   async fetchFeed(filters: AdminFeedFilters = {}): Promise<AdminLedgerEvent[]> {
@@ -461,7 +421,6 @@ export const commandCenterClient = {
 
 // Exported for unit tests: the pure logic that decides what the operator reads.
 export const __commandCenterInternals = {
-  mapOverview,
   mapEvent,
   mapAnomaly,
   mapFinancialSummary,

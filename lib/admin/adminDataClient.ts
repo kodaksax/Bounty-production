@@ -22,7 +22,6 @@ import {
   type AdminBountyRequest,
   type AdminCompletionSubmission,
   type AdminBountyStatus,
-  type AdminMetrics,
   type AdminPage,
   type AdminTransaction,
   type AdminTransactionFilters,
@@ -253,113 +252,11 @@ async function sendAccountNotice(
 }
 
 export const adminDataClient = {
-  // Fetch admin dashboard metrics.
-  //
-  // Was: `select('status')` over the whole bounties table, counted in JS, with
-  // `totalEscrowVolume` hardcoded to 0. That pulled every row on every
-  // dashboard load and, because the JS counter only knew four of the seven
-  // bounty_status_enum values, the per-status numbers did not add up to the
-  // total. Now every number is a server-side count and escrow volume is real.
-  async fetchAdminMetrics(): Promise<AdminMetrics> {
-    const countOf = async (
-      table: string,
-      apply?: (q: any) => any
-    ): Promise<number> => {
-      let query = supabase.from(table).select('id', { count: 'exact', head: true });
-      if (apply) query = apply(query);
-      const { count, error } = await query;
-      if (error) throw new Error(error.message);
-      return count ?? 0;
-    };
-
-    const [
-      totalBounties,
-      openBounties,
-      inProgressBounties,
-      completedBounties,
-      archivedBounties,
-      cancelledBounties,
-      deletedBounties,
-      totalUsers,
-      totalTransactions,
-      failedTransactions,
-      pendingRequests,
-    ] = await Promise.all([
-      countOf('bounties'),
-      countOf('bounties', (q) => q.eq('status', 'open')),
-      countOf('bounties', (q) => q.eq('status', 'in_progress')),
-      countOf('bounties', (q) => q.eq('status', 'completed')),
-      countOf('bounties', (q) => q.eq('status', 'archived')),
-      countOf('bounties', (q) => q.in('status', ['cancelled', 'cancellation_requested'])),
-      countOf('bounties', (q) => q.eq('status', 'deleted')),
-      countOf('profiles', (q) => q.is('deleted_at', null)),
-      countOf('wallet_transactions'),
-      countOf('wallet_transactions', (q) => q.eq('status', 'failed')),
-      countOf('bounty_requests', (q) => q.eq('status', 'pending')),
-    ]);
-
-    // Operational queues. These tables may be RLS-restricted or absent in some
-    // environments; a failure here must not blank the whole dashboard, so each
-    // degrades to 0 independently rather than rejecting the batch.
-    const safeCount = async (table: string, apply?: (q: any) => any): Promise<number> => {
-      try {
-        return await countOf(table, apply);
-      } catch {
-        return 0;
-      }
-    };
-    const [openDisputes, pendingReports, pendingWithdrawals] = await Promise.all([
-      safeCount('bounty_disputes', (q) => q.in('status', ['open', 'pending', 'under_review', 'escalated'])),
-      safeCount('reports', (q) => q.eq('status', 'pending')),
-      safeCount('wallet_transactions', (q) => q.eq('type', 'withdrawal').eq('status', 'pending')),
-    ]);
-
-    const escrow = await this.fetchEscrowVolume();
-
-    return {
-      totalBounties,
-      openBounties,
-      inProgressBounties,
-      completedBounties,
-      archivedBounties,
-      cancelledBounties,
-      deletedBounties,
-      totalUsers,
-      totalEscrowVolume: escrow.lifetime,
-      heldEscrowVolume: escrow.held,
-      totalTransactions,
-      openDisputes,
-      pendingReports,
-      pendingRequests,
-      pendingWithdrawals,
-      failedTransactions,
-    };
-  },
-
-  /**
-   * Escrow volume, derived from the wallet ledger rather than reported as 0.
-   * `lifetime` is everything ever placed into escrow; `held` subtracts what has
-   * since been released to a hunter or refunded to a poster, i.e. the money the
-   * platform is currently holding on behalf of users.
-   */
-  async fetchEscrowVolume(): Promise<{ lifetime: number; held: number }> {
-    const { data, error } = await supabase
-      .from('wallet_transactions')
-      .select('type, amount')
-      .in('type', ['escrow', 'release', 'refund'])
-      .eq('status', 'completed');
-
-    if (error) throw new Error(error.message);
-
-    let lifetime = 0;
-    let released = 0;
-    for (const row of (data ?? []) as any[]) {
-      const amount = Math.abs(toNumber(row.amount));
-      if (row.type === 'escrow') lifetime += amount;
-      else released += amount;
-    }
-    return { lifetime, held: Math.max(0, lifetime - released) };
-  },
+  // Dashboard and Command Center numbers moved to the admin_overview() RPC
+  // (lib/admin/adminOverviewClient.ts). The client-side counts that lived
+  // here (fetchAdminMetrics, fetchEscrowVolume) were RLS-scoped to the
+  // admin's own rows, ignored internal/test accounts and turned read errors
+  // into 0 (Admin Operations Audit 2026-12-01: DATA-01/02/03, UX-06).
 
   // Fetch bounties with filtering, search and pagination.
   async fetchAdminBounties(filters?: AdminBountyFilters): Promise<AdminPage<AdminBounty>> {

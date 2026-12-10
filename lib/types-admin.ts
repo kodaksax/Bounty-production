@@ -60,28 +60,6 @@ export interface AdminPagination {
 
 export const ADMIN_PAGE_SIZE = 25;
 
-// Admin metrics overview
-export interface AdminMetrics {
-  totalBounties: number;
-  openBounties: number;
-  inProgressBounties: number;
-  completedBounties: number;
-  archivedBounties: number;
-  cancelledBounties: number;
-  deletedBounties: number;
-  totalUsers: number;
-  totalEscrowVolume: Money;
-  /** Escrow currently held (escrow in, less release/refund out). */
-  heldEscrowVolume: Money;
-  totalTransactions: number;
-  /** Operational queues that need an admin's attention right now. */
-  openDisputes: number;
-  pendingReports: number;
-  pendingRequests: number;
-  pendingWithdrawals: number;
-  failedTransactions: number;
-}
-
 // Admin user summary (extended from UserProfile)
 //
 // NOTE on the activity/financial counters: `profiles` has no
@@ -377,40 +355,6 @@ export const ADMIN_FINANCIAL_STATUSES = [
   'completed_unfunded',
 ] as const;
 export type AdminFinancialStatus = (typeof ADMIN_FINANCIAL_STATUSES)[number];
-
-export interface AdminMarketplaceOverview {
-  since: string;
-  generatedAt: string;
-  // Flow
-  newBounties: number;
-  newPosters: number;
-  newHunters: number;
-  newSignups: number;
-  applications: number;
-  accepts: number;
-  completions: number;
-  // Money
-  completedGmv: Money;
-  /** The part of `completedGmv` a Stripe webhook or stored Stripe id backs up. */
-  verifiedGmv: Money;
-  completedGmvLifetime: Money;
-  verifiedGmvLifetime: Money;
-  escrowHeld: Money;
-  pendingFinancialEvents: number;
-  unverifiedCompletions: number;
-  payoutFailures: number;
-  payoutFailuresLifetime: number;
-  // Trust & safety
-  suspiciousListings: number;
-  suspiciousApplications: number;
-  // Queues
-  openDisputes: number;
-  pendingReports: number;
-  pendingWithdrawals: number;
-  unprocessedWebhooks: number;
-  failedWebhooks: number;
-  openAnomalies: number;
-}
 
 export interface AdminLedgerEvent {
   id: string;
