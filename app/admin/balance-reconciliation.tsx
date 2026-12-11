@@ -72,15 +72,12 @@ export default function BalanceReconciliationScreen() {
   const { theme } = useAppTheme();
   const styles = useMemo(() => makeStyles(theme), [theme]);
   const [reloadKey, setReloadKey] = useState(0);
+  // A failed read is shown as "couldn't check", never as an empty list.
   const [loadError, setLoadError] = useState<string | null>(null);
   const [snapshots, setSnapshots] = useState<BalanceSnapshot[]>([]);
   const [failedEvents, setFailedEvents] = useState<FailedWebhookEvent[]>([]);
   const [loading, setLoading] = useState(false);
   const [running, setRunning] = useState(false);
-  const [acknowledging, setAcknowledging] = useState<string | null>(null);
-  // A failed read is shown as "couldn't check", never as an empty list: an
-  // empty "Nothing outstanding" after a failed load reads as all clear.
-  const [loadError, setLoadError] = useState<string | null>(null);
   const sheet = useAdminSheet();
 
   const load = useCallback(async () => {
@@ -91,8 +88,7 @@ export default function BalanceReconciliationScreen() {
       setFailedEvents((data?.failedWebhookEvents ?? []) as FailedWebhookEvent[]);
       setLoadError(null);
     } catch (err) {
-      // A failed read is "couldn't check", never an empty list.
-      setLoadError(err instanceof Error ? err.message : 'Unknown error');
+      setLoadError(errorMessage(err, 'Unknown error'));
     } finally {
       setLoading(false);
     }
@@ -116,11 +112,6 @@ export default function BalanceReconciliationScreen() {
         title: 'Sync complete',
         message: `Checked ${data.accountsChecked} connected account(s), applied ${data.repairsApplied} auto-repair(s), ${data.errorCount} error(s).`,
       });
-      load();
-      Alert.alert(
-        'Sync complete',
-        `Checked ${data.accountsChecked} connected account(s), applied ${data.repairsApplied} auto-repair(s), ${data.errorCount} error(s).`
-      );
       refresh();
     } catch (err) {
       sheet.notify({ tone: 'error', title: 'Sync failed', message: errorMessage(err, 'Unknown error') });
@@ -129,43 +120,13 @@ export default function BalanceReconciliationScreen() {
     }
   };
 
-  const acknowledge = async (finding: ReconciliationFinding) => {
-    const ok = await sheet.confirm({
-      title: 'Acknowledge this finding?',
-      body: 'This records that a person reviewed it. It does not change any balance.',
-      target: [
-        { label: 'Finding', value: finding.finding_type },
-        { label: 'Severity', value: finding.severity },
-        ...(finding.user_id ? [{ label: 'User', value: finding.user_id, mono: true }] : []),
-        { label: 'Found', value: new Date(finding.run_at).toLocaleString() },
-      ],
-      confirmLabel: 'Acknowledge',
-    });
-    if (!ok) return;
-    setAcknowledging(finding.id);
-    try {
-      await callAdminWithdrawals({ action: 'acknowledge_finding', findingId: finding.id });
-      load();
-    } catch (err) {
-      sheet.notify({
-        tone: 'error',
-        title: "Couldn't acknowledge the finding",
-        message: errorMessage(err, 'Unknown error'),
-      });
-    } finally {
-      setAcknowledging(null);
-    }
-  };
-
-  const unacknowledged = findings.filter(f => !f.acknowledged_at);
-  const acknowledged = findings.filter(f => f.acknowledged_at);
   const latestPlatformSnapshot = snapshots.find(s => s.scope === 'platform');
 
   return (
     <View style={styles.container}>
       <AdminHeader title="Balance Reconciliation" />
       {loadError ? (
-        <AdminErrorBanner message={`Couldn't check findings: ${loadError}`} onRetry={load} />
+        <AdminErrorBanner message={`Couldn't check the Stripe balance sync or webhook deliveries: ${loadError}`} onRetry={load} />
       ) : null}
       <ScrollView
         contentContainerStyle={styles.content}
@@ -208,61 +169,7 @@ export default function BalanceReconciliationScreen() {
           </TouchableOpacity>
         </AdminCard>
 
-        <View style={styles.logHeaderRow}>
-          <Text style={styles.sectionTitle}>Unacknowledged Findings ({unacknowledged.length})</Text>
-          <TouchableOpacity onPress={load}>
-            <MaterialIcons name="refresh" size={22} color={theme.primary} />
-          </TouchableOpacity>
-        </View>
-        {loading && findings.length === 0 ? (
-          <ActivityIndicator color={theme.primary} style={{ marginTop: 12 }} />
-        ) : loadError && findings.length === 0 ? (
-          <Text style={styles.hint}>Couldn&apos;t check findings.</Text>
-        ) : unacknowledged.length === 0 ? (
-          <Text style={styles.hint}>Nothing outstanding.</Text>
-        ) : (
-          unacknowledged.map(finding => (
-            <AdminCard key={finding.id}>
-              <View style={styles.logRow}>
-                <Text style={styles.logAction}>{finding.finding_type}</Text>
-                <Text style={[styles.severityBadge, { color: SEVERITY_COLOR[finding.severity] }]}>
-                  {finding.severity.toUpperCase()}
-                </Text>
-              </View>
-              {finding.user_id && <Text style={styles.logMeta}>user: {finding.user_id}</Text>}
-              {finding.auto_repaired && (
-                <Text style={[styles.logMeta, { color: theme.primaryLight }]}>✓ auto-repaired: {finding.resolution}</Text>
-              )}
-              <Text style={styles.logMeta} numberOfLines={4}>
-                {JSON.stringify(finding.details)}
-              </Text>
-              <Text style={styles.logDate}>{new Date(finding.run_at).toLocaleString()}</Text>
-              <TouchableOpacity
-                style={[styles.ackButton, acknowledging === finding.id && styles.buttonDisabled]}
-                onPress={() => acknowledge(finding)}
-                disabled={acknowledging === finding.id}
-              >
-                {acknowledging === finding.id ? (
-                  <ActivityIndicator color={theme.text} size="small" />
-                ) : (
-                  <Text style={styles.buttonText}>Acknowledge</Text>
-                )}
-              </TouchableOpacity>
-            </AdminCard>
-          ))
-        )}
-
-        <Text style={styles.sectionTitle}>Failed Webhook Deliveries ({failedEvents.length})</Text>
-        {loadError && failedEvents.length === 0 ? (
-          <Text style={styles.hint}>Couldn&apos;t check webhook deliveries.</Text>
-        ) : failedEvents.length === 0 ? (
         <ReconciliationFindingsSection reloadKey={reloadKey} />
-
-        {loadError ? (
-          <Text style={[styles.hint, { color: theme.error }]}>
-            Couldn&apos;t check the Stripe balance sync or webhook deliveries: {loadError}
-          </Text>
-        ) : null}
 
         <Text style={styles.sectionTitle}>Failed Webhook Deliveries ({failedEvents.length})</Text>
         {loadError ? null : failedEvents.length === 0 ? (

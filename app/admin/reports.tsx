@@ -261,14 +261,6 @@ export default function AdminReportsScreen() {
         { label: 'Becomes', value: action === 'suspend' ? 'Suspended' : 'Banned', tone: 'danger' as const },
         { label: 'Report', value: 'Marked resolved' },
       ];
-      const submit = async (reason: string) => {
-        try {
-          // Goes through the service-role admin-profiles Edge Function,
-          // which writes profiles.account_status. A raw anon-key update
-          // here would fail: profiles has no `status`/`suspended_until`
-          // columns, and its UPDATE RLS policy is `auth.uid() = id`
-          // with no admin bypass.
-          const result = await adminDataClient.updateUserStatus(userId, statusValue as 'suspended' | 'banned', reason);
 
       const reason = await sheet.choose<string>({
         title: `${actionLabel} this account?`,
@@ -290,27 +282,16 @@ export default function AdminReportsScreen() {
         typedPhrase: action === 'ban' ? 'BAN' : undefined,
       });
       if (!ok) return;
-          // Say they were told only when the notice was actually written (COM-01).
-          const done = action === 'suspend' ? 'suspended' : 'banned';
-          Alert.alert(
-            'Success',
-            result.notified
-              ? `User has been ${done}, sent a notice, and the report resolved.`
-              : `User has been ${done} and the report resolved, but the user could not be notified.`
-          );
-        } catch (err) {
-          console.error(`Error ${action}ing user:`, err);
-          Alert.alert('Error', err instanceof Error ? err.message : `An error occurred while ${action}ing the user`);
-        }
-      };
 
+      let notified = false;
       try {
         // Goes through the service-role admin-profiles Edge Function,
         // which writes profiles.account_status. A raw anon-key update
         // here would fail: profiles has no `status`/`suspended_until`
         // columns, and its UPDATE RLS policy is `auth.uid() = id`
         // with no admin bypass.
-        await adminDataClient.updateUserStatus(userId, statusValue as 'suspended' | 'banned', reason);
+        const result = await adminDataClient.updateUserStatus(userId, statusValue as 'suspended' | 'banned', reason);
+        notified = result.notified;
       } catch (err) {
         console.error(`Error ${action}ing user:`, err);
         sheet.notify({
@@ -323,17 +304,20 @@ export default function AdminReportsScreen() {
 
       // Also resolve the report
       const resolved = await handleUpdateStatus(reportId, 'resolved', { quiet: true });
+      // Say they were told only when the notice was actually written (COM-01).
+      const done = `${who} ${action === 'suspend' ? 'suspended' : 'banned'}`;
+      const told = notified ? 'They were sent a notice.' : 'They could not be notified.';
       if (resolved) {
         sheet.notify({
-          tone: 'success',
-          title: `${who} ${action === 'suspend' ? 'suspended' : 'banned'}`,
-          message: 'The report is marked resolved.',
+          tone: notified ? 'success' : 'warning',
+          title: done,
+          message: `${told} The report is marked resolved.`,
         });
       } else {
         sheet.notify({
           tone: 'warning',
-          title: `${who} ${action === 'suspend' ? 'suspended' : 'banned'}, report not updated`,
-          message: 'The account status changed, but the report could not be marked resolved. Resolve it again.',
+          title: `${done}, report not updated`,
+          message: `${told} The account status changed, but the report could not be marked resolved. Resolve it again.`,
         });
       }
     },

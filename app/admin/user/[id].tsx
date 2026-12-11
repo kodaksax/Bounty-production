@@ -114,19 +114,19 @@ export default function AdminUserDetailScreen() {
           violationType,
           message: `Your account has received a warning for: ${reasonLabel}. Please review our community guidelines to avoid further action.`,
         });
-        sheet.notify({
-          tone: 'success',
-          title: 'Warning sent',
-          message: `A warning was recorded against @${user.username}.`,
-        });
         // "Sent" only when the record AND the notice both landed (COM-01).
         if (result.notified) {
-          Alert.alert('Warning sent', `@${user.username} was sent a warning and it was recorded.`);
+          sheet.notify({
+            tone: 'success',
+            title: 'Warning sent',
+            message: `@${user.username} was sent a warning and it was recorded.`,
+          });
         } else {
-          Alert.alert(
-            'Warning recorded, not sent',
-            `The warning is on @${user.username}'s record, but they were not notified${result.notifyError ? ` (${result.notifyError})` : ''}. Do not send it again: that would record a second warning.`
-          );
+          sheet.notify({
+            tone: 'warning',
+            title: 'Warning recorded, not sent',
+            message: `The warning is on @${user.username}'s record, but they were not notified${result.notifyError ? ` (${result.notifyError})` : ''}. Do not send it again: that would record a second warning.`,
+          });
         }
       } catch (err) {
         sheet.notify({
@@ -183,22 +183,19 @@ export default function AdminUserDetailScreen() {
         // optimistic flip here would leave an operator believing a ban landed
         // when the Edge Function rejected it.
         setUser((prev) => (prev ? { ...prev, status } : prev));
-        sheet.notify({
-          tone: 'success',
-          title: `Account ${verb.toLowerCase()}`,
-          message: `@${user.username} has been ${verb.toLowerCase()}.`,
-        });
         // Suspend/ban also notify the person; restoring sends nothing. Never
         // say they were told unless the notice was written (COM-01).
         const told = status === 'suspended' || status === 'banned';
-        Alert.alert(
-          `User ${verb}`,
-          told && !result.notified
-            ? `@${user.username} has been ${verb.toLowerCase()}, but they could not be notified${result.notifyError ? ` (${result.notifyError})` : ''}.`
-            : told
-              ? `@${user.username} has been ${verb.toLowerCase()} and was sent a notice.`
-              : `@${user.username} has been ${verb.toLowerCase()}.`
-        );
+        sheet.notify({
+          tone: told && !result.notified ? 'warning' : 'success',
+          title: `Account ${verb.toLowerCase()}`,
+          message:
+            told && !result.notified
+              ? `@${user.username} has been ${verb.toLowerCase()}, but they could not be notified${result.notifyError ? ` (${result.notifyError})` : ''}.`
+              : told
+                ? `@${user.username} has been ${verb.toLowerCase()} and was sent a notice.`
+                : `@${user.username} has been ${verb.toLowerCase()}.`,
+        });
       } catch (err) {
         sheet.notify({
           tone: 'error',

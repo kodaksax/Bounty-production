@@ -82,9 +82,9 @@ export default function AdminVerificationsScreen() {
       await adminDataClient.rejectLegacyIdSubmission(userId);
       // Optimistically remove from queue (the RPC is idempotent either way).
       setItems((prev) => prev.filter((i) => i.id !== userId));
+      sheet.notify({ tone: 'success', title: 'Submission rejected' });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Reject failed';
-      Alert.alert('Action Failed', msg);
+      sheet.notify({ tone: 'error', title: "Couldn't reject", message: errorMessage(err, 'Reject failed') });
     } finally {
       setActingOn(null);
     }
@@ -106,11 +106,11 @@ export default function AdminVerificationsScreen() {
 
       // Optimistically remove from queue.
       setItems((prev) => prev.filter((i) => i.id !== userId));
-      sheet.notify({ tone: 'success', title: decision === 'approved' ? 'Verification approved' : 'Verification rejected' });
+      sheet.notify({ tone: 'success', title: 'Verification approved' });
     } catch (err) {
       sheet.notify({
         tone: 'error',
-        title: decision === 'approved' ? "Couldn't approve" : "Couldn't reject",
+        title: "Couldn't approve",
         message: errorMessage(err, 'Review failed'),
       });
     } finally {
@@ -126,22 +126,13 @@ export default function AdminVerificationsScreen() {
 
   const confirmReject = async (userId: string, label: string) => {
     const ok = await sheet.confirm({
-      title: 'Reject verification?',
-      body: 'They are marked as rejected and can submit again.',
+      title: 'Reject legacy submission?',
+      body: "Their old ID submission is rejected. They get a notice pointing them to the ID check in the app, and can verify there.",
       target: reviewTarget(userId, label, 'Rejected'),
-      confirmLabel: 'Reject',
+      confirmLabel: 'Reject and notify',
       destructive: true,
     });
-    if (ok) await review(userId, 'rejected');
-  const confirmReject = (userId: string, label: string) => {
-    Alert.alert(
-      'Reject legacy submission?',
-      `Reject ${label}'s old ID submission? They will get a notice pointing them to the ID check in the app, and can verify there.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Reject and notify', style: 'destructive', onPress: () => rejectLegacy(userId) },
-      ],
-    );
+    if (ok) await rejectLegacy(userId);
   };
 
   const confirmApprove = async (userId: string, label: string) => {

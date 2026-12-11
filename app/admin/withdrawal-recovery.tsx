@@ -188,6 +188,7 @@ export default function AdminWithdrawalRecoveryScreen() {
       },
     ];
     if (adjustRelatedTx.trim()) target.push({ label: 'Related transaction', value: adjustRelatedTx.trim(), mono: true });
+    if (adjustBountyId.trim()) target.push({ label: 'Bounty', value: adjustBountyId.trim(), mono: true });
     target.push({ label: 'Reason', value: adjustReason.trim() });
     const ok = await sheet.confirm({
       title: 'Apply a manual balance adjustment?',
@@ -205,6 +206,7 @@ export default function AdminWithdrawalRecoveryScreen() {
       amountNum,
       adjustReason.trim(),
       adjustRelatedTx.trim(),
+      adjustBountyId.trim(),
       adjustWithdrawable,
     ].join('|');
     if (adjustmentKeyRef.current?.fingerprint !== fingerprint) {
@@ -217,6 +219,7 @@ export default function AdminWithdrawalRecoveryScreen() {
         amount: amountNum,
         reason: adjustReason.trim(),
         relatedTransactionId: adjustRelatedTx.trim() || undefined,
+        bountyId: adjustBountyId.trim() || undefined,
         idempotencyKey: adjustmentKeyRef.current.key,
         withdrawable: adjustWithdrawable,
       });
@@ -228,63 +231,6 @@ export default function AdminWithdrawalRecoveryScreen() {
               tone: 'info',
               title: 'Already applied',
               message: `This adjustment was already recorded, so it was not applied again. Balance: ${balance}`,
-    Alert.alert(
-      'Apply manual balance adjustment?',
-      `This will ${amountNum > 0 ? 'credit' : 'debit'} $${Math.abs(amountNum).toFixed(2)} on this user's balance immediately${
-        adjustWithdrawable ? ', as money they can cash out' : ', as money they can only spend in the app'
-      }. This is a real, audited financial action.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Apply',
-          style: 'destructive',
-          onPress: async () => {
-            setAdjusting(true);
-            const fingerprint = [
-              adjustUserId.trim(),
-              amountNum,
-              adjustReason.trim(),
-              adjustRelatedTx.trim(),
-              adjustBountyId.trim(),
-              adjustWithdrawable,
-            ].join('|');
-            if (adjustmentKeyRef.current?.fingerprint !== fingerprint) {
-              adjustmentKeyRef.current = { fingerprint, key: `admin-adj-${uuidv4()}` };
-            }
-            try {
-              const data = await callAdminWithdrawals({
-                action: 'manual_adjustment',
-                userId: adjustUserId.trim(),
-                amount: amountNum,
-                reason: adjustReason.trim(),
-                relatedTransactionId: adjustRelatedTx.trim() || undefined,
-                bountyId: adjustBountyId.trim() || undefined,
-                idempotencyKey: adjustmentKeyRef.current.key,
-                withdrawable: adjustWithdrawable,
-              });
-              adjustmentKeyRef.current = null;
-              const balance = `$${Number(data.newBalance).toFixed(2)}`;
-              Alert.alert(
-                data.replayed ? 'Already applied' : 'Adjustment applied',
-                data.replayed
-                  ? `This adjustment was already recorded, so it was not applied again. Balance: ${balance}`
-                  : `New balance: ${balance}`
-              );
-              setAdjustUserId('');
-              setAdjustAmount('');
-              setAdjustReason('');
-              setAdjustRelatedTx('');
-              setAdjustBountyId('');
-              setAdjustWithdrawable(false);
-              loadLog();
-            } catch (err) {
-              // The key is kept on purpose: retrying this same adjustment is safe.
-              Alert.alert(
-                'Adjustment not applied',
-                `${err instanceof Error ? err.message : 'Unknown error'}\n\nIf the request timed out it may still have gone through. Retrying this same adjustment is safe: it will not be applied twice.`
-              );
-            } finally {
-              setAdjusting(false);
             }
           : { tone: 'success', title: 'Adjustment applied', message: `${who}: new balance ${balance}` }
       );
@@ -292,6 +238,7 @@ export default function AdminWithdrawalRecoveryScreen() {
       setAdjustAmount('');
       setAdjustReason('');
       setAdjustRelatedTx('');
+      setAdjustBountyId('');
       setAdjustWithdrawable(false);
       loadLog();
     } catch (err) {
