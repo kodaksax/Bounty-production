@@ -64,7 +64,8 @@ describe('sendWarning notifies the user', () => {
         p_user_id: 'user-9',
         p_type: 'account_warning',
         p_body: params.message,
-        p_data: expect.objectContaining({ violationType: 'spam', bountyId: 'b-1' }),
+        // warningId ties the notice to its warning for the user page.
+        p_data: expect.objectContaining({ violationType: 'spam', bountyId: 'b-1', warningId: 'w1' }),
       })
     );
     expect(result).toEqual({ notified: true });
@@ -111,12 +112,12 @@ describe('sendWarning notifies the user', () => {
   });
 });
 
-describe('updateUserStatus notifies the user on suspend and ban', () => {
+describe('updateUserStatus notifies the user on suspend, ban and restore', () => {
   test.each([
     ['suspended', 'suspended'],
     ['banned', 'closed'],
   ] as const)('%s: changes the status, then sends account_restricted', async (status, word) => {
-    invoke.mockResolvedValue({ data: { id: 'user-9', status }, error: null });
+    invoke.mockResolvedValue({ data: { id: 'user-9', status, actionLogId: 'log-1' }, error: null });
     rpc.mockResolvedValue({ data: null, error: null });
 
     const result = await adminDataClient.updateUserStatus('user-9', status, 'Spam');
@@ -130,10 +131,22 @@ describe('updateUserStatus notifies the user on suspend and ban', () => {
         p_user_id: 'user-9',
         p_type: 'account_restricted',
         p_title: expect.stringContaining(word),
-        p_data: { accountStatus: status },
+        // noticeRef = the admin_action_log row, so the user page can show delivery.
+        p_data: { accountStatus: status, noticeRef: 'log-1' },
       })
     );
     expect(result).toEqual({ notified: true });
+  });
+
+  test('a suspension notice says it lasts until the team reviews it (suspensions do not expire)', async () => {
+    invoke.mockResolvedValue({ data: { id: 'user-9', status: 'suspended' }, error: null });
+    rpc.mockResolvedValue({ data: null, error: null });
+
+    await adminDataClient.updateUserStatus('user-9', 'suspended', 'Spam');
+
+    const body = rpc.mock.calls[0][1].p_body as string;
+    expect(body).toContain('until our team reviews it');
+    expect(body).not.toMatch(/\d+\s*days?/);
   });
 
   test('the user-facing notice never carries the admin reason', async () => {
@@ -145,13 +158,23 @@ describe('updateUserStatus notifies the user on suspend and ban', () => {
     expect(JSON.stringify(rpc.mock.calls[0][1])).not.toContain('fraud ring');
   });
 
-  test('restoring an account sends no notice (no allowed type for it)', async () => {
-    invoke.mockResolvedValue({ data: { id: 'user-9', status: 'active' }, error: null });
+  test('restoring an account sends account_restored (allowed since 20261211140200)', async () => {
+    invoke.mockResolvedValue({ data: { id: 'user-9', status: 'active', actionLogId: 'log-2' }, error: null });
+    rpc.mockResolvedValue({ data: null, error: null });
 
     const result = await adminDataClient.updateUserStatus('user-9', 'active', 'Appeal accepted');
 
-    expect(rpc).not.toHaveBeenCalled();
-    expect(result.notified).toBe(false);
+    expect(rpc).toHaveBeenCalledWith(
+      'send_system_notification',
+      expect.objectContaining({
+        p_user_id: 'user-9',
+        p_type: 'account_restored',
+        p_title: 'Your account is active again',
+        p_data: { accountStatus: 'active', noticeRef: 'log-2' },
+      })
+    );
+    expect(JSON.stringify(rpc.mock.calls[0][1])).not.toContain('Appeal accepted');
+    expect(result).toEqual({ notified: true });
   });
 
   test('NEGATIVE: status saved but the notice failed -> notified:false with reason', async () => {

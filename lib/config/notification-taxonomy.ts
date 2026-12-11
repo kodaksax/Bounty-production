@@ -56,6 +56,9 @@ export const NOTIFICATION_TYPE_CATEGORY: Record<NotificationType, NotificationCa
   dispute_escalated: 'security',
   account_warning: 'security',
   account_restricted: 'security',
+  // An admin lifted a suspension or ban (20261211140200). Same forced,
+  // quiet-hours-exempt delivery as the restriction it ends.
+  account_restored: 'security',
   // Phase 4 operator page. 'security' so push/in-app cannot be disabled and
   // quiet hours are bypassed — mirrors process-notification's TYPE_CATEGORY.
   reconciliation_alert: 'security',
@@ -100,7 +103,7 @@ export function categoryForNotificationType(type: NotificationType | string): No
  */
 const URGENT_TYPES = new Set<NotificationType>([
   'dispute_created', 'dispute_resolved', 'workflow_dispute_created', 'dispute_escalated',
-  'account_warning', 'account_restricted',
+  'account_warning', 'account_restricted', 'account_restored',
   'payout_failed', 'payout_canceled', 'withdrawal_reversed', 'bank_disconnected',
   'verification_rejected',
 ]);

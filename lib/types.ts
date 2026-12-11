@@ -696,6 +696,8 @@ export type NotificationType =
   | 'draft_reminder'
   | 'account_warning'
   | 'account_restricted'
+  /** An admin restored a suspended or banned account (20261211140200). data.noticeRef = admin_action_log id. */
+  | 'account_restored'
   | 'payout_paid'
   | 'payout_failed'
   | 'payout_canceled'
