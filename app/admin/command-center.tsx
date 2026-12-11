@@ -343,7 +343,7 @@ export default function CommandCenterScreen() {
                   label="Suspicious listings"
                   icon="flag"
                   tone={(n) => (n > 0 ? 'warning' : 'neutral')}
-                  onPress={() => go(ROUTES.ADMIN.MODERATION)}
+                  onPress={() => go(ROUTES.ADMIN.TRUST_SAFETY_TAB('listings'))}
                 />
                 <OverviewTile
                   overview={overview}
@@ -358,7 +358,7 @@ export default function CommandCenterScreen() {
                   label="Open disputes"
                   icon="gavel"
                   tone={(n) => (n > 0 ? 'error' : 'neutral')}
-                  onPress={() => go(ROUTES.ADMIN.DISPUTES)}
+                  onPress={() => go(ROUTES.ADMIN.TRUST_SAFETY_TAB('disputes'))}
                 />
                 <OverviewTile
                   overview={overview}

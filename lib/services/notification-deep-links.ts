@@ -84,7 +84,7 @@ export function supportsActionSheet(ctx: NotificationDeepLinkContext, notificati
     return false;
   }
   // A support reply is read and answered in the support conversation itself.
-  if (ctx.type === 'support_reply') {
+  if (ctx.type === 'support_reply' || ctx.type === 'support_case_reply') {
     return false;
   }
   const category = ctx.category ?? categoryForNotificationType(ctx.type);
@@ -163,6 +163,10 @@ export function resolveNotificationDeepLink(ctx: NotificationDeepLinkContext): D
       if (ctx.type === 'support_reply') {
         const ticketId = typeof data.ticketId === 'string' ? data.ticketId : null;
         return { kind: 'route', path: ticketId ? `/support/${ticketId}` : '/support' };
+      }
+      // An answer on a support case: open the job it is about, else Support.
+      if (ctx.type === 'support_case_reply') {
+        return { kind: 'route', path: bountyId ? `/bounty/${bountyId}?source=notification` : '/support' };
       }
       if (data.conversationId) return { kind: 'conversation', conversationId: data.conversationId };
       return { kind: 'none' };

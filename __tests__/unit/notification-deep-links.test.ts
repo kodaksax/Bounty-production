@@ -322,6 +322,28 @@ describe('resolveNotificationDeepLink: support_reply', () => {
   });
 });
 
+// Support inbox (COM-03): an admin's answer on a support case opens the job it
+// is about, else Support; never the job chat, never the action sheet.
+describe('resolveNotificationDeepLink: support_case_reply', () => {
+  test('opens the job the case is about', () => {
+    expect(
+      resolveNotificationDeepLink({ type: 'support_case_reply', data: { supportCaseId: 'c1', bountyId: 'b1', conversationId: 'x' } })
+    ).toEqual({ kind: 'route', path: '/bounty/b1?source=notification' });
+    expect(categoryForNotificationType('support_case_reply')).toBe('messages');
+  });
+
+  test('without a job, Support', () => {
+    expect(resolveNotificationDeepLink({ type: 'support_case_reply', data: { supportCaseId: 'c1' } })).toEqual({
+      kind: 'route',
+      path: '/support',
+    });
+  });
+
+  test('no Reply/Accept action sheet', () => {
+    expect(supportsActionSheet({ type: 'support_case_reply' })).toBe(false);
+  });
+});
+
 describe('resolveNotificationDeepLink: admin_nudge (operator reminder, OPS-03)', () => {
   // The outbox data admin_send_nudge wrote on staging on 2026-12-11 (push data
   // is this object verbatim), with the template swapped per case.

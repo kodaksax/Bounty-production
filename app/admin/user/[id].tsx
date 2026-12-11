@@ -393,7 +393,7 @@ export default function AdminUserDetailScreen() {
         <View style={{ marginTop: theme.spacing.md }}>
           {activeTab === 'poster' ? <PosterTab overview={ov} userId={ov.person.ok ? ov.person.data.id : String(id)} /> : null}
           {activeTab === 'helper' ? <HelperTab overview={ov} userId={String(id)} /> : null}
-          {activeTab === 'trust' ? <TrustTab overview={ov} userId={String(id)} userName={person?.username ?? ''} /> : null}
+          {activeTab === 'trust' ? <TrustTab overview={ov} userId={String(id)} userName={person?.username ?? ''} onChanged={load} /> : null}
           {activeTab === 'comms' ? <CommsTab overview={ov} userId={String(id)} /> : null}
           {activeTab === 'money' ? <MoneyTab overview={ov} userId={String(id)} /> : null}
         </View>
