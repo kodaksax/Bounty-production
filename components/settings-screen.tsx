@@ -18,6 +18,7 @@ import { switchColors } from '../lib/themes/switch-colors';
 import type { AppTheme, ThemeMode } from '../lib/themes/types';
 import { clearIntentionalSignOut, markIntentionalSignOut } from '../lib/utils/session-handler';
 import { SettingsRow } from './ui/settings-row';
+import { ROUTES } from '../lib/routes';
 import { SettingsScreenHeader } from './ui/settings-screen-header';
 import { SettingsSection } from './ui/settings-section';
 import { CommunityGuidelinesScreen } from './settings/community-guidelines-screen';
@@ -201,6 +202,36 @@ export function SettingsScreen({ onBack }: SettingsScreenProps = {}) {
       <ScrollView
         contentContainerStyle={[s.scrollContent, { paddingBottom: Math.max(insets.bottom, 24) + 24 }]}
       >
+        {isAdmin && (
+          // First, not near the bottom (UX-12): a verified admin can open the
+          // console in one tap, and the tab choice is kept between launches.
+          <SettingsSection title="Admin">
+            <SettingsRow
+              icon="dashboard"
+              label="Open admin console"
+              description="Go straight to the console without switching tabs."
+              onPress={() => router.push(ROUTES.ADMIN.INDEX as never)}
+            />
+            <SettingsRow
+              icon="admin-panel-settings"
+              label="Admin Tab"
+              description={
+                isAdminTabEnabled
+                  ? 'Shown in navigation in place of Profile. Stays on until you turn it off.'
+                  : 'Show an Admin tab in navigation in place of Profile.'
+              }
+              right={
+                <Switch
+                  value={isAdminTabEnabled}
+                  onValueChange={handleAdminTabToggle}
+                  {...switchColors(theme)}
+                  accessibilityLabel="Toggle admin tab visibility"
+                />
+              }
+            />
+          </SettingsSection>
+        )}
+
         <SettingsSection title="Account">
           <SettingsRow
             icon="person"
@@ -313,28 +344,6 @@ export function SettingsScreen({ onBack }: SettingsScreenProps = {}) {
             onPress={() => setPanel('guidelines')}
           />
         </SettingsSection>
-
-        {isAdmin && (
-          <SettingsSection title="Admin">
-            <SettingsRow
-              icon="admin-panel-settings"
-              label="Admin Tab"
-              description={
-                isAdminTabEnabled
-                  ? 'Visible in navigation, replacing the profile tab.'
-                  : 'Enable to show the admin tab in navigation.'
-              }
-              right={
-                <Switch
-                  value={isAdminTabEnabled}
-                  onValueChange={handleAdminTabToggle}
-                  {...switchColors(theme)}
-                  accessibilityLabel="Toggle admin tab visibility"
-                />
-              }
-            />
-          </SettingsSection>
-        )}
 
         {authProfile?.is_internal && (
           <SettingsSection title="Internal">

@@ -105,6 +105,28 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
 
   // Refs so the long-lived onAuthStateChange subscription always calls the
   // current function, not the one captured at mount.
+  // The admin tab is a kept preference (UX-12: it used to be switched off on
+  // every launch, so reaching the console took ~5 taps each cold start). It
+  // only shows for a verified admin: whenever admin status is false the tab is
+  // off, whatever was stored.
+  const applyStoredTabPreference = useCallback(async (admin: boolean) => {
+    if (!admin) {
+      setIsAdminTabEnabledState(false);
+      return;
+    }
+    try {
+      const stored = await AsyncStorage.getItem(ADMIN_TAB_ENABLED_KEY);
+      setIsAdminTabEnabledState(stored === 'true');
+    } catch (error) {
+      console.error('[AdminContext] Error reading admin tab preference:', error);
+      setIsAdminTabEnabledState(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void applyStoredTabPreference(isAdmin);
+  }, [isAdmin, applyStoredTabPreference]);
+
   const verifyAdminStatusRef = useRef(verifyAdminStatus);
   verifyAdminStatusRef.current = verifyAdminStatus;
   const setIsAdminRef = useRef(setIsAdmin);
@@ -116,12 +138,8 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const loadAdminStatus = async () => {
       try {
-        // Always reset the admin tab toggle on fresh mounts so the nav defaults to the profile tab
-        try {
-          await AsyncStorage.setItem(ADMIN_TAB_ENABLED_KEY, 'false');
-        } catch (error) {
-          console.error('[AdminContext] Error resetting admin tab preference:', error);
-        }
+        // The tab starts hidden and follows isAdmin (see applyStoredTabPreference):
+        // the stored choice is restored only once this account is a verified admin.
         setIsAdminTabEnabledState(false);
 
         const stored = await AsyncStorage.getItem(ADMIN_KEY);
@@ -187,9 +205,8 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
           console.error('[AdminContext] Error resetting admin tab on sign-out:', e);
         });
       } else if (event === 'SIGNED_IN') {
-        void setAdminTabEnabledRef.current(false).catch(e => {
-          console.error('[AdminContext] Error resetting admin tab on sign-in:', e);
-        });
+        // No reset here: sign-out already cleared the choice, and a verified
+        // admin signing back in keeps theirs (applied when isAdmin turns true).
 
         // Fast-path: derive admin role from the event session immediately.
         if (session?.user) {
