@@ -37,7 +37,11 @@ import {
     requestEmailSignInCode,
     verifyEmailSignInCode,
 } from '../../lib/auth/email-code-sign-in';
-import { shouldUseNativeGoogleSignIn, signInWithNativeGoogle } from '../../lib/auth/google-native';
+import {
+  hasNativeGoogleConfigError,
+  shouldUseNativeGoogleSignIn,
+  signInWithNativeGoogle,
+} from '../../lib/auth/google-native';
 import { assessSessionMfa } from '../../lib/auth/mfa-gate';
 import { signOutOnThisDevice } from '../../lib/auth/sign-out';
 import {
@@ -642,10 +646,13 @@ export function SignInForm() {
   // Google is available when the native picker is ready (it needs only the
   // web client ID), or when this platform's browser client ID is set for the
   // browser flow. Requiring the Android client ID hid Google on Android
-  // even though the picker never uses it.
+  // even though the picker never uses it. After a Google configuration error
+  // (DEVELOPER_ERROR) Google stays off for the rest of the session: a retry
+  // cannot succeed, so the person goes to email.
   const isGoogleConfigured =
-    useNativeGoogle ||
-    Boolean(googleClientIdForPlatform && !googleClientIdForPlatform.includes('placeholder'));
+    !hasNativeGoogleConfigError() &&
+    (useNativeGoogle ||
+      Boolean(googleClientIdForPlatform && !googleClientIdForPlatform.includes('placeholder')));
 
   // NOTE: Do NOT pass a custom `redirectUri` here. Google's iOS OAuth client
   // only accepts the reversed-client-id scheme (com.googleusercontent.apps.*),
@@ -1809,7 +1816,7 @@ export function SignInForm() {
                       }
                       setSocialAuthLoading(false);
                       if (result.type !== 'cancelled') {
-                        setSocialAuthError(socialAuthRetryMessage('google', 'prompt'));
+                        setSocialAuthError(socialAuthRetryMessage('google', 'prompt', result));
                       }
                       posthogCapture('AUTH_ATTEMPT_FAILED', {
                         correlation_id: socialCorrelationId,

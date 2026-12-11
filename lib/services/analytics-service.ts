@@ -279,6 +279,8 @@ export type AnalyticsEvent =
   // eligibility booleans. Together they give the funnel a start, a failure, and
   // an outcome — previously only `identity_verified` (the success case) was
   // visible, so a blocked flow left no signal.
+  // `finalizeMs` is the time from the browser return (or a manual retry) to
+  // the outcome, i.e. how long the user saw "Finalizing…".
   // Onboarding payout-setup step (app/onboarding/payouts.tsx), the screen that
   // sits between role selection and the founder note for hunters (posters skip it). `payout_setup_started`
   // means the user tapped Create Stripe Account and is being handed to the

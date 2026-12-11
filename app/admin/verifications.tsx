@@ -1,9 +1,16 @@
 // app/admin/verifications.tsx - Admin queue of pending ID verifications.
 //
-// Lists profiles where `id_verification_status = 'pending'`, shows the
-// uploaded ID and selfie via short-lived signed URLs from the
-// `admin-verifications-list` edge function, and lets the admin Approve or
-// Reject a submission via the existing `admin-review-id` edge function.
+// LEGACY queue. Lists profiles where `id_verification_status = 'pending'`,
+// i.e. people who uploaded ID photos under the old manual path. Stripe Identity
+// replaced that path, so nothing new should arrive here; the screen exists to
+// clear what is left (UX-01: 12 people had waited 118-175 days, 11 with no
+// selfie, so Approve was disabled for them).
+//
+// Photos come as short-lived signed URLs from `admin-verifications-list`.
+// Approve still goes through `admin-review-id`. "Reject legacy submission" goes
+// through admin_reject_legacy_id_submission(): one transaction that marks the
+// row reviewed, writes the audit row and sends the person a notice pointing to
+// the in-app ID check -- the old Reject sent nobody anything.
 
 import { MaterialIcons } from '@expo/vector-icons';
 import { useAppTheme } from '../../hooks/use-app-theme';
@@ -22,6 +29,7 @@ import {
 } from 'react-native';
 import { AdminCard } from '../../components/admin/AdminCard';
 import { AdminHeader } from '../../components/admin/AdminHeader';
+import { adminDataClient } from '../../lib/admin/adminDataClient';
 import { supabase } from '../../lib/supabase';
 import { withAlpha } from '../../lib/utils';
 
@@ -67,7 +75,21 @@ export default function AdminVerificationsScreen() {
     loadQueue();
   }, [loadQueue]);
 
-  const review = async (userId: string, decision: 'approved' | 'rejected') => {
+  const rejectLegacy = async (userId: string) => {
+    setActingOn(userId);
+    try {
+      await adminDataClient.rejectLegacyIdSubmission(userId);
+      // Optimistically remove from queue (the RPC is idempotent either way).
+      setItems((prev) => prev.filter((i) => i.id !== userId));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Reject failed';
+      Alert.alert('Action Failed', msg);
+    } finally {
+      setActingOn(null);
+    }
+  };
+
+  const review = async (userId: string, decision: 'approved') => {
     setActingOn(userId);
     try {
       const { data: sessionData } = await supabase.auth.getSession();
@@ -78,11 +100,8 @@ export default function AdminVerificationsScreen() {
       });
       if (fnError) throw new Error(fnError.message || 'Review failed');
 
-      // TODO: Trigger notification to the user when verification is approved
-      // or rejected. The repo already has a notifications-outbox migration
-      // (20260316_add_notifications_outbox.sql) and a send-system-notification
-      // RPC (20260416_add_send_system_notification_fn.sql) that could be
-      // invoked from admin-review-id once the user-facing copy is finalised.
+      // TODO: approving does not notify the user yet. (Rejecting a legacy
+      // submission does, via admin_reject_legacy_id_submission.)
 
       // Optimistically remove from queue.
       setItems((prev) => prev.filter((i) => i.id !== userId));
@@ -96,11 +115,11 @@ export default function AdminVerificationsScreen() {
 
   const confirmReject = (userId: string, label: string) => {
     Alert.alert(
-      'Reject verification?',
-      `Reject the verification submission for ${label}? The user will be marked as rejected and can resubmit.`,
+      'Reject legacy submission?',
+      `Reject ${label}'s old ID submission? They will get a notice pointing them to the ID check in the app, and can verify there.`,
       [
         { text: 'Cancel', style: 'cancel' },
-        { text: 'Reject', style: 'destructive', onPress: () => review(userId, 'rejected') },
+        { text: 'Reject and notify', style: 'destructive', onPress: () => rejectLegacy(userId) },
       ],
     );
   };
@@ -119,7 +138,7 @@ export default function AdminVerificationsScreen() {
   const renderEmpty = () => (
     <View style={styles.emptyContainer}>
       <MaterialIcons name="verified-user" size={48} color={theme.textDisabled} />
-      <Text style={styles.emptyText}>No pending verifications</Text>
+      <Text style={styles.emptyText}>No legacy submissions waiting</Text>
       <Text style={styles.emptySubtext}>The queue is empty. Pull to refresh.</Text>
     </View>
   );
@@ -183,7 +202,7 @@ export default function AdminVerificationsScreen() {
             <MaterialIcons name="warning-amber" size={16} color={theme.warning} />
             <Text style={styles.warningText}>
               {!item.id_front_url && !item.selfie_url
-                ? 'ID and selfie are missing. Reject and ask the user to resubmit.'
+                ? 'ID and selfie are missing. Reject it: they will be sent to the ID check in the app.'
                 : !item.id_front_url
                   ? 'ID image is missing. Approval is disabled.'
                   : 'Selfie is missing. Approval is disabled.'}
@@ -197,10 +216,10 @@ export default function AdminVerificationsScreen() {
             onPress={() => confirmReject(item.id, label)}
             disabled={acting}
             accessibilityRole="button"
-            accessibilityLabel={`Reject verification for ${label}`}
+            accessibilityLabel={`Reject legacy submission for ${label}`}
           >
             <MaterialIcons name="close" size={18} color={theme.error} />
-            <Text style={styles.rejectText}>Reject</Text>
+            <Text style={styles.rejectText}>Reject legacy submission</Text>
           </TouchableOpacity>
           <TouchableOpacity
             style={[styles.actionButton, styles.approveButton, !canApprove && styles.disabled]}
@@ -226,7 +245,7 @@ export default function AdminVerificationsScreen() {
 
   return (
     <View style={styles.container}>
-      <AdminHeader title="ID Verifications" />
+      <AdminHeader title="ID Verifications (legacy)" />
 
       {isLoading ? (
         <View style={styles.loadingContainer}>

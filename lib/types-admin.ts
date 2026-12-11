@@ -60,28 +60,6 @@ export interface AdminPagination {
 
 export const ADMIN_PAGE_SIZE = 25;
 
-// Admin metrics overview
-export interface AdminMetrics {
-  totalBounties: number;
-  openBounties: number;
-  inProgressBounties: number;
-  completedBounties: number;
-  archivedBounties: number;
-  cancelledBounties: number;
-  deletedBounties: number;
-  totalUsers: number;
-  totalEscrowVolume: Money;
-  /** Escrow currently held (escrow in, less release/refund out). */
-  heldEscrowVolume: Money;
-  totalTransactions: number;
-  /** Operational queues that need an admin's attention right now. */
-  openDisputes: number;
-  pendingReports: number;
-  pendingRequests: number;
-  pendingWithdrawals: number;
-  failedTransactions: number;
-}
-
 // Admin user summary (extended from UserProfile)
 //
 // NOTE on the activity/financial counters: `profiles` has no
@@ -101,11 +79,14 @@ export interface AdminUserSummary {
   joinDate: string;
   lastSeenAt?: string;
   verificationStatus?: 'unverified' | 'pending' | 'verified' | 'trusted';
+  /** `profiles.stripe_identity_status`: where the Stripe ID check stands. */
+  stripeIdentityStatus?: string;
   bountiesPosted: number;
   bountiesAccepted: number;
   bountiesCompleted: number;
   totalSpent: Money;
-  totalEarned: Money;
+  /** Released to them, after fees. Unset when there is no figure to show. */
+  totalEarned?: Money;
   balance: Money;
   balanceOnHold: Money;
   balanceFrozen: boolean;
@@ -135,6 +116,8 @@ export interface AdminBounty {
   /** Hunter (`bounties.accepted_by`). */
   acceptedBy?: string;
   acceptedUsername?: string;
+  /** True when the name lookup failed, so a missing name means "not checked". */
+  namesUnavailable?: boolean;
   completedAt?: string;
   deadline?: string;
   isStale?: boolean;
@@ -154,6 +137,7 @@ export interface AdminBountyRequest {
   bountyId: string;
   hunterId?: string;
   hunterUsername?: string;
+  namesUnavailable?: boolean;
   posterId?: string;
   status: 'pending' | 'accepted' | 'rejected';
   message?: string;
@@ -168,8 +152,10 @@ export interface AdminCompletionSubmission {
   bountyId: string;
   hunterId?: string;
   hunterUsername?: string;
+  namesUnavailable?: boolean;
   message?: string;
-  proofItems: { label: string; url?: string }[];
+  /** `notUploaded`: only ever existed on the helper's device, so it can't be opened. */
+  proofItems: { label: string; url?: string; notUploaded?: boolean }[];
   status: string;
   posterFeedback?: string;
   revisionCount: number;
@@ -206,6 +192,8 @@ export interface AdminTransaction {
   description?: string;
   stripePaymentIntentId?: string;
   payoutMethod?: string;
+  /** `metadata.platform_fee` on release rows: the fee the platform kept. */
+  platformFee?: number;
 }
 
 // Filter options for admin lists
@@ -223,7 +211,8 @@ export interface AdminBountyFilters extends AdminPagination {
 
 export interface AdminUserFilters extends AdminPagination {
   status?: AdminUserStatus | 'all';
-  verificationStatus?: 'unverified' | 'pending' | 'verified' | 'trusted' | 'all';
+  /** Filters on `profiles.id_verification_status`. */
+  verificationStatus?: 'unverified' | 'pending' | 'verified' | 'rejected' | 'all';
   /** Free-text match against username/display name/email. */
   search?: string;
 }
@@ -284,6 +273,10 @@ export interface AuditLogEntry {
   metadata?: Record<string, unknown>;
   ipAddress?: string;
   severity: 'info' | 'warning' | 'critical';
+  /** The row id in its source table (admin_action_log only, for now). */
+  sourceId?: string;
+  /** Append-only correction notes attached to this admin_action_log entry. */
+  notes?: { id: string; text: string; actorId?: string; timestamp: string }[];
 }
 
 export interface AuditLogFilters {
@@ -365,40 +358,6 @@ export const ADMIN_FINANCIAL_STATUSES = [
 ] as const;
 export type AdminFinancialStatus = (typeof ADMIN_FINANCIAL_STATUSES)[number];
 
-export interface AdminMarketplaceOverview {
-  since: string;
-  generatedAt: string;
-  // Flow
-  newBounties: number;
-  newPosters: number;
-  newHunters: number;
-  newSignups: number;
-  applications: number;
-  accepts: number;
-  completions: number;
-  // Money
-  completedGmv: Money;
-  /** The part of `completedGmv` a Stripe webhook or stored Stripe id backs up. */
-  verifiedGmv: Money;
-  completedGmvLifetime: Money;
-  verifiedGmvLifetime: Money;
-  escrowHeld: Money;
-  pendingFinancialEvents: number;
-  unverifiedCompletions: number;
-  payoutFailures: number;
-  payoutFailuresLifetime: number;
-  // Trust & safety
-  suspiciousListings: number;
-  suspiciousApplications: number;
-  // Queues
-  openDisputes: number;
-  pendingReports: number;
-  pendingWithdrawals: number;
-  unprocessedWebhooks: number;
-  failedWebhooks: number;
-  openAnomalies: number;
-}
-
 export interface AdminLedgerEvent {
   id: string;
   eventKey: string;
@@ -448,6 +407,25 @@ export interface AdminBountyFinancialSummary {
    * admin_set_bounty_status() refuses to end or reopen the bounty while set.
    */
   escrowHoldReason?: string;
+  posterId?: string;
+  hunterId?: string;
+  /** Admin balance adjustments linked to this bounty (FIN-02). */
+  adjustmentCount: number;
+  /** Signed net of those adjustments across everyone. */
+  adjustmentAmount: Money;
+  /** Each linked adjustment, oldest first. Only admin_bounty_detail returns these. */
+  adjustments: AdminBountyAdjustment[];
+}
+
+export interface AdminBountyAdjustment {
+  transactionId: string;
+  userId?: string;
+  username?: string;
+  /** Signed: positive credits the user, negative debits them. */
+  amount: Money;
+  reason?: string;
+  adminUserId?: string;
+  createdAt?: string;
 }
 
 export interface AdminCommandBountyDetail {

@@ -50,4 +50,7 @@ export const OFFER_COPY = {
   pitchTooShort: (min: number) => `Write at least ${min} characters to send this offer.`,
   pitchLabel: 'Your note to the poster',
   pitchPlaceholder: 'Share your experience with the poster…',
+  /** Under the offer-message prompt (#1078): the limit and the contact rule, before they type. */
+  messageRules: (max: number) =>
+    `Up to ${max.toLocaleString('en-US')} characters. No phone numbers, emails or links until you're chosen.`,
 } as const;

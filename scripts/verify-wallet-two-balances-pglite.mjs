@@ -238,10 +238,35 @@ const GATE_FUNCTIONS = [
   'wallet_withdrawable_reconciliation()', 'admin_clear_earnings_hold(uuid,text)', 'admin_approve_bounty_cancellation(uuid,text)',
   'fn_release_wallet_escrow_for_dispute(integer)', 'fn_refund_wallet_escrow_for_dispute(integer)',
 ];
+// Signatures these migrations create that a LATER migration replaced. The
+// manifest follows the latest signature (that is what production has), so
+// this harness, which stops at the two-balances migrations, checks the old
+// one against the new entry's rules, and does not count the new one as
+// "removed". Each entry names the later migration, which must define it.
+const SUPERSEDED = {
+  'admin_apply_balance_adjustment(uuid,uuid,numeric,text,text,uuid,boolean)': {
+    by: 'admin_apply_balance_adjustment(uuid,uuid,numeric,text,text,uuid,boolean,uuid)',
+    migration: '20261207220100_admin_adjustment_actor_and_bounty.sql',
+    defines: 'p_bounty_id',
+  },
+};
+for (const [oldSig, s] of Object.entries(SUPERSEDED)) {
+  const later = read(`supabase/migrations/${s.migration}`);
+  const name = oldSig.slice(0, oldSig.indexOf('('));
+  if (!later.includes(`FUNCTION public.${name}(`) || !later.includes(s.defines)) {
+    throw new Error(`${s.migration} no longer defines ${s.by}; update SUPERSEDED`);
+  }
+}
 const gateManifest = {
   protected: Object.fromEntries(GATE_TABLES.map((t) => [t, MANIFEST.protected[t]])),
-  functions: MANIFEST.functions.filter((f) => GATE_FUNCTIONS.includes(f.signature)),
+  functions: GATE_FUNCTIONS.map((sig) => {
+    const own = MANIFEST.functions.find((f) => f.signature === sig);
+    if (own) return own;
+    const later = SUPERSEDED[sig] && MANIFEST.functions.find((f) => f.signature === SUPERSEDED[sig].by);
+    return later ? { ...later, signature: sig } : null;
+  }).filter(Boolean),
 };
+const SUPERSEDING = new Set(Object.values(SUPERSEDED).map((s) => s.by));
 async function gateErrors() {
   const q = async (sql) => (await db.query(sql)).rows;
   const snap = {
@@ -335,7 +360,9 @@ const liveSignatures = new Set(
 );
 const staleManifest = MANIFEST.functions
   .map((f) => f.signature)
-  .filter((sig) => touchedNames.has(sig.slice(0, sig.indexOf('(')).toLowerCase()) && !liveSignatures.has(sig));
+  .filter((sig) => touchedNames.has(sig.slice(0, sig.indexOf('(')).toLowerCase()) && !liveSignatures.has(sig))
+  // Defined by a later migration this harness does not apply (see SUPERSEDED).
+  .filter((sig) => !SUPERSEDING.has(sig));
 check('no rls-manifest entry names a signature the migrations removed', staleManifest.length === 0, staleManifest);
 
 check('every withdrawable_balance is 0 straight after the schema migration',

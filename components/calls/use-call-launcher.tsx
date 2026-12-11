@@ -32,11 +32,14 @@ export function useCallLauncher({
   bountyId,
   otherUserId,
   otherName,
+  jobTitle,
   onMessage,
 }: {
   bountyId: string | null | undefined;
   otherUserId: string | null | undefined;
   otherName: string;
+  /** Shown in the sheet so both people know which job the call is about. */
+  jobTitle?: string | null;
   onMessage?: () => void;
 }): CallLauncher {
   const enabled = useCallsEnabled();
@@ -61,6 +64,7 @@ export function useCallLauncher({
         bountyId={ids.bountyId}
         otherUserId={ids.otherUserId}
         otherName={otherName}
+        jobTitle={jobTitle}
         entryPoint={sheet.entryPoint}
         onMessage={
           onMessage

@@ -12,16 +12,30 @@
 // screen rendered a navy header on a green body. Both now come from the app
 // theme, which also means the console follows light mode like the rest of the
 // product instead of being permanently dark green.
-import { Redirect, Stack } from 'expo-router';
+import { Redirect, Stack, useRouter, useSegments } from 'expo-router';
 import React from 'react';
+import { AdminMfaRequired } from '../../components/admin/AdminMfaRequired';
 import { ScreenLoader } from '../../components/ui/screen-loader';
 import { useAppTheme } from '../../hooks/use-app-theme';
 import { useAdmin } from '../../lib/admin-context';
+import { useAdminMfaPreflight } from '../../lib/admin/admin-mfa-preflight';
+import { MFA_CHALLENGE_ROUTE } from '../../lib/auth/mfa-gate';
+import useScreenBackground from '../../lib/hooks/useScreenBackground';
+import { ROUTES } from '../../lib/routes';
 import { withReplayMask } from '../../components/replay-mask';
 
 function AdminLayout() {
   const { isAdmin, isLoading } = useAdmin();
   const { theme } = useAppTheme();
+  const router = useRouter();
+  const segments = useSegments() as string[];
+  // Ask the server once whether admin tools need an MFA step-up (SEC-05). Only
+  // when the server flag is on does it answer yes; any failure to ask is
+  // treated as "no" because the server enforces regardless.
+  const mfa = useAdminMfaPreflight(isAdmin && !isLoading);
+  // The security screen is where an admin without an authenticator sets one
+  // up, so it must stay reachable while the rest of the console is closed.
+  const onSecurityScreen = segments.slice(-2).join('/') === 'settings/security';
 
   // Show loading while checking admin status
   if (isLoading) {
@@ -38,6 +52,22 @@ function AdminLayout() {
   // removing this redirect would not grant anyone data access.
   if (!isAdmin) {
     return <Redirect href="/tabs/bounty-app" />;
+  }
+
+  if (mfa.status === 'checking') {
+    return <ScreenLoader label="Checking permissions…" />;
+  }
+
+  if (mfa.status === 'mfa_required' && !onSecurityScreen) {
+    return (
+      <AdminMfaRequired
+        hasVerifiedFactor={mfa.hasVerifiedFactor}
+        onEnterCode={() => router.replace(MFA_CHALLENGE_ROUTE as any)}
+        onSetUp={() => router.push(ROUTES.ADMIN.SETTINGS.SECURITY as any)}
+        onCheckAgain={mfa.recheck}
+        onLeave={() => router.replace('/tabs/bounty-app')}
+      />
+    );
   }
 
   // Render admin screens if authorized

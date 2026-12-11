@@ -22,6 +22,7 @@ import {
   resumeStepForDraft,
 } from 'app/screens/CreateBounty/postStepFields';
 import { detailsSourceFor } from 'app/screens/CreateBounty/quick/taskDetails';
+import { findTaskTemplateByTitle } from 'app/screens/CreateBounty/quick/taskTemplates';
 import { ResumeDraftBanner } from 'app/screens/CreateBounty/ResumeDraftBanner';
 import { useBountyPublish } from 'app/screens/CreateBounty/useBountyPublish';
 import { bountyService } from 'app/services/bountyService';
@@ -168,6 +169,10 @@ export function CreateBountyFlow({
   // as post_step_completed — the poster skipped those steps, not finished
   // them, in this visit.
   const resumeJumpRef = useRef(false);
+  // How the next forward step change was triggered, for post_step_completed's
+  // advance_trigger: 'template' when a template tap advanced step 1 on its
+  // own (StepTask onTemplateAdvance), else the step's own Next/Continue.
+  const advanceTriggerRef = useRef<'next' | 'template'>('next');
 
   // --- Post-publish phase -------------------------------------------------
   // Non-null once the bounty is live. From here on the flow is no longer
@@ -482,6 +487,19 @@ export function CreateBountyFlow({
       setStepDirection(-1);
       setCurrentStep(prev);
     }
+  };
+
+  /** A template tap filled in step 1 (StepTask has already checked it): on to step 2. */
+  const handleTemplateAdvance = () => {
+    if (currentStep !== 1) return;
+    advanceTriggerRef.current = 'template';
+    handleNext();
+  };
+
+  /** Step 2's "Edit" on the task summary: back to step 1, on the details. */
+  const handleEditTask = () => {
+    setFocusDetailOnOpen(true);
+    handleBack();
   };
 
   /** Step 2's CTA. Snapshots the draft first — publishing clears it. */
@@ -843,12 +861,22 @@ export function CreateBountyFlow({
         seconds_capped: capped,
         details_source: detailsSource,
         // Task step only: a template wrote its example in and the poster
-        // changed it. False for typed details.
-        ...(previousStep === 1 ? { example_edited: detailsSource === 'template_edited' } : {}),
+        // changed it. False for typed details. advance_trigger separates a
+        // template tap that advanced on its own from a Next tap; template_id
+        // is the template the title came from (null for a typed title).
+        ...(previousStep === 1
+          ? {
+              example_edited: detailsSource === 'template_edited',
+              advance_trigger: advanceTriggerRef.current,
+              template_id: findTaskTemplateByTitle(draftRef.current.title)?.id ?? null,
+            }
+          : {}),
         variant: POST_FLOW_VARIANT,
         deliberate_entry: deliberateTapRef.current,
       });
     }
+
+    advanceTriggerRef.current = 'next';
 
     // New step — restart per-step accumulation, including any in-progress
     // background segment (only time backgrounded *on this step* counts).
@@ -983,6 +1011,7 @@ export function CreateBountyFlow({
                 draft={draft}
                 onUpdate={handleDraftUpdate}
                 onNext={handleNext}
+                onTemplateAdvance={handleTemplateAdvance}
                 onFieldFocus={handleFieldFocused}
                 telemetry={isActive ? telemetryRef.current : undefined}
                 focusDetailOnOpen={focusDetailOnOpen && isActive}
@@ -1013,6 +1042,7 @@ export function CreateBountyFlow({
                 onUpdate={handleDraftUpdate}
                 onNext={handleNext}
                 onBack={handleBack}
+                onEditTask={handleEditTask}
                 step={2}
                 totalSteps={TOTAL_STEPS}
               />
