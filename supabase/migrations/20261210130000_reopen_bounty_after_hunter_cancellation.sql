@@ -59,7 +59,7 @@
 -- the app's application copy) treats system_* as "no poster decision", which
 -- is true here: the hunter left.
 --
--- Rollback: supabase/rollbacks/production/20261209120000_reopen_bounty_after_hunter_cancellation.down.sql
+-- Rollback: supabase/rollbacks/production/20261210130000_reopen_bounty_after_hunter_cancellation.down.sql
 -- Not applied anywhere yet. Staging first, then production with a go.
 
 BEGIN;

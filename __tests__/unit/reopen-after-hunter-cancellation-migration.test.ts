@@ -9,8 +9,8 @@ import { join } from 'path';
 const root = join(__dirname, '../..');
 const read = (p: string) => readFileSync(join(root, p), 'utf8');
 
-const sql = read('supabase/migrations/20261209120000_reopen_bounty_after_hunter_cancellation.sql');
-const down = read('supabase/rollbacks/production/20261209120000_reopen_bounty_after_hunter_cancellation.down.sql');
+const sql = read('supabase/migrations/20261210130000_reopen_bounty_after_hunter_cancellation.sql');
+const down = read('supabase/rollbacks/production/20261210130000_reopen_bounty_after_hunter_cancellation.down.sql');
 const fn = sql.slice(sql.indexOf('CREATE OR REPLACE FUNCTION public.reopen_bounty_after_hunter_cancellation('));
 
 describe('reopen after hunter cancellation migration (#1112)', () => {

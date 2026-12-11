@@ -1,4 +1,4 @@
--- Rollback for 20261209120000_reopen_bounty_after_hunter_cancellation.sql
+-- Rollback for 20261210130000_reopen_bounty_after_hunter_cancellation.sql
 -- Drops the RPC and restores the view and CHECK exactly as 20260925220000
 -- defined them. Bounties already reopened stay open; only the rejection_source
 -- of their departed hunter's application blocks the CHECK, so relabel those

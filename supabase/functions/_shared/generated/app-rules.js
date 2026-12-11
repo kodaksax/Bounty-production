@@ -1136,6 +1136,23 @@ function describeHunterStage(input, now = /* @__PURE__ */ new Date()) {
         show: { ...NO_BLOCKS2, yourNote: true }
       };
     case "rejected": {
+      if (input.requestRejectionSource === "system_hunter_cancelled") {
+        return {
+          ...base,
+          screenId: "X.1",
+          stageKey: "not_chosen",
+          side: "offered",
+          step: JOB_STEP.choosing,
+          stage: "Not going ahead",
+          now: "You left this job.",
+          means: `${Poster} accepted your cancellation and reopened it for other hunters.`,
+          money: { kind: "none", text: "Nothing was charged to you." },
+          after: null,
+          primary: action2("find_work", "Find more work", "primary"),
+          secondary: [action2("remove", "Remove from my list", "text")],
+          show: NO_BLOCKS2
+        };
+      }
       const timedOut = input.requestRejectionSource === "system_expiry" || input.requestRejectionSource === "system_poster_absent";
       const someoneElseChosen = !timedOut && (!!input.bounty.accepted_by || input.bounty.status === "in_progress" || input.bounty.status === "completed");
       if (someoneElseChosen) {
@@ -2512,7 +2529,7 @@ function resolveHunter(args) {
           // system_expiry also covers requests that expired days after the
           // poster engaged (e.g. messaged), so it must not claim they never
           // responded -- only that no decision came.
-          explanation: requestRejectionSource === "system_bounty_closed" ? "This bounty is no longer available, so your application closed automatically." : requestRejectionSource === "system_poster_absent" ? `${poster} hasn't been active on Bounty, so your application closed automatically. This wasn't a rejection.` : `${poster} didn't make a decision in time, so your application closed automatically. This wasn't a rejection.`,
+          explanation: requestRejectionSource === "system_bounty_closed" ? "This bounty is no longer available, so your application closed automatically." : requestRejectionSource === "system_hunter_cancelled" ? `${poster} accepted your cancellation and reopened the bounty for other hunters.` : requestRejectionSource === "system_poster_absent" ? `${poster} hasn't been active on Bounty, so your application closed automatically. This wasn't a rejection.` : `${poster} didn't make a decision in time, so your application closed automatically. This wasn't a rejection.`,
           nextStep: "There are other bounties open now.",
           waitingOn: "nobody",
           needsAttention: false,

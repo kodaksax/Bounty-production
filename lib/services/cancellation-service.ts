@@ -526,7 +526,7 @@ export const cancellationService = {
    * Answer a hunter's pending cancellation by releasing them and putting the
    * bounty back on the market, escrow kept, instead of refunding it. The
    * whole change is one server transaction
-   * (20261209120000_reopen_bounty_after_hunter_cancellation.sql); the client
+   * (20261210130000_reopen_bounty_after_hunter_cancellation.sql); the client
    * can't do it itself because the lifecycle guard never lets a once-hired
    * bounty go back to open by direct write. Never throws.
    */

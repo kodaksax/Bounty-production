@@ -1,7 +1,7 @@
 /* scripts/verify-reopen-after-hunter-cancellation-pglite.mjs
  *
  * Functional checks, on an in-process PostgreSQL (PGlite), for
- *   supabase/migrations/20261209120000_reopen_bounty_after_hunter_cancellation.sql
+ *   supabase/migrations/20261210130000_reopen_bounty_after_hunter_cancellation.sql
  *
  * Runs the shipped SQL against the real lifecycle guard (20261001130000), the
  * reopen trigger (20260911000000), the escrow-hold rule (20261012120100), the
@@ -41,8 +41,8 @@ const between = (text, start, end) => {
   return text.slice(a, b);
 };
 
-const MIGRATION = read('migrations/20261209120000_reopen_bounty_after_hunter_cancellation.sql');
-const ROLLBACK = read('rollbacks/production/20261209120000_reopen_bounty_after_hunter_cancellation.down.sql');
+const MIGRATION = read('migrations/20261210130000_reopen_bounty_after_hunter_cancellation.sql');
+const ROLLBACK = read('rollbacks/production/20261210130000_reopen_bounty_after_hunter_cancellation.down.sql');
 const GUARD = read('migrations/20261001130000_trust_spine_review_fixes.sql');
 const GUARD_TRIGGER = read('migrations/20261001120100_bounty_lifecycle_guard_and_refund_gate.sql');
 const INTEGRITY = read('migrations/20260911000000_marketplace_state_integrity.sql');

@@ -5,7 +5,7 @@ import { useFeatureFlag } from '../posthog';
  * request (#1112). Only an explicit `true` shows the button: a missing or
  * unresolved flag keeps today's accept-or-reject screen.
  *
- * Turn it on only after 20261209120000_reopen_bounty_after_hunter_cancellation
+ * Turn it on only after 20261210130000_reopen_bounty_after_hunter_cancellation
  * is applied. Before that, the RPC is missing and the screen says reopening
  * isn't available, which is safe but useless.
  */
