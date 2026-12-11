@@ -27,7 +27,7 @@ jest.mock('../../../lib/services/websocket-adapter', () => ({
 }));
 
 // After mocks are in place, import the service under test
-const { bountyService, WORK_TYPE_REQUIRED } = require('../../../lib/services/bounty-service');
+const { bountyService, WORK_TYPE_REQUIRED, BOUNTY_DELETE_MONEY_HELD_CODE } = require('../../../lib/services/bounty-service');
 const { supabase } = require('../../../lib/supabase');
 const NetInfo = require('@react-native-community/netinfo');
 const { validateTitle } = require('../../../lib/utils/bounty-validation');
@@ -291,26 +291,69 @@ describe('bountyService', () => {
     spyUpdate.mockRestore();
   });
 
-  it('delete returns true when Supabase delete succeeds', async () => {
-    supabase.from.mockImplementationOnce(() => ({
-      delete: jest.fn(() => ({
-        eq: jest.fn(() => ({ select: jest.fn(() => Promise.resolve({ data: [{ id: 10 }], error: null })) })),
-      })),
-    }));
+  // OPS-08: a poster's delete keeps the row. The client sends an UPDATE to
+  // status 'deleted' and never a DELETE (the server refuses one with 23503).
+  function mockSoftDelete(result: { data: unknown; error: unknown }) {
+    const select = jest.fn(() => Promise.resolve(result));
+    const eq = jest.fn(() => ({ select }));
+    const update = jest.fn(() => ({ eq }));
+    const del = jest.fn(() => {
+      throw new Error('bountyService.delete must not send a DELETE');
+    });
+    supabase.from.mockImplementation((table: string) => {
+      if (table === 'bounties') return { update, delete: del };
+      throw new Error(`unexpected table ${table}`);
+    });
+    return { update, eq, del };
+  }
+
+  it('delete soft-deletes: UPDATE status deleted, no DELETE, resolves true', async () => {
+    const { update, eq, del } = mockSoftDelete({ data: [{ id: 10 }], error: null });
     const ok = await bountyService.delete(10);
     expect(ok).toBe(true);
+    expect(update).toHaveBeenCalledWith({ status: 'deleted' });
+    expect(eq).toHaveBeenCalledWith('id', 10);
+    expect(del).not.toHaveBeenCalled();
   });
 
-  // RLS filters a DELETE the caller may not make rather than erroring, so an
-  // empty result must not be reported as a successful cancel.
+  // RLS filters an UPDATE the caller may not make rather than erroring, so an
+  // empty result must not be reported as deleted.
   it('delete returns false when RLS matched no rows', async () => {
-    supabase.from.mockImplementationOnce(() => ({
-      delete: jest.fn(() => ({
-        eq: jest.fn(() => ({ select: jest.fn(() => Promise.resolve({ data: [], error: null })) })),
-      })),
-    }));
-    const ok = await bountyService.delete(14);
-    expect(ok).toBe(false);
+    mockSoftDelete({ data: [], error: null });
+    expect(await bountyService.deleteWithOutcome(14)).toBe('failed');
+  });
+
+  it('delete returns false when the update errors', async () => {
+    mockSoftDelete({ data: null, error: { code: '42501', message: 'boom' } });
+    expect(await bountyService.delete(11)).toBe(false);
+  });
+
+  it('delete reports money_held when the server refuses with 55000', async () => {
+    mockSoftDelete({
+      data: null,
+      error: { code: BOUNTY_DELETE_MONEY_HELD_CODE, message: 'bounty_delete_blocked_money_held: wallet_escrow_held' },
+    });
+    expect(await bountyService.deleteWithOutcome(12)).toBe('money_held');
+    expect(await bountyService.delete(12)).toBe(false);
+  });
+
+  it('getById hides a deleted bounty unless includeDeleted', async () => {
+    const row = { id: 'b1', status: 'deleted', poster_id: 'p1', user_id: 'p1', title: 'Gone' };
+    supabase.from.mockImplementation((table: string) => {
+      if (table === 'bounties') {
+        return {
+          select: jest.fn(() => ({
+            eq: jest.fn(() => ({ maybeSingle: jest.fn(() => Promise.resolve({ data: row, error: null })) })),
+          })),
+        };
+      }
+      // public_profiles enrichment
+      return { select: jest.fn(() => ({ in: jest.fn(() => Promise.resolve({ data: [], error: null })) })) };
+    });
+    expect(await bountyService.getById('b1')).toBeNull();
+    const admin = await bountyService.getById('b1', { includeDeleted: true });
+    expect(admin).not.toBeNull();
+    expect((admin as any).status).toBe('deleted');
   });
 
   it('search returns empty for blank query', async () => {
@@ -453,73 +496,6 @@ describe('bountyService', () => {
     const res = await bountyService.update(42, { title: 'updated' });
     expect(res).not.toBeNull();
     expect((res as any).id).toBe(42);
-  });
-
-  it('delete returns false when Supabase delete errors', async () => {
-    supabase.from.mockImplementationOnce(() => ({
-      delete: jest.fn(() => ({
-        eq: jest.fn(() => ({ select: jest.fn(() => Promise.resolve({ data: null, error: { message: 'boom' } })) })),
-      })),
-    }));
-    const ok = await bountyService.delete(11);
-    expect(ok).toBe(false);
-  });
-
-  it('delete soft-deletes on FK violation and never touches bounty_payments', async () => {
-    const softUpdateEq = jest.fn(() => ({
-      select: jest.fn(() => Promise.resolve({ data: [{ id: 12 }], error: null })),
-    }));
-    const softUpdate = jest.fn(() => ({ eq: softUpdateEq }));
-    supabase.from.mockImplementation((table: string) => {
-      if (table === 'bounty_payments') {
-        throw new Error('bounty_payments must not be deleted on FK violation');
-      }
-      if (table === 'bounties') {
-        return {
-          delete: jest.fn(() => ({
-            eq: jest.fn(() => ({
-              select: jest.fn(() =>
-                Promise.resolve({ data: null, error: { code: '23503', message: 'fk violation' } })
-              ),
-            })),
-          })),
-          update: softUpdate,
-        };
-      }
-      throw new Error(`unexpected table ${table}`);
-    });
-
-    const ok = await bountyService.delete(12);
-    expect(ok).toBe(true);
-    expect(softUpdate).toHaveBeenCalledWith({ status: 'deleted' });
-  });
-
-  it('delete returns false when the FK-violation soft-delete fails', async () => {
-    supabase.from.mockImplementation((table: string) => {
-      if (table === 'bounty_payments') {
-        throw new Error('bounty_payments must not be deleted on FK violation');
-      }
-      if (table === 'bounties') {
-        return {
-          delete: jest.fn(() => ({
-            eq: jest.fn(() => ({
-              select: jest.fn(() =>
-                Promise.resolve({ data: null, error: { code: '23503', message: 'fk violation' } })
-              ),
-            })),
-          })),
-          update: jest.fn(() => ({
-            eq: jest.fn(() => ({
-              select: jest.fn(() => Promise.resolve({ data: null, error: { message: 'soft-delete failed' } })),
-            })),
-          })),
-        };
-      }
-      throw new Error(`unexpected table ${table}`);
-    });
-
-    const ok = await bountyService.delete(13);
-    expect(ok).toBe(false);
   });
 
   it('updateStatus does not send when websocket is disconnected', async () => {

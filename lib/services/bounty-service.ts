@@ -161,6 +161,16 @@ const MIN_TITLE_LENGTH_FOR_DUPLICATE_CHECK = 10; // Minimum title length for sub
  * caller, so it fails loudly rather than quietly becoming 'online'.
  */
 export const WORK_TYPE_REQUIRED = 'Choose whether the job is in person or online.';
+
+/** What bountyService.deleteWithOutcome did. */
+export type BountyDeleteOutcome = 'deleted' | 'money_held' | 'failed';
+
+/** SQLSTATE the server raises when a delete would hide money held on the job. */
+export const BOUNTY_DELETE_MONEY_HELD_CODE = '55000';
+
+/** Shown when a poster tries to delete a job that still holds their money. */
+export const BOUNTY_DELETE_MONEY_HELD_MESSAGE =
+  "Your money is still held for this job, so it can't be deleted. Cancel the job instead: cancelling returns your money.";
 export function assertWorkType(bounty: { work_type?: unknown }): void {
   if (bounty.work_type !== 'online' && bounty.work_type !== 'in_person') {
     logger.error('Bounty create without work_type', { work_type: bounty.work_type });
@@ -204,12 +214,16 @@ export const bountyService = {
   /**
    * Get a bounty by ID.
    *
-   * Resolves null when there is no such bounty (deleted, or hidden by RLS).
+   * Resolves null when there is no such bounty, when it is hidden by RLS, or
+   * when it is status 'deleted' (unless `includeDeleted`).
    * By default a failed read also resolves null; pass `throwOnError` to have
    * it rethrown instead, so a screen can tell "this bounty is gone" from
    * "we couldn't load it" and offer a retry rather than a dead end.
    */
-  async getById(id: number | string, opts?: { throwOnError?: boolean }): Promise<Bounty | null> {
+  async getById(
+    id: number | string,
+    opts?: { throwOnError?: boolean; includeDeleted?: boolean }
+  ): Promise<Bounty | null> {
     try {
       // Prefer Supabase when configured; Supabase can match UUID or numeric ids depending on schema
       if (isSupabaseConfigured) {
@@ -230,6 +244,13 @@ export const bountyService = {
           // The PostgREST error itself (code/details), not a re-wrapped
           // message, so a throwOnError caller can classify it.
           throw error;
+        }
+
+        // A deleted bounty keeps its row (OPS-08) but is gone for the app: a
+        // deep link, notification or stale screen gets "not found", exactly
+        // as when the row was erased. The admin console opts in.
+        if (data && (data as any).status === 'deleted' && !opts?.includeDeleted) {
+          return null;
         }
 
         if (data) {
@@ -927,6 +948,8 @@ export const bountyService = {
             .from('bounties')
             .select('*', { count: 'exact', head: true })
             .eq('poster_id', posterId)
+            // Deleted bounties didn't count while deletes erased the row.
+            .neq('status', 'deleted')
             .gte('created_at', oneDayAgo.toISOString());
 
           if (!countError && count !== null && count >= DAILY_BOUNTY_LIMIT) {
@@ -1223,69 +1246,51 @@ export const bountyService = {
   },
 
   /**
-   * Delete a bounty
+   * Delete a bounty: the poster's "delete" (and the rollback of a publish
+   * whose payment failed). Resolves true only when the bounty is now
+   * status 'deleted'. Never throws.
    */
   async delete(id: string | number): Promise<boolean> {
+    return (await bountyService.deleteWithOutcome(id)) === 'deleted';
+  },
+
+  /**
+   * Soft delete (OPS-08): the row is kept with status 'deleted', and the
+   * server stamps deleted_at, closes pending offers and tells each helper
+   * (20261211170000 / 170100). Nothing sends a DELETE any more: the server
+   * refuses one from a client with 23503.
+   *
+   * 'money_held': the server refused because money is held on the job
+   * (SQLSTATE 55000). The poster has to cancel instead, which is the path
+   * that returns money. Deleting never refunds anything.
+   */
+  async deleteWithOutcome(id: string | number): Promise<BountyDeleteOutcome> {
     try {
       if (isSupabaseConfigured) {
-        // RLS filters a DELETE the caller may not make instead of rejecting
-        // it, so an empty result is a refusal, not a success. Without this a
-        // bounty whose refund (which also accepts the legacy user_id owner)
-        // went through but whose poster_id RLS check failed would be reported
-        // as cancelled while it stayed live on the feed.
-        const { data, error } = await supabase.from('bounties').delete().eq('id', id).select('id');
-        if (!error && (!data || data.length === 0)) {
-          throw new Error('bounty_delete_matched_no_rows');
-        }
-        if (!error) {
-          try {
-            await analyticsService.trackEvent('bounty_deleted', { bountyId: String(id) });
-          } catch {
-            /* analytics is best-effort */
-          }
-          return true;
-        }
-
-        if (error.code !== '23503') {
-          throw error;
-        }
-
-        // FK violation: payment/escrow rows reference this bounty. Deleting
-        // those rows would destroy the only record of the escrowed funds, so
-        // soft-delete the bounty instead. It drops out of active views (which
-        // filter status='deleted') while the payment audit trail survives.
-        logOnce('bounties:delete:fk', 'warn', 'Bounty has payment records; soft-deleting to preserve bounty_payments', {
-          id,
-        });
-
-        const { data: softData, error: softError } = await supabase
+        // RLS filters an UPDATE the caller may not make instead of rejecting
+        // it, so an empty result is a refusal, not a success.
+        const { data, error } = await supabase
           .from('bounties')
           .update({ status: 'deleted' })
           .eq('id', id)
           .select('id');
-        if (softError) {
-          throw softError;
+        if (error) {
+          if ((error as { code?: string }).code === BOUNTY_DELETE_MONEY_HELD_CODE) return 'money_held';
+          throw error;
         }
-        if (!softData || softData.length === 0) {
-          throw new Error('bounty_soft_delete_matched_no_rows');
+        if (!data || data.length === 0) {
+          throw new Error('bounty_delete_matched_no_rows');
         }
+      } else {
+        const API_URL = `${getApiBaseUrl()}/api/bounties/${id}`;
+        const response = await fetch(API_URL, {
+          method: 'DELETE',
+        });
 
-        try {
-          await analyticsService.trackEvent('bounty_deleted', { bountyId: String(id) });
-        } catch {
-          /* analytics is best-effort */
+        if (!response.ok) {
+          const errorText = await response.text();
+          throw new Error(`Failed to delete bounty: ${errorText}`);
         }
-        return true;
-      }
-
-      const API_URL = `${getApiBaseUrl()}/api/bounties/${id}`;
-      const response = await fetch(API_URL, {
-        method: 'DELETE',
-      });
-
-      if (!response.ok) {
-        const errorText = await response.text();
-        throw new Error(`Failed to delete bounty: ${errorText}`);
       }
 
       try {
@@ -1293,14 +1298,14 @@ export const bountyService = {
       } catch {
         /* analytics is best-effort */
       }
-      return true;
+      return 'deleted';
     } catch (err) {
       const error = err instanceof Error ? err : new Error('Unknown error');
       logOnce('bounties:delete', 'error', 'Error deleting bounty (showing once until reload)', {
         id,
         error,
       });
-      return false;
+      return 'failed';
     }
   },
 
