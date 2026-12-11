@@ -64,6 +64,7 @@ jest.mock('lib/services/monitoring', () => ({
 
 import { FINANCIAL_API_BASE_URL } from '../../lib/config/api';
 import { config } from '../../lib/config';
+import { bountyPaymentsService } from '../../lib/services/bounty-payments-service';
 import { useWallet, WalletProvider } from '../../lib/wallet-context';
 
 const jsonResponse = (body: unknown, init: { ok?: boolean; status?: number } = {}) => ({
@@ -155,5 +156,60 @@ describe('WalletProvider.releaseFunds auth rejection', () => {
     expect(ok).toBe(true);
     expect(mockLogClientError).not.toHaveBeenCalledWith('wallet_release auth rejected', expect.anything());
     expect(mockLogClientError).not.toHaveBeenCalledWith('releaseFunds threw', expect.anything());
+  });
+});
+
+describe('WalletProvider.releaseFunds held for review', () => {
+  const held = { error: 'Our team is checking this payment.', code: 'release_under_review' };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    mockSetSecureJSON.mockResolvedValue(undefined);
+    mockGetSecureJSON.mockImplementation(async (key: string) => (key === 'wallet_balance' ? 100 : key === 'wallet_transactions' ? [] : null));
+    mockGetSession.mockResolvedValue({ data: { session: { access_token: 'token-abc', user: { id: 'poster-1' } } } });
+    mockFetchWithTimeout.mockImplementation(async (url: string) => {
+      if (String(url).includes('/wallet/release')) return jsonResponse(held, { ok: false, status: 409 });
+      return jsonResponse({ balance: 100, transactions: [] });
+    });
+  });
+
+  afterEach(() => {
+    (console.error as jest.Mock).mockRestore?.();
+  });
+
+  // `false` would read as "failed"; the screens need the server's sentence.
+  it.each([1, 2])('throws the server sentence for a v%s release, not a failure', async (version) => {
+    mockGetById.mockResolvedValue({ id: 'b-1', amount: 40, payment_architecture_version: version });
+    (bountyPaymentsService.releaseBountyPayment as jest.Mock).mockRejectedValue(
+      Object.assign(new Error(held.error), { code: held.code })
+    );
+    const { result } = await renderWallet();
+
+    let thrown: unknown;
+    await act(async () => {
+      await result.current.releaseFunds('b-1', 'hunter-1', 'Mount a TV').catch((e: unknown) => {
+        thrown = e;
+      });
+    });
+
+    expect(thrown).toMatchObject({ name: 'ReleaseUnderReviewError', message: held.error });
+    expect(mockLogClientError).not.toHaveBeenCalledWith('releaseFunds threw', expect.anything());
+    expect(result.current.transactions.some((tx) => tx.type === 'release')).toBe(false);
+  });
+
+  it('still returns false for any other v2 refusal', async () => {
+    mockGetById.mockResolvedValue({ id: 'b-1', amount: 40, payment_architecture_version: 2 });
+    (bountyPaymentsService.releaseBountyPayment as jest.Mock).mockRejectedValue(
+      Object.assign(new Error('nope'), { code: 'something_else' })
+    );
+    const { result } = await renderWallet();
+
+    let ok: boolean | undefined;
+    await act(async () => {
+      ok = await result.current.releaseFunds('b-1', 'hunter-1', 'Mount a TV');
+    });
+
+    expect(ok).toBe(false);
   });
 });
