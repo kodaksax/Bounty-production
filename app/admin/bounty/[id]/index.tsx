@@ -14,6 +14,9 @@
 //   Money     read-only: held, fee, released, refunded, card payments
 //   Timeline  the event ledger, with who really changed the status (OPS-07)
 //
+// The header also holds Nudge poster / Nudge helper: a templated reminder,
+// previewed in the confirm sheet and logged (OPS-03).
+//
 // The old /requests, /completions and /timeline screens redirect here.
 // A hard-deleted job opens read-only from its event history.
 //
@@ -43,6 +46,7 @@ import {
   shortId,
 } from '../../../../components/admin/AdminUI';
 import { CaseHeader } from '../../../../components/admin/bounty-case/CaseHeader';
+import { CaseNudgeBar } from '../../../../components/admin/bounty-case/CaseNudgeBar';
 import { CaseNote, IdCheckBadge, formatAge, hoursUntil } from '../../../../components/admin/bounty-case/CaseParts';
 import { DeletedBountyView } from '../../../../components/admin/bounty-case/DeletedBountyView';
 import { MessagesTab } from '../../../../components/admin/bounty-case/MessagesTab';
@@ -572,7 +576,7 @@ export default function AdminBountyDetailScreen() {
       <AdminHeader title="Bounty" subtitle={bounty.title} showBack backFallback={ROUTES.ADMIN.BOUNTIES} />
       <AdminFilterChips options={CASE_TABS} value={tab} onChange={setTab} labelFor={countLabel} />
       <ScrollView contentContainerStyle={{ padding: theme.spacing.lg, paddingBottom: 48 }}>
-        <CaseHeader caseFile={caseForHeader} />
+        <CaseHeader caseFile={caseForHeader} footer={<CaseNudgeBar bountyId={bounty.id} />} />
 
         {tab === 'overview' ? renderOverview() : null}
         {tab === 'offers' ? (live ? <OffersTab caseFile={live} /> : <CaseUnavailable load={caseLoad} />) : null}

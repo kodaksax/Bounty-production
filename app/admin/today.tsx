@@ -11,8 +11,11 @@
 //  - A source that could not be read says "Couldn't check <source>". The
 //    empty state lists every source it checked; it is never a bare all-clear.
 //  - The number in the header is the rows on screen, not snoozed.
-//  - Row actions: Open and Snooze 24h (with a note, logged). Money rows open
-//    the job only; nothing on this screen moves money.
+//  - Row actions: Open, Snooze 24h (with a note, logged) and, where a person
+//    can unblock the job, Nudge poster / Nudge helper: a templated reminder,
+//    previewed in the confirm sheet, one per job per person per 24h, logged.
+//    The row shows the last nudge and what happened to it. Money rows open the
+//    job only; nothing on this screen moves money.
 import { MaterialIcons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
@@ -26,6 +29,7 @@ import {
   View,
 } from 'react-native';
 import { AdminHeader } from '../../components/admin/AdminHeader';
+import { LastNudgeLine, NudgeButton, useNudgeFlow, useNudgeHistory } from '../../components/admin/Nudge';
 import { errorMessage, useAdminSheet } from '../../components/admin/ConfirmSheet';
 import {
   AdminError,
@@ -65,6 +69,12 @@ import {
   type TodayFilter,
   type UrgencyGroup,
 } from '../../lib/admin/needsAttentionClient';
+import {
+  historyKey,
+  nudgeTargetsForItem,
+  type NudgeRecord,
+  type NudgeTarget,
+} from '../../lib/admin/nudgeClient';
 import { ROUTES } from '../../lib/routes';
 
 const CLASSES: AdminMetricClass[] = ['external', 'internal', 'unknown', 'all'];
@@ -100,6 +110,7 @@ export function TodayInbox({
   const [snoozingKey, setSnoozingKey] = useState<string | null>(null);
   const [showSnoozed, setShowSnoozed] = useState(false);
   const [showGlossary, setShowGlossary] = useState(false);
+  const nudge = useNudgeFlow();
 
   // An old Liquidity Board / Review Queue link lands here with ?filter=.
   useEffect(() => {
@@ -114,6 +125,38 @@ export function TodayInbox({
   const count = inboxCount(visible);
   const scope = sourcesForFilter(filter);
   const failed = failedSources(sources).filter((s) => !scope || scope.includes(s.source) || s.source === 'snoozes');
+
+  // Last nudge per job and person, for the rows a person can unblock.
+  const nudgeBountyIds = useMemo(
+    () => items.filter((i) => nudgeTargetsForItem(i).length > 0).map((i) => i.bountyId as string),
+    [items]
+  );
+  const nudgeHistory = useNudgeHistory(nudgeBountyIds);
+  const refreshAll = useCallback(async () => {
+    await Promise.all([refetch(), nudgeHistory.refetch()]);
+  }, [refetch, nudgeHistory]);
+
+  const sendNudge = useCallback(
+    async (item: AttentionItem, target: NudgeTarget) => {
+      if (!item.bountyId) return;
+      const sent = await nudge({
+        bountyId: item.bountyId,
+        userId: target.userId,
+        role: target.role,
+        preferred: target.preferred,
+        note: `From Today: ${BUCKET_INFO[item.bucket].title}. ${item.reason}`.slice(0, 500),
+      });
+      if (sent) await nudgeHistory.refetch();
+    },
+    [nudge, nudgeHistory]
+  );
+
+  const nudgeProps = (item: AttentionItem) => ({
+    nudgeTargets: nudgeTargetsForItem(item),
+    nudgeRecords: nudgeHistory.records,
+    nudgeHistoryFailed: nudgeHistory.failed,
+    onNudge: (target: NudgeTarget) => sendNudge(item, target),
+  });
 
   const open = useCallback(
     (item: AttentionItem) => {
@@ -207,7 +250,7 @@ export function TodayInbox({
           </TouchableOpacity>
           {showSnoozed
             ? snoozed.map((item) => (
-                <TodayRow key={item.key} item={item} onOpen={() => open(item)} snoozedView />
+                <TodayRow key={item.key} item={item} onOpen={() => open(item)} snoozedView {...nudgeProps(item)} />
               ))
             : null}
         </View>
@@ -290,10 +333,11 @@ export function TodayInbox({
               onStartSnooze={() => setSnoozingKey(item.key)}
               onCancelSnooze={() => setSnoozingKey(null)}
               onSnooze={(note) => snooze(item, note)}
+              {...nudgeProps(item)}
             />
           )}
           refreshControl={
-            <RefreshControl refreshing={isRefreshing} onRefresh={refetch} tintColor={theme.primary} />
+            <RefreshControl refreshing={isRefreshing} onRefresh={refreshAll} tintColor={theme.primary} />
           }
         />
       )}
@@ -349,6 +393,10 @@ function TodayRow({
   onCancelSnooze,
   onSnooze,
   snoozedView,
+  nudgeTargets = [],
+  nudgeRecords,
+  nudgeHistoryFailed,
+  onNudge,
 }: {
   item: AttentionItem;
   onOpen: () => void;
@@ -357,6 +405,10 @@ function TodayRow({
   onCancelSnooze?: () => void;
   onSnooze?: (note: string) => Promise<void>;
   snoozedView?: boolean;
+  nudgeTargets?: NudgeTarget[];
+  nudgeRecords?: Map<string, NudgeRecord>;
+  nudgeHistoryFailed?: boolean;
+  onNudge?: (target: NudgeTarget) => void;
 }) {
   const { theme } = useAppTheme();
   const [note, setNote] = useState('');
@@ -411,6 +463,17 @@ function TodayRow({
       {item.suggestedAction ? (
         <Text style={[muted, { fontStyle: 'italic' }]}>{item.suggestedAction}</Text>
       ) : null}
+      {item.bountyId
+        ? nudgeTargets.map((t) => {
+            const rec = nudgeRecords?.get(historyKey(item.bountyId as string, t.userId));
+            if (rec) return <LastNudgeLine key={`nudge-${t.userId}`} record={rec} />;
+            return nudgeHistoryFailed ? (
+              <Text key={`nudge-${t.userId}`} style={[muted, { color: theme.warning }]}>
+                Couldn&apos;t check past nudges to the {t.role}
+              </Text>
+            ) : null;
+          })
+        : null}
       {snoozedView && item.snoozedUntil ? (
         <Text style={muted}>
           Snoozed until {formatDateTime(item.snoozedUntil)}: “{item.snoozeNote}”
@@ -448,17 +511,20 @@ function TodayRow({
             <RowAction icon="open-in-new" label={item.bountyId ? 'Open job' : 'Open queue'} onPress={onOpen} />
           ) : null}
           {!snoozedView && onStartSnooze ? <RowAction icon="snooze" label="Snooze 24h" onPress={onStartSnooze} /> : null}
-          {/* Nudge slot: prompt 12 adds "Nudge poster / helper" here for rows with a userId. */}
-          <NudgeSlot item={item} />
+          {onNudge && item.bountyId
+            ? nudgeTargets.map((t) => (
+                <NudgeButton
+                  key={`nudge-btn-${t.userId}`}
+                  role={t.role}
+                  last={nudgeRecords?.get(historyKey(item.bountyId as string, t.userId))}
+                  onPress={() => onNudge(t)}
+                />
+              ))
+            : null}
         </View>
       )}
     </View>
   );
-}
-
-/** Reserved for the nudge buttons (prompt 12). Renders nothing yet. */
-function NudgeSlot(_props: { item: AttentionItem }) {
-  return null;
 }
 
 function RowAction({

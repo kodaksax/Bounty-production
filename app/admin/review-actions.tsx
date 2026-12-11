@@ -8,11 +8,15 @@
 // "Hunter hasn't responded"). Items close themselves when the poster acts or a
 // dispute is ruled on; this screen records that support contacted someone, or
 // how support settled it. Moving money stays in the dispute screen.
+//
+// Nudge poster / Nudge helper replace the old Poster / Hunter buttons, which
+// opened the operator's personal chat with no template and no log (OPS-03).
 import { MaterialIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useState } from 'react';
 import { FlatList, RefreshControl, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { AdminHeader } from '../../components/admin/AdminHeader';
+import { NudgeButton, useNudgeFlow } from '../../components/admin/Nudge';
 import { errorMessage, useAdminSheet, type SheetTargetRow } from '../../components/admin/ConfirmSheet';
 import {
   AdminEmpty,
@@ -33,6 +37,7 @@ import {
   type TrustReviewAdminResolution,
   type TrustReviewItem,
 } from '../../lib/admin/trustReviewQueueClient';
+import type { NudgeRole } from '../../lib/admin/nudgeClient';
 import { ROUTES } from '../../lib/routes';
 
 /** The job and both people, so a money decision names who it is about. */
@@ -60,6 +65,7 @@ export default function AdminReviewQueueScreen() {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const sheet = useAdminSheet();
+  const nudge = useNudgeFlow();
 
   const load = useCallback(async (refresh = false) => {
     if (refresh) setIsRefreshing(true);
@@ -175,7 +181,19 @@ export default function AdminReviewQueueScreen() {
               item={item}
               onViewBounty={item.bountyId ? () => router.push(ROUTES.ADMIN.BOUNTY_DETAIL(item.bountyId!) as never) : undefined}
               onViewDispute={item.disputeId != null ? () => router.push(ROUTES.ADMIN.DISPUTE_DETAIL(item.disputeId!) as never) : undefined}
-              onMessage={(userId) => router.push(ROUTES.MESSAGES.WITH_USER(userId) as never)}
+              onNudge={
+                item.bountyId
+                  ? (userId, role) =>
+                      void nudge({
+                        bountyId: item.bountyId!,
+                        userId,
+                        role,
+                        preferred:
+                          item.kind === 'completion_review_overdue' && role === 'poster' ? 'poster_review_waiting' : null,
+                        note: `From Review actions: ${describeTrustReviewItem(item)}`.slice(0, 500),
+                      })
+                  : undefined
+              }
               onContacted={item.status === 'open' ? () => update(item, 'contacted') : undefined}
               onAllowCashOut={item.kind === 'wallet_earnings_hold' ? () => allowCashOut(item) : undefined}
               onResolve={() => resolve(item)}
@@ -196,7 +214,7 @@ function QueueRow({
   item,
   onViewBounty,
   onViewDispute,
-  onMessage,
+  onNudge,
   onContacted,
   onAllowCashOut,
   onResolve,
@@ -204,7 +222,7 @@ function QueueRow({
   item: TrustReviewItem;
   onViewBounty?: () => void;
   onViewDispute?: () => void;
-  onMessage: (userId: string) => void;
+  onNudge?: (userId: string, role: NudgeRole) => void;
   onContacted?: () => void;
   onAllowCashOut?: () => void;
   onResolve: () => void;
@@ -249,8 +267,8 @@ function QueueRow({
       <View style={[styles.inline, { marginTop: 6, flexWrap: 'wrap' }]}>
         {onViewBounty ? <Action icon="open-in-new" label="Bounty" onPress={onViewBounty} /> : null}
         {onViewDispute ? <Action icon="gavel" label="Dispute" onPress={onViewDispute} /> : null}
-        {item.posterId ? <Action icon="message" label="Poster" onPress={() => onMessage(item.posterId!)} /> : null}
-        {item.hunterId ? <Action icon="message" label="Hunter" onPress={() => onMessage(item.hunterId!)} /> : null}
+        {onNudge && item.posterId ? <NudgeButton role="poster" onPress={() => onNudge(item.posterId!, 'poster')} /> : null}
+        {onNudge && item.hunterId ? <NudgeButton role="helper" onPress={() => onNudge(item.hunterId!, 'helper')} /> : null}
         {onContacted ? <Action icon="phone-in-talk" label="Contacted" onPress={onContacted} /> : null}
         {onAllowCashOut ? <Action icon="lock-open" label="Allow cash out" onPress={onAllowCashOut} /> : null}
         <Action icon="check-circle" label="Resolve" onPress={onResolve} />

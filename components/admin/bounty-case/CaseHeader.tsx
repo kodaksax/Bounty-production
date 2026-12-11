@@ -1,6 +1,6 @@
 // The case file's header: where the job is (the app's stage), who it is
 // waiting on and since when, the money state and how it is paid (OPS-09).
-import React from 'react';
+import React, { type ReactNode } from 'react';
 import { Text, View } from 'react-native';
 import { useAppTheme } from '../../../hooks/use-app-theme';
 import {
@@ -14,13 +14,21 @@ import { escrowHoldReasonLabel, financialStatusMeta } from '../../../lib/admin/c
 import { AdminBadge, formatDateTime, formatMoney, withAlpha } from '../AdminUI';
 import { formatAge } from './CaseParts';
 
-export function CaseHeader({ caseFile }: { caseFile: AdminBountyCase | 'failed' | null }) {
+/** `footer` sits inside the header box: the case file puts the nudge row there. */
+export function CaseHeader({
+  caseFile,
+  footer,
+}: {
+  caseFile: AdminBountyCase | 'failed' | null;
+  footer?: ReactNode;
+}) {
   const { theme } = useAppTheme();
 
   if (caseFile === null) {
     return (
       <View style={{ marginBottom: theme.spacing.lg }}>
         <Text style={{ fontSize: 13, color: theme.textSecondary }}>Checking where this job is…</Text>
+        {footer}
       </View>
     );
   }
@@ -30,6 +38,7 @@ export function CaseHeader({ caseFile }: { caseFile: AdminBountyCase | 'failed' 
         <Text style={{ fontSize: 13, color: theme.warning }}>
           Couldn&apos;t check the stage, offers or money for this job.
         </Text>
+        {footer}
       </View>
     );
   }
@@ -94,6 +103,7 @@ export function CaseHeader({ caseFile }: { caseFile: AdminBountyCase | 'failed' 
           tone={caseFile.bountyClass === 'external' ? 'brand' : 'neutral'}
         />
       </View>
+      {footer}
     </View>
   );
 }
