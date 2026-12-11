@@ -1,18 +1,24 @@
-// app/admin/bounty/[id]/index.tsx - Admin Bounty Detail
+// app/admin/bounty/[id]/index.tsx - the admin bounty case file
 //
-// Fixed here:
-//  - The screen was a dead end. "Posted By" and "Accepted By" rendered raw
-//    UUIDs as plain text with nowhere to go, and there was no route to the
-//    bounty's requests, ledger, completion submission, dispute or chat.
-//    Every one of those is now a link.
-//  - "Accepted By" read `hunter_id`, a column that does not exist, so it never
-//    rendered at all — 44 of 114 production bounties have an `accepted_by`
-//    that the console could not show.
-//  - The status transition map covered 4 of 7 statuses; opening a cancelled
-//    or deleted bounty offered no actions and threw on the missing key.
-//  - "Remove + Warn Poster" called sendWarning(), which selected a
-//    non-existent `profiles.is_admin` column and therefore threw every time.
-//    (Fixed in lib/admin/adminDataClient.ts.)
+// One page that answers "why isn't this moving, and what do I do?" (Admin
+// Operations Audit OPS-09). The header says where the job is in the app's own
+// stage words (admin_bounty_case computes it on the server in jobStage()'s
+// order), who it is waiting on and since when, the money state and how it is
+// paid. Six tabs hold the rest:
+//
+//   Overview  the record, the people, data-integrity notes, review items,
+//             the open dispute, and the status / removal actions
+//   Offers    who offered, ID check, distance, never-opened, expiry, outcome
+//   Work      what the helper sent (parsed proof) and requests to cancel
+//   Messages  counts and times per side, notification delivery. No text.
+//   Money     read-only: held, fee, released, refunded, card payments
+//   Timeline  the event ledger, with who really changed the status (OPS-07)
+//
+// The old /requests, /completions and /timeline screens redirect here.
+// A hard-deleted job opens read-only from its event history.
+//
+// Earlier fixes kept here: navigable people, accepted_by (not hunter_id), a
+// transition for every status, the escrow lock, and the sheet confirms.
 import { MaterialIcons } from '@expo/vector-icons';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useRef, useState } from 'react';
@@ -25,6 +31,7 @@ import {
   AdminBadge,
   AdminButton,
   AdminError,
+  AdminFilterChips,
   AdminLinkRow,
   AdminLoading,
   AdminPanel,
@@ -34,25 +41,53 @@ import {
   formatDateTime,
   formatMoney,
   shortId,
-  withAlpha,
 } from '../../../../components/admin/AdminUI';
+import { CaseHeader } from '../../../../components/admin/bounty-case/CaseHeader';
+import { CaseNote, IdCheckBadge, formatAge, hoursUntil } from '../../../../components/admin/bounty-case/CaseParts';
+import { DeletedBountyView } from '../../../../components/admin/bounty-case/DeletedBountyView';
+import { MessagesTab } from '../../../../components/admin/bounty-case/MessagesTab';
+import { MoneyTab } from '../../../../components/admin/bounty-case/MoneyTab';
+import { OffersTab } from '../../../../components/admin/bounty-case/OffersTab';
+import { TimelineTab } from '../../../../components/admin/bounty-case/TimelineTab';
+import { WorkTab } from '../../../../components/admin/bounty-case/WorkTab';
 import { useAppTheme } from '../../../../hooks/use-app-theme';
 import type { ViolationType } from '../../../../lib/admin/adminDataClient';
 import { AdminModerationError, adminDataClient } from '../../../../lib/admin/adminDataClient';
 import {
-  commandCenterClient,
-  escrowHoldReasonLabel,
-  financialStatusMeta,
-  isCompletedButUnverified,
-} from '../../../../lib/admin/commandCenterClient';
+  bountyCaseClient,
+  type AdminBountyCase,
+  type AdminDeletedBountyCase,
+} from '../../../../lib/admin/bountyCaseClient';
+import { commandCenterClient, escrowHoldReasonLabel } from '../../../../lib/admin/commandCenterClient';
 import { ROUTES } from '../../../../lib/routes';
 import type {
   AdminBounty,
   AdminBountyFinancialSummary,
-  AdminBountyRelations,
   AdminBountyStatus,
   AdminCommandBountyDetail,
 } from '../../../../lib/types-admin';
+
+export const CASE_TABS = ['overview', 'offers', 'work', 'messages', 'money', 'timeline'] as const;
+export type CaseTab = (typeof CASE_TABS)[number];
+
+const TAB_LABELS: Record<CaseTab, string> = {
+  overview: 'Overview',
+  offers: 'Offers',
+  work: 'Work',
+  messages: 'Messages',
+  money: 'Money',
+  timeline: 'Timeline',
+};
+
+function asTab(raw: unknown): CaseTab {
+  return CASE_TABS.includes(raw as CaseTab) ? (raw as CaseTab) : 'overview';
+}
+
+type CaseLoad =
+  | { state: 'loading' }
+  | { state: 'failed' }
+  | { state: 'none' }
+  | { state: 'ok'; data: AdminBountyCase | AdminDeletedBountyCase };
 
 type IconName = keyof typeof MaterialIcons.glyphMap;
 
@@ -133,10 +168,10 @@ const VIOLATION_OPTIONS: { label: string; value: ViolationType }[] = [
 export default function AdminBountyDetailScreen() {
   const router = useRouter();
   const { theme } = useAppTheme();
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, tab: tabParam } = useLocalSearchParams<{ id: string; tab?: string }>();
+  const [tab, setTabState] = useState<CaseTab>(asTab(tabParam));
 
   const [bounty, setBounty] = useState<AdminBounty | null>(null);
-  const [relations, setRelations] = useState<AdminBountyRelations | null>(null);
   // Financial status is deliberately a separate fetch from the bounty record:
   // `bounties.status` is the MARKETPLACE status and says nothing about whether
   // money moved. Best-effort, so a missing ledger never blanks the screen.
@@ -146,6 +181,8 @@ export default function AdminBountyDetailScreen() {
   const [parties, setParties] = useState<
     Pick<AdminCommandBountyDetail, 'poster' | 'hunter'> | 'failed' | null
   >(null);
+  // admin_bounty_case(): stage, offers, work, money, and deleted-job rebuild.
+  const [caseLoad, setCaseLoad] = useState<CaseLoad>({ state: 'loading' });
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [pendingAction, setPendingAction] = useState<string | null>(null);
@@ -155,6 +192,31 @@ export default function AdminBountyDetailScreen() {
   // focus cannot put a settled hold back on screen.
   const loadSeq = useRef(0);
   const loadedIdRef = useRef<string | null>(null);
+
+  const setTab = useCallback(
+    (next: CaseTab) => {
+      setTabState(next);
+      // Keeps the tab in the URL, so a link or a reload lands on it.
+      (router as unknown as { setParams?: (p: Record<string, string>) => void }).setParams?.({ tab: next });
+    },
+    [router]
+  );
+
+  const loadCase = useCallback(
+    (isCurrent: () => boolean, silent: boolean) => {
+      if (!id) return;
+      bountyCaseClient
+        .fetchCase(id)
+        .then((data) => {
+          if (isCurrent()) setCaseLoad(data ? { state: 'ok', data } : { state: 'none' });
+        })
+        .catch(() => {
+          // A failed refresh keeps what is on screen.
+          if (isCurrent() && !silent) setCaseLoad({ state: 'failed' });
+        });
+    },
+    [id]
+  );
 
   const loadBounty = useCallback(
     async ({ silent = false }: { silent?: boolean } = {}) => {
@@ -169,24 +231,16 @@ export default function AdminBountyDetailScreen() {
         setIsLoading(true);
         setError(null);
       }
+      loadCase(isCurrent, silent);
       try {
         const data = await adminDataClient.fetchAdminBountyById(id);
         if (!isCurrent()) return;
         setBounty(data);
         loadedIdRef.current = data ? id : null;
         if (data) {
-          // Relation counts are best-effort and must not block the record
-          // itself from rendering. A silent refresh that fails keeps what is
-          // on screen: dropping `financial` would unlock actions on a guess,
-          // and the server refuses them anyway while money is held.
-          adminDataClient
-            .fetchBountyRelations(id)
-            .then((next) => {
-              if (isCurrent()) setRelations(next);
-            })
-            .catch(() => {
-              if (isCurrent() && !silent) setRelations(null);
-            });
+          // A silent refresh that fails keeps what is on screen: dropping
+          // `financial` would unlock actions on a guess, and the server
+          // refuses them anyway while money is held.
           commandCenterClient
             .fetchBountyDetail(id)
             .then((detail) => {
@@ -208,7 +262,7 @@ export default function AdminBountyDetailScreen() {
         if (isCurrent()) setIsLoading(false);
       }
     },
-    [id]
+    [id, loadCase]
   );
 
   // Runs on mount and on every return to this screen. It stays mounted in the
@@ -260,6 +314,8 @@ export default function AdminBountyDetailScreen() {
           `Admin console: ${label} (${bounty.status} -> ${next})`
         );
         setBounty(updated);
+        // The stage, offers and timeline follow the new status.
+        void loadBounty({ silent: true });
         sheet.notify({
           tone: 'success',
           title: 'Status updated',
@@ -437,7 +493,9 @@ export default function AdminBountyDetailScreen() {
     void executeRemove(violation, label, how === 'warn');
   }, [bounty, executeRemove, sheet, bountyTarget]);
 
-  if (isLoading) {
+  const caseFile = caseLoad.state === 'ok' ? caseLoad.data : null;
+
+  if (isLoading || (!bounty && !error && caseLoad.state === 'loading')) {
     return (
       <AdminScreen>
         <AdminHeader title="Bounty" showBack backFallback={ROUTES.ADMIN.BOUNTIES} />
@@ -446,7 +504,36 @@ export default function AdminBountyDetailScreen() {
     );
   }
 
+  // The row is gone, but its events are not: open it read-only (audit A12).
+  if (!error && !bounty && caseFile?.kind === 'deleted') {
+    const deletedTab: CaseTab = tab === 'timeline' ? 'timeline' : 'overview';
+    return (
+      <AdminScreen>
+        <AdminHeader
+          title="Bounty (deleted)"
+          subtitle={caseFile.bounty.title ?? shortId(id)}
+          showBack
+          backFallback={ROUTES.ADMIN.BOUNTIES}
+        />
+        <AdminFilterChips
+          options={['overview', 'timeline'] as const}
+          value={deletedTab}
+          onChange={setTab}
+          labelFor={(t) => TAB_LABELS[t]}
+        />
+        <ScrollView contentContainerStyle={{ padding: theme.spacing.lg, paddingBottom: 48 }}>
+          {deletedTab === 'timeline' ? (
+            <TimelineTab bountyId={id} />
+          ) : (
+            <DeletedBountyView caseFile={caseFile} />
+          )}
+        </ScrollView>
+      </AdminScreen>
+    );
+  }
+
   if (error || !bounty) {
+    const historyUnknown = !error && caseLoad.state === 'failed';
     return (
       <AdminScreen>
         <AdminHeader title="Bounty" showBack backFallback={ROUTES.ADMIN.BOUNTIES} />
@@ -455,43 +542,99 @@ export default function AdminBountyDetailScreen() {
           message={
             error
               ? 'The bounty record could not be read.'
-              : `No bounty exists with id ${shortId(id)}. It may have been permanently deleted.`
+              : historyUnknown
+                ? `No bounty exists with id ${shortId(id)}, and its event history couldn't be checked.`
+                : `No bounty and no event history exist for id ${shortId(id)}.`
           }
           detail={error}
-          onRetry={error ? () => void loadBounty() : undefined}
+          onRetry={error || historyUnknown ? () => void loadBounty() : undefined}
         />
       </AdminScreen>
     );
   }
 
-  const transitions = STATUS_TRANSITIONS[bounty.status] ?? [];
-  const busy = pendingAction != null;
-  // `removeBountyForViolation` drives bounties.status to 'archived' or
-  // 'deleted' depending on what the live enum permits (see
-  // _moderation_takedown_status in the moderation migration) — both mean the
-  // same thing for this button's purposes: nothing left to remove.
-  const isRemoved = bounty.status === 'archived' || bounty.status === 'deleted';
-  const holdReason = financial?.escrowHoldReason;
-  const poster = parties === 'failed' ? undefined : parties?.poster;
-  const helper = parties === 'failed' ? undefined : parties?.hunter;
-  const nameFallback = (role: string) => (bounty.namesUnavailable ? "Couldn't check name" : role);
-  const isLockedByHold = (transition: Transition) =>
-    holdReason != null && !transition.settlesEscrow && ESCROW_GUARDED_STATUSES.has(transition.status);
+  const live = caseFile?.kind === 'live' ? caseFile : null;
+  const caseForHeader: AdminBountyCase | 'failed' | null =
+    live ?? (caseLoad.state === 'failed' || caseLoad.state === 'none' ? 'failed' : null);
+  const countLabel = (t: CaseTab): string => {
+    if (!live) return TAB_LABELS[t];
+    const n =
+      t === 'offers' && live.offers !== 'unavailable'
+        ? live.offers.length
+        : t === 'work' && live.work !== 'unavailable'
+          ? live.work.length
+          : null;
+    return n ? `${TAB_LABELS[t]} · ${n}` : TAB_LABELS[t];
+  };
 
   return (
     <AdminScreen>
-      <AdminHeader
-        title="Bounty"
-        subtitle={bounty.title}
-        showBack
-        backFallback={ROUTES.ADMIN.BOUNTIES}
-      />
+      <AdminHeader title="Bounty" subtitle={bounty.title} showBack backFallback={ROUTES.ADMIN.BOUNTIES} />
+      <AdminFilterChips options={CASE_TABS} value={tab} onChange={setTab} labelFor={countLabel} />
       <ScrollView contentContainerStyle={{ padding: theme.spacing.lg, paddingBottom: 48 }}>
-        <View style={[styles.statusRow, { marginBottom: theme.spacing.lg }]}>
+        <CaseHeader caseFile={caseForHeader} />
+
+        {tab === 'overview' ? renderOverview() : null}
+        {tab === 'offers' ? (live ? <OffersTab caseFile={live} /> : <CaseUnavailable load={caseLoad} />) : null}
+        {tab === 'work' ? (live ? <WorkTab caseFile={live} /> : <CaseUnavailable load={caseLoad} />) : null}
+        {tab === 'messages' ? <MessagesTab bountyId={bounty.id} /> : null}
+        {tab === 'money' ? <MoneyTab bountyId={bounty.id} caseFile={caseForHeader} financial={financial} /> : null}
+        {tab === 'timeline' ? <TimelineTab bountyId={bounty.id} /> : null}
+      </ScrollView>
+    </AdminScreen>
+  );
+
+  function renderOverview() {
+    if (!bounty) return null;
+    const transitions = STATUS_TRANSITIONS[bounty.status] ?? [];
+    const busy = pendingAction != null;
+    // `removeBountyForViolation` drives bounties.status to 'archived' or
+    // 'deleted' depending on what the live enum permits (see
+    // _moderation_takedown_status in the moderation migration) — both mean the
+    // same thing for this button's purposes: nothing left to remove.
+    const isRemoved = bounty.status === 'archived' || bounty.status === 'deleted';
+    const holdReason = financial?.escrowHoldReason;
+    const poster = parties === 'failed' ? undefined : parties?.poster;
+    const helper = parties === 'failed' ? undefined : parties?.hunter;
+    const nameFallback = (role: string) => (bounty.namesUnavailable ? "Couldn't check name" : role);
+    const isLockedByHold = (transition: Transition) =>
+      holdReason != null && !transition.settlesEscrow && ESCROW_GUARDED_STATUSES.has(transition.status);
+    const people = live && live.people !== 'unavailable' ? live.people : null;
+    const disputes = live && live.disputes !== 'unavailable' ? live.disputes : null;
+    const reviews = live && live.reviewItems !== 'unavailable' ? live.reviewItems : null;
+    const pendingCancel =
+      live && live.cancellations !== 'unavailable' ? live.cancellations.find((c) => c.status === 'pending') : undefined;
+
+    return (
+      <>
+        <View style={[styles.statusRow, { marginBottom: theme.spacing.md }]}>
           <AdminStatusBadge status={bounty.status} type="bounty" />
           {bounty.isForHonor ? <AdminBadge label="For honor" tone="info" icon="favorite" /> : null}
           {bounty.isStale ? <AdminBadge label="Stale" tone="warning" icon="schedule" /> : null}
         </View>
+
+        {/* ── Contradictions in the record: described, never repaired (OPS-13) ── */}
+        {live && live.integrity.length > 0 ? (
+          <CaseNote tone="error" icon="report-problem">
+            <Text style={{ fontSize: 13, fontWeight: '700', color: theme.text, marginBottom: 4 }}>Data integrity</Text>
+            {live.integrity.map((n) => (
+              <Text key={n.code} style={{ fontSize: 13, color: theme.text, lineHeight: 18 }}>
+                • {n.note}
+              </Text>
+            ))}
+            <Text style={{ fontSize: 12, color: theme.textSecondary, lineHeight: 17, marginTop: 4 }}>
+              Shown as found. Nothing here was changed; check the timeline before acting.
+            </Text>
+          </CaseNote>
+        ) : null}
+
+        {pendingCancel ? (
+          <CaseNote icon="cancel">
+            {`${pendingCancel.requesterType === 'hunter' ? 'The helper' : pendingCancel.requesterType === 'poster' ? 'The poster' : 'Someone'} asked to cancel ${
+              formatAge(-(hoursUntil(pendingCancel.requestedAt) ?? 0)) ?? ''
+            } ago: ${pendingCancel.reason ? `“${pendingCancel.reason}”` : 'no reason given'}. See Work.`}
+          </CaseNote>
+        ) : null}
 
         <Text style={{ fontSize: 22, fontWeight: '700', color: theme.text }}>{bounty.title}</Text>
         {bounty.description ? (
@@ -529,9 +672,7 @@ export default function AdminBountyDetailScreen() {
               icon="attach-money"
             />
             {bounty.category ? <AdminRow label="Category" value={bounty.category} icon="label" /> : null}
-            {bounty.location ? (
-              <AdminRow label="Location" value={bounty.location} icon="location-on" />
-            ) : null}
+            {bounty.location ? <AdminRow label="Location" value={bounty.location} icon="location-on" /> : null}
             <AdminRow label="Created" value={formatDateTime(bounty.createdAt)} icon="event" />
             {bounty.deadline ? (
               <AdminRow label="Deadline" value={formatDateTime(bounty.deadline)} icon="alarm" />
@@ -547,103 +688,6 @@ export default function AdminBountyDetailScreen() {
         <AdminSection title="Photos & attachments">
           <AdminAttachmentGallery attachments={bounty.attachments ?? null} />
         </AdminSection>
-
-        {/* ── Financial status, kept apart from the marketplace status ─
-            A bounty can be COMPLETED and still have no confirmed payment. The
-            badge above is the marketplace's view; this is the money's. */}
-        {financial ? (
-          <AdminSection title="Financial status">
-            <AdminPanel>
-              <View style={styles.statusRow}>
-                <AdminBadge
-                  label={financialStatusMeta(financial.financialStatus).label}
-                  tone={financialStatusMeta(financial.financialStatus).tone}
-                  icon={financial.stripeConfirmed ? 'verified' : 'hourglass-empty'}
-                />
-              </View>
-              <Text
-                style={{
-                  fontSize: 13,
-                  color: theme.textSecondary,
-                  lineHeight: 18,
-                  marginTop: theme.spacing.sm,
-                  marginBottom: theme.spacing.md,
-                }}
-              >
-                {financialStatusMeta(financial.financialStatus).explanation}
-              </Text>
-              {financial.escrowHoldReason ? (
-                <AdminRow
-                  label="Money held"
-                  value={escrowHoldReasonLabel(financial.escrowHoldReason)}
-                  icon="lock-outline"
-                />
-              ) : null}
-              <AdminRow label="Escrow taken" value={formatMoney(financial.escrowAmount)} icon="lock" />
-              <AdminRow label="Released" value={formatMoney(financial.releaseAmount)} icon="north-east" />
-              <AdminRow label="Refunded" value={formatMoney(financial.refundAmount)} icon="undo" />
-              {/* FIN-02: admin balance adjustments linked to this bounty, e.g.
-                  a clawback after a release. Released above stays the
-                  original release; these show what changed afterwards. */}
-              {(financial.adjustments ?? []).map((a) => (
-                <AdminRow
-                  key={a.transactionId}
-                  label={`Admin adjustment · ${adjustmentPartyLabel(a.userId, financial)}${
-                    a.username ? ` @${a.username}` : ''
-                  }`}
-                  value={`${a.amount < 0 ? '−' : '+'}${formatMoney(Math.abs(a.amount))}`}
-                  icon="tune"
-                />
-              ))}
-              <AdminRow
-                label="Stripe confirmed"
-                value={financial.stripeConfirmed ? 'Yes' : 'No'}
-                icon="bolt"
-                last
-              />
-            </AdminPanel>
-            {(financial.adjustments ?? []).length > 0 ? (
-              <Text
-                style={{
-                  fontSize: 13,
-                  color: theme.textSecondary,
-                  lineHeight: 18,
-                  marginBottom: theme.spacing.md,
-                }}
-              >
-                {(financial.adjustments ?? [])
-                  .map(
-                    (a) =>
-                      `${a.amount < 0 ? '−' : '+'}${formatMoney(Math.abs(a.amount))} (${adjustmentPartyLabel(
-                        a.userId,
-                        financial
-                      )}): ${a.reason ?? 'no reason recorded'}`
-                  )
-                  .join('\n')}
-              </Text>
-            ) : null}
-            {isCompletedButUnverified(financial) ? (
-              <View
-                style={{
-                  flexDirection: 'row',
-                  gap: 10,
-                  padding: theme.spacing.lg,
-                  borderRadius: theme.radius.lg,
-                  borderWidth: 1,
-                  borderColor: withAlpha(theme.warning, 0.35),
-                  backgroundColor: withAlpha(theme.warning, 0.1),
-                  marginBottom: theme.spacing.md,
-                }}
-              >
-                <MaterialIcons name="warning-amber" size={20} color={theme.warning} />
-                <Text style={{ flex: 1, fontSize: 13, color: theme.text, lineHeight: 18 }}>
-                  COMPLETED + FINANCIAL VERIFICATION PENDING — no signature-verified Stripe event
-                  confirms this bounty&apos;s money moved.
-                </Text>
-              </View>
-            ) : null}
-          </AdminSection>
-        ) : null}
 
         {/* ── People — now navigable, previously plain-text UUIDs ─────── */}
         <AdminSection title="People">
@@ -664,15 +708,17 @@ export default function AdminBountyDetailScreen() {
                   : 'No helper hired'
               }
               detail={bounty.acceptedBy ? partyDetail('Helper', bounty.acceptedBy, helper) : undefined}
-              onPress={() =>
-                bounty.acceptedBy &&
-                router.push(ROUTES.ADMIN.USER_DETAIL(bounty.acceptedBy) as never)
-              }
+              onPress={() => bounty.acceptedBy && router.push(ROUTES.ADMIN.USER_DETAIL(bounty.acceptedBy) as never)}
               disabled={!bounty.acceptedBy}
               disabledHint="Nobody has been hired for this bounty yet"
               last
             />
           </AdminPanel>
+          {bounty.acceptedBy && people?.helper ? (
+            <View style={[styles.statusRow, { marginBottom: theme.spacing.sm }]}>
+              <IdCheckBadge state={people.helper.idCheck} />
+            </View>
+          ) : null}
           {parties === 'failed' ? (
             <Text style={{ fontSize: 12, color: theme.warning, lineHeight: 18 }}>
               Couldn&apos;t check account status for these people.
@@ -680,63 +726,47 @@ export default function AdminBountyDetailScreen() {
           ) : null}
         </AdminSection>
 
-        {/* ── Related records ────────────────────────────────────────── */}
-        <AdminSection title="Related records">
+        {/* ── Disputes and review items ─────────────────────────────── */}
+        <AdminSection title="Disputes and reviews">
           <AdminPanel style={{ paddingVertical: 0 }}>
             <AdminLinkRow
-              icon="how-to-reg"
-              label="Offers"
-              detail={
-                relations
-                  ? `${relations.pendingRequestCount} pending of ${relations.requestCount}`
-                  : 'Loading…'
-              }
-              count={relations?.requestCount}
-              onPress={() =>
-                router.push(`${ROUTES.ADMIN.BOUNTY_REQUESTS(bounty.id)}` as never)
-              }
-              disabledHint="Nobody has made an offer on this bounty"
-            />
-            <AdminLinkRow
-              icon="receipt-long"
-              label="Transactions"
-              detail="Escrow, releases and refunds for this bounty"
-              count={relations?.transactionCount}
-              onPress={() =>
-                router.push(`${ROUTES.ADMIN.TRANSACTIONS}?bountyId=${bounty.id}` as never)
-              }
-              disabledHint="No money has moved for this bounty"
-            />
-            <AdminLinkRow
-              icon="assignment-turned-in"
-              label="Completion submissions"
-              detail="Proof of work sent by the helper"
-              count={relations?.completionSubmissionCount}
-              onPress={() =>
-                router.push(`${ROUTES.ADMIN.BOUNTY_COMPLETIONS(bounty.id)}` as never)
-              }
-              disabledHint="Nothing has been submitted for review"
-            />
-            <AdminLinkRow
-              icon="timeline"
-              label="Lifecycle timeline"
-              detail="Every recorded event, with its provenance"
-              onPress={() => router.push(ROUTES.ADMIN.BOUNTY_TIMELINE(bounty.id) as never)}
-            />
-            <AdminLinkRow
               icon="gavel"
-              label="Disputes"
-              detail="Open or resolved disputes on this bounty"
-              count={relations?.disputeCount}
+              label={live?.openDisputeId ? 'Open dispute' : 'Disputes'}
+              detail={
+                caseLoad.state === 'failed'
+                  ? "Couldn't check disputes"
+                  : live?.openDisputeId
+                    ? `#${live.openDisputeId} is open`
+                    : disputes
+                      ? disputes.length === 0
+                        ? 'Never disputed'
+                        : `${disputes.length} closed`
+                      : 'Checking…'
+              }
+              count={disputes?.length}
               onPress={() =>
-                relations?.openDisputeId
-                  ? router.push(ROUTES.ADMIN.DISPUTE_DETAIL(relations.openDisputeId) as never)
+                live?.openDisputeId
+                  ? router.push(ROUTES.ADMIN.DISPUTE_DETAIL(live.openDisputeId) as never)
                   : router.push(ROUTES.ADMIN.DISPUTES as never)
               }
               disabledHint="This bounty has never been disputed"
-              last
             />
+            {(reviews ?? []).map((q, i) => (
+              <AdminLinkRow
+                key={q.id}
+                icon="fact-check"
+                label={`Review: ${(q.reasonCode ?? q.kind).replace(/_/g, ' ')}`}
+                detail={`${q.status.replace(/_/g, ' ')} · ${
+                  q.dueAt ? `due ${formatDateTime(q.dueAt)}` : 'no due date set'
+                } · opened ${formatDateTime(q.openedAt)}`}
+                onPress={() => router.push(ROUTES.ADMIN.REVIEW_QUEUE as never)}
+                last={i === (reviews?.length ?? 0) - 1}
+              />
+            ))}
           </AdminPanel>
+          {live && live.reviewItems === 'unavailable' ? (
+            <Text style={{ fontSize: 12, color: theme.warning }}>Couldn&apos;t check review items.</Text>
+          ) : null}
         </AdminSection>
 
         {/* ── Lifecycle actions ──────────────────────────────────────── */}
@@ -763,28 +793,14 @@ export default function AdminBountyDetailScreen() {
               ))}
             </View>
           )}
-          <Text
-            style={{
-              fontSize: 12,
-              color: theme.textSecondary,
-              marginTop: theme.spacing.sm,
-              lineHeight: 18,
-            }}
-          >
-            Status changes affect the bounty lifecycle only. They never move escrow — use
-            Transactions or Disputes to settle money.
+          <Text style={{ fontSize: 12, color: theme.textSecondary, marginTop: theme.spacing.sm, lineHeight: 18 }}>
+            Status changes affect the bounty lifecycle only. They never move escrow — use Transactions or
+            Disputes to settle money. The timeline records the change as yours.
           </Text>
           {holdReason && transitions.some(isLockedByHold) ? (
-            <Text
-              style={{
-                fontSize: 12,
-                color: theme.warning,
-                marginTop: theme.spacing.sm,
-                lineHeight: 18,
-              }}
-            >
-              Money is still held ({escrowHoldReasonLabel(holdReason)}). Status changes that end or
-              reopen this bounty stay locked until that money is settled.
+            <Text style={{ fontSize: 12, color: theme.warning, marginTop: theme.spacing.sm, lineHeight: 18 }}>
+              Money is still held ({escrowHoldReasonLabel(holdReason)}). Status changes that end or reopen this
+              bounty stay locked until that money is settled.
             </Text>
           ) : null}
         </AdminSection>
@@ -800,19 +816,20 @@ export default function AdminBountyDetailScreen() {
             onPress={handleRemove}
           />
         </AdminSection>
-      </ScrollView>
-    </AdminScreen>
-  );
+      </>
+    );
+  }
 }
 
-/** Who an admin adjustment went to, in the app's words. */
-function adjustmentPartyLabel(
-  userId: string | undefined,
-  financial: Pick<AdminBountyFinancialSummary, 'posterId' | 'hunterId'>
-): string {
-  if (userId && userId === financial.posterId) return 'poster';
-  if (userId && userId === financial.hunterId) return 'helper';
-  return 'other user';
+/** A tab that needs admin_bounty_case when it didn't load. */
+function CaseUnavailable({ load }: { load: CaseLoad }) {
+  const { theme } = useAppTheme();
+  if (load.state === 'loading') return <AdminLoading label="Loading…" />;
+  return (
+    <AdminPanel>
+      <Text style={{ fontSize: 14, color: theme.warning }}>Couldn&apos;t check this part of the job. Pull back and open it again to retry.</Text>
+    </AdminPanel>
+  );
 }
 
 /** "Helper · 1a2b3c4d · suspended · high risk": only what is out of the ordinary. */
