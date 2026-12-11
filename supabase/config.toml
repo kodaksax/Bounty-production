@@ -367,3 +367,7 @@ verify_jwt = true
 
 [functions.send-notification-email]
 verify_jwt = true
+
+# Called only by the profiles trigger with the service role key.
+[functions.resend-lifecycle]
+verify_jwt = true

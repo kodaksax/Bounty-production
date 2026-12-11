@@ -36,6 +36,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { emailBountyCta } from '../_shared/web-links.ts'
 import { secretMatches } from '../_shared/secret-compare.ts'
 import { V2_TEMPLATES, buildNoticeSend, buildTeamAlertSend, getTheAppBlock, isDesignV2Enabled } from '../_shared/email-design-v2.ts'
+import { isFirstBounty, sendBountyPosted } from '../_shared/resend-events.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -446,6 +447,19 @@ Deno.serve(async (req: Request) => {
   let sent = 0
   let failed = 0
   let skipped = 0
+  // `bounty.posted` Resend events (the welcome series stops nudging someone who
+  // has posted). Kept apart from the email counts: a failed event is not a
+  // failed notification. Never rejects.
+  const postedEvents: Promise<void>[] = []
+  const postedBountyId = type === 'bounty_posted' && data.adminAlert !== true ? str(data.bountyId) : ''
+  async function sendPostedEvent(apiKey: string, userId: string, email: string) {
+    try {
+      const isFirst = await isFirstBounty(supabaseAdmin, userId, postedBountyId)
+      await sendBountyPosted({ apiKey }, { email, bountyId: postedBountyId, isFirst })
+    } catch (e) {
+      console.error('[send-notification-email] bounty.posted event failed', userId, e)
+    }
+  }
   await Promise.all(targetIds.map(async (userId) => {
     try {
       const { data: userResp, error } = await supabaseAdmin.auth.admin.getUserById(userId)
@@ -454,6 +468,9 @@ Deno.serve(async (req: Request) => {
         console.error('[send-notification-email] could not resolve email for user', userId, error)
         failed++
         return
+      }
+      if (postedBountyId && PROVIDER.name === 'resend' && PROVIDER.key) {
+        postedEvents.push(sendPostedEvent(PROVIDER.key, userId, email))
       }
       // The published template copy uses app/web-specific instructions. A
       // registered push token is the app-presence signal available to this
@@ -491,6 +508,7 @@ Deno.serve(async (req: Request) => {
       failed++
     }
   }))
+  await Promise.all(postedEvents)
 
   if (skipped > 0) {
     console.warn(
