@@ -165,14 +165,22 @@ jobs:
           APP_ENV: production
           PLATFORM: ${{ inputs.platform }}
 
+      # EAS accepts --rollout-percentage only for 0-99 ("Rollout percentage
+      # must be between 0 and 99"); a full rollout is the flag left out. Passing
+      # the default 100 failed every full publish, e.g. run 48481051058 on
+      # 2026-12-10.
       - name: Publish update
         run: |
+          rollout=()
+          if [ "$PCT" -lt 100 ]; then
+            rollout=(--rollout-percentage "$PCT")
+          fi
           eas update \
             --branch production \
             --environment production \
             --platform "$PLATFORM" \
             --message "$MESSAGE" \
-            --rollout-percentage "$PCT" \
+            "${rollout[@]}" \
             --non-interactive \
             --json > update-result.json
           cat update-result.json
