@@ -13,6 +13,7 @@ import * as path from 'path';
 
 import {
   deriveSettlementState,
+  describeEscrowOutcome,
   describeSettlement,
   hasStripeEvidence,
   mayDescribeAsPaid,
@@ -477,5 +478,46 @@ describe('migration set', () => {
     const backfill = read('supabase/migrations/20260824010300_backfill_settlement_state.sql');
     expect(backfill).toMatch(/RAISE EXCEPTION 'backfill produced a settled release/);
     expect(backfill).toMatch(/RAISE EXCEPTION 'backfill produced a settled withdrawal/);
+  });
+});
+
+// Golden-path QA 2026-12-10: after the poster approved and paid, their escrow
+// row still read "Held ... until the bounty is completed" with a FUNDED badge,
+// because the release row belongs to the hunter and never reaches the
+// poster's own list.
+describe('settled escrow rows stop reading "Held"', () => {
+  test('client and edge escrow-outcome wording cannot drift', () => {
+    for (const outcome of ['released', 'refunded'] as const) {
+      expect(clientVocab.describeEscrowOutcome(outcome)).toEqual(describeEscrowOutcome(outcome));
+    }
+  });
+
+  test('a released hold never says "Paid" or "Held"', () => {
+    for (const outcome of ['released', 'refunded'] as const) {
+      const { label, detail } = describeEscrowOutcome(outcome);
+      expect(label).not.toMatch(/paid/i);
+      expect(label).not.toBe('Held');
+      expect(detail).not.toMatch(/\bpaid\b|until the bounty is completed/i);
+    }
+    expect(describeEscrowOutcome('released').label).toBe('Released');
+  });
+
+  test("GET /wallet/transactions looks up each escrow's outcome by bounty, not by the caller", () => {
+    const src = read('supabase/functions/wallet/index.ts');
+    const handler = src.slice(src.indexOf("subPath === '/transactions'"));
+    const lookup = handler.slice(0, handler.indexOf('const formattedTransactions'));
+    expect(lookup).toMatch(/\.in\('bounty_id', escrowBountyIds\)/);
+    expect(lookup).toMatch(/\.in\('type', \['release', 'refund'\]\)/);
+    expect(lookup).toMatch(/\.eq\('status', 'completed'\)/);
+    // The outcome query must not be scoped to the caller: the release is the hunter's row.
+    expect(lookup.slice(lookup.indexOf('escrowOutcomes'))).not.toMatch(/\.eq\('user_id'/);
+    expect(handler).toMatch(/describeEscrowOutcome\(escrowOutcome\)/);
+    expect(handler).toMatch(/escrowOutcome \? \{ escrowOutcome \}/);
+  });
+
+  test('the wallet treats a server-settled escrow as released', () => {
+    const src = read('lib/wallet-context.tsx');
+    const settled = src.slice(src.indexOf('const settledBountyIds'), src.indexOf('const mappedTransactions'));
+    expect(settled).toMatch(/tx\.type === 'escrow' && !!tx\.details\?\.escrowOutcome/);
   });
 });
