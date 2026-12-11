@@ -165,15 +165,19 @@ async function main() {
       fin.rowCount >= 2 && fin.rows.every((r) => r.source === 'app'),
       fin.rows.map((r) => `${r.event_type}/${r.source}`).join(' '));
 
-    // 9. mismatched financial state: completed + released but unconfirmed
+    // 9. A v1 (wallet) release is proven by its completed release row: the
+    // in-app credit is the settlement, so no Stripe event is needed (FIN-05,
+    // 20261211200000). Before that migration this state was released_unverified
+    // forever and raised completed_without_stripe_confirmation.
     const st = (await client.query(
-      "SELECT marketplace_status, financial_status, stripe_confirmed FROM admin_bounty_financial_state WHERE bounty_id=$1", [bounty])).rows[0];
-    record('COMPLETED + verification pending is visible as a distinct state',
-      st.marketplace_status === 'completed' && st.financial_status === 'released_unverified' && st.stripe_confirmed === false,
+      "SELECT marketplace_status, financial_status, stripe_confirmed, release_verified, release_proof FROM admin_bounty_financial_state WHERE bounty_id=$1", [bounty])).rows[0];
+    record('a completed v1 wallet release reads as verified, not Stripe-confirmed',
+      st.marketplace_status === 'completed' && st.financial_status === 'released_verified'
+        && st.release_verified === true && st.release_proof === 'wallet_release' && st.stripe_confirmed === false,
       JSON.stringify(st));
     an = await client.query("SELECT anomaly_type FROM admin_financial_anomalies(1000) WHERE bounty_id=$1", [bounty]);
-    record('unconfirmed completion is flagged as an anomaly',
-      an.rows.some((r) => r.anomaly_type === 'completed_without_stripe_confirmation'),
+    record('a proven v1 release raises no release anomaly',
+      !an.rows.some((r) => ['completed_release_unproven', 'completed_without_stripe_confirmation'].includes(r.anomaly_type)),
       an.rows.map((r) => r.anomaly_type).join(','));
 
     // 6. webhook duplication
