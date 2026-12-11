@@ -245,7 +245,14 @@ const n1 = await one(`SELECT * FROM notifications WHERE id = $1`, [item1?.notifi
 check('silent in-app row: read, heldForDigest, original copy', n1 && n1.read === true && n1.data.heldForDigest === true && n1.type === 'application_expired' && n1.title === 'Application closed', n1);
 check('silent row has no requestId (no poster buttons) but keeps applicationId', n1 && !('requestId' in n1.data) && n1.data.applicationId === reqs['1:Fix the backyard fence before the storm'], n1?.data);
 
-for (const t of ['Mow lawn', 'Walk dog']) await expire(reqs[`1:${t}`], 'poster_absent');
+// PGlite's clock only ticks in milliseconds, so back-to-back closures can share a
+// closed_at and then sort by random id. Space them out so "oldest first" holds.
+const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
+for (const t of ['Mow lawn', 'Walk dog']) {
+  await tick();
+  await expire(reqs[`1:${t}`], 'poster_absent');
+}
+await tick();
 // The real BNTY-11 trigger: the bounty leaves open with h1's application pending.
 await q(`UPDATE bounties SET status = 'cancelled' WHERE id = $1`, [closing['Clean gutters']]);
 const gut = await one(`SELECT * FROM hunter_closure_items WHERE request_id = $1`, [reqs['1:Clean gutters']]);
