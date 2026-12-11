@@ -15,6 +15,9 @@
 //    its empty state names every source it checked;
 //  - all-time totals that drive no action (Bounties, Users, Transactions,
 //    Escrow lifetime, the status breakdown) are gone.
+//  - the Today inbox (admin_needs_attention, OPS-01) is summarised at the top;
+//    the console opens on Today itself. Liquidity Board and Review Queue are
+//    Today filters now.
 import { MaterialIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -38,6 +41,7 @@ import {
 } from '../../components/admin/AdminUI';
 import { useAppTheme } from '../../hooks/use-app-theme';
 import { useAdminOverview } from '../../hooks/useAdminOverview';
+import { useNeedsAttention } from '../../hooks/useNeedsAttention';
 import {
   buildAttentionBand,
   formatUtcRange,
@@ -48,6 +52,14 @@ import {
   type OverviewWindowId,
 } from '../../lib/admin/adminOverviewClient';
 import { useAdminPreferences } from '../../lib/admin/adminPreferences';
+import {
+  URGENCY_ORDER,
+  URGENCY_TITLE,
+  couldntCheckText,
+  failedSources,
+  groupByUrgency,
+  inboxCount,
+} from '../../lib/admin/needsAttentionClient';
 import { ROUTES } from '../../lib/routes';
 
 type IconName = keyof typeof MaterialIcons.glyphMap;
@@ -74,6 +86,13 @@ const NAV_GROUPS: NavGroup[] = [
     title: 'Overview',
     entries: [
       {
+        id: 'today',
+        title: 'Today',
+        description: 'Everything waiting on someone, grouped by how soon it matters',
+        icon: 'inbox',
+        route: ROUTES.ADMIN.TODAY,
+      },
+      {
         id: 'command-center',
         title: 'Command Center',
         description: 'Live marketplace flow, money integrity and the event feed',
@@ -93,13 +112,6 @@ const NAV_GROUPS: NavGroup[] = [
         description: 'Failures people hit in the app, grouped, P0 first, with triage',
         icon: 'report-problem',
         route: ROUTES.ADMIN.APP_ERRORS,
-      },
-      {
-        id: 'liquidity-board',
-        title: 'Liquidity Board',
-        description: 'Open demand that is stuck: no location, no offers, unopened, no hire, gone-dark posters',
-        icon: 'waves',
-        route: ROUTES.ADMIN.LIQUIDITY_BOARD,
       },
     ],
   },
@@ -173,11 +185,11 @@ const NAV_GROUPS: NavGroup[] = [
         route: ROUTES.ADMIN.MODERATION,
       },
       {
-        id: 'review-queue',
-        title: 'Review Queue',
-        description: 'Work waiting 72h+ on the poster, and every new dispute',
+        id: 'review-actions',
+        title: 'Review actions',
+        description: 'Record a contact, settle a review item or allow a held cash out',
         icon: 'support-agent',
-        route: ROUTES.ADMIN.REVIEW_QUEUE,
+        route: ROUTES.ADMIN.REVIEW_ACTIONS,
       },
       {
         id: 'disputes',
@@ -252,7 +264,7 @@ const ATTENTION_ROUTES: Record<string, string> = {
   'payout-failures': ROUTES.ADMIN.WITHDRAWAL_RECOVERY,
   'failed-withdrawals': ROUTES.ADMIN.WITHDRAWAL_RECOVERY,
   'webhook-failures': ROUTES.ADMIN.COMMAND_CENTER,
-  'review-queue': ROUTES.ADMIN.REVIEW_QUEUE,
+  'review-queue': ROUTES.ADMIN.TODAY_FILTERED('review'),
   'moderation-queue': ROUTES.ADMIN.MODERATION,
   reports: ROUTES.ADMIN.REPORTS,
   'id-reviews': ROUTES.ADMIN.VERIFICATIONS,
@@ -334,6 +346,11 @@ export default function AdminDashboard() {
           <AdminLoading label="Loading the overview…" />
         ) : (
           <>
+            {/* ── Today inbox ─────────────────────────────────────────── */}
+            <AdminSection title="Today" subtitle="Waiting on someone now · external accounts">
+              <TodaySummary onOpen={() => go(ROUTES.ADMIN.TODAY)} />
+            </AdminSection>
+
             {/* ── Needs attention ─────────────────────────────────────── */}
             <AdminSection
               title="Needs attention"
@@ -384,7 +401,7 @@ export default function AdminDashboard() {
                   label="Open bounties"
                   icon="work"
                   hint={inProgress == null ? undefined : `${inProgress.toLocaleString()} in progress`}
-                  onPress={() => go(ROUTES.ADMIN.LIQUIDITY_BOARD)}
+                  onPress={() => go(ROUTES.ADMIN.TODAY_FILTERED('liquidity'))}
                 />
                 <OverviewTile
                   overview={overview}
@@ -393,7 +410,7 @@ export default function AdminDashboard() {
                   icon="hourglass-empty"
                   tone={(n) => (n > 0 ? 'warning' : 'neutral')}
                   hint={unopened == null ? undefined : `${unopened.toLocaleString()} unopened for 24h+`}
-                  onPress={() => go(ROUTES.ADMIN.LIQUIDITY_BOARD)}
+                  onPress={() => go(ROUTES.ADMIN.TODAY_FILTERED('liquidity'))}
                 />
                 <OverviewTile
                   overview={overview}
@@ -477,6 +494,41 @@ export default function AdminDashboard() {
         )}
       </ScrollView>
     </AdminScreen>
+  );
+}
+
+/**
+ * One line per urgency group from admin_needs_attention(). A failed source is
+ * named, never folded into a lower number.
+ */
+function TodaySummary({ onOpen }: { onOpen: () => void }) {
+  const { theme } = useAppTheme();
+  const { data, error, isLoading } = useNeedsAttention('external');
+  const groups = data ? groupByUrgency(data.items) : [];
+  const failed = data ? failedSources(data.sources) : [];
+  const byUrgency = Object.fromEntries(groups.map((g) => [g.urgency, g.items.length]));
+  const text = isLoading && !data
+    ? 'Checking…'
+    : !data
+      ? `Couldn't check the Today inbox${error ? ` (${error})` : ''}.`
+      : `${inboxCount(data.items).toLocaleString()} waiting · ${URGENCY_ORDER.map(
+          (u) => `${URGENCY_TITLE[u]} ${(byUrgency[u] ?? 0).toLocaleString()}`
+        ).join(' · ')}`;
+  return (
+    <AdminPanel onPress={onOpen}>
+      <View style={styles.inline}>
+        <MaterialIcons name="inbox" size={20} color={theme.primary} />
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text style={{ color: theme.text, fontSize: 14, fontWeight: '600' }}>{text}</Text>
+          {failed.map((f) => (
+            <Text key={f.source} style={{ color: theme.warning, fontSize: 12 }}>
+              {couldntCheckText(f)}
+            </Text>
+          ))}
+        </View>
+        <MaterialIcons name="chevron-right" size={20} color={theme.textSecondary} />
+      </View>
+    </AdminPanel>
   );
 }
 
