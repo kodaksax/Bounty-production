@@ -223,13 +223,40 @@ const ACTIVE_BOUNTY_STATUSES: AdminBountyStatus[] = ['open', 'in_progress'];
  * Tell a user about an admin action through the one supported path,
  * send_system_notification (in-app notification row + push outbox row). An
  * admin JWT is allowed to send 'account_warning' / 'account_restricted' (see
- * 20261013120000_system_notification_caller_guard.sql). Never throws: the
+ * 20261013120000_system_notification_caller_guard.sql) and, since
+ * 20261211140200, 'account_restored'. Never throws: the
  * record the caller just wrote must not be reported as failed because the
  * notice was.
  */
+/**
+ * What the person is told when their account status changes. Suspensions and
+ * bans don't expire: they last until an admin restores the account, and the
+ * copy says so. Tested in __tests__/unit/admin-account-notices.test.ts.
+ */
+export function accountStatusNotice(status: 'active' | 'suspended' | 'banned'): { title: string; body: string } {
+  // The admin's reason stays in admin_action_log, never in the notice: it can
+  // be internal ("Suspected fraud ring #44").
+  if (status === 'active') {
+    return {
+      title: 'Your account is active again',
+      body: 'You can use Bounty again: post jobs, make offers and get paid as before. Please keep to our community guidelines.',
+    };
+  }
+  if (status === 'banned') {
+    return {
+      title: 'Your account has been closed',
+      body: 'Your Bounty account was closed for breaking our community guidelines. If you think this is a mistake, contact support from the sign-in screen.',
+    };
+  }
+  return {
+    title: 'Your account has been suspended',
+    body: 'Your Bounty account was suspended for breaking our community guidelines. It stays suspended until our team reviews it. If you think this is a mistake, contact support from the sign-in screen.',
+  };
+}
+
 async function sendAccountNotice(
   userId: string,
-  type: 'account_warning' | 'account_restricted',
+  type: 'account_warning' | 'account_restricted' | 'account_restored',
   notice: { title: string; body: string; data?: Record<string, unknown> }
 ): Promise<AdminNoticeResult> {
   try {
@@ -587,8 +614,9 @@ export const adminDataClient = {
   // changed and the person found out only by being locked out. The status
   // change is the source of truth; if the notice fails the status still
   // stands and the result says `notified: false` so the UI does not claim
-  // otherwise. Restoring ('active') sends nothing: there is no allowed
-  // notification type for it.
+  // otherwise. Restoring ('active') sends 'account_restored' (allowed since
+  // 20261211140200). Each notice carries data.noticeRef = the
+  // admin_action_log row id, so the user page can show whether it arrived.
   async updateUserStatus(
     id: string,
     status: AdminUserSummary['status'],
@@ -599,17 +627,12 @@ export const adminDataClient = {
     });
     if (error) throw new Error(error.message);
     if (data?.error) throw new Error(data.error);
-
-    if (status !== 'suspended' && status !== 'banned') {
-      return { notified: false };
-    }
-    return sendAccountNotice(id, 'account_restricted', {
-      title: status === 'banned' ? 'Your account has been closed' : 'Your account has been suspended',
-      body:
-        status === 'banned'
-          ? 'Your Bounty account was closed for breaking our community guidelines. If you think this is a mistake, contact support from the sign-in screen.'
-          : 'Your Bounty account was suspended for breaking our community guidelines. If you think this is a mistake, contact support from the sign-in screen.',
-      data: { accountStatus: status },
+    return sendAccountNotice(id, status === 'active' ? 'account_restored' : 'account_restricted', {
+      ...accountStatusNotice(status),
+      data: {
+        accountStatus: status,
+        ...(typeof data?.actionLogId === 'string' ? { noticeRef: data.actionLogId } : {}),
+      },
     });
   },
 
@@ -679,7 +702,7 @@ export const adminDataClient = {
     if (role !== 'admin') {
       throw new Error('Insufficient privileges: admin access required');
     }
-    const { error: insertError } = await supabase
+    const { data: warning, error: insertError } = await supabase
       .from('admin_warnings')
       .insert({
         admin_id: adminId,
@@ -698,6 +721,9 @@ export const adminDataClient = {
       body: params.message,
       data: {
         violationType: params.violationType,
+        // Ties the notice to its warning, so the user page can show whether
+        // it was delivered (admin_user_overview, 20261211140000).
+        ...(warning && (warning as { id?: string }).id ? { warningId: (warning as { id: string }).id } : {}),
         ...(params.bountyId ? { bountyId: params.bountyId } : {}),
       },
     });

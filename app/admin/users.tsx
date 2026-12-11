@@ -1,14 +1,10 @@
-// app/admin/users.tsx - Admin Users List
+// app/admin/users.tsx - People list (UX-14)
 //
-// Fixed here:
-//  - The status filter chips never refiltered the list (see
-//    hooks/useAdminList.ts for the root cause).
-//  - No search. Finding one user among 343 profiles meant scrolling, and the
-//    query returned every profile row with no LIMIT.
-//  - The per-user "Posted / Completed" counters were read from
-//    `profiles.bounties_posted` / `.bounties_completed`, columns that do not
-//    exist, so every user showed 0. They are now real aggregates; when the
-//    aggregate is unavailable the row shows "—" rather than a fake zero.
+// Answers "who needs help?": filter by posters or helpers, how recently they
+// were active (last_session_at; last_seen_at is null for everyone), ID state,
+// account status and account class, and sort by last active. Served by the
+// admin_people() RPC (20261211140100). External accounts are the default;
+// internal and deleted accounts are opt-in and badged, never mixed in.
 import { MaterialIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import React, { useCallback, useMemo, useState } from 'react';
@@ -16,6 +12,7 @@ import { FlatList, StyleSheet, Text, TouchableOpacity, View } from 'react-native
 import { AdminHeader } from '../../components/admin/AdminHeader';
 import { AdminStatusBadge } from '../../components/admin/AdminStatusBadge';
 import {
+  AdminBadge,
   AdminEmpty,
   AdminError,
   AdminErrorBanner,
@@ -24,79 +21,153 @@ import {
   AdminLoading,
   AdminScreen,
   AdminSearchBar,
-  formatMoney,
   formatRelative,
 } from '../../components/admin/AdminUI';
 import { useAppTheme } from '../../hooks/use-app-theme';
-import { useAdminUsers } from '../../hooks/useAdminUsers';
-import { identityState } from '../../lib/admin/identity-state';
+import { useAdminList } from '../../hooks/useAdminList';
+import {
+  ID_STATE_LABEL,
+  userOverviewClient,
+  type PeopleClass,
+  type PeopleFilters,
+  type PeopleIdState,
+  type PeopleRole,
+  type PeopleSort,
+  type PeopleStatus,
+  type PersonRow,
+} from '../../lib/admin/userOverviewClient';
 import { ROUTES } from '../../lib/routes';
-import { ADMIN_USER_STATUSES, type AdminUserStatus, type AdminUserSummary } from '../../lib/types-admin';
 
-const STATUS_OPTIONS = ['all', ...ADMIN_USER_STATUSES] as const;
-type StatusOption = (typeof STATUS_OPTIONS)[number];
+const ROLE_OPTIONS = ['all', 'posters', 'helpers'] as const;
+const ACTIVE_OPTIONS = ['any', '7', '30', '90'] as const;
+const ID_OPTIONS = ['all', 'verified', 'pending', 'needs_input', 'rejected', 'none'] as const;
+const STATUS_OPTIONS = ['all', 'active', 'suspended', 'banned'] as const;
+const CLASS_OPTIONS = ['external', 'internal', 'deleted', 'all'] as const;
+const SORT_OPTIONS = ['last_active', 'created'] as const;
+
+const ROLE_LABEL: Record<PeopleRole, string> = { all: 'Everyone', posters: 'Posters', helpers: 'Helpers' };
+const ACTIVE_LABEL: Record<(typeof ACTIVE_OPTIONS)[number], string> = {
+  any: 'Any time',
+  '7': 'Active 7 days',
+  '30': 'Active 30 days',
+  '90': 'Active 90 days',
+};
+const ID_LABEL: Record<PeopleIdState, string> = {
+  all: 'Any ID state',
+  verified: 'ID verified',
+  pending: 'ID in progress',
+  needs_input: 'ID needs more',
+  rejected: 'ID rejected',
+  none: 'No ID check',
+};
+const STATUS_LABEL: Record<PeopleStatus, string> = { all: 'Any status', active: 'Active', suspended: 'Suspended', banned: 'Banned' };
+const CLASS_LABEL: Record<PeopleClass, string> = {
+  external: 'Real people',
+  internal: 'Internal / test',
+  deleted: 'Deleted accounts',
+  all: 'All accounts',
+};
+const SORT_LABEL: Record<PeopleSort, string> = { last_active: 'Last active first', created: 'Newest first' };
+
+const getId = (p: PersonRow) => p.id;
 
 export default function AdminUsersScreen() {
   const router = useRouter();
   const { theme } = useAppTheme();
 
-  const [status, setStatus] = useState<StatusOption>('all');
   const [search, setSearch] = useState('');
+  const [role, setRole] = useState<PeopleRole>('all');
+  const [active, setActive] = useState<(typeof ACTIVE_OPTIONS)[number]>('any');
+  const [idState, setIdState] = useState<PeopleIdState>('all');
+  const [status, setStatus] = useState<PeopleStatus>('all');
+  const [personClass, setPersonClass] = useState<PeopleClass>('external');
+  const [sort, setSort] = useState<PeopleSort>('last_active');
+  const [moreOpen, setMoreOpen] = useState(false);
 
-  const filters = useMemo(
+  const filters = useMemo<PeopleFilters>(
     () => ({
-      status: status === 'all' ? ('all' as const) : (status as AdminUserStatus),
       search: search.trim() || undefined,
+      role,
+      activeDays: active === 'any' ? null : Number(active),
+      idState,
+      status,
+      personClass,
+      sort,
     }),
-    [status, search]
+    [search, role, active, idState, status, personClass, sort]
   );
 
-  const { users, total, isLoading, isLoadingMore, isRefreshing, error, hasMore, refetch, loadMore } =
-    useAdminUsers(filters);
+  const list = useAdminList<PersonRow, PeopleFilters>({
+    filters,
+    fetcher: userOverviewClient.fetchPeople,
+    getId,
+    debounceMs: 250,
+  });
+  const { items: people, total, isLoading, isLoadingMore, isRefreshing, error, hasMore, refetch, loadMore } = list;
 
-  const openUser = useCallback(
-    (id: string) => router.push(ROUTES.ADMIN.USER_DETAIL(id) as never),
-    [router]
-  );
+  const filtered =
+    !!filters.search || role !== 'all' || active !== 'any' || idState !== 'all' || status !== 'all' || personClass !== 'external';
+  const clearFilters = useCallback(() => {
+    setSearch('');
+    setRole('all');
+    setActive('any');
+    setIdState('all');
+    setStatus('all');
+    setPersonClass('external');
+  }, []);
 
-  const renderItem = useCallback(
-    ({ item }: { item: AdminUserSummary }) => <UserRow item={item} onPress={openUser} />,
-    [openUser]
-  );
-
-  const keyExtractor = useCallback((item: AdminUserSummary) => item.id, []);
-  const showFullError = !!error && users.length === 0 && !isLoading;
+  const openUser = useCallback((id: string) => router.push(ROUTES.ADMIN.USER_DETAIL(id) as never), [router]);
+  const renderItem = useCallback(({ item }: { item: PersonRow }) => <PersonRowView item={item} onPress={openUser} />, [openUser]);
+  const showFullError = !!error && people.length === 0 && !isLoading;
+  const moreCount = [idState !== 'all', status !== 'all', personClass !== 'external', sort !== 'last_active'].filter(Boolean).length;
 
   return (
     <AdminScreen>
-      <AdminHeader title="Users" showBack backFallback={ROUTES.ADMIN.INDEX} />
+      <AdminHeader title="People" showBack backFallback={ROUTES.ADMIN.INDEX} />
 
-      <AdminSearchBar
-        value={search}
-        onChangeText={setSearch}
-        placeholder="Search username, name or email…"
-      />
+      <AdminSearchBar value={search} onChangeText={setSearch} placeholder="Search username, name, email or id…" />
 
-      <View style={{ marginTop: theme.spacing.sm }}>
-        <AdminFilterChips options={STATUS_OPTIONS} value={status} onChange={setStatus} />
+      <View style={{ marginTop: theme.spacing.sm, gap: 6 }}>
+        <AdminFilterChips options={ROLE_OPTIONS} value={role} onChange={setRole} labelFor={(o) => ROLE_LABEL[o]} />
+        <AdminFilterChips options={ACTIVE_OPTIONS} value={active} onChange={setActive} labelFor={(o) => ACTIVE_LABEL[o]} />
+        <TouchableOpacity
+          onPress={() => setMoreOpen((v) => !v)}
+          style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: theme.spacing.lg, paddingVertical: 4 }}
+          accessibilityRole="button"
+          accessibilityState={{ expanded: moreOpen }}
+          accessibilityLabel={`More filters${moreCount ? `, ${moreCount} set` : ''}`}
+        >
+          <MaterialIcons name={moreOpen ? 'expand-less' : 'tune'} size={16} color={theme.primary} />
+          <Text style={{ fontSize: 13, color: theme.primary, fontWeight: '600' }}>
+            {moreOpen ? 'Fewer filters' : `ID, status, accounts, sort${moreCount ? ` (${moreCount})` : ''}`}
+          </Text>
+        </TouchableOpacity>
+        {moreOpen ? (
+          <>
+            <AdminFilterChips options={ID_OPTIONS} value={idState} onChange={setIdState} labelFor={(o) => ID_LABEL[o]} />
+            <AdminFilterChips options={STATUS_OPTIONS} value={status} onChange={setStatus} labelFor={(o) => STATUS_LABEL[o]} />
+            <AdminFilterChips options={CLASS_OPTIONS} value={personClass} onChange={setPersonClass} labelFor={(o) => CLASS_LABEL[o]} />
+            <AdminFilterChips options={SORT_OPTIONS} value={sort} onChange={setSort} labelFor={(o) => SORT_LABEL[o]} />
+          </>
+        ) : null}
       </View>
 
-      {error && users.length > 0 ? <AdminErrorBanner message={error} onRetry={refetch} /> : null}
+      {error && people.length > 0 ? <AdminErrorBanner message={error} onRetry={refetch} /> : null}
 
       {showFullError ? (
         <AdminError
-          title="Couldn't load users"
-          message="The user directory could not be read. This is served by the admin-profiles function, which requires an admin session."
+          title="Couldn't load people"
+          message="The People list could not be read. It is served by admin_people, which needs an admin session."
           detail={error}
           onRetry={refetch}
         />
-      ) : isLoading && users.length === 0 ? (
-        <AdminLoading label="Loading users…" />
+      ) : isLoading && people.length === 0 ? (
+        <AdminLoading label="Loading people…" />
       ) : (
         <FlatList
-          data={users}
+          data={people}
           renderItem={renderItem}
-          keyExtractor={keyExtractor}
+          keyExtractor={getId}
           contentContainerStyle={{ padding: theme.spacing.lg, paddingBottom: 40 }}
           refreshing={isRefreshing}
           onRefresh={refetch}
@@ -105,34 +176,14 @@ export default function AdminUsersScreen() {
           ListEmptyComponent={
             <AdminEmpty
               icon="person-search"
-              title="No users found"
-              description={
-                search.trim()
-                  ? `No account matches "${search.trim()}"${status !== 'all' ? ` with status ${status}` : ''}.`
-                  : status !== 'all'
-                    ? `No accounts currently have the status "${status}".`
-                    : 'No accounts exist yet.'
-              }
-              actionLabel={search.trim() || status !== 'all' ? 'Clear filters' : 'Refresh'}
-              onAction={() => {
-                if (search.trim() || status !== 'all') {
-                  setSearch('');
-                  setStatus('all');
-                } else {
-                  void refetch();
-                }
-              }}
+              title="Nobody matches"
+              description={filtered ? 'No account matches these filters.' : 'No accounts exist yet.'}
+              actionLabel={filtered ? 'Clear filters' : 'Refresh'}
+              onAction={filtered ? clearFilters : () => void refetch()}
             />
           }
           ListFooterComponent={
-            <AdminListFooter
-              shown={users.length}
-              total={total}
-              hasMore={hasMore}
-              isLoadingMore={isLoadingMore}
-              onLoadMore={loadMore}
-              noun="users"
-            />
+            <AdminListFooter shown={people.length} total={total} hasMore={hasMore} isLoadingMore={isLoadingMore} onLoadMore={loadMore} noun="people" />
           }
         />
       )}
@@ -140,18 +191,16 @@ export default function AdminUsersScreen() {
   );
 }
 
-const UserRow = React.memo(function UserRow({
-  item,
-  onPress,
-}: {
-  item: AdminUserSummary;
-  onPress: (id: string) => void;
-}) {
+const PersonRowView = React.memo(function PersonRowView({ item, onPress }: { item: PersonRow; onPress: (id: string) => void }) {
   const { theme } = useAppTheme();
-  const verified = item.verificationStatus === 'verified' || item.verificationStatus === 'trusted';
-  // An em dash rather than 0 when the aggregate could not be computed — a
-  // fabricated zero is worse than an honest gap.
-  const stat = (value: number) => (item.statsLoaded ? value.toLocaleString() : '—');
+  const side =
+    item.posted > 0 && (item.offers > 0 || item.hires > 0)
+      ? 'Poster and helper'
+      : item.posted > 0
+        ? 'Poster'
+        : item.offers > 0 || item.hires > 0
+          ? 'Helper'
+          : 'No jobs or offers yet';
 
   return (
     <TouchableOpacity
@@ -165,12 +214,12 @@ const UserRow = React.memo(function UserRow({
       }}
       onPress={() => onPress(item.id)}
       accessibilityRole="button"
-      accessibilityLabel={`${item.username}, ${item.status}`}
+      accessibilityLabel={`${item.username}, ${item.accountStatus}${item.isInternal ? ', internal account' : ''}, ${side}`}
     >
       <View style={styles.header}>
         <View style={{ flex: 1 }}>
           <Text style={{ fontSize: 16, fontWeight: '600', color: theme.text }} numberOfLines={1}>
-            {item.username}
+            @{item.username}
           </Text>
           {item.email ? (
             <Text style={{ fontSize: 13, color: theme.textSecondary, marginTop: 2 }} numberOfLines={1}>
@@ -178,31 +227,26 @@ const UserRow = React.memo(function UserRow({
             </Text>
           ) : null}
         </View>
-        <AdminStatusBadge status={item.status} type="user" />
+        {item.personClass === 'internal' ? <AdminBadge label="Internal" tone="info" icon="science" /> : null}
+        {item.personClass === 'deleted' ? <AdminBadge label="Deleted" tone="error" icon="delete" /> : null}
+        <AdminStatusBadge status={item.accountStatus as 'active' | 'suspended' | 'banned'} type="user" />
       </View>
 
       <View style={[styles.stats, { borderColor: theme.border, marginTop: theme.spacing.md }]}>
-        <Stat label="Posted" value={stat(item.bountiesPosted)} />
-        <Stat label="Completed" value={stat(item.bountiesCompleted)} />
-        <Stat label="Balance" value={formatMoney(item.balance)} />
+        <Stat label="Jobs posted" value={item.posted} />
+        <Stat label="Offers made" value={item.offers} />
+        <Stat label="Hired" value={item.hires} />
       </View>
 
       <View style={[styles.footer, { marginTop: theme.spacing.md }]}>
+        <Text style={{ fontSize: 12, color: theme.textSecondary }}>{side}</Text>
         <View style={styles.metaItem}>
           <MaterialIcons
-            name={verified ? 'verified' : 'pending'}
+            name={item.idState === 'verified' ? 'verified' : 'badge'}
             size={14}
-            color={verified ? theme.success : theme.warning}
+            color={item.idState === 'verified' ? theme.success : theme.textSecondary}
           />
-          <Text style={{ fontSize: 12, color: theme.textSecondary }}>
-            {item.verificationStatus ?? 'unverified'}
-          </Text>
-          <Text
-            style={{ fontSize: 12, color: theme.textSecondary }}
-            accessibilityLabel={`Stripe Identity: ${item.stripeIdentityStatus ?? 'unknown'}`}
-          >
-            · {identityState(item.stripeIdentityStatus).label}
-          </Text>
+          <Text style={{ fontSize: 12, color: theme.textSecondary }}>{ID_STATE_LABEL[item.idState]}</Text>
         </View>
         {item.balanceFrozen ? (
           <View style={styles.metaItem}>
@@ -211,44 +255,26 @@ const UserRow = React.memo(function UserRow({
           </View>
         ) : null}
         <Text style={{ fontSize: 12, color: theme.textDisabled, marginLeft: 'auto' }}>
-          Joined {formatRelative(item.joinDate)}
+          {item.lastSessionAt ? `Active ${formatRelative(item.lastSessionAt)}` : 'Never active'}
         </Text>
       </View>
     </TouchableOpacity>
   );
 });
 
-function Stat({ label, value }: { label: string; value: string }) {
+function Stat({ label, value }: { label: string; value: number }) {
   const { theme } = useAppTheme();
   return (
     <View style={{ flex: 1, alignItems: 'center' }}>
-      <Text style={{ fontSize: 16, fontWeight: '700', color: theme.text }}>{value}</Text>
+      <Text style={{ fontSize: 16, fontWeight: '700', color: theme.text }}>{value.toLocaleString()}</Text>
       <Text style={{ fontSize: 11, color: theme.textSecondary, marginTop: 2 }}>{label}</Text>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  header: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 12,
-  },
-  stats: {
-    flexDirection: 'row',
-    paddingVertical: 12,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  footer: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: 12,
-  },
-  metaItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
+  header: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
+  stats: { flexDirection: 'row', paddingVertical: 12, borderTopWidth: StyleSheet.hairlineWidth, borderBottomWidth: StyleSheet.hairlineWidth },
+  footer: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 12 },
+  metaItem: { flexDirection: 'row', alignItems: 'center', gap: 4 },
 });

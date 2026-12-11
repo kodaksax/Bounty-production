@@ -132,6 +132,8 @@ const TYPE_CATEGORY: Record<string, Category> = {
   balance_update: 'payments',
   dispute_created: 'security', dispute_resolved: 'security', workflow_dispute_created: 'security',
   dispute_escalated: 'security', account_warning: 'security', account_restricted: 'security',
+  // An admin lifted a suspension or ban (20261211140200).
+  account_restored: 'security',
   // Operator-facing payment-integrity page (Phase 4). 'security' is deliberate,
   // not a workaround: it is the only category whose push and in-app channels
   // cannot be switched off (isForcedChannel) and which bypasses quiet hours
@@ -161,7 +163,7 @@ function categoryForType(type: string): Category {
 // Types that bypass quiet hours (see notification-taxonomy.ts urgency table).
 const URGENT_TYPES = new Set<string>([
   'dispute_created', 'dispute_resolved', 'workflow_dispute_created', 'dispute_escalated',
-  'account_warning', 'account_restricted',
+  'account_warning', 'account_restricted', 'account_restored',
   'payout_failed', 'payout_canceled', 'withdrawal_reversed', 'bank_disconnected',
   'verification_rejected',
 ])

@@ -2,7 +2,7 @@
 import { MaterialIcons } from '@expo/vector-icons';
 import { useAppTheme } from '../../../hooks/use-app-theme';
 import type { AppTheme } from '../../../lib/themes/types';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
     ActivityIndicator,
@@ -17,6 +17,7 @@ import { AdminCard } from '../../../components/admin/AdminCard';
 import { AdminHeader } from '../../../components/admin/AdminHeader';
 import { errorMessage, useAdminSheet } from '../../../components/admin/ConfirmSheet';
 import { ROUTES } from '../../../lib/routes';
+import { withAlpha } from '../../../lib/utils';
 import { bountyService } from '../../../lib/services/bounty-service';
 import { disputeService } from '../../../lib/services/dispute-service';
 import type { BountyDispute } from '../../../lib/types';
@@ -37,11 +38,21 @@ export default function AdminDisputesScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<'all' | 'open' | 'under_review' | 'resolved' | 'escalated'>('all');
+  // ?userId= from a user page: every dispute that person is part of, open or
+  // closed, instead of the open queue (UX-08).
+  const params = useLocalSearchParams<{ userId?: string; userName?: string }>();
+  const [userFilter, setUserFilter] = useState<{ id: string; name?: string } | null>(
+    typeof params.userId === 'string' && params.userId
+      ? { id: params.userId, name: typeof params.userName === 'string' ? params.userName : undefined }
+      : null
+  );
 
   const loadDisputes = useCallback(async () => {
     try {
       setError(null);
-      const allDisputes = await disputeService.getAllActiveDisputes();
+      const allDisputes = userFilter
+        ? await disputeService.adminDisputesForUser(userFilter.id)
+        : await disputeService.getAllActiveDisputes();
       
       // Fetch bounty details for each dispute
       const disputesWithBounties = await Promise.all(
@@ -63,12 +74,12 @@ export default function AdminDisputesScreen() {
       setDisputes(disputesWithBounties);
     } catch (err) {
       console.error('Error loading disputes:', err);
-      setError('Failed to load disputes');
+      setError(userFilter ? "Couldn't check this person's disputes" : 'Failed to load disputes');
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [userFilter]);
 
   useEffect(() => {
     loadDisputes();
@@ -143,6 +154,28 @@ export default function AdminDisputesScreen() {
           />
         }
       >
+        {userFilter ? (
+          <View style={styles.userFilterBanner}>
+            <MaterialIcons name="person" size={18} color={theme.primary} />
+            <Text style={{ flex: 1, fontSize: 13, color: theme.text }} numberOfLines={2}>
+              Every dispute {userFilter.name ? `@${userFilter.name}` : 'this person'} is part of, open or closed
+            </Text>
+            <TouchableOpacity
+              onPress={() => {
+                setUserFilter(null);
+                (router as unknown as { setParams?: (p: Record<string, string | undefined>) => void }).setParams?.({
+                  userId: undefined,
+                  userName: undefined,
+                });
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Show the open dispute queue"
+            >
+              <Text style={{ fontSize: 13, fontWeight: '600', color: theme.primary }}>Show the queue</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
+
         {/* Stats Overview */}
         <View style={styles.statsContainer}>
           <AdminCard>
@@ -362,6 +395,17 @@ const makeStyles = (theme: AppTheme) =>
   statLabel: {
     fontSize: 12,
     color: theme.textSecondary,
+  },
+  userFilterBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 12,
+    padding: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: withAlpha(theme.primary, 0.35),
+    backgroundColor: withAlpha(theme.primary, 0.08),
   },
   filterContainer: {
     marginBottom: 16,

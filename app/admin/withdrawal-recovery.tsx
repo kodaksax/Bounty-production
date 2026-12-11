@@ -14,6 +14,7 @@
 import { MaterialIcons } from '@expo/vector-icons';
 import { useAppTheme } from '../../hooks/use-app-theme';
 import type { AppTheme } from '../../lib/themes/types';
+import { useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -66,7 +67,17 @@ export default function AdminWithdrawalRecoveryScreen() {
   const [retryReason, setRetryReason] = useState('');
   const [retrying, setRetrying] = useState(false);
 
-  const [adjustUserId, setAdjustUserId] = useState('');
+  // ?adjustUserId= from a user page's Money tab: fills in WHO only. The
+  // amount, kind and reason are always typed here, and Apply still shows the
+  // account, its balance now and the typed-amount confirm. Nothing moves
+  // until then.
+  const routeParams = useLocalSearchParams<{ adjustUserId?: string }>();
+  const prefillUserId =
+    typeof routeParams.adjustUserId === 'string' &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(routeParams.adjustUserId)
+      ? routeParams.adjustUserId
+      : '';
+  const [adjustUserId, setAdjustUserId] = useState(prefillUserId);
   const [adjustAmount, setAdjustAmount] = useState('');
   const [adjustReason, setAdjustReason] = useState('');
   const [adjustRelatedTx, setAdjustRelatedTx] = useState('');
