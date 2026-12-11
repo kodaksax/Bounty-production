@@ -1799,10 +1799,7 @@ export const disputeService = {
       for (const dispute of unresolvedDisputes) {
         const { error: updateError } = await supabase
           .from('bounty_disputes')
-          .update({
-            escalated: true,
-            escalated_at: new Date().toISOString(),
-          })
+          .update({ escalated: true })
           .eq('id', dispute.id);
 
         if (updateError) {
