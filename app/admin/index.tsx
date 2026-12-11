@@ -127,10 +127,17 @@ const NAV_GROUPS: NavGroup[] = [
       },
       {
         id: 'users',
-        title: 'Users',
-        description: 'Accounts, verification state and moderation actions',
+        title: 'People',
+        description: 'Everyone on Bounty: their jobs, money, trust and history',
         icon: 'people',
         route: ROUTES.ADMIN.USERS,
+      },
+      {
+        id: 'support-inbox',
+        title: 'Support inbox',
+        description: 'Support cases, bug reports and ideas, oldest first',
+        icon: 'support-agent',
+        route: ROUTES.ADMIN.SUPPORT.INBOX,
       },
       {
         id: 'blocked',
@@ -178,11 +185,11 @@ const NAV_GROUPS: NavGroup[] = [
     title: 'Trust & Safety',
     entries: [
       {
-        id: 'moderation',
-        title: 'Moderation Queue',
-        description: 'Flagged listings: promotional / spam detection and takedown',
+        id: 'trust-safety',
+        title: 'Trust & Safety queue',
+        description: 'Flagged listings, reports, disputes and ID reviews in one place',
         icon: 'shield',
-        route: ROUTES.ADMIN.MODERATION,
+        route: ROUTES.ADMIN.TRUST_SAFETY,
       },
       {
         id: 'review-actions',
@@ -190,20 +197,6 @@ const NAV_GROUPS: NavGroup[] = [
         description: 'Record a contact, settle a review item or allow a held cash out',
         icon: 'support-agent',
         route: ROUTES.ADMIN.REVIEW_ACTIONS,
-      },
-      {
-        id: 'disputes',
-        title: 'Disputes',
-        description: 'Bounty disputes awaiting a decision',
-        icon: 'gavel',
-        route: ROUTES.ADMIN.DISPUTES,
-      },
-      {
-        id: 'reports',
-        title: 'Reports',
-        description: 'User-submitted reports queue',
-        icon: 'report',
-        route: ROUTES.ADMIN.REPORTS,
       },
     ],
   },
@@ -253,21 +246,22 @@ const WINDOW_LABEL = Object.fromEntries(OVERVIEW_WINDOWS.map((w) => [w.id, w.lab
   string
 >;
 
-/** Where each attention item goes. Support cases have no admin screen yet. */
+/** Where each attention item goes. */
 const ATTENTION_ROUTES: Record<string, string> = {
-  disputes: ROUTES.ADMIN.DISPUTES,
+  disputes: ROUTES.ADMIN.TRUST_SAFETY_TAB('disputes'),
   reconciliation: ROUTES.ADMIN.BALANCE_RECONCILIATION,
   'listing-findings': ROUTES.ADMIN.BALANCE_RECONCILIATION,
   'ops-alerts': ROUTES.ADMIN.COMMAND_CENTER,
-  'moderation-alerts': ROUTES.ADMIN.MODERATION,
+  'moderation-alerts': ROUTES.ADMIN.TRUST_SAFETY_TAB('listings'),
   'payment-failures': ROUTES.ADMIN.COMMAND_CENTER,
   'payout-failures': ROUTES.ADMIN.WITHDRAWAL_RECOVERY,
   'failed-withdrawals': ROUTES.ADMIN.WITHDRAWAL_RECOVERY,
   'webhook-failures': ROUTES.ADMIN.COMMAND_CENTER,
   'review-queue': ROUTES.ADMIN.TODAY_FILTERED('review'),
-  'moderation-queue': ROUTES.ADMIN.MODERATION,
-  reports: ROUTES.ADMIN.REPORTS,
-  'id-reviews': ROUTES.ADMIN.VERIFICATIONS,
+  'moderation-queue': ROUTES.ADMIN.TRUST_SAFETY_TAB('listings'),
+  reports: ROUTES.ADMIN.TRUST_SAFETY_TAB('reports'),
+  'id-reviews': ROUTES.ADMIN.TRUST_SAFETY_TAB('id_reviews'),
+  'support-cases': ROUTES.ADMIN.SUPPORT.INBOX,
   withdrawals: ROUTES.ADMIN.TRANSACTIONS,
 };
 

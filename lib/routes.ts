@@ -84,13 +84,24 @@ export const ROUTES = {
     
     // Analytics & Reporting
     ANALYTICS: '/admin/analytics',
+    /** Old link: now redirects to the Trust & Safety queue's Reports tab. */
     REPORTS: '/admin/reports',
 
     // Trust & Safety: proactive bounty moderation queue (detect -> review ->
     // approve / hide / remove), separate from the user-report queue above.
+    /** Old link: now redirects to the Trust & Safety queue's Listings tab. */
     MODERATION: '/admin/moderation',
     MODERATION_DETAIL: (id: string | number) => `/admin/moderation/${id}` as const,
     
+    /**
+     * One Trust & Safety queue (UX-07): listings, reports, disputes and ID
+     * reviews as source tabs. Replaces the two screens both titled
+     * "Moderation Queue".
+     */
+    TRUST_SAFETY: '/admin/trust-safety',
+    TRUST_SAFETY_TAB: (tab: 'listings' | 'reports' | 'disputes' | 'id_reviews') =>
+      `/admin/trust-safety?tab=${tab}` as const,
+
     // Dispute Management
     DISPUTES: '/admin/disputes',
     DISPUTE_DETAIL: (id: string | number) => `/admin/disputes/${id}` as const,
@@ -117,6 +128,8 @@ export const ROUTES = {
       INDEX: '/admin/support',
       HELP: '/admin/support/help',
       FEEDBACK: '/admin/support/feedback',
+      /** Support cases, bug reports and ideas from people using Bounty (COM-03). */
+      INBOX: '/admin/support/inbox',
     },
     
     // Error/fallback routes

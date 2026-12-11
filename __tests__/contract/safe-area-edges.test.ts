@@ -39,6 +39,9 @@ const NO_TOP_EDGE: Record<string, string> = {
   'app/admin/bounty/[id]/timeline.tsx': 'redirect only (to the case file Timeline tab)',
   'app/admin/liquidity-board.tsx': 'redirect only (to Today, Liquidity filter)',
   'app/admin/review-queue.tsx': 'redirect only (to Today, Review filter)',
+  'app/admin/reports.tsx': 'redirect only (to Trust & Safety, Reports tab)',
+  'app/admin/moderation.tsx': 'redirect only (to Trust & Safety, Listings tab)',
+  'app/admin/verifications.tsx': 'redirect only (to Trust & Safety, ID reviews tab)',
   'app/auth/splash.tsx': 'centred logo, nothing near the edges',
   'app/onboarding/index.tsx': 'routing step: a centred loader or a centred retry message',
 };

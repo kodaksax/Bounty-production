@@ -261,7 +261,13 @@ export function mapNeedsAttention(rows: unknown): NeedsAttention {
       amount: num(raw.amount),
       count: num(raw.item_count),
       reason: str(raw.reason) ?? '',
-      suggestedAction: str(raw.suggested_action) ?? '',
+      // admin_needs_attention (20261210140100) still says the support queue
+      // has no screen; it has one now (20261211150200). Fixed here rather
+      // than redefining that function for one sentence.
+      suggestedAction:
+        raw.queue === 'support_cases'
+          ? 'Open the Support inbox: oldest first, take it, reply or resolve.'
+          : str(raw.suggested_action) ?? '',
       queue: str(raw.queue),
       facts: (raw.facts && typeof raw.facts === 'object' ? raw.facts : {}) as Record<string, unknown>,
       snoozedUntil: str(raw.snoozed_until),
@@ -341,18 +347,17 @@ export function openRoute(item: AttentionItem): string | null {
   if (item.bountyId) return ROUTES.ADMIN.BOUNTY_DETAIL(item.bountyId);
   switch (item.queue) {
     case 'moderation':
-      return ROUTES.ADMIN.MODERATION;
+      return ROUTES.ADMIN.TRUST_SAFETY_TAB('listings');
     case 'reports':
-      return ROUTES.ADMIN.REPORTS;
+      return ROUTES.ADMIN.TRUST_SAFETY_TAB('reports');
     case 'disputes':
-      return ROUTES.ADMIN.DISPUTES;
+      return ROUTES.ADMIN.TRUST_SAFETY_TAB('disputes');
     case 'id_reviews':
-      return ROUTES.ADMIN.VERIFICATIONS;
+      return ROUTES.ADMIN.TRUST_SAFETY_TAB('id_reviews');
     case 'earnings_holds':
       return ROUTES.ADMIN.REVIEW_ACTIONS;
     case 'support_cases':
-      // No support case screen yet; the jobs list is the nearest.
-      return ROUTES.ADMIN.BOUNTIES;
+      return ROUTES.ADMIN.SUPPORT.INBOX;
     default:
       return null;
   }

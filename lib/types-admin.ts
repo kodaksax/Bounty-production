@@ -303,7 +303,10 @@ export interface EnhancedReport {
   priority: 'low' | 'medium' | 'high' | 'critical';
   created_at: string;
   updated_at?: string;
-  reviewed_by?: string;
+  /** Admin who made the latest decision (admin_decide_report, 20261211150300). Null on older decisions. */
+  reviewed_by?: string | null;
+  /** Their username, filled by reportService.getAllReports. */
+  reviewer_name?: string;
   reviewed_at?: string;
   resolution_notes?: string;
 }

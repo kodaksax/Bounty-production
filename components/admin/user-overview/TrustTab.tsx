@@ -2,7 +2,10 @@
 // notice reached them, blocks both ways, admin actions on the account (with
 // the notice outcome for suspend/ban/restore), and the disputes they are in.
 import { useRouter } from 'expo-router';
-import React from 'react';
+import React, { useState } from 'react';
+import { adminDataClient } from '../../../lib/admin/adminDataClient';
+import { errorMessage, useAdminSheet } from '../ConfirmSheet';
+import { AdminPillButton, ReasonForm } from '../ReasonForm';
 import type { UserOverview } from '../../../lib/admin/userOverviewClient';
 import { ROUTES } from '../../../lib/routes';
 import { AdminLinkRow, AdminPanel, AdminSection, formatMoney } from '../AdminUI';
@@ -30,6 +33,15 @@ const ACTION_WORD: Record<string, string> = {
   account_status_change: 'Account status changed',
   manual_balance_adjustment: 'Balance adjusted',
   admin_nudge_sent: 'Nudged',
+  warning_revoked: 'Warning revoked',
+  report_decision: 'Report decided',
+  block_removed: 'Block removed',
+  support_case_assigned: 'Support case taken',
+  support_case_note: 'Support case note',
+  support_case_replied: 'Support reply sent',
+  support_case_resolved: 'Support case resolved',
+  trust_review_updated: 'Review item updated',
+  cancellation_approved: 'Cancellation approved',
   role_change: 'Admin role changed',
   correction_note: 'Correction note',
 };
@@ -38,13 +50,35 @@ export function TrustTab({
   overview,
   userId,
   userName,
+  onChanged,
 }: {
   overview: UserOverview;
   userId: string;
   userName: string;
+  /** Reload the page after a change made here (a revoked warning). */
+  onChanged?: () => void;
 }) {
   const router = useRouter();
   const { theme } = useAppTheme();
+  const sheet = useAdminSheet();
+  const [revoking, setRevoking] = useState<string | null>(null);
+
+  // Warnings are append-only (SEC-07): revoke once, with a reason, logged.
+  const revoke = async (warningId: string, reason: string) => {
+    try {
+      const r = await adminDataClient.revokeWarning(warningId, reason);
+      setRevoking(null);
+      sheet.notify({
+        tone: r.alreadyRevoked ? 'info' : 'success',
+        title: r.alreadyRevoked ? 'Already revoked' : 'Warning revoked',
+        message: r.alreadyRevoked ? undefined : 'It stays on their record, marked revoked. They are not sent anything.',
+      });
+      onChanged?.();
+    } catch (e) {
+      sheet.notify({ tone: 'error', title: "Couldn't revoke the warning", message: errorMessage(e, 'Nothing was changed.') });
+      throw e;
+    }
+  };
   const q = `userId=${userId}&userName=${encodeURIComponent(userName)}`;
 
   return (
@@ -55,7 +89,11 @@ export function TrustTab({
             <Stats
               items={[
                 { label: 'Reports about them', value: t.reportsAgainst.total, tone: t.reportsAgainst.open ? 'warning' : undefined },
-                { label: 'Warnings', value: t.warnings.length, tone: t.warnings.length ? 'warning' : undefined },
+                {
+                  label: 'Warnings',
+                  value: t.warnings.filter((w) => !w.revokedAt).length,
+                  tone: t.warnings.some((w) => !w.revokedAt) ? 'warning' : undefined,
+                },
                 { label: 'Blocked by others', value: t.blocks.ofThem.length },
                 { label: 'They blocked', value: t.blocks.byThem.length },
                 { label: 'Admin actions', value: t.adminActions.total },
@@ -77,7 +115,13 @@ export function TrustTab({
                         borderBottomColor: theme.border,
                       }}
                     >
-                      <Text style={{ fontSize: 14, color: theme.text }}>
+                      <Text
+                        style={{
+                          fontSize: 14,
+                          color: w.revokedAt ? theme.textSecondary : theme.text,
+                          textDecorationLine: w.revokedAt ? 'line-through' : 'none',
+                        }}
+                      >
                         {VIOLATION_WORD[w.violationType] ?? w.violationType}
                       </Text>
                       <Text style={{ fontSize: 12, color: theme.textSecondary, marginTop: 2 }}>
@@ -85,6 +129,27 @@ export function TrustTab({
                         {w.adminName ? ` · by @${w.adminName}` : ''}
                       </Text>
                       <DeliveryLine delivery={w.delivery} />
+                      {w.revokedAt ? (
+                        <Text style={{ fontSize: 12, color: theme.textSecondary, marginTop: 2 }}>
+                          Revoked {when(w.revokedAt)}
+                          {w.revokedByName ? ` by @${w.revokedByName}` : ''}: “{w.revokeReason}”
+                        </Text>
+                      ) : revoking === w.id ? (
+                        <ReasonForm
+                          prompt="Why revoke this warning? It stays on their record, marked revoked."
+                          placeholder="e.g. Sent to the wrong account"
+                          submitLabel="Revoke warning"
+                          busyLabel="Revoking…"
+                          icon="undo"
+                          tone="danger"
+                          onSubmit={(reason) => revoke(w.id, reason)}
+                          onCancel={() => setRevoking(null)}
+                        />
+                      ) : (
+                        <View style={{ flexDirection: 'row', marginTop: 6 }}>
+                          <AdminPillButton icon="undo" label="Revoke" onPress={() => setRevoking(w.id)} />
+                        </View>
+                      )}
                     </View>
                   ))}
                 </ListPanel>
@@ -101,7 +166,7 @@ export function TrustTab({
                       key={r.id}
                       title={r.reason ?? 'No reason given'}
                       sub={`About ${REPORT_ABOUT[r.about] ?? r.about} · ${r.status ?? 'pending'} · ${when(r.createdAt)}${r.details ? ` · “${r.details}”` : ''}`}
-                      onPress={() => router.push(ROUTES.ADMIN.REPORTS as never)}
+                      onPress={() => router.push(ROUTES.ADMIN.TRUST_SAFETY_TAB('reports') as never)}
                       last={i === t.reportsAgainst.recent.length - 1}
                     />
                   ))}

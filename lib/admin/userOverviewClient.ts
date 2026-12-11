@@ -248,6 +248,10 @@ export interface WarningRow {
   adminName: string | null;
   bountyId: string | null;
   delivery: NoticeDelivery | null;
+  /** Set when an admin revoked it (admin_revoke_warning, 20261211150500). Revoked warnings stay listed. */
+  revokedAt: string | null;
+  revokeReason: string | null;
+  revokedByName: string | null;
 }
 
 export interface BlockRow {
@@ -615,6 +619,9 @@ function mapTrust(r: Raw): Trust {
       adminName: str(x.admin_name),
       bountyId: str(x.bounty_id),
       delivery: parseDelivery(x.delivery),
+      revokedAt: str(x.revoked_at),
+      revokeReason: str(x.revoke_reason),
+      revokedByName: str(x.revoked_by_name),
     })),
     blocks: { byThem: arr(b.by_them).map(mapBlock), ofThem: arr(b.of_them).map(mapBlock) },
     adminActions: {
