@@ -133,6 +133,13 @@ const NAV_GROUPS: NavGroup[] = [
     title: 'Money',
     entries: [
       {
+        id: 'money',
+        title: 'Money',
+        description: 'What is held, released, paid out, funded and disputed, with Stripe links',
+        icon: 'payments',
+        route: ROUTES.ADMIN.MONEY,
+      },
+      {
         id: 'release-reviews',
         title: 'Release Reviews',
         description: 'Payments held until someone approves or rejects them',
@@ -249,14 +256,15 @@ const ATTENTION_ROUTES: Record<string, string> = {
   'ops-alerts': ROUTES.ADMIN.COMMAND_CENTER,
   'moderation-alerts': ROUTES.ADMIN.MODERATION,
   'payment-failures': ROUTES.ADMIN.COMMAND_CENTER,
-  'payout-failures': ROUTES.ADMIN.WITHDRAWAL_RECOVERY,
-  'failed-withdrawals': ROUTES.ADMIN.WITHDRAWAL_RECOVERY,
+  // FIN-14: the payout list, where each row opens recovery with its ids filled in.
+  'payout-failures': `${ROUTES.ADMIN.MONEY}?tab=releases`,
+  'failed-withdrawals': `${ROUTES.ADMIN.MONEY}?tab=releases`,
   'webhook-failures': ROUTES.ADMIN.COMMAND_CENTER,
   'review-queue': ROUTES.ADMIN.REVIEW_QUEUE,
   'moderation-queue': ROUTES.ADMIN.MODERATION,
   reports: ROUTES.ADMIN.REPORTS,
   'id-reviews': ROUTES.ADMIN.VERIFICATIONS,
-  withdrawals: ROUTES.ADMIN.TRANSACTIONS,
+  withdrawals: `${ROUTES.ADMIN.MONEY}?tab=releases`,
 };
 
 export default function AdminDashboard() {
@@ -407,7 +415,7 @@ export default function AdminDashboard() {
                       ? `wallet ${formatMoney(held.v1)} · Stripe ${formatMoney(held.v2 + held.v3)}`
                       : undefined
                   }
-                  onPress={() => go(ROUTES.ADMIN.ANOMALIES)}
+                  onPress={() => go(`${ROUTES.ADMIN.MONEY}?tab=held`)}
                 />
               </View>
             </AdminSection>
