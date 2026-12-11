@@ -171,9 +171,9 @@ export default function AdminBountyTimelineScreen() {
             >
               <MaterialIcons name="warning-amber" size={20} color={theme.warning} />
               <Text style={{ flex: 1, fontSize: 13, color: theme.text, lineHeight: 18 }}>
-                COMPLETED + FINANCIAL VERIFICATION PENDING. The marketplace considers this bounty
-                finished, but no signature-verified Stripe event confirms the money moved. Do not
-                treat this as a settled payment.
+                Completed, but the release isn&apos;t proven. The marketplace considers this job
+                finished, but there is no completed wallet release and no transfer Stripe confirmed
+                and hasn&apos;t reversed. Do not treat this as a settled payment.
               </Text>
             </View>
           ) : null}
@@ -245,12 +245,8 @@ export default function AdminBountyTimelineScreen() {
               <AdminRow label="Released" value={formatMoney(financial.releaseAmount)} icon="north-east" />
               <AdminRow label="Refunded" value={formatMoney(financial.refundAmount)} icon="undo" />
               <AdminRow
-                label="Stripe confirmations"
-                value={
-                  financial.stripeConfirmed
-                    ? `${financial.webhookEvents} webhook event${financial.webhookEvents === 1 ? '' : 's'}`
-                    : 'None'
-                }
+                label="Stripe webhook events"
+                value={`${financial.webhookEvents} (payments and transfers)`}
                 icon="bolt"
               />
               <AdminRow

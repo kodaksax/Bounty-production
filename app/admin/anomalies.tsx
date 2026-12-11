@@ -40,6 +40,9 @@ type SeverityFilter = (typeof SEVERITY_FILTERS)[number];
  */
 const ANOMALY_TITLES: Record<string, string> = {
   completed_without_financial_record: 'Completed bounty with no financial record',
+  completed_release_unproven: 'Completed job whose release isn’t proven',
+  release_transfer_reversed: 'Stripe reversed the transfer to the helper',
+  // Retired in 20261211200000 (FIN-05); kept so an older server still reads.
   completed_without_stripe_confirmation: 'Completed bounty Stripe never confirmed',
   financial_record_without_bounty: 'Financial record with no bounty',
   release_without_transfer: 'Release without the expected Stripe transfer',

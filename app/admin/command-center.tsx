@@ -313,7 +313,7 @@ export default function CommandCenterScreen() {
                   label="Unconfirmed completions"
                   icon="help-outline"
                   tone={(n) => (n > 0 ? 'warning' : 'neutral')}
-                  hint="Marked completed, money unconfirmed"
+                  hint="Marked completed, release not proven"
                   onPress={() => go(ROUTES.ADMIN.ANOMALIES)}
                 />
                 <OverviewTile
@@ -480,7 +480,7 @@ function MoneyIntegrityBand({
     <TouchableOpacity
       onPress={onPress}
       accessibilityRole="button"
-      accessibilityLabel={`Marked completed ${formatMoney(claimed)}, Stripe confirmed ${formatMoney(confirmed)}`}
+      accessibilityLabel={`Marked completed ${formatMoney(claimed)}, release proven ${formatMoney(confirmed)}`}
       style={{
         backgroundColor: withAlpha(color, 0.1),
         borderColor: withAlpha(color, 0.35),
@@ -509,7 +509,7 @@ function MoneyIntegrityBand({
           </Text>
         </View>
         <View style={{ flex: 1 }}>
-          <Text style={{ fontSize: 11, color: theme.textSecondary }}>Stripe confirms</Text>
+          <Text style={{ fontSize: 11, color: theme.textSecondary }}>Release proven</Text>
           <Text style={{ fontSize: 20, fontWeight: '700', color }}>
             {formatMoney(confirmed)}
           </Text>
@@ -523,8 +523,8 @@ function MoneyIntegrityBand({
       </View>
       <Text style={{ fontSize: 12, color: theme.textSecondary, lineHeight: 17 }}>
         {gap > 0
-          ? 'Unverified money was recorded as moved by our own ledger with no matching Stripe confirmation. Under the v1 wallet architecture that is expected for internal releases — the Stripe leg happens at withdrawal.'
-          : 'Every completed bounty in this window has a matching Stripe confirmation.'}
+          ? 'Unverified money: completed jobs with no proven release. Proof is a completed wallet release for wallet-paid jobs, or a transfer Stripe confirmed and has not reversed for card-paid jobs.'
+          : 'Every completed job in this window has a proven release.'}
       </Text>
       <Text style={{ fontSize: 11, color: theme.textSecondary }}>
         External accounts, non-honor bounties marked completed · {range}

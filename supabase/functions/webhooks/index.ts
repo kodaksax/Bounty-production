@@ -240,6 +240,55 @@ async function reconcilePhase2Transfer(
   if (updateError) throw updateError;
 }
 
+/**
+ * A v3 release transfer was reversed (fully or partly): the helper was not
+ * paid, so the funding row and its ledger leg must stop claiming a release.
+ * Idempotent: a second call rewrites the same values. Throws so Stripe retries.
+ */
+async function markV3ReleaseReversed(supabase: any, transfer: Stripe.Transfer): Promise<void> {
+  const nowIso = new Date().toISOString();
+  const { error: v3RevErr } = await supabase
+    .from('bounty_v3_funding')
+    .update({
+      state: 'capture_failed',
+      released_at: null,
+      last_error_code: 'transfer_reversed',
+      last_error_message:
+        'The transfer to the hunter was reversed by Stripe. This needs manual review.',
+      updated_at: nowIso,
+    })
+    .eq('stripe_transfer_id', transfer.id);
+  if (v3RevErr) {
+    console.error('[webhooks] v3 funding reversal update failed — letting Stripe retry', {
+      transferId: transfer.id,
+      error: v3RevErr,
+    });
+    throw v3RevErr;
+  }
+
+  const { error: v3RevLedgerErr } = await supabase
+    .from('ledger_entries')
+    .update({ app_state: 'failed', stripe_state: 'failed', updated_at: nowIso })
+    .eq('stripe_transfer_id', transfer.id)
+    .eq('leg', 'capture_release');
+  if (v3RevLedgerErr) {
+    console.error('[webhooks] v3 ledger reversal update failed — letting Stripe retry', {
+      transferId: transfer.id,
+      error: v3RevLedgerErr,
+    });
+    throw v3RevLedgerErr;
+  }
+
+  console.error(
+    `[webhooks] v3 transfer REVERSED for bounty ${transfer.metadata?.bounty_id} (${transfer.id}) — manual review required`
+  );
+}
+
+/** True when Stripe shows any part of this transfer pulled back. */
+function transferWasReversed(transfer: Stripe.Transfer): boolean {
+  return transfer.reversed === true || Number((transfer as { amount_reversed?: number }).amount_reversed ?? 0) > 0;
+}
+
 async function completeBountyAfterConfirmedRelease(supabase: any, bountyId: string): Promise<void> {
   const { error } = await supabase
     .from('bounties')
@@ -2662,7 +2711,7 @@ Deno.serve(async (req: Request) => {
         // anyone, and an API 200 alone never counts as confirmation.
         if (transfer.metadata?.purpose === 'bounty_release_v3') {
           const v3BountyId = transfer.metadata?.bounty_id;
-          if (transfer.reversed === true) {
+          if (transferWasReversed(transfer)) {
             console.warn(
               `[webhooks] v3 transfer ${transfer.id} arrived already reversed — not confirming`
             );
@@ -2757,7 +2806,7 @@ Deno.serve(async (req: Request) => {
         // amount/user-id heuristic backfill entirely so it can never
         // mis-match a Phase 2 transfer onto a legacy withdrawal row.
         if (transfer.metadata?.bounty_id) {
-          if (transfer.reversed === true) {
+          if (transferWasReversed(transfer)) {
             console.warn(`[webhooks] Phase 2 transfer ${transfer.id} arrived already reversed — not confirming`);
             break;
           }
@@ -2871,42 +2920,7 @@ Deno.serve(async (req: Request) => {
         // Phase 2 handler. A reversal un-confirms the release — the hunter was
         // not paid — so the ledger must never be left claiming otherwise.
         if (transfer.metadata?.purpose === 'bounty_release_v3') {
-          const nowIso = new Date().toISOString();
-          const { error: v3RevErr } = await supabase
-            .from('bounty_v3_funding')
-            .update({
-              state: 'capture_failed',
-              released_at: null,
-              last_error_code: 'transfer_reversed',
-              last_error_message:
-                'The transfer to the hunter was reversed by Stripe. This needs manual review.',
-              updated_at: nowIso,
-            })
-            .eq('stripe_transfer_id', transfer.id);
-          if (v3RevErr) {
-            console.error('[webhooks] v3 funding reversal update failed — letting Stripe retry', {
-              transferId: transfer.id,
-              error: v3RevErr,
-            });
-            throw v3RevErr;
-          }
-
-          const { error: v3RevLedgerErr } = await supabase
-            .from('ledger_entries')
-            .update({ app_state: 'failed', stripe_state: 'failed', updated_at: nowIso })
-            .eq('stripe_transfer_id', transfer.id)
-            .eq('leg', 'capture_release');
-          if (v3RevLedgerErr) {
-            console.error('[webhooks] v3 ledger reversal update failed — letting Stripe retry', {
-              transferId: transfer.id,
-              error: v3RevLedgerErr,
-            });
-            throw v3RevLedgerErr;
-          }
-
-          console.error(
-            `[webhooks] v3 transfer REVERSED for bounty ${transfer.metadata?.bounty_id} (${transfer.id}) — manual review required`
-          );
+          await markV3ReleaseReversed(supabase, transfer);
           // v3 is tracked through bounty_v3_funding + ledger_entries, not the
           // wallet_transactions path used by legacy/Phase 2 transfers. Do not
           // invoke handleTransferSetback here or it would incorrectly mutate
@@ -2919,6 +2933,27 @@ Deno.serve(async (req: Request) => {
           break;
         }
         await handleTransferSetback(supabase, transfer, 'reversed');
+        break;
+      }
+
+      case 'transfer.updated': {
+        // Stripe sends transfer.updated when a transfer's description or
+        // metadata changes; a reversal itself arrives as transfer.reversed.
+        // This case exists so a release that Stripe shows as reversed never
+        // keeps counting as verified (FIN-05) even if the transfer.reversed
+        // delivery was missed: it only acts when the object shows a reversal,
+        // and then takes the same idempotent path as transfer.reversed for
+        // bounty transfers. Withdrawal transfers are left to transfer.reversed
+        // (handleTransferSetback refunds balances and must run once).
+        const transfer = event.data.object as Stripe.Transfer;
+        if (!transferWasReversed(transfer)) break;
+        if (transfer.metadata?.purpose === 'bounty_release_v3') {
+          await markV3ReleaseReversed(supabase, transfer);
+          break;
+        }
+        if (transfer.metadata?.bounty_id) {
+          await reconcilePhase2Transfer(supabase, transfer, 'reversed');
+        }
         break;
       }
 

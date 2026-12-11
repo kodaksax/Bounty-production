@@ -44,6 +44,7 @@ import {
   escrowHoldReasonLabel,
   financialStatusMeta,
   isCompletedButUnverified,
+  releaseProofLabel,
 } from '../../../../lib/admin/commandCenterClient';
 import { ROUTES } from '../../../../lib/routes';
 import type {
@@ -558,7 +559,7 @@ export default function AdminBountyDetailScreen() {
                 <AdminBadge
                   label={financialStatusMeta(financial.financialStatus).label}
                   tone={financialStatusMeta(financial.financialStatus).tone}
-                  icon={financial.stripeConfirmed ? 'verified' : 'hourglass-empty'}
+                  icon={financial.releaseVerified ? 'verified' : 'hourglass-empty'}
                 />
               </View>
               <Text
@@ -596,11 +597,23 @@ export default function AdminBountyDetailScreen() {
                 />
               ))}
               <AdminRow
-                label="Stripe confirmed"
-                value={financial.stripeConfirmed ? 'Yes' : 'No'}
-                icon="bolt"
-                last
+                label="Release proven"
+                value={releaseProofLabel(financial)}
+                icon="verified"
+                last={financial.helperCashedOut === undefined}
               />
+              {financial.helperCashedOut !== undefined ? (
+                <AdminRow
+                  label="Helper cashed out"
+                  value={
+                    financial.helperCashedOut
+                      ? 'Yes · a payout reached their bank after this release'
+                      : 'Not yet'
+                  }
+                  icon="account-balance"
+                  last
+                />
+              ) : null}
             </AdminPanel>
             {(financial.adjustments ?? []).length > 0 ? (
               <Text
@@ -637,8 +650,8 @@ export default function AdminBountyDetailScreen() {
               >
                 <MaterialIcons name="warning-amber" size={20} color={theme.warning} />
                 <Text style={{ flex: 1, fontSize: 13, color: theme.text, lineHeight: 18 }}>
-                  COMPLETED + FINANCIAL VERIFICATION PENDING — no signature-verified Stripe event
-                  confirms this bounty&apos;s money moved.
+                  Completed, but the release isn&apos;t proven: no completed wallet release, and no
+                  transfer Stripe confirmed and hasn&apos;t reversed.
                 </Text>
               </View>
             ) : null}

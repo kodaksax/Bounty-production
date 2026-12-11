@@ -30,6 +30,7 @@ const {
   financialStatusMeta,
   escrowHoldReasonLabel,
   isCompletedButUnverified,
+  releaseProofLabel,
   normalizeSource,
   compareSeverity,
 } = __commandCenterInternals;
@@ -166,7 +167,8 @@ describe('marketplace status is kept separate from financial status', () => {
   test('the copy for an unverified release warns against treating it as settled', () => {
     const meta = financialStatusMeta('released_unverified');
     expect(meta.tone).toBe('warning');
-    expect(meta.explanation).toMatch(/Stripe has never confirmed/i);
+    expect(meta.explanation).toMatch(/not confirmed the transfer/i);
+    expect(meta.explanation).toMatch(/Do not treat this as a settled payment/i);
   });
 
   test('a Stripe-confirmed release is the only success tone', () => {
@@ -180,18 +182,57 @@ describe('marketplace status is kept separate from financial status', () => {
     expect(meta.label).toMatch(/no financial record/i);
   });
 
-  test('a missing stripe_confirmed flag is treated as unconfirmed', () => {
+  test('a missing stripe_confirmed / release_verified flag is treated as unproven', () => {
     const financial = mapFinancialSummary({ ...completedUnverified, stripe_confirmed: undefined })!;
     expect(financial.stripeConfirmed).toBe(false);
+    expect(financial.releaseVerified).toBe(false);
     expect(isCompletedButUnverified(financial)).toBe(true);
   });
 
-  test('a confirmed completion is not flagged', () => {
+  test('a proven v1 wallet release is not flagged, with no Stripe event at all (FIN-05)', () => {
+    const financial = mapFinancialSummary({
+      ...completedUnverified,
+      financial_status: 'released_verified',
+      stripe_confirmed: false,
+      webhook_events: 0,
+      release_verified: true,
+      release_proof: 'wallet_release',
+      helper_cashed_out: false,
+    })!;
+    expect(isCompletedButUnverified(financial)).toBe(false);
+    expect(releaseProofLabel(financial)).toMatch(/wallet release/);
+    expect(financial.helperCashedOut).toBe(false);
+  });
+
+  test('funding webhooks alone never make a release verified (FIN-05)', () => {
+    const financial = mapFinancialSummary({
+      ...completedUnverified,
+      stripe_confirmed: true, // an old server counted funding events here
+      webhook_events: 3,
+      release_verified: false,
+    })!;
+    expect(isCompletedButUnverified(financial)).toBe(true);
+    expect(releaseProofLabel(financial)).toBe('No');
+  });
+
+  test('a confirmed Stripe transfer reads as proven; helper cash-out is not tracked for it', () => {
     const financial = mapFinancialSummary({
       ...completedUnverified,
       financial_status: 'released_verified',
       stripe_confirmed: true,
-      webhook_events: 2,
+      release_verified: true,
+      release_proof: 'stripe_transfer',
+      helper_cashed_out: null,
+    })!;
+    expect(releaseProofLabel(financial)).toMatch(/Stripe confirmed the transfer/);
+    expect(financial.helperCashedOut).toBeUndefined();
+  });
+
+  test('an honor job is never flagged as unproven', () => {
+    const financial = mapFinancialSummary({
+      ...completedUnverified,
+      financial_status: 'not_applicable',
+      release_verified: false,
     })!;
     expect(isCompletedButUnverified(financial)).toBe(false);
   });
