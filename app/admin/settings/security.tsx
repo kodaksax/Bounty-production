@@ -25,8 +25,9 @@
 //     as a toggle the operator cannot actually change from a phone.
 import { useFocusEffect, useRouter } from 'expo-router';
 import React, { useCallback, useState } from 'react';
-import { Alert, ScrollView, Text, View } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
 import { AdminHeader } from '../../../components/admin/AdminHeader';
+import { errorMessage, useAdminSheet } from '../../../components/admin/ConfirmSheet';
 import {
   AdminBadge,
   AdminButton,
@@ -57,6 +58,7 @@ export default function AdminSecuritySettingsScreen() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [isSigningOut, setIsSigningOut] = useState(false);
+  const sheet = useAdminSheet();
 
   // Real TOTP enrolment, reusing the same modal and the same
   // enroll -> challengeAndVerify sequence as the app's own security screen.
@@ -133,14 +135,15 @@ export default function AdminSecuritySettingsScreen() {
         qr_code: typeof totp.qr_code === 'string' ? totp.qr_code : undefined,
       });
     } catch (err) {
-      Alert.alert(
-        'Could not start setup',
-        err instanceof Error ? err.message : 'Two-factor enrolment could not be started.'
-      );
+      sheet.notify({
+        tone: 'error',
+        title: "Couldn't start setup",
+        message: errorMessage(err, 'Two-factor enrolment could not be started.'),
+      });
     } finally {
       setIsEnrolling(false);
     }
-  }, []);
+  }, [sheet]);
 
   const verifyEnrollment = useCallback(
     async (code: string) => {
@@ -158,14 +161,18 @@ export default function AdminSecuritySettingsScreen() {
         // Re-read the factor list rather than assuming success — the badge on
         // this screen must reflect the server, not an optimistic flag.
         await load();
-        Alert.alert('Two-factor enabled', 'This admin account now requires a second factor.');
+        sheet.notify({
+          tone: 'success',
+          title: 'Two-factor enabled',
+          message: 'This admin account now requires a second factor.',
+        });
       } catch {
         setEnrollError('That code was not accepted. Try the next one from your app.');
       } finally {
         setEnrollVerifying(false);
       }
     },
-    [enrollFactorId, load]
+    [enrollFactorId, load, sheet]
   );
 
   const cancelEnrollment = useCallback(async () => {
@@ -182,71 +189,71 @@ export default function AdminSecuritySettingsScreen() {
     }
   }, [enrollFactorId]);
 
-  const handleRemove2FA = useCallback(() => {
-    Alert.alert(
-      'Remove two-factor authentication',
-      'This account will no longer require a second factor to sign in. It can suspend users, ban accounts and read every profile on the platform.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Remove',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              const { data: factors, error: listErr } = await supabase.auth.mfa.listFactors();
-              if (listErr) throw listErr;
-              const verified = (factors?.totp ?? []).filter((f) => f.status === 'verified');
-              if (verified.length === 0) throw new Error('No enrolled factor was found.');
-              for (const factor of verified) {
-                const { error: unenrollErr } = await supabase.auth.mfa.unenroll({
-                  factorId: factor.id,
-                });
-                if (unenrollErr) throw unenrollErr;
-              }
-              await load();
-              Alert.alert('Two-factor removed', 'This account no longer uses a second factor.');
-            } catch (err) {
-              Alert.alert(
-                'Could not remove',
-                err instanceof Error ? err.message : 'The factor could not be removed.'
-              );
-            }
-          },
-        },
-      ]
-    );
-  }, [load]);
+  const handleRemove2FA = useCallback(async () => {
+    const ok = await sheet.confirm({
+      title: 'Remove two-factor authentication?',
+      body: 'This account will no longer need a second factor to sign in. It can suspend users, ban accounts and read every profile on the platform.',
+      target: [
+        { label: 'Account', value: state?.email ?? "Couldn't check" },
+        { label: 'Becomes', value: 'Password only', tone: 'danger' },
+      ],
+      confirmLabel: 'Remove',
+      destructive: true,
+      typedPhrase: 'REMOVE',
+    });
+    if (!ok) return;
+    try {
+      const { data: factors, error: listErr } = await supabase.auth.mfa.listFactors();
+      if (listErr) throw listErr;
+      const verified = (factors?.totp ?? []).filter((f) => f.status === 'verified');
+      if (verified.length === 0) throw new Error('No enrolled factor was found.');
+      for (const factor of verified) {
+        const { error: unenrollErr } = await supabase.auth.mfa.unenroll({
+          factorId: factor.id,
+        });
+        if (unenrollErr) throw unenrollErr;
+      }
+      await load();
+      sheet.notify({
+        tone: 'success',
+        title: 'Two-factor removed',
+        message: 'This account no longer uses a second factor.',
+      });
+    } catch (err) {
+      sheet.notify({
+        tone: 'error',
+        title: "Couldn't remove two-factor",
+        message: errorMessage(err, 'The factor could not be removed.'),
+      });
+    }
+  }, [load, sheet, state?.email]);
 
-  const handleSignOutEverywhere = useCallback(() => {
-    Alert.alert(
-      'Sign out everywhere',
-      'This signs your account out on every device, including this one. You will need to sign in again.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Sign out everywhere',
-          style: 'destructive',
-          onPress: async () => {
-            setIsSigningOut(true);
-            try {
-              // Real revocation. `scope: 'global'` invalidates every refresh
-              // token issued to this user, not just the local session.
-              const { error: signOutError } = await supabase.auth.signOut({ scope: 'global' });
-              if (signOutError) throw signOutError;
-              // No success alert: the auth listener tears the session down and
-              // routes to sign-in, which is the confirmation.
-            } catch (err) {
-              setIsSigningOut(false);
-              Alert.alert(
-                'Sign-out failed',
-                err instanceof Error ? err.message : 'Sessions could not be revoked.'
-              );
-            }
-          },
-        },
-      ]
-    );
-  }, []);
+  const handleSignOutEverywhere = useCallback(async () => {
+    const ok = await sheet.confirm({
+      title: 'Sign out everywhere?',
+      body: 'This signs your account out on every device, including this one. You will need to sign in again.',
+      target: [{ label: 'Account', value: state?.email ?? "Couldn't check" }],
+      confirmLabel: 'Sign out everywhere',
+      destructive: true,
+    });
+    if (!ok) return;
+    setIsSigningOut(true);
+    try {
+      // Real revocation. `scope: 'global'` invalidates every refresh
+      // token issued to this user, not just the local session.
+      const { error: signOutError } = await supabase.auth.signOut({ scope: 'global' });
+      if (signOutError) throw signOutError;
+      // No success notice: the auth listener tears the session down and
+      // routes to sign-in, which is the confirmation.
+    } catch (err) {
+      setIsSigningOut(false);
+      sheet.notify({
+        tone: 'error',
+        title: 'Sign-out failed',
+        message: errorMessage(err, 'Sessions could not be revoked.'),
+      });
+    }
+  }, [sheet, state?.email]);
 
   if (isLoading && !state) {
     return (

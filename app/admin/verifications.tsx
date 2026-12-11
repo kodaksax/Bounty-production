@@ -18,7 +18,6 @@ import type { AppTheme } from '../../lib/themes/types';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   FlatList,
   Image,
   RefreshControl,
@@ -29,6 +28,7 @@ import {
 } from 'react-native';
 import { AdminCard } from '../../components/admin/AdminCard';
 import { AdminHeader } from '../../components/admin/AdminHeader';
+import { errorMessage, useAdminSheet, type SheetTargetRow } from '../../components/admin/ConfirmSheet';
 import { adminDataClient } from '../../lib/admin/adminDataClient';
 import { supabase } from '../../lib/supabase';
 import { withAlpha } from '../../lib/utils';
@@ -51,6 +51,7 @@ export default function AdminVerificationsScreen() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [actingOn, setActingOn] = useState<string | null>(null);
+  const sheet = useAdminSheet();
 
   const loadQueue = useCallback(async () => {
     setError(null);
@@ -81,9 +82,9 @@ export default function AdminVerificationsScreen() {
       await adminDataClient.rejectLegacyIdSubmission(userId);
       // Optimistically remove from queue (the RPC is idempotent either way).
       setItems((prev) => prev.filter((i) => i.id !== userId));
+      sheet.notify({ tone: 'success', title: 'Submission rejected' });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Reject failed';
-      Alert.alert('Action Failed', msg);
+      sheet.notify({ tone: 'error', title: "Couldn't reject", message: errorMessage(err, 'Reject failed') });
     } finally {
       setActingOn(null);
     }
@@ -105,34 +106,43 @@ export default function AdminVerificationsScreen() {
 
       // Optimistically remove from queue.
       setItems((prev) => prev.filter((i) => i.id !== userId));
+      sheet.notify({ tone: 'success', title: 'Verification approved' });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Review failed';
-      Alert.alert('Action Failed', msg);
+      sheet.notify({
+        tone: 'error',
+        title: "Couldn't approve",
+        message: errorMessage(err, 'Review failed'),
+      });
     } finally {
       setActingOn(null);
     }
   };
 
-  const confirmReject = (userId: string, label: string) => {
-    Alert.alert(
-      'Reject legacy submission?',
-      `Reject ${label}'s old ID submission? They will get a notice pointing them to the ID check in the app, and can verify there.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Reject and notify', style: 'destructive', onPress: () => rejectLegacy(userId) },
-      ],
-    );
+  const reviewTarget = (userId: string, label: string, becomes: string): SheetTargetRow[] => [
+    { label: 'User', value: label },
+    { label: 'Account', value: userId, mono: true },
+    { label: 'Becomes', value: becomes, tone: becomes === 'Rejected' ? 'danger' : 'success' },
+  ];
+
+  const confirmReject = async (userId: string, label: string) => {
+    const ok = await sheet.confirm({
+      title: 'Reject legacy submission?',
+      body: "Their old ID submission is rejected. They get a notice pointing them to the ID check in the app, and can verify there.",
+      target: reviewTarget(userId, label, 'Rejected'),
+      confirmLabel: 'Reject and notify',
+      destructive: true,
+    });
+    if (ok) await rejectLegacy(userId);
   };
 
-  const confirmApprove = (userId: string, label: string) => {
-    Alert.alert(
-      'Approve verification?',
-      `Mark ${label} as verified?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Approve', onPress: () => review(userId, 'approved') },
-      ],
-    );
+  const confirmApprove = async (userId: string, label: string) => {
+    const ok = await sheet.confirm({
+      title: 'Approve verification?',
+      body: 'Only approve after the ID and selfie match.',
+      target: reviewTarget(userId, label, 'Verified'),
+      confirmLabel: 'Approve',
+    });
+    if (ok) await review(userId, 'approved');
   };
 
   const renderEmpty = () => (

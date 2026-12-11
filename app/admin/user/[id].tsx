@@ -14,8 +14,9 @@
 import { MaterialIcons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useState } from 'react';
-import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { AdminHeader } from '../../../components/admin/AdminHeader';
+import { errorMessage, useAdminSheet, type SheetTargetRow } from '../../../components/admin/ConfirmSheet';
 import { AdminStatusBadge } from '../../../components/admin/AdminStatusBadge';
 import { AdminSupportTickets } from '../../../components/admin/AdminSupportTickets';
 import {
@@ -73,6 +74,7 @@ export default function AdminUserDetailScreen() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [pendingAction, setPendingAction] = useState<string | null>(null);
+  const sheet = useAdminSheet();
 
   const loadUser = useCallback(async () => {
     if (!id) {
@@ -114,35 +116,62 @@ export default function AdminUserDetailScreen() {
         });
         // "Sent" only when the record AND the notice both landed (COM-01).
         if (result.notified) {
-          Alert.alert('Warning sent', `@${user.username} was sent a warning and it was recorded.`);
+          sheet.notify({
+            tone: 'success',
+            title: 'Warning sent',
+            message: `@${user.username} was sent a warning and it was recorded.`,
+          });
         } else {
-          Alert.alert(
-            'Warning recorded, not sent',
-            `The warning is on @${user.username}'s record, but they were not notified${result.notifyError ? ` (${result.notifyError})` : ''}. Do not send it again: that would record a second warning.`
-          );
+          sheet.notify({
+            tone: 'warning',
+            title: 'Warning recorded, not sent',
+            message: `The warning is on @${user.username}'s record, but they were not notified${result.notifyError ? ` (${result.notifyError})` : ''}. Do not send it again: that would record a second warning.`,
+          });
         }
       } catch (err) {
-        Alert.alert(
-          'Warning not sent',
-          err instanceof Error ? err.message : 'The warning could not be recorded.'
-        );
+        sheet.notify({
+          tone: 'error',
+          title: 'Warning not sent',
+          message: errorMessage(err, 'The warning could not be recorded.'),
+        });
       } finally {
         setPendingAction(null);
       }
     },
+    [user, sheet]
+  );
+
+  /** Who a trust action is about, and the state it ends in. */
+  const accountTarget = useCallback(
+    (becomes?: { label: string; danger?: boolean }): SheetTargetRow[] => {
+      if (!user) return [];
+      const rows: SheetTargetRow[] = [
+        { label: 'Account', value: `@${user.username}` },
+        { label: 'Id', value: user.id, mono: true },
+        { label: 'Now', value: user.status },
+      ];
+      if (becomes) {
+        rows.push({ label: 'Becomes', value: becomes.label, tone: becomes.danger ? 'danger' : 'success' });
+      }
+      return rows;
+    },
     [user]
   );
 
-  const handleSendWarning = useCallback(() => {
+  const handleSendWarning = useCallback(async () => {
     if (!user) return;
-    Alert.alert('Send warning', `Select a reason to warn @${user.username}:`, [
-      ...VIOLATION_OPTIONS.map(({ label, value }) => ({
-        text: label,
-        onPress: () => void submitWarning(value, label),
-      })),
-      { text: 'Cancel', style: 'cancel' as const },
-    ]);
-  }, [user, submitWarning]);
+    // The choice sheet names the account and lists every reason; the old
+    // Android alert showed three and dropped the rest and Cancel (UX-04).
+    const choice = await sheet.choose<ViolationType>({
+      title: `Warn @${user.username}?`,
+      body: 'Choose the reason. They get a message telling them why.',
+      target: accountTarget(),
+      options: VIOLATION_OPTIONS.map(({ label, value }) => ({ label, value })),
+    });
+    if (choice == null) return;
+    const label = VIOLATION_OPTIONS.find((o) => o.value === choice)?.label ?? choice;
+    void submitWarning(choice, label);
+  }, [user, submitWarning, sheet, accountTarget]);
 
   const submitStatusChange = useCallback(
     async (status: AdminUserSummary['status'], reason: string, verb: string) => {
@@ -157,38 +186,55 @@ export default function AdminUserDetailScreen() {
         // Suspend/ban also notify the person; restoring sends nothing. Never
         // say they were told unless the notice was written (COM-01).
         const told = status === 'suspended' || status === 'banned';
-        Alert.alert(
-          `User ${verb}`,
-          told && !result.notified
-            ? `@${user.username} has been ${verb.toLowerCase()}, but they could not be notified${result.notifyError ? ` (${result.notifyError})` : ''}.`
-            : told
-              ? `@${user.username} has been ${verb.toLowerCase()} and was sent a notice.`
-              : `@${user.username} has been ${verb.toLowerCase()}.`
-        );
+        sheet.notify({
+          tone: told && !result.notified ? 'warning' : 'success',
+          title: `Account ${verb.toLowerCase()}`,
+          message:
+            told && !result.notified
+              ? `@${user.username} has been ${verb.toLowerCase()}, but they could not be notified${result.notifyError ? ` (${result.notifyError})` : ''}.`
+              : told
+                ? `@${user.username} has been ${verb.toLowerCase()} and was sent a notice.`
+                : `@${user.username} has been ${verb.toLowerCase()}.`,
+        });
       } catch (err) {
-        Alert.alert(
-          'Action failed',
-          err instanceof Error ? err.message : 'The account status could not be changed.'
-        );
+        sheet.notify({
+          tone: 'error',
+          title: "Couldn't change the account status",
+          message: errorMessage(err, 'The account status could not be changed.'),
+        });
       } finally {
         setPendingAction(null);
       }
     },
-    [user]
+    [user, sheet]
   );
 
   const promptStatusChange = useCallback(
-    (status: AdminUserSummary['status'], title: string, body: string, verb: string) => {
+    async (status: AdminUserSummary['status'], title: string, body: string, verb: string) => {
       if (!user) return;
-      Alert.alert(title, body, [
-        ...STATUS_CHANGE_REASONS.map((reason) => ({
-          text: reason,
-          onPress: () => void submitStatusChange(status, reason, verb),
-        })),
-        { text: 'Cancel', style: 'cancel' as const },
-      ]);
+      const restricting = status !== 'active';
+      const becomes = { label: verb, danger: restricting };
+      const reason = await sheet.choose<string>({
+        title,
+        body,
+        target: accountTarget(becomes),
+        options: STATUS_CHANGE_REASONS.map((r) => ({ label: r, value: r })),
+      });
+      if (reason == null) return;
+      const ok = await sheet.confirm({
+        title: `${title}?`,
+        body: restricting
+          ? 'They lose access until an admin restores the account.'
+          : 'They get full access back.',
+        target: [...accountTarget(becomes), { label: 'Reason', value: reason }],
+        confirmLabel: title,
+        destructive: restricting,
+        typedPhrase: status === 'banned' ? 'BAN' : undefined,
+      });
+      if (!ok) return;
+      void submitStatusChange(status, reason, verb);
     },
-    [user, submitStatusChange]
+    [user, submitStatusChange, sheet, accountTarget]
   );
 
   if (isLoading) {
@@ -413,8 +459,8 @@ export default function AdminUserDetailScreen() {
                 onPress={() =>
                   promptStatusChange(
                     'suspended',
-                    'Suspend user',
-                    `Select a reason to suspend @${user.username}. They lose access until restored.`,
+                    'Suspend account',
+                    `Choose a reason to suspend @${user.username}. They lose access until restored.`,
                     'Suspended'
                   )
                 }
@@ -431,8 +477,8 @@ export default function AdminUserDetailScreen() {
                 onPress={() =>
                   promptStatusChange(
                     'banned',
-                    'Ban user',
-                    `Select a reason to ban @${user.username}. This permanently blocks their access.`,
+                    'Ban account',
+                    `Choose a reason to ban @${user.username}. They lose access until an admin restores the account.`,
                     'Banned'
                   )
                 }
@@ -449,8 +495,8 @@ export default function AdminUserDetailScreen() {
                 onPress={() =>
                   promptStatusChange(
                     'active',
-                    'Restore user',
-                    `Select a reason to restore @${user.username} to full access.`,
+                    'Restore account',
+                    `Choose a reason to restore @${user.username} to full access.`,
                     'Restored'
                   )
                 }

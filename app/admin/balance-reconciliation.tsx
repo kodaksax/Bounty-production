@@ -16,7 +16,6 @@ import type { AppTheme } from '../../lib/themes/types';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -26,6 +25,8 @@ import {
 } from 'react-native';
 import { AdminCard } from '../../components/admin/AdminCard';
 import { AdminHeader } from '../../components/admin/AdminHeader';
+import { AdminErrorBanner } from '../../components/admin/AdminUI';
+import { errorMessage, useAdminSheet } from '../../components/admin/ConfirmSheet';
 import { ReconciliationFindingsSection } from '../../components/admin/ReconciliationFindingsSection';
 import { supabase } from '../../lib/supabase';
 
@@ -71,11 +72,13 @@ export default function BalanceReconciliationScreen() {
   const { theme } = useAppTheme();
   const styles = useMemo(() => makeStyles(theme), [theme]);
   const [reloadKey, setReloadKey] = useState(0);
+  // A failed read is shown as "couldn't check", never as an empty list.
   const [loadError, setLoadError] = useState<string | null>(null);
   const [snapshots, setSnapshots] = useState<BalanceSnapshot[]>([]);
   const [failedEvents, setFailedEvents] = useState<FailedWebhookEvent[]>([]);
   const [loading, setLoading] = useState(false);
   const [running, setRunning] = useState(false);
+  const sheet = useAdminSheet();
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -85,8 +88,7 @@ export default function BalanceReconciliationScreen() {
       setFailedEvents((data?.failedWebhookEvents ?? []) as FailedWebhookEvent[]);
       setLoadError(null);
     } catch (err) {
-      // A failed read is "couldn't check", never an empty list.
-      setLoadError(err instanceof Error ? err.message : 'Unknown error');
+      setLoadError(errorMessage(err, 'Unknown error'));
     } finally {
       setLoading(false);
     }
@@ -105,13 +107,14 @@ export default function BalanceReconciliationScreen() {
     setRunning(true);
     try {
       const data = await callAdminWithdrawals({ action: 'run_stripe_balance_sync' });
-      Alert.alert(
-        'Sync complete',
-        `Checked ${data.accountsChecked} connected account(s), applied ${data.repairsApplied} auto-repair(s), ${data.errorCount} error(s).`
-      );
+      sheet.notify({
+        tone: data.errorCount > 0 ? 'warning' : 'success',
+        title: 'Sync complete',
+        message: `Checked ${data.accountsChecked} connected account(s), applied ${data.repairsApplied} auto-repair(s), ${data.errorCount} error(s).`,
+      });
       refresh();
     } catch (err) {
-      Alert.alert('Sync failed', err instanceof Error ? err.message : 'Unknown error');
+      sheet.notify({ tone: 'error', title: 'Sync failed', message: errorMessage(err, 'Unknown error') });
     } finally {
       setRunning(false);
     }
@@ -122,6 +125,9 @@ export default function BalanceReconciliationScreen() {
   return (
     <View style={styles.container}>
       <AdminHeader title="Balance Reconciliation" />
+      {loadError ? (
+        <AdminErrorBanner message={`Couldn't check the Stripe balance sync or webhook deliveries: ${loadError}`} onRetry={load} />
+      ) : null}
       <ScrollView
         contentContainerStyle={styles.content}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={refresh} tintColor={theme.primary} />}
@@ -164,12 +170,6 @@ export default function BalanceReconciliationScreen() {
         </AdminCard>
 
         <ReconciliationFindingsSection reloadKey={reloadKey} />
-
-        {loadError ? (
-          <Text style={[styles.hint, { color: theme.error }]}>
-            Couldn&apos;t check the Stripe balance sync or webhook deliveries: {loadError}
-          </Text>
-        ) : null}
 
         <Text style={styles.sectionTitle}>Failed Webhook Deliveries ({failedEvents.length})</Text>
         {loadError ? null : failedEvents.length === 0 ? (

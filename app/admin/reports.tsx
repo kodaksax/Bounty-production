@@ -7,7 +7,6 @@ import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Alert,
   FlatList,
   Platform,
   RefreshControl,
@@ -20,6 +19,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AdminCard } from '../../components/admin/AdminCard';
 import { AdminHeader } from '../../components/admin/AdminHeader';
+import { errorMessage, useAdminSheet, type ChoiceOption } from '../../components/admin/ConfirmSheet';
 import { adminDataClient } from '../../lib/admin/adminDataClient';
 import { ROUTES } from '../../lib/routes';
 import { reportService } from '../../lib/services/report-service';
@@ -29,6 +29,7 @@ import { withAlpha } from '../../lib/utils';
 
 type FilterStatus = 'all' | 'pending' | 'reviewed' | 'resolved' | 'dismissed';
 type SortOption = 'newest' | 'oldest' | 'priority';
+type ReportAction = 'view' | 'reviewed' | 'resolved' | 'suspend' | 'ban' | 'dismissed';
 
 /**
  * Calculate priority based on report reason and age.
@@ -84,6 +85,7 @@ export default function AdminReportsScreen() {
   const styles = useMemo(() => makeStyles(theme), [theme]);
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const sheet = useAdminSheet();
   const [reports, setReports] = useState<EnhancedReport[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -182,7 +184,11 @@ export default function AdminReportsScreen() {
   }, [reports, statusFilter, priorityFilter, searchQuery, sortBy]);
 
   const handleUpdateStatus = useCallback(
-    async (reportId: string, status: 'reviewed' | 'resolved' | 'dismissed') => {
+    async (
+      reportId: string,
+      status: 'reviewed' | 'resolved' | 'dismissed',
+      { quiet = false }: { quiet?: boolean } = {}
+    ): Promise<boolean> => {
       // Haptic feedback
       if (Platform.OS !== 'web') {
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
@@ -199,23 +205,32 @@ export default function AdminReportsScreen() {
                 : r
             )
           );
-          Alert.alert('Success', `Report marked as ${status}`);
-        } else {
-          Alert.alert('Error', result.error || 'Failed to update report');
+          if (!quiet) sheet.notify({ tone: 'success', title: `Report marked as ${status}` });
+          return true;
         }
+        sheet.notify({
+          tone: 'error',
+          title: "Couldn't update the report",
+          message: result.error || 'The report status was not changed.',
+        });
+        return false;
       } catch (err) {
         console.error('Error updating report:', err);
-        Alert.alert('Error', 'An error occurred while updating the report');
+        sheet.notify({
+          tone: 'error',
+          title: "Couldn't update the report",
+          message: errorMessage(err, 'An error occurred while updating the report.'),
+        });
+        return false;
       }
     },
-    []
+    [sheet]
   );
 
-
-
-  // Handle suspend/ban user actions
+  // Handle suspend/ban user actions: choose a reason, then confirm a sheet
+  // that names the account and the state it ends in.
   const handleUserAction = useCallback(
-    (userId: string, action: 'suspend' | 'ban', reportId: string) => {
+    async (userId: string, action: 'suspend' | 'ban', reportId: string) => {
       if (Platform.OS !== 'web') {
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
       }
@@ -223,105 +238,151 @@ export default function AdminReportsScreen() {
       const actionLabel = action === 'suspend' ? 'Suspend' : 'Ban';
       const statusValue = action === 'suspend' ? 'suspended' : 'banned';
 
-      const submit = async (reason: string) => {
-        try {
-          // Goes through the service-role admin-profiles Edge Function,
-          // which writes profiles.account_status. A raw anon-key update
-          // here would fail: profiles has no `status`/`suspended_until`
-          // columns, and its UPDATE RLS policy is `auth.uid() = id`
-          // with no admin bypass.
-          const result = await adminDataClient.updateUserStatus(userId, statusValue as 'suspended' | 'banned', reason);
-
-          // Also resolve the report
-          await handleUpdateStatus(reportId, 'resolved');
-
-          // Say they were told only when the notice was actually written (COM-01).
-          const done = action === 'suspend' ? 'suspended' : 'banned';
-          Alert.alert(
-            'Success',
-            result.notified
-              ? `User has been ${done}, sent a notice, and the report resolved.`
-              : `User has been ${done} and the report resolved, but the user could not be notified.`
-          );
-        } catch (err) {
-          console.error(`Error ${action}ing user:`, err);
-          Alert.alert('Error', err instanceof Error ? err.message : `An error occurred while ${action}ing the user`);
+      // Name the target. The report only carries the account id, so read the
+      // profile; if that read fails, say so rather than show a bare id as if
+      // it were a name.
+      let who = userId;
+      let currentStatus = "couldn't check";
+      try {
+        const profile = await adminDataClient.fetchAdminUserById(userId);
+        if (profile) {
+          who = `@${profile.username}`;
+          currentStatus = profile.status;
+        } else {
+          who = `${userId} (account not found)`;
+          currentStatus = 'unknown';
         }
-      };
+      } catch {
+        who = `${userId} (couldn't check name)`;
+      }
+      const target = [
+        { label: 'Account', value: who },
+        { label: 'Now', value: currentStatus },
+        { label: 'Becomes', value: action === 'suspend' ? 'Suspended' : 'Banned', tone: 'danger' as const },
+        { label: 'Report', value: 'Marked resolved' },
+      ];
 
-      Alert.alert(
-        `${actionLabel} User`,
-        `Select a reason to ${action} this user. ${action === 'ban' ? 'This action is permanent.' : 'The user can be unsuspended later.'}`,
-        [
-          ...STATUS_CHANGE_REASONS.map(({ label, value }) => ({
-            text: label,
-            onPress: () => submit(value),
-          })),
-          { text: 'Cancel', style: 'cancel' as const },
-        ]
-      );
+      const reason = await sheet.choose<string>({
+        title: `${actionLabel} this account?`,
+        body: 'Choose the reason. It is written to the admin audit log.',
+        target,
+        options: STATUS_CHANGE_REASONS.map(({ label, value }) => ({ label, value })),
+      });
+      if (reason == null) return;
+
+      const ok = await sheet.confirm({
+        title: `${actionLabel} ${who}?`,
+        body:
+          action === 'suspend'
+            ? 'They stay suspended until an admin restores the account.'
+            : 'They are banned until an admin restores the account.',
+        target: [...target, { label: 'Reason', value: reason }],
+        confirmLabel: actionLabel,
+        destructive: true,
+        typedPhrase: action === 'ban' ? 'BAN' : undefined,
+      });
+      if (!ok) return;
+
+      let notified = false;
+      try {
+        // Goes through the service-role admin-profiles Edge Function,
+        // which writes profiles.account_status. A raw anon-key update
+        // here would fail: profiles has no `status`/`suspended_until`
+        // columns, and its UPDATE RLS policy is `auth.uid() = id`
+        // with no admin bypass.
+        const result = await adminDataClient.updateUserStatus(userId, statusValue as 'suspended' | 'banned', reason);
+        notified = result.notified;
+      } catch (err) {
+        console.error(`Error ${action}ing user:`, err);
+        sheet.notify({
+          tone: 'error',
+          title: `Couldn't ${action} the account`,
+          message: errorMessage(err, `An error occurred while trying to ${action} the account.`),
+        });
+        return;
+      }
+
+      // Also resolve the report
+      const resolved = await handleUpdateStatus(reportId, 'resolved', { quiet: true });
+      // Say they were told only when the notice was actually written (COM-01).
+      const done = `${who} ${action === 'suspend' ? 'suspended' : 'banned'}`;
+      const told = notified ? 'They were sent a notice.' : 'They could not be notified.';
+      if (resolved) {
+        sheet.notify({
+          tone: notified ? 'success' : 'warning',
+          title: done,
+          message: `${told} The report is marked resolved.`,
+        });
+      } else {
+        sheet.notify({
+          tone: 'warning',
+          title: `${done}, report not updated`,
+          message: `${told} The account status changed, but the report could not be marked resolved. Resolve it again.`,
+        });
+      }
     },
-    [handleUpdateStatus]
+    [handleUpdateStatus, sheet]
   );
 
   const showActionSheet = useCallback(
-    (report: EnhancedReport) => {
+    async (report: EnhancedReport) => {
       if (Platform.OS !== 'web') {
         Haptics.selectionAsync();
       }
 
-      // Build action buttons based on report type
-      const actions: any[] = [
-        {
-          text: 'View Content',
-          onPress: () => {
-            // Navigate to the reported content using ROUTES constants
-            if (report.content_type === 'bounty') {
-              router.push(ROUTES.ADMIN.BOUNTY_DETAIL(report.content_id));
-            } else if (report.content_type === 'profile') {
-              router.push(ROUTES.ADMIN.USER_DETAIL(report.content_id));
-            }
-          },
-        },
-        {
-          text: 'Mark as Reviewed',
-          onPress: () => handleUpdateStatus(report.id, 'reviewed'),
-        },
-        {
-          text: 'Resolve',
-          onPress: () => handleUpdateStatus(report.id, 'resolved'),
-        },
-      ];
-
-      // Add user actions for profile reports or if we can identify the reported user
-      if (report.content_type === 'profile') {
-        actions.push({
-          text: 'Suspend User (7 days)',
-          style: 'destructive',
-          onPress: () => handleUserAction(report.content_id, 'suspend', report.id),
-        });
-        actions.push({
-          text: 'Ban User Permanently',
-          style: 'destructive',
-          onPress: () => handleUserAction(report.content_id, 'ban', report.id),
-        });
+      // Every option is reachable. On Android the old alert showed only the
+      // first three, so Suspend, Ban and Dismiss were lost (UX-04).
+      const options: ChoiceOption<ReportAction>[] = [];
+      if (report.content_type === 'bounty' || report.content_type === 'profile') {
+        options.push({ value: 'view', label: 'View content' });
       }
-
-      actions.push({
-        text: 'Dismiss',
-        style: 'destructive',
-        onPress: () => handleUpdateStatus(report.id, 'dismissed'),
-      });
-      
-      actions.push({ text: 'Cancel', style: 'cancel' });
-
-      Alert.alert(
-        'Report Actions',
-        `What would you like to do with this ${report.content_type} report?`,
-        actions
+      options.push(
+        { value: 'reviewed', label: 'Mark as reviewed' },
+        { value: 'resolved', label: 'Resolve' }
       );
+      if (report.content_type === 'profile') {
+        options.push(
+          { value: 'suspend', label: 'Suspend account', description: 'Until an admin restores it', destructive: true },
+          { value: 'ban', label: 'Ban account', destructive: true }
+        );
+      }
+      options.push({ value: 'dismissed', label: 'Dismiss report', destructive: true });
+
+      const choice = await sheet.choose<ReportAction>({
+        title: 'Report actions',
+        body: `What do you want to do with this ${report.content_type} report?`,
+        target: [
+          { label: 'Reason', value: report.reason },
+          { label: 'Reported by', value: report.reporter_name || report.reporter_id },
+          { label: 'Content', value: report.content_id, mono: true },
+          { label: 'Status', value: report.status },
+        ],
+        options,
+      });
+
+      switch (choice) {
+        case 'view':
+          // Navigate to the reported content using ROUTES constants
+          if (report.content_type === 'bounty') {
+            router.push(ROUTES.ADMIN.BOUNTY_DETAIL(report.content_id));
+          } else if (report.content_type === 'profile') {
+            router.push(ROUTES.ADMIN.USER_DETAIL(report.content_id));
+          }
+          return;
+        case 'reviewed':
+        case 'resolved':
+        case 'dismissed':
+          await handleUpdateStatus(report.id, choice);
+          return;
+        case 'suspend':
+        case 'ban':
+          await handleUserAction(report.content_id, choice, report.id);
+          return;
+        default:
+          return; // cancelled
+      }
     },
-    [router, handleUpdateStatus, handleUserAction]
+    [router, handleUpdateStatus, handleUserAction, sheet]
   );
 
   // Icon and color helpers

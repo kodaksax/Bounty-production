@@ -28,6 +28,45 @@
     "ratings": "trg_ratings_guard"
   },
   "protected": {
+    "release_review_config": {
+      "policies": [
+        {
+          "policyname": "release_review_config_admin_read",
+          "cmd": "SELECT",
+          "permissive": "PERMISSIVE",
+          "roles": ["authenticated"],
+          "qual": "( SELECT is_admin() AS is_admin)",
+          "with_check": null
+        }
+      ],
+      "grants": { "anon": [], "authenticated": ["SELECT"] }
+    },
+    "release_reviews": {
+      "policies": [
+        {
+          "policyname": "release_reviews_admin_read",
+          "cmd": "SELECT",
+          "permissive": "PERMISSIVE",
+          "roles": ["authenticated"],
+          "qual": "( SELECT is_admin() AS is_admin)",
+          "with_check": null
+        }
+      ],
+      "grants": { "anon": [], "authenticated": ["SELECT"] }
+    },
+    "payment_radar_outcomes": {
+      "policies": [
+        {
+          "policyname": "payment_radar_outcomes_admin_read",
+          "cmd": "SELECT",
+          "permissive": "PERMISSIVE",
+          "roles": ["authenticated"],
+          "qual": "( SELECT is_admin() AS is_admin)",
+          "with_check": null
+        }
+      ],
+      "grants": { "anon": [], "authenticated": ["SELECT"] }
+    },
     "account_signup_ips": {
       "policies": [],
       "grants": { "anon": [], "authenticated": [] }
@@ -247,7 +286,7 @@
     },
     "wallet_transactions": {
       "commands": [],
-      "required_triggers": ["guard_withdrawal_account_identity"]
+      "required_triggers": ["guard_withdrawal_account_identity", "trg_wallet_tx_guard_held_settlement"]
     },
     "connect_account_operations": {
       "policies": [],
@@ -537,6 +576,13 @@
     }
   },
   "functions": [
+    { "signature": "fn_evaluate_release_hold(uuid,uuid,uuid,numeric,timestamp with time zone,text)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "fn_approve_release_review(uuid,uuid,uuid,text[])", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "fn_finish_reviewed_release(uuid)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "fn_record_radar_outcome(uuid,text,text,text,numeric,text,text,integer,text,timestamp with time zone,text)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "fn_radar_summary(uuid)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "fn_raise_release_alert(uuid,numeric,boolean,jsonb)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "fn_close_release_hold_alert(uuid,uuid,text)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "wallet_move(uuid,numeric,numeric)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "wallet_debit_spend(uuid,uuid,numeric)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "account_created_at(uuid)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },

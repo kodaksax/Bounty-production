@@ -28,6 +28,9 @@ jest.mock('expo-router', () => {
 jest.mock('../../hooks/use-app-theme', () => ({ useAppTheme: () => ({ theme: lightTheme }) }));
 jest.mock('../../lib/supabase', () => ({ supabase: {}, isSupabaseConfigured: true }));
 jest.mock('../../components/admin/AdminHeader', () => ({ AdminHeader: () => null }));
+jest.mock('react-native-safe-area-context', () => ({
+  useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+}));
 jest.mock('../../components/admin/AdminStatusBadge', () => ({ AdminStatusBadge: () => null }));
 jest.mock('../../components/admin/AdminAttachmentGallery', () => ({
   AdminAttachmentGallery: () => null,
@@ -44,7 +47,17 @@ jest.mock('../../lib/admin/commandCenterClient', () => ({
   commandCenterClient: { fetchBountyDetail: (...a: unknown[]) => mockFetchDetail(...a) },
 }));
 
-import AdminBountyDetailScreen from '../../app/admin/bounty/[id]/index';
+import AdminBountyDetailRoute from '../../app/admin/bounty/[id]/index';
+import { AdminSheetProvider } from '../../components/admin/ConfirmSheet';
+
+// Admin screens confirm through the sheet provided by app/admin/_layout.tsx.
+function AdminBountyDetailScreen() {
+  return (
+    <AdminSheetProvider>
+      <AdminBountyDetailRoute />
+    </AdminSheetProvider>
+  );
+}
 
 const HELD_COPY = /Money is still held/;
 const LOADING_COPY = 'Loading bounty…';

@@ -30,6 +30,7 @@ import { handleBountyCheckoutExpired } from './checkout-expired.ts';
 import { sendServerEvent } from '../_shared/posthog-capture.ts';
 import { sendWebBountyPublished } from '../_shared/web-marketplace-events.ts';
 import { sendPaymentBlockedEvent } from '../_shared/payment-blocked-event.ts';
+import { recordRadarOutcome } from '../_shared/radar-outcome.ts';
 import {
   buildPayoutCompletedEvent,
   buildPayoutFailedEvent,
@@ -1776,6 +1777,13 @@ Deno.serve(async (req: Request) => {
           break;
         }
 
+        // Radar's verdict, for the release review rule. Never throws.
+        await recordRadarOutcome({
+          client: supabase,
+          paymentIntent,
+          retrieveCharge: chargeId => stripe.charges.retrieve(chargeId),
+        });
+
         // Phase 2 (payment_architecture_version=2) bounty escrow. With
         // capture_method:'automatic' the PI goes straight to `succeeded` with
         // funds captured to the platform balance, so this single event is the
@@ -2115,6 +2123,11 @@ Deno.serve(async (req: Request) => {
         const paymentIntent = event.data.object as Stripe.PaymentIntent;
         if (paymentIntent.metadata?.purpose !== 'bounty_escrow_v3') break;
         if ((paymentIntent.amount_capturable ?? 0) <= 0) break;
+        await recordRadarOutcome({
+          client: supabase,
+          paymentIntent,
+          retrieveCharge: chargeId => stripe.charges.retrieve(chargeId),
+        });
 
         const authorizedAt = new Date();
         // Informational only — Stripe's payment_intent.canceled is the
@@ -2262,6 +2275,14 @@ Deno.serve(async (req: Request) => {
             },
           })
           .eq('stripe_event_id', event.id);
+
+        // Blocked attempts never become a deposit, and are the history the
+        // release review rule looks for. Never throws.
+        await recordRadarOutcome({
+          client: supabase,
+          paymentIntent,
+          retrieveCharge: chargeId => stripe.charges.retrieve(chargeId),
+        });
 
         // Radar blocks only (charge.outcome.type 'blocked'). Analytics: never
         // throws, after the ledger work, so it cannot change the 200.

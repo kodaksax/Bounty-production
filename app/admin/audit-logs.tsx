@@ -6,7 +6,6 @@ import type { AppTheme } from '../../lib/themes/types';
 import * as Haptics from 'expo-haptics';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Alert,
   FlatList,
   Modal,
   Platform,
@@ -28,6 +27,7 @@ import { auditLogService } from '../../lib/services/audit-log-service';
 import type { AuditLogCategory, AuditLogEntry } from '../../lib/types-admin';
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext';
 import { withAlpha } from '../../lib/utils';
+import { errorMessage, useAdminSheet } from '../../components/admin/ConfirmSheet';
 
 type CategoryFilter = AuditLogCategory | 'all';
 type SeverityFilter = 'all' | 'info' | 'warning' | 'critical';
@@ -35,6 +35,7 @@ type SeverityFilter = 'all' | 'info' | 'warning' | 'critical';
 export default function AuditLogsScreen() {
   const { theme } = useAppTheme();
   const styles = useMemo(() => makeStyles(theme), [theme]);
+  const sheet = useAdminSheet();
   const insets = useSafeAreaInsets();
   const [logs, setLogs] = useState<AuditLogEntry[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -134,13 +135,21 @@ export default function AuditLogsScreen() {
           message: result.data,
         });
       } else {
-        Alert.alert('Export Failed', result.error || 'Unable to export logs');
+        sheet.notify({
+          tone: 'error',
+          title: "Couldn't export the audit log",
+          message: result.error || 'The export returned no data.',
+        });
       }
     } catch (err) {
       console.error('Export error:', err);
-      Alert.alert('Export Error', 'Failed to export audit logs');
+      sheet.notify({
+        tone: 'error',
+        title: "Couldn't export the audit log",
+        message: errorMessage(err, 'The export failed.'),
+      });
     }
-  }, [categoryFilter, severityFilter]);
+  }, [categoryFilter, severityFilter, sheet]);
 
   const showLogDetail = useCallback((log: AuditLogEntry) => {
     if (Platform.OS !== 'web') {

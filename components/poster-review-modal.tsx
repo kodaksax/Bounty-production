@@ -18,6 +18,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useHapticFeedback } from '../lib/haptic-feedback';
 import { analyticsService } from '../lib/services/analytics-service';
 import { approveAndRelease } from '../lib/services/completion-approval';
+import { RELEASE_HELD_TITLE, isReleaseUnderReview } from '../lib/services/release-review';
 import { completionService, type CompletionSubmission, type ProofItem } from '../lib/services/completion-service';
 import { ratingsService } from '../lib/services/ratings';
 import { useAppThemeContext } from '../lib/themes/AppThemeContext';
@@ -294,6 +295,10 @@ export function PosterReviewModal({
       return true;
     } catch (err) {
       console.error('Error approving completion:', err);
+      if (isReleaseUnderReview(err)) {
+        Alert.alert(RELEASE_HELD_TITLE, err.message);
+        return false;
+      }
       if ((err as { name?: unknown } | null)?.name === 'ApprovalNotRecordedError') {
         // The money moved; only recording the approval failed. Approving
         // again is safe (the release is idempotent), so the button stays.

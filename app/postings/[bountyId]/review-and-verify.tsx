@@ -21,6 +21,7 @@ import { bountyRequestService } from '../../../lib/services/bounty-request-servi
 import { bountyService } from '../../../lib/services/bounty-service';
 import { normalizeReadError } from '../../../lib/utils/read-error';
 import { approveAndRelease } from '../../../lib/services/completion-approval';
+import { RELEASE_HELD_TITLE, isReleaseUnderReview } from '../../../lib/services/release-review';
 import {
     completionService,
     type CompletionSubmission,
@@ -431,7 +432,9 @@ export default function ReviewAndVerifyScreen() {
       return true;
     } catch (err) {
       console.error('Error approving completion:', err);
-      if ((err as { name?: unknown } | null)?.name === 'ApprovalNotRecordedError') {
+      if (isReleaseUnderReview(err)) {
+        Alert.alert(RELEASE_HELD_TITLE, err.message);
+      } else if ((err as { name?: unknown } | null)?.name === 'ApprovalNotRecordedError') {
         // The money moved; only recording the approval failed
         // (completion-approval's ApprovalNotRecordedError).
         Alert.alert('Payment sent', (err as Error).message);

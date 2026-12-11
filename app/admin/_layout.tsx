@@ -12,8 +12,9 @@
 // screen rendered a navy header on a green body. Both now come from the app
 // theme, which also means the console follows light mode like the rest of the
 // product instead of being permanently dark green.
-import { Redirect, Stack, useRouter, useSegments } from 'expo-router';
+import { Redirect, Stack, usePathname, useRouter, useSegments } from 'expo-router';
 import React from 'react';
+import { AdminSheetProvider } from '../../components/admin/ConfirmSheet';
 import { AdminMfaRequired } from '../../components/admin/AdminMfaRequired';
 import { ScreenLoader } from '../../components/ui/screen-loader';
 import { useAppTheme } from '../../hooks/use-app-theme';
@@ -26,6 +27,7 @@ import { withReplayMask } from '../../components/replay-mask';
 function AdminLayout() {
   const { isAdmin, isLoading } = useAdmin();
   const { theme } = useAppTheme();
+  const pathname = usePathname();
   const router = useRouter();
   const segments = useSegments() as string[];
   // Ask the server once whether admin tools need an MFA step-up (SEC-05). Only
@@ -69,15 +71,20 @@ function AdminLayout() {
     );
   }
 
-  // Render admin screens if authorized
+  // Render admin screens if authorized. AdminSheetProvider owns the one
+  // confirm / choice sheet and the in-page notice banner every admin screen
+  // uses instead of React Native's Alert, which does nothing on web (FIN-10) and drops
+  // buttons past the third on Android (UX-04).
   return (
-    <Stack
-      screenOptions={{
-        headerShown: false,
-        contentStyle: { backgroundColor: theme.background },
-        animation: 'slide_from_right',
-      }}
-    />
+    <AdminSheetProvider routeKey={pathname}>
+      <Stack
+        screenOptions={{
+          headerShown: false,
+          contentStyle: { backgroundColor: theme.background },
+          animation: 'slide_from_right',
+        }}
+      />
+    </AdminSheetProvider>
   );
 }
 

@@ -17,7 +17,6 @@ import type { AppTheme } from '../../lib/themes/types';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   StyleSheet,
   Text,
   TextInput,
@@ -26,6 +25,8 @@ import {
 } from 'react-native';
 import { AdminCard } from '../../components/admin/AdminCard';
 import { AdminHeader } from '../../components/admin/AdminHeader';
+import { errorMessage, useAdminSheet, type SheetTargetRow } from '../../components/admin/ConfirmSheet';
+import { adminDataClient } from '../../lib/admin/adminDataClient';
 import { supabase } from '../../lib/supabase';
 import { KeyboardAwareScrollView } from '../../components/ui/keyboard-avoiding';
 import { v4 as uuidv4 } from 'uuid';
@@ -93,6 +94,7 @@ export default function AdminWithdrawalRecoveryScreen() {
   const [runningReconciliation, setRunningReconciliation] = useState(false);
 
   const [log, setLog] = useState<AdminActionLogEntry[]>([]);
+  const sheet = useAdminSheet();
   const [loadingLog, setLoadingLog] = useState(false);
 
   const loadLog = useCallback(async () => {
@@ -112,225 +114,264 @@ export default function AdminWithdrawalRecoveryScreen() {
     loadLog();
   }, [loadLog]);
 
-  const submitForceRetry = () => {
+  const missing = (message: string) =>
+    sheet.notify({ tone: 'error', title: 'Missing information', message });
+
+  const submitForceRetry = async () => {
     if (!retryTransactionId.trim() || !retryReason.trim()) {
-      Alert.alert('Missing information', 'Transaction ID and reason are both required.');
+      missing('Transaction ID and reason are both required.');
       return;
     }
-    Alert.alert(
-      'Force-retry this withdrawal?',
-      'This bypasses the 3-attempt client cap and will attempt a real Stripe transfer using this hunter’s current balance and payout destination. Only do this after confirming the underlying issue is resolved.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Force Retry',
-          style: 'destructive',
-          onPress: async () => {
-            setRetrying(true);
-            try {
-              const data = await callAdminWithdrawals({
-                action: 'force_retry',
-                transactionId: retryTransactionId.trim(),
-                reason: retryReason.trim(),
-              });
-              Alert.alert('Retry submitted', `Transfer ${data.transferId} created.`);
-              setRetryTransactionId('');
-              setRetryReason('');
-              loadLog();
-            } catch (err) {
-              Alert.alert('Retry failed', err instanceof Error ? err.message : 'Unknown error');
-            } finally {
-              setRetrying(false);
-            }
-          },
-        },
-      ]
-    );
+    const ok = await sheet.confirm({
+      title: 'Force-retry this withdrawal?',
+      body: 'This bypasses the 3-attempt cap and attempts a real Stripe transfer using the helper’s current balance and payout destination. Only do this after confirming the underlying issue is resolved.',
+      target: [
+        { label: 'Withdrawal', value: retryTransactionId.trim(), mono: true },
+        { label: 'Reason', value: retryReason.trim() },
+        { label: 'Result', value: 'A new Stripe transfer', tone: 'warning' },
+      ],
+      confirmLabel: 'Force retry',
+      destructive: true,
+      typedPhrase: 'RETRY',
+    });
+    if (!ok) return;
+    setRetrying(true);
+    try {
+      const data = await callAdminWithdrawals({
+        action: 'force_retry',
+        transactionId: retryTransactionId.trim(),
+        reason: retryReason.trim(),
+      });
+      sheet.notify({ tone: 'success', title: 'Retry submitted', message: `Transfer ${data.transferId} created.` });
+      setRetryTransactionId('');
+      setRetryReason('');
+      loadLog();
+    } catch (err) {
+      sheet.notify({ tone: 'error', title: 'Retry failed', message: errorMessage(err, 'Unknown error') });
+    } finally {
+      setRetrying(false);
+    }
   };
 
-  const submitAdjustment = () => {
+  const submitAdjustment = async () => {
     const amountNum = Number(adjustAmount);
     if (!adjustUserId.trim() || !adjustReason.trim() || !Number.isFinite(amountNum) || amountNum === 0) {
-      Alert.alert(
-        'Missing information',
-        'User ID, a non-zero amount, and a reason are all required. Use a negative amount to debit.'
-      );
+      missing('User ID, a non-zero amount, and a reason are all required. Use a negative amount to debit.');
       return;
     }
-    Alert.alert(
-      'Apply manual balance adjustment?',
-      `This will ${amountNum > 0 ? 'credit' : 'debit'} $${Math.abs(amountNum).toFixed(2)} on this user's balance immediately${
-        adjustWithdrawable ? ', as money they can cash out' : ', as money they can only spend in the app'
-      }. This is a real, audited financial action.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Apply',
-          style: 'destructive',
-          onPress: async () => {
-            setAdjusting(true);
-            const fingerprint = [
-              adjustUserId.trim(),
-              amountNum,
-              adjustReason.trim(),
-              adjustRelatedTx.trim(),
-              adjustBountyId.trim(),
-              adjustWithdrawable,
-            ].join('|');
-            if (adjustmentKeyRef.current?.fingerprint !== fingerprint) {
-              adjustmentKeyRef.current = { fingerprint, key: `admin-adj-${uuidv4()}` };
+    const userId = adjustUserId.trim();
+    // Name the account before money moves on it. If the read fails, say so;
+    // the server still checks the id.
+    let who = `${userId} (couldn't check name)`;
+    let balanceNow = "Couldn't check";
+    try {
+      const profile = await adminDataClient.fetchAdminUserById(userId);
+      if (profile) {
+        who = `@${profile.username}`;
+        balanceNow = `$${Number(profile.balance ?? 0).toFixed(2)}`;
+      } else {
+        who = `${userId} (no account found)`;
+      }
+    } catch {
+      /* keep the "couldn't check" wording */
+    }
+    const credit = amountNum > 0;
+    const magnitude = Math.abs(amountNum).toFixed(2);
+    const target: SheetTargetRow[] = [
+      { label: 'Account', value: who },
+      { label: 'Account id', value: userId, mono: true },
+      { label: 'Balance now', value: balanceNow },
+      { label: credit ? 'Credit' : 'Debit', value: `$${magnitude}`, tone: credit ? 'success' : 'danger' },
+      {
+        label: 'Kind',
+        value: adjustWithdrawable ? 'Can be cashed out' : 'Spend in the app only',
+      },
+    ];
+    if (adjustRelatedTx.trim()) target.push({ label: 'Related transaction', value: adjustRelatedTx.trim(), mono: true });
+    if (adjustBountyId.trim()) target.push({ label: 'Bounty', value: adjustBountyId.trim(), mono: true });
+    target.push({ label: 'Reason', value: adjustReason.trim() });
+    const ok = await sheet.confirm({
+      title: 'Apply a manual balance adjustment?',
+      body: `This will ${credit ? 'credit' : 'debit'} $${magnitude} on this balance immediately. It is a real, audited financial action.`,
+      target,
+      confirmLabel: credit ? `Credit $${magnitude}` : `Debit $${magnitude}`,
+      destructive: true,
+      // Typing the signed amount catches a wrong sign or a slipped digit.
+      typedPhrase: credit ? magnitude : `-${magnitude}`,
+    });
+    if (!ok) return;
+    setAdjusting(true);
+    const fingerprint = [
+      userId,
+      amountNum,
+      adjustReason.trim(),
+      adjustRelatedTx.trim(),
+      adjustBountyId.trim(),
+      adjustWithdrawable,
+    ].join('|');
+    if (adjustmentKeyRef.current?.fingerprint !== fingerprint) {
+      adjustmentKeyRef.current = { fingerprint, key: `admin-adj-${uuidv4()}` };
+    }
+    try {
+      const data = await callAdminWithdrawals({
+        action: 'manual_adjustment',
+        userId,
+        amount: amountNum,
+        reason: adjustReason.trim(),
+        relatedTransactionId: adjustRelatedTx.trim() || undefined,
+        bountyId: adjustBountyId.trim() || undefined,
+        idempotencyKey: adjustmentKeyRef.current.key,
+        withdrawable: adjustWithdrawable,
+      });
+      adjustmentKeyRef.current = null;
+      const balance = `$${Number(data.newBalance).toFixed(2)}`;
+      sheet.notify(
+        data.replayed
+          ? {
+              tone: 'info',
+              title: 'Already applied',
+              message: `This adjustment was already recorded, so it was not applied again. Balance: ${balance}`,
             }
-            try {
-              const data = await callAdminWithdrawals({
-                action: 'manual_adjustment',
-                userId: adjustUserId.trim(),
-                amount: amountNum,
-                reason: adjustReason.trim(),
-                relatedTransactionId: adjustRelatedTx.trim() || undefined,
-                bountyId: adjustBountyId.trim() || undefined,
-                idempotencyKey: adjustmentKeyRef.current.key,
-                withdrawable: adjustWithdrawable,
-              });
-              adjustmentKeyRef.current = null;
-              const balance = `$${Number(data.newBalance).toFixed(2)}`;
-              Alert.alert(
-                data.replayed ? 'Already applied' : 'Adjustment applied',
-                data.replayed
-                  ? `This adjustment was already recorded, so it was not applied again. Balance: ${balance}`
-                  : `New balance: ${balance}`
-              );
-              setAdjustUserId('');
-              setAdjustAmount('');
-              setAdjustReason('');
-              setAdjustRelatedTx('');
-              setAdjustBountyId('');
-              setAdjustWithdrawable(false);
-              loadLog();
-            } catch (err) {
-              // The key is kept on purpose: retrying this same adjustment is safe.
-              Alert.alert(
-                'Adjustment not applied',
-                `${err instanceof Error ? err.message : 'Unknown error'}\n\nIf the request timed out it may still have gone through. Retrying this same adjustment is safe: it will not be applied twice.`
-              );
-            } finally {
-              setAdjusting(false);
-            }
-          },
-        },
-      ]
-    );
+          : { tone: 'success', title: 'Adjustment applied', message: `${who}: new balance ${balance}` }
+      );
+      setAdjustUserId('');
+      setAdjustAmount('');
+      setAdjustReason('');
+      setAdjustRelatedTx('');
+      setAdjustBountyId('');
+      setAdjustWithdrawable(false);
+      loadLog();
+    } catch (err) {
+      // The key is kept on purpose: retrying this same adjustment is safe.
+      sheet.notify({
+        tone: 'error',
+        title: 'Adjustment not applied',
+        message: `${errorMessage(err, 'Unknown error')}\n\nIf the request timed out it may still have gone through. Retrying this same adjustment is safe: it will not be applied twice.`,
+      });
+    } finally {
+      setAdjusting(false);
+    }
   };
 
-  const submitMarkExternallySettled = () => {
+  const submitMarkExternallySettled = async () => {
     if (!settleTransactionId.trim() || !settleReason.trim()) {
-      Alert.alert('Missing information', 'Transaction ID and reason are both required.');
+      missing('Transaction ID and reason are both required.');
       return;
     }
     if (!settleConfirmed) {
-      Alert.alert(
-        'Confirmation required',
-        "Check the box confirming you've verified in the Stripe Dashboard that no payout has landed for this withdrawal before marking it externally settled."
-      );
+      sheet.notify({
+        tone: 'error',
+        title: 'Confirmation required',
+        message:
+          "Tick the box confirming you've checked in the Stripe Dashboard that no payout has landed for this withdrawal.",
+      });
       return;
     }
     const adjustmentNum = settleBalanceAdjustment.trim() ? Number(settleBalanceAdjustment) : 0;
     if (settleBalanceAdjustment.trim() && !Number.isFinite(adjustmentNum)) {
-      Alert.alert('Invalid amount', 'Balance adjustment must be a number, or leave it blank for no adjustment.');
+      sheet.notify({
+        tone: 'error',
+        title: 'Invalid amount',
+        message: 'Balance adjustment must be a number, or leave it blank for no adjustment.',
+      });
       return;
     }
-    Alert.alert(
-      'Mark as externally settled?',
-      'This permanently marks the withdrawal as paid outside the app (status: manually_paid) and prevents it from ever being retried or refunded automatically. Only do this after confirming in Stripe that no payout has landed.',
-      [
-        { text: 'Cancel', style: 'cancel' },
+    const ok = await sheet.confirm({
+      title: 'Mark as paid outside the app?',
+      body: 'This permanently marks the withdrawal as paid outside the app (status: manually_paid). It will never be retried or refunded automatically. Only do this after confirming in Stripe that no payout has landed.',
+      target: [
+        { label: 'Withdrawal', value: settleTransactionId.trim(), mono: true },
+        { label: 'Becomes', value: 'manually_paid', tone: 'danger' },
         {
-          text: 'Mark Settled',
-          style: 'destructive',
-          onPress: async () => {
-            setSettling(true);
-            try {
-              const data = await callAdminWithdrawals({
-                action: 'mark_externally_settled',
-                transactionId: settleTransactionId.trim(),
-                reason: settleReason.trim(),
-                note: settleNote.trim() || undefined,
-                confirmedNoStripePayout: true,
-                balanceAdjustment: adjustmentNum || undefined,
-              });
-              Alert.alert(
-                data.alreadySettled ? 'Already settled' : 'Marked as settled',
-                data.alreadySettled
-                  ? 'This transaction was already marked manually_paid — no changes made.'
-                  : `Transaction ${data.transactionId} is now manually_paid.`
-              );
-              setSettleTransactionId('');
-              setSettleReason('');
-              setSettleNote('');
-              setSettleBalanceAdjustment('');
-              setSettleConfirmed(false);
-              loadLog();
-            } catch (err) {
-              Alert.alert('Failed', err instanceof Error ? err.message : 'Unknown error');
-            } finally {
-              setSettling(false);
-            }
-          },
+          label: 'Balance adjustment',
+          value: adjustmentNum ? `${adjustmentNum > 0 ? '+' : '-'}$${Math.abs(adjustmentNum).toFixed(2)}` : 'None',
         },
-      ]
-    );
+        { label: 'Reason', value: settleReason.trim() },
+      ],
+      confirmLabel: 'Mark settled',
+      destructive: true,
+      typedPhrase: 'SETTLED',
+    });
+    if (!ok) return;
+    setSettling(true);
+    try {
+      const data = await callAdminWithdrawals({
+        action: 'mark_externally_settled',
+        transactionId: settleTransactionId.trim(),
+        reason: settleReason.trim(),
+        note: settleNote.trim() || undefined,
+        confirmedNoStripePayout: true,
+        balanceAdjustment: adjustmentNum || undefined,
+      });
+      sheet.notify(
+        data.alreadySettled
+          ? { tone: 'info', title: 'Already settled', message: 'This transaction was already marked manually_paid. No changes made.' }
+          : { tone: 'success', title: 'Marked as settled', message: `Transaction ${data.transactionId} is now manually_paid.` }
+      );
+      setSettleTransactionId('');
+      setSettleReason('');
+      setSettleNote('');
+      setSettleBalanceAdjustment('');
+      setSettleConfirmed(false);
+      loadLog();
+    } catch (err) {
+      sheet.notify({ tone: 'error', title: "Couldn't mark as settled", message: errorMessage(err, 'Unknown error') });
+    } finally {
+      setSettling(false);
+    }
   };
 
-  const submitReverseTransfer = () => {
+  const submitReverseTransfer = async () => {
     if (!reverseTransactionId.trim() || !reverseReason.trim()) {
-      Alert.alert('Missing information', 'Transaction ID and reason are both required.');
+      missing('Transaction ID and reason are both required.');
       return;
     }
-    Alert.alert(
-      'Reverse the Stripe transfer?',
-      'This pulls the funds back from the hunter’s connected-account Stripe balance to the platform, preventing a future automatic payout. Only works on a transaction already marked manually_paid — use "Mark Withdrawal as Externally Settled" first. This is a real, irreversible-from-here Stripe action.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Reverse Transfer',
-          style: 'destructive',
-          onPress: async () => {
-            setReversing(true);
-            try {
-              const data = await callAdminWithdrawals({
-                action: 'reverse_transfer',
-                transactionId: reverseTransactionId.trim(),
-                reason: reverseReason.trim(),
-              });
-              Alert.alert(
-                data.alreadyReversed ? 'Already reversed' : 'Transfer reversed',
-                data.alreadyReversed
-                  ? 'This transfer was already reversed — no changes made.'
-                  : `Reversal ${data.reversalId} created.`
-              );
-              setReverseTransactionId('');
-              setReverseReason('');
-              loadLog();
-            } catch (err) {
-              Alert.alert('Reversal failed', err instanceof Error ? err.message : 'Unknown error');
-            } finally {
-              setReversing(false);
-            }
-          },
-        },
-      ]
-    );
+    const ok = await sheet.confirm({
+      title: 'Reverse the Stripe transfer?',
+      body: 'This pulls the funds back from the helper’s connected-account Stripe balance to the platform, preventing a future automatic payout. Only works on a transaction already marked manually_paid: use "Mark Withdrawal as Externally Settled" first. This is a real Stripe action that cannot be undone from here.',
+      target: [
+        { label: 'Withdrawal', value: reverseTransactionId.trim(), mono: true },
+        { label: 'Money moves', value: 'Helper’s Stripe balance → platform', tone: 'danger' },
+        { label: 'Reason', value: reverseReason.trim() },
+      ],
+      confirmLabel: 'Reverse transfer',
+      destructive: true,
+      typedPhrase: 'REVERSE',
+    });
+    if (!ok) return;
+    setReversing(true);
+    try {
+      const data = await callAdminWithdrawals({
+        action: 'reverse_transfer',
+        transactionId: reverseTransactionId.trim(),
+        reason: reverseReason.trim(),
+      });
+      sheet.notify(
+        data.alreadyReversed
+          ? { tone: 'info', title: 'Already reversed', message: 'This transfer was already reversed. No changes made.' }
+          : { tone: 'success', title: 'Transfer reversed', message: `Reversal ${data.reversalId} created.` }
+      );
+      setReverseTransactionId('');
+      setReverseReason('');
+      loadLog();
+    } catch (err) {
+      sheet.notify({ tone: 'error', title: 'Reversal failed', message: errorMessage(err, 'Unknown error') });
+    } finally {
+      setReversing(false);
+    }
   };
 
   const runReconciliationNow = async () => {
     setRunningReconciliation(true);
     try {
       const data = await callAdminWithdrawals({ action: 'run_reconciliation' });
-      Alert.alert(
-        'Reconciliation run complete',
-        `${data.findingCountThisRun} new finding(s) this run. ${data.unacknowledgedFindings?.length ?? 0} total unacknowledged.`
-      );
+      sheet.notify({
+        tone: 'success',
+        title: 'Reconciliation run complete',
+        message: `${data.findingCountThisRun} new finding(s) this run. ${data.unacknowledgedFindings?.length ?? 0} total unacknowledged.`,
+      });
     } catch (err) {
-      Alert.alert('Reconciliation failed', err instanceof Error ? err.message : 'Unknown error');
+      sheet.notify({ tone: 'error', title: 'Reconciliation failed', message: errorMessage(err, 'Unknown error') });
     } finally {
       setRunningReconciliation(false);
     }

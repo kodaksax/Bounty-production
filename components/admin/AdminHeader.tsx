@@ -2,13 +2,14 @@
 import { MaterialIcons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import React, { useCallback } from 'react';
-import { Alert, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppTheme } from '../../hooks/use-app-theme';
 import { useAdmin } from '../../lib/admin-context';
 import { ROUTES } from '../../lib/routes';
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext';
 import { withAlpha } from '../../lib/utils';
+import { useAdminSheet } from './ConfirmSheet';
 
 interface AdminHeaderProps {
   title: string;
@@ -37,25 +38,20 @@ export function AdminHeader({
   const { theme } = useAppTheme();
   const { setAdminTabEnabled } = useAdmin();
 
-  const handleExitAdmin = useCallback(() => {
-    Alert.alert(
-      'Hide Admin Tab',
-      'Hide the admin tab and return to the main app? You can re-enable it from Settings.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Hide',
-          style: 'default',
-          onPress: async () => {
-            await setAdminTabEnabled(false);
-            try {
-              router.replace(ROUTES.TABS.BOUNTY_APP);
-            } catch {}
-          },
-        },
-      ]
-    );
-  }, [setAdminTabEnabled]);
+  const sheet = useAdminSheet();
+
+  const handleExitAdmin = useCallback(async () => {
+    const ok = await sheet.confirm({
+      title: 'Hide the admin tab?',
+      body: 'You go back to the main app. You can turn the admin tab on again from Settings.',
+      confirmLabel: 'Hide',
+    });
+    if (!ok) return;
+    await setAdminTabEnabled(false);
+    try {
+      router.replace(ROUTES.TABS.BOUNTY_APP);
+    } catch {}
+  }, [setAdminTabEnabled, sheet]);
 
   // Deep-link safe back: pop when there is history, otherwise navigate to the
   // declared parent (or the admin dashboard) so the operator is never stranded.

@@ -16,9 +16,10 @@
 import { MaterialIcons } from '@expo/vector-icons';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useRef, useState } from 'react';
-import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { AdminAttachmentGallery } from '../../../../components/admin/AdminAttachmentGallery';
 import { AdminHeader } from '../../../../components/admin/AdminHeader';
+import { errorMessage, useAdminSheet, type SheetTargetRow } from '../../../../components/admin/ConfirmSheet';
 import { AdminStatusBadge } from '../../../../components/admin/AdminStatusBadge';
 import {
   AdminBadge,
@@ -148,6 +149,7 @@ export default function AdminBountyDetailScreen() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [pendingAction, setPendingAction] = useState<string | null>(null);
+  const sheet = useAdminSheet();
 
   // Only the newest load may write state, so a slow response from an earlier
   // focus cannot put a settled hold back on screen.
@@ -235,11 +237,18 @@ export default function AdminBountyDetailScreen() {
           // patching a status in locally, so the financial summary below
           // reflects the refund too.
           await loadBounty();
-          Alert.alert(
-            'Cancellation approved',
+          sheet.notify(
             result.refundApplied && result.refundAmount != null
-              ? `The bounty is cancelled and $${result.refundAmount.toFixed(2)} was refunded to the poster's wallet.`
-              : 'The bounty is cancelled. There was no escrow left to refund — check Transactions if you expected one.'
+              ? {
+                  tone: 'success',
+                  title: 'Cancellation approved',
+                  message: `The job is cancelled and $${result.refundAmount.toFixed(2)} was refunded to the poster's wallet.`,
+                }
+              : {
+                  tone: 'warning',
+                  title: 'Cancellation approved, nothing refunded',
+                  message: 'The job is cancelled. There was no escrow left to refund. Check Transactions if you expected one.',
+                }
           );
           return;
         }
@@ -251,46 +260,83 @@ export default function AdminBountyDetailScreen() {
           `Admin console: ${label} (${bounty.status} -> ${next})`
         );
         setBounty(updated);
-        Alert.alert('Status updated', `This bounty is now "${next.replace(/_/g, ' ')}".`);
+        sheet.notify({
+          tone: 'success',
+          title: 'Status updated',
+          message: `This job is now "${next.replace(/_/g, ' ')}".`,
+        });
       } catch (err) {
         // No optimistic write happened, so there is nothing to roll back —
         // the record on screen is still the server's last known state.
-        Alert.alert(
-          'Update failed',
-          err instanceof Error ? err.message : 'The status could not be changed.'
-        );
-        if (err instanceof AdminModerationError && err.code === 'BOUNTY_NOT_FOUND') {
+        const gone = err instanceof AdminModerationError && err.code === 'BOUNTY_NOT_FOUND';
+        sheet.notify({
+          tone: 'error',
+          title: 'Update failed',
+          message: errorMessage(err, 'The status could not be changed.'),
+          keepOnNavigate: gone,
+        });
+        if (gone) {
           router.back();
         }
       } finally {
         setPendingAction(null);
       }
     },
-    [bounty, pendingAction, router, loadBounty]
+    [bounty, pendingAction, router, loadBounty, sheet]
+  );
+
+  /** Who and what a bounty action is about: the job, its poster, its money. */
+  const bountyTarget = useCallback(
+    (becomes?: { label: string; danger?: boolean }): SheetTargetRow[] => {
+      if (!bounty) return [];
+      const rows: SheetTargetRow[] = [
+        { label: 'Job', value: bounty.title },
+        { label: 'Poster', value: bounty.posterUsername ? `@${bounty.posterUsername}` : 'Account deleted' },
+        { label: 'Amount', value: bounty.isForHonor ? 'For honor' : formatMoney(bounty.amount) },
+        { label: 'Now', value: bounty.status.replace(/_/g, ' ') },
+      ];
+      if (becomes) {
+        rows.push({ label: 'Becomes', value: becomes.label, tone: becomes.danger ? 'danger' : 'default' });
+      }
+      return rows;
+    },
+    [bounty]
   );
 
   const confirmStatusChange = useCallback(
-    (transition: Transition) => {
+    async (transition: Transition) => {
       if (!bounty) return;
-      const escrowNote = transition.settlesEscrow
-        ? "This cancels the bounty AND refunds the full escrowed amount to the poster's wallet. This moves real money and cannot be undone here."
-        : `This changes the bounty's lifecycle state to "${transition.status.replace(/_/g, ' ')}". It does not move any money, so it is refused while the bounty still holds escrow: settle that first through the cancellation approval or the dispute.`;
-      Alert.alert(
-        transition.destructive ? `${transition.label}?` : 'Change status',
-        transition.destructive
-          ? escrowNote
-          : `Change this bounty's status to "${transition.status.replace(/_/g, ' ')}"?`,
-        [
-          { text: 'Cancel', style: 'cancel' },
-          {
-            text: transition.label,
-            style: transition.destructive ? 'destructive' : 'default',
-            onPress: () => void applyStatus(transition.status, transition.settlesEscrow),
-          },
-        ]
-      );
+      const nextLabel = transition.status.replace(/_/g, ' ');
+      const target = bountyTarget({ label: nextLabel, danger: transition.destructive });
+      if (transition.settlesEscrow) {
+        // Held money, named. A failed read says so instead of showing $0.
+        const held = financial
+          ? formatMoney(
+              Math.max(
+                0,
+                Number(financial.escrowAmount ?? 0) -
+                  Number(financial.releaseAmount ?? 0) -
+                  Number(financial.refundAmount ?? 0)
+              )
+            )
+          : "Couldn't check escrow";
+        target.push({ label: 'Refund to poster', value: held, tone: 'warning' });
+      }
+      const ok = await sheet.confirm({
+        title: transition.destructive ? `${transition.label}?` : 'Change status?',
+        body: transition.settlesEscrow
+          ? "This cancels the job AND refunds the escrow to the poster's wallet. This moves real money and cannot be undone here."
+          : transition.destructive
+            ? `This changes the job's state to "${nextLabel}". It does not move any money, so it is refused while the job still holds escrow: settle that first through the cancellation approval or the dispute.`
+            : `Change this job's status to "${nextLabel}"?`,
+        target,
+        confirmLabel: transition.label,
+        destructive: transition.destructive,
+        typedPhrase: transition.settlesEscrow ? 'REFUND' : undefined,
+      });
+      if (ok) void applyStatus(transition.status, transition.settlesEscrow);
     },
-    [bounty, applyStatus]
+    [bounty, applyStatus, sheet, bountyTarget, financial]
   );
 
   const executeRemove = useCallback(
@@ -329,61 +375,67 @@ export default function AdminBountyDetailScreen() {
         }
 
         const alreadyRemoved = result.status === 'already_removed';
-        Alert.alert(
-          warnFailed ? 'Removed, warning failed' : alreadyRemoved ? 'Already removed' : 'Bounty removed',
-          warnFailed
-            ? `The bounty was removed, but the warning to the poster failed: ${warnFailed}`
+        // Reported on the screen the operator goes back to.
+        sheet.notify({
+          tone: warnFailed ? 'warning' : alreadyRemoved ? 'info' : 'success',
+          title: warnFailed ? 'Removed, warning failed' : alreadyRemoved ? 'Already removed' : 'Job removed',
+          message: warnFailed
+            ? `"${bounty.title}" was removed, but the warning to the poster failed: ${warnFailed}`
             : alreadyRemoved
-              ? 'This bounty was already removed — likely by another admin session. No changes were needed.'
+              ? `"${bounty.title}" was already removed, likely by another admin session. No changes were needed.`
               : warnPoster
-                ? 'The bounty has been removed and a warning was sent to the poster.'
-                : 'The bounty has been removed.',
-          [{ text: 'OK', onPress: () => router.back() }]
-        );
+                ? `"${bounty.title}" was removed and a warning was sent to the poster.`
+                : `"${bounty.title}" was removed.`,
+          keepOnNavigate: true,
+        });
+        router.back();
       } catch (err) {
         // AdminModerationError carries a safe, specific message per failure
         // mode (not admin / bounty gone / DB error); anything else falls back
         // to a generic message rather than leaking raw error text.
-        const message =
-          err instanceof AdminModerationError || err instanceof Error
-            ? err.message
-            : 'The bounty could not be removed.';
-        Alert.alert('Removal failed', message);
+        const gone = err instanceof AdminModerationError && err.code === 'BOUNTY_NOT_FOUND';
+        sheet.notify({
+          tone: 'error',
+          title: 'Removal failed',
+          message: errorMessage(err, 'The bounty could not be removed.'),
+          keepOnNavigate: gone,
+        });
         // A genuinely missing bounty means this screen's own record is
         // stale — nothing left here to act on.
-        if (err instanceof AdminModerationError && err.code === 'BOUNTY_NOT_FOUND') {
+        if (gone) {
           router.back();
         }
       } finally {
         setPendingAction(null);
       }
     },
-    [bounty, pendingAction, router]
+    [bounty, pendingAction, router, sheet]
   );
 
-  const handleRemove = useCallback(() => {
+  const handleRemove = useCallback(async () => {
     if (!bounty) return;
-    Alert.alert('Remove Bounty', 'Select the reason for removal:', [
-      ...VIOLATION_OPTIONS.map(({ label, value }) => ({
-        text: label,
-        onPress: () =>
-          Alert.alert(
-            'Confirm removal',
-            `Remove this bounty for "${label}"? It will be archived and hidden from the marketplace.`,
-            [
-              { text: 'Cancel', style: 'cancel' as const },
-              { text: 'Remove + warn poster', onPress: () => void executeRemove(value, label, true) },
-              {
-                text: 'Remove only',
-                style: 'destructive' as const,
-                onPress: () => void executeRemove(value, label, false),
-              },
-            ]
-          ),
-      })),
-      { text: 'Cancel', style: 'cancel' as const },
-    ]);
-  }, [bounty, executeRemove]);
+    const becomes = { label: 'Removed (archived, hidden from the marketplace)', danger: true };
+    const violation = await sheet.choose<ViolationType>({
+      title: 'Remove this job?',
+      body: 'Choose the reason for removal.',
+      target: bountyTarget(becomes),
+      options: VIOLATION_OPTIONS.map(({ label, value }) => ({ label, value })),
+    });
+    if (violation == null) return;
+    const label = VIOLATION_OPTIONS.find((o) => o.value === violation)?.label ?? violation;
+    // Three outcomes plus Cancel: the old Android alert could not show all of them.
+    const how = await sheet.choose<'warn' | 'only'>({
+      title: 'Confirm removal',
+      body: `Remove this job for "${label}"? It will be archived and hidden from the marketplace.`,
+      target: [...bountyTarget(becomes), { label: 'Reason', value: label }],
+      options: [
+        { value: 'warn', label: 'Remove and warn the poster', destructive: true },
+        { value: 'only', label: 'Remove only', destructive: true },
+      ],
+    });
+    if (how == null) return;
+    void executeRemove(violation, label, how === 'warn');
+  }, [bounty, executeRemove, sheet, bountyTarget]);
 
   if (isLoading) {
     return (

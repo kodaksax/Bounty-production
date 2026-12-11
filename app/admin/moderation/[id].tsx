@@ -9,9 +9,10 @@
 import { MaterialIcons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { AdminAttachmentGallery } from '../../../components/admin/AdminAttachmentGallery';
 import { AdminHeader } from '../../../components/admin/AdminHeader';
+import { errorMessage, useAdminSheet } from '../../../components/admin/ConfirmSheet';
 import {
   AdminBadge,
   AdminButton,
@@ -98,6 +99,7 @@ export default function ModerationDetailScreen() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const sheet = useAdminSheet();
   // The moderation RPC doesn't return attachments, and a moderator deciding
   // whether to hide or remove a listing has to be able to see its photos.
   // Best-effort: a failed read shows "No photos" rather than blocking review.
@@ -153,31 +155,49 @@ export default function ModerationDetailScreen() {
           return load();
         })
         .catch((err) => {
-          Alert.alert('Action failed', err instanceof Error ? err.message : 'Could not apply the change.');
+          sheet.notify({
+            tone: 'error',
+            title: "Couldn't apply the change",
+            message: errorMessage(err, 'Could not apply the change.'),
+          });
         })
         .finally(() => setBusy(false));
     },
-    [bountyId, detail, load]
+    [bountyId, detail, load, sheet]
   );
 
   const promptAction = useCallback(
-    (target: AdminModerationState) => {
+    async (target: AdminModerationState) => {
       const meta = ACTION_META[target];
       const reasons = REASONS[target] ?? ['Reviewed'];
-      Alert.alert(
-        meta.label,
-        target === 'hidden' || target === 'removed'
-          ? `Choose a reason. This takes the listing out of the marketplace${
-              target === 'removed' ? ' (status → deleted).' : ' (status → archived).'
-            }`
+      const takesDown = target === 'hidden' || target === 'removed';
+      const poster = detail?.poster;
+      // Every reason is reachable: the old Android alert showed only three
+      // buttons, so the remove reasons lost options and Cancel (UX-04).
+      const reason = await sheet.choose<string>({
+        title: meta.label,
+        body: takesDown
+          ? 'Choose a reason. This takes the listing out of the marketplace.'
           : 'Choose a reason for the audit log.',
-        [
-          ...reasons.map((r) => ({ text: r, onPress: () => runTransition(target, r) })),
-          { text: 'Cancel', style: 'cancel' as const },
-        ]
-      );
+        target: [
+          { label: 'Listing', value: detail?.bounty.title ?? 'Unknown listing' },
+          {
+            label: 'Poster',
+            value: poster ? `@${poster.username ?? poster.displayName ?? poster.id}` : 'Account deleted',
+          },
+          {
+            label: 'Becomes',
+            value: takesDown
+              ? `${stateLabel(target)} (job status → ${target === 'removed' ? 'deleted' : 'archived'})`
+              : stateLabel(target),
+            tone: takesDown ? 'danger' : 'default',
+          },
+        ],
+        options: reasons.map((r) => ({ value: r, label: r, destructive: target === 'removed' })),
+      });
+      if (reason != null) runTransition(target, reason);
     },
-    [runTransition]
+    [runTransition, sheet, detail]
   );
 
   if (isLoading) {
