@@ -350,6 +350,16 @@ export function classifyRelease(httpStatus: number, body: Record<string, unknown
   if (httpStatus === 200 && body?.released === true) {
     return { ok: true, outcome: 'paid', httpStatus: 200, needsSupport: false, message: 'Thank you — you confirmed the job and your hunter has been paid.' }
   }
+  // Held for review: also status 'release_pending', but nothing has been sent.
+  if (code === 'release_under_review' || code === 'release_review_rejected') {
+    return {
+      ok: true,
+      outcome: 'support_will_finish',
+      httpStatus: 200,
+      needsSupport: code === 'release_review_rejected',
+      message: 'Thank you — you confirmed the job. Our team checks some payments before they go out, and this is one of them. Your money stays held until then.',
+    }
+  }
   if ((httpStatus === 200 || httpStatus === 409) && status === 'release_pending') {
     return { ok: true, outcome: 'payment_on_its_way', httpStatus: 200, needsSupport: false, message: 'Thank you — you confirmed the job. Payment to your hunter is on its way.' }
   }

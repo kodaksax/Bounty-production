@@ -12,6 +12,7 @@ import { FINANCIAL_API_BASE_URL } from './config/api';
 import { API_TIMEOUTS } from './config/network';
 import { bountyPaymentsService } from './services/bounty-payments-service';
 import { bountyService } from './services/bounty-service';
+import { ReleaseUnderReviewError, isReleaseHeldCode, isReleaseUnderReview } from './services/release-review';
 import { paymentService } from './services/payment-service';
 import { logClientError } from './services/monitoring';
 import { supabase } from './supabase';
@@ -1029,7 +1030,12 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         // idempotency key. The server branches on the bounty's own
         // payment_architecture_version.
         if (isPhase2Bounty(bountyData) || isV3Bounty(bountyData)) {
-          const result = await bountyPaymentsService.releaseBountyPayment(bountyIdStr, hunterId);
+          const result = await bountyPaymentsService
+            .releaseBountyPayment(bountyIdStr, hunterId)
+            .catch((err: { code?: string; message?: string }) => {
+              if (isReleaseHeldCode(err?.code)) throw new ReleaseUnderReviewError(err.message);
+              throw err;
+            });
           // v3 settles asynchronously: /release returns 'release_pending' and
           // only the transfer.created webhook makes it 'released'. Treating
           // that as failure would tell the poster the payout broke when it is
@@ -1159,6 +1165,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             const settlementType =
               typeof errData.settlementType === 'string' ? errData.settlementType : undefined;
 
+            // Held for review: nothing was sent. Say so rather than "failed".
+            if (isReleaseHeldCode(errCode)) {
+              throw new ReleaseUnderReviewError(
+                typeof errData.error === 'string' ? errData.error : undefined
+              );
+            }
+
             // 409 duplicate release — the release is already settled or in progress (idempotent success).
             if (
               response.status === 409 &&
@@ -1285,6 +1298,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
         return true;
       } catch (error) {
+        // The screens tell the poster what is happening; `false` would not.
+        if (isReleaseUnderReview(error)) throw error;
         console.error('Error releasing funds:', error);
         // The caller only sees `false`; record why, so a release that fails
         // before any request is sent is still diagnosable from client_logs.

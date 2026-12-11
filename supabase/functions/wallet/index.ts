@@ -26,6 +26,14 @@ import {
     type ReleaseBountyLookupClient,
 } from '../_shared/release-authorization.ts';
 import {
+    approveReleaseReview,
+    checkRefundNotHeld,
+    checkReleaseHold,
+    finishReviewedRelease,
+    type HoldLookupClient,
+    type HoldRpcClient,
+} from '../_shared/release-hold.ts';
+import {
     deriveSettlementState,
     describeSettlement,
     type SettlementState,
@@ -1090,6 +1098,14 @@ Deno.serve(async (req: Request) => {
           );
         }
 
+        // A release held for review (or rejected) keeps the escrow where it is;
+        // otherwise the pair could cancel and take the money back out.
+        const holdOnRefund = await checkRefundNotHeld(
+          supabase as unknown as HoldLookupClient,
+          bountyId
+        );
+        if (!holdOnRefund.ok) return jsonResponse(holdOnRefund.body, holdOnRefund.status);
+
         // Escrow commitment: once a hunter is accepted the owner cannot pull
         // the escrow back unilaterally. Only a never-accepted bounty or the
         // accepted hunter's own cancellation request releases it to the poster.
@@ -1346,6 +1362,7 @@ Deno.serve(async (req: Request) => {
           bountyId?: unknown;
           hunterId?: unknown;
           idempotencyKey?: unknown;
+          reviewId?: unknown;
         };
         try {
           body = await req.json();
@@ -1356,6 +1373,8 @@ Deno.serve(async (req: Request) => {
         const bountyId = typeof body.bountyId === 'string' ? body.bountyId.trim() : '';
         const idempotencyKey =
           typeof body.idempotencyKey === 'string' ? body.idempotencyKey.trim() : undefined;
+        // Set only by the admin queue when approving a held release.
+        const reviewId = typeof body.reviewId === 'string' ? body.reviewId.trim() : '';
 
         // The fee must be set, and equal the fee the app shows, before any
         // ledger write (no default: staging deducted an old 5% while the app
@@ -1376,9 +1395,26 @@ Deno.serve(async (req: Request) => {
         // Cast narrows the fully-generic SupabaseClient to the small read-only
         // surface the gate needs; matching the generic type directly blows TS's
         // instantiation depth limit.
+        // An admin approving a held release runs this same release as the
+        // poster. The database checks the admin and writes the audit row first.
+        let actingPosterId = userId;
+        if (reviewId) {
+          const approval = await approveReleaseReview(supabase as unknown as HoldRpcClient, {
+            reviewId,
+            adminId: userId,
+            bountyId,
+            rails: ['v1'],
+          });
+          if (!approval.ok) return jsonResponse(approval.body, approval.status);
+          actingPosterId = approval.posterId;
+        }
+        const finishIfReviewed = async () => {
+          if (reviewId) await finishReviewedRelease(supabase as unknown as HoldRpcClient, reviewId);
+        };
+
         const auth = await resolveReleasePayee(supabase as unknown as ReleaseBountyLookupClient, {
           bountyId,
-          callerId: userId,
+          callerId: actingPosterId,
           requestedHunterId: body.hunterId,
         });
         if (!auth.ok) {
@@ -1498,6 +1534,7 @@ Deno.serve(async (req: Request) => {
               );
             }
 
+            await finishIfReviewed();
             return jsonResponse({
               success: true,
               transactionId: settlement.id,
@@ -1509,6 +1546,8 @@ Deno.serve(async (req: Request) => {
           }
 
           const verb = settlement.type === 'release' ? 'released' : 'refunded';
+          // Approving again after the money went out but the job was not closed.
+          if (!isPending && settlement.type === 'release') await finishIfReviewed();
           return jsonResponse(
             {
               error: isPending
@@ -1538,8 +1577,11 @@ Deno.serve(async (req: Request) => {
         let escrowTransactionId: string | null = escrowTx
           ? (escrowTx as WalletTransaction).id
           : null;
+        // When this bounty's money was taken from the poster (review hold rule).
+        let fundedAt: string | null = null;
         if (escrowTx) {
           totalAmount = Math.abs((escrowTx as WalletTransaction).amount);
+          fundedAt = (escrowTx as WalletTransaction).created_at ?? null;
         } else {
           // Legacy bounty — first check whether an older client already recorded
           // the poster debit with the retired bounty_posted type. If not, create
@@ -1573,6 +1615,7 @@ Deno.serve(async (req: Request) => {
           if (legacyDebitTx) {
             totalAmount = Math.abs((legacyDebitTx as WalletTransaction).amount);
             escrowTransactionId = (legacyDebitTx as WalletTransaction).id;
+            fundedAt = (legacyDebitTx as WalletTransaction).created_at ?? null;
           } else {
             // No historical debit exists. Use the bounty's stored amount and
             // atomically create escrow + debit the poster before crediting the hunter.
@@ -1632,6 +1675,8 @@ Deno.serve(async (req: Request) => {
             };
             escrowTransactionId = appliedEscrow.transaction_id;
             totalAmount = bountyAmount;
+            // Funded just now, by this release.
+            fundedAt = new Date().toISOString();
             if (!appliedEscrow.applied) {
               console.warn(
                 '[wallet] release found escrow created by a concurrent request:',
@@ -1646,6 +1691,18 @@ Deno.serve(async (req: Request) => {
             }
           }
         }
+
+        // Risky releases wait for a person. Nothing is credited unless this
+        // says so (fn_evaluate_release_hold; thresholds in release_review_config).
+        const hold = await checkReleaseHold(supabase as unknown as HoldRpcClient, {
+          bountyId,
+          posterId,
+          hunterId,
+          grossAmount: totalAmount,
+          fundedAt,
+          rail: 'v1',
+        });
+        if (!hold.ok) return jsonResponse(hold.body, hold.status);
 
         // Integer-cents split shared with v2/v3 and the web receipt — the old
         // dollar-float form rounded half-cents down (e.g. $11.50 → $0.57 fee).
@@ -1799,6 +1856,8 @@ Deno.serve(async (req: Request) => {
         // path uniformly — including fn_release_wallet_escrow_for_dispute(),
         // which is PL/pgSQL and never passes through this function. Enqueueing
         // in both places would double-notify.
+
+        await finishIfReviewed();
 
         const { data: posterProfile, error: posterBalanceErr } = await supabase
           .from('profiles')

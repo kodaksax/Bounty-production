@@ -35,6 +35,15 @@ import {
   releaseOwnerRefundClaim,
 } from '../_shared/owner-refund-gate.ts';
 import { authorizeRelease } from '../_shared/release-authorization.ts';
+import {
+  approveReleaseReview,
+  checkRefundNotHeld,
+  checkReleaseHold,
+  finishReviewedRelease,
+  type HoldLookupClient,
+  type HoldRpcClient,
+} from '../_shared/release-hold.ts';
+import { radarOutcomeArgs } from '../_shared/radar-outcome.ts';
 import { reserveAccountOperation, finishAccountOperation, isDefinitiveStripeRejection } from '../_shared/connect-account-operations.ts';
 import { summarizeRefundCoverage } from '../_shared/refund-reflection.ts';
 
@@ -836,6 +845,24 @@ Deno.serve(async (req: Request) => {
       }
       const PLATFORM_FEE_PERCENT = feeSetting.percent;
 
+      // An admin approving a held release runs this same release as the
+      // poster. The database checks the admin and writes the audit row first.
+      const reviewId = sanitizeText(body?.reviewId);
+      let actingPosterId = userId;
+      if (reviewId) {
+        const approval = await approveReleaseReview(supabaseAdmin as unknown as HoldRpcClient, {
+          reviewId,
+          adminId: userId,
+          bountyId,
+          rails: ['v2', 'v3'],
+        });
+        if (!approval.ok) return reply(approval.body, approval.status);
+        actingPosterId = approval.posterId;
+      }
+      const finishIfReviewed = async () => {
+        if (reviewId) await finishReviewedRelease(supabaseAdmin as unknown as HoldRpcClient, reviewId);
+      };
+
       // ───────────────────────────────────────────────────────────────────
       // v3 release — capture the authorization, then Transfer to the hunter.
       //
@@ -904,6 +931,7 @@ Deno.serve(async (req: Request) => {
         // Idempotency. Only transfer.created (reversed=false) makes a v3
         // bounty released; 'capturing' is a request awaiting confirmation.
         if (v3Funding.state === 'released' && v3Funding.stripe_transfer_id) {
+          await finishIfReviewed();
           return reply({
             released: true,
             transferId: v3Funding.stripe_transfer_id,
@@ -913,6 +941,7 @@ Deno.serve(async (req: Request) => {
           });
         }
         if (v3Funding.state === 'capturing' && v3Funding.stripe_transfer_id) {
+          await finishIfReviewed();
           return reply({
             released: false,
             transferId: v3Funding.stripe_transfer_id,
@@ -933,7 +962,7 @@ Deno.serve(async (req: Request) => {
           return reply({ error: 'Bounty not found.', code: 'bounty_not_found' }, 404);
         }
         const v3PosterId = v3Bounty.user_id ?? v3Bounty.poster_id;
-        if (v3PosterId !== userId) {
+        if (v3PosterId !== actingPosterId) {
           return reply({ error: 'Only the poster can release funds.', code: 'not_poster' }, 403);
         }
 
@@ -970,6 +999,18 @@ Deno.serve(async (req: Request) => {
         if (!v3HunterId) {
           return reply({ error: 'This bounty has no assigned hunter.', code: 'no_hunter' }, 409);
         }
+
+        // Before the onboarding hold below: the review rule is about when the
+        // poster tried to pay, not about when the hunter finished setting up.
+        const v3Hold = await checkReleaseHold(supabaseAdmin as unknown as HoldRpcClient, {
+          bountyId,
+          posterId: v3PosterId,
+          hunterId: v3HunterId,
+          grossAmount: Number(v3Funding.amount_cents) / 100,
+          fundedAt: v3Funding.authorized_at ?? null,
+          rail: 'v3',
+        });
+        if (!v3Hold.ok) return reply(v3Hold.body, v3Hold.status);
 
         const { data: v3Hunter } = (await withDbTimeout(
           supabaseAdmin
@@ -1400,6 +1441,7 @@ Deno.serve(async (req: Request) => {
         if (v3LedgerRecorded) {
           await finishAccountOperation(supabaseAdmin, accountOperation);
         }
+        await finishIfReviewed();
 
         return reply({
           released: false,
@@ -1425,7 +1467,7 @@ Deno.serve(async (req: Request) => {
       if (!bp) {
         return reply({ error: 'No payment record for this bounty.', code: 'no_payment' }, 404);
       }
-      if (bp.poster_id !== userId) {
+      if (bp.poster_id !== actingPosterId) {
         return reply({ error: 'Only the poster can release funds.', code: 'not_poster' }, 403);
       }
 
@@ -1433,6 +1475,7 @@ Deno.serve(async (req: Request) => {
       // payment released. A transfer request is intentionally represented
       // separately until webhook reconciliation confirms it.
       if (bp.status === 'released' && bp.stripe_transfer_id) {
+        await finishIfReviewed();
         return reply({
           released: true,
           transferId: bp.stripe_transfer_id,
@@ -1442,6 +1485,7 @@ Deno.serve(async (req: Request) => {
       }
 
       if (bp.status === 'release_pending' && bp.stripe_transfer_id) {
+        await finishIfReviewed();
         return reply(
           {
             error: 'Transfer requested. Waiting for Stripe confirmation.',
@@ -1488,7 +1532,7 @@ Deno.serve(async (req: Request) => {
         return reply({ error: 'No hunter is assigned to this bounty.', code: 'no_hunter' }, 400);
       }
       const payee = authorizeRelease({
-        callerId: userId,
+        callerId: actingPosterId,
         requestedHunterId: hunterIdInput,
         // Ownership was checked above against bp.poster_id.
         bounty: { user_id: bp.poster_id, accepted_by: bountyRow.accepted_by },
@@ -1502,6 +1546,66 @@ Deno.serve(async (req: Request) => {
         return reply({ error: payee.error, code: payee.code }, payee.status);
       }
       const hunterId = payee.hunterId;
+
+      // Funding time is when Stripe took the money, not when the intent was
+      // created, so read the charge. Its Radar verdict is stored on the way.
+      let fundingCharge: any = null;
+      try {
+        let fundingChargeId: string | null = bp.stripe_charge_id ?? null;
+        if (!fundingChargeId && bp.stripe_payment_intent_id) {
+          const pi = await stripe.paymentIntents.retrieve(bp.stripe_payment_intent_id);
+          if (pi.status === 'succeeded') fundingChargeId = (pi.latest_charge as string) ?? null;
+        }
+        if (fundingChargeId) fundingCharge = await stripe.charges.retrieve(fundingChargeId);
+      } catch (chargeErr) {
+        console.error('[bounty-payments] could not read the funding charge', {
+          bountyId,
+          requestId,
+          chargeErr,
+        });
+        return reply(
+          {
+            error:
+              'We could not reach Stripe to check this payment. No funds have moved — please try again.',
+            code: 'stripe_unavailable',
+            retryable: true,
+          },
+          503
+        );
+      }
+      if (!fundingCharge) {
+        return reply(
+          {
+            error: 'The bounty payment has not been captured yet. Try again shortly.',
+            code: 'not_captured',
+          },
+          409
+        );
+      }
+      const { error: radarErr } = await supabaseAdmin.rpc(
+        'fn_record_radar_outcome',
+        radarOutcomeArgs({
+          userId: bp.poster_id,
+          paymentIntentId: bp.stripe_payment_intent_id ?? null,
+          purpose: 'bounty_escrow',
+          charge: fundingCharge,
+          source: 'release',
+        })
+      );
+      if (radarErr) console.warn('[bounty-payments] radar outcome not stored', { code: radarErr.code });
+
+      const hold = await checkReleaseHold(supabaseAdmin as unknown as HoldRpcClient, {
+        bountyId,
+        posterId: bp.poster_id,
+        hunterId,
+        grossAmount: Number(bp.amount),
+        fundedAt:
+          typeof fundingCharge.created === 'number'
+            ? new Date(fundingCharge.created * 1000).toISOString()
+            : null,
+        rail: 'v2',
+      });
+      if (!hold.ok) return reply(hold.body, hold.status);
 
       // Verify the hunter is payout-ready on Stripe Connect.
       const { data: hunterProfile, error: hunterErr } = (await withDbTimeout(
@@ -1694,6 +1798,7 @@ Deno.serve(async (req: Request) => {
       }
 
       await finishAccountOperation(supabaseAdmin, accountOperation);
+      await finishIfReviewed();
       return reply({
         released: false,
         transferId: transfer.id,
@@ -1755,6 +1860,10 @@ Deno.serve(async (req: Request) => {
           409
         );
       }
+
+      // A release held for review (or rejected) keeps the money where it is.
+      const holdOnCancel = await checkRefundNotHeld(supabaseAdmin as unknown as HoldLookupClient, bountyId);
+      if (!holdOnCancel.ok) return reply(holdOnCancel.body, holdOnCancel.status);
 
       // Escrow commitment: same rule as /wallet/refund. After a hunter is
       // accepted the poster cannot cancel or refund the payment unilaterally.
