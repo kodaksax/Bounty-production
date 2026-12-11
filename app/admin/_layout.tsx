@@ -20,7 +20,6 @@ import { useAppTheme } from '../../hooks/use-app-theme';
 import { useAdmin } from '../../lib/admin-context';
 import { useAdminMfaPreflight } from '../../lib/admin/admin-mfa-preflight';
 import { MFA_CHALLENGE_ROUTE } from '../../lib/auth/mfa-gate';
-import useScreenBackground from '../../lib/hooks/useScreenBackground';
 import { ROUTES } from '../../lib/routes';
 import { withReplayMask } from '../../components/replay-mask';
 

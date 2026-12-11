@@ -7,11 +7,6 @@ import * as WebBrowser from 'expo-web-browser';
 import ConnectOnboardingScreen from '../../app/wallet/connect/embedded-onboarding';
 import { analyticsService } from '../../lib/services/analytics-service';
 
-jest.mock('react-native-safe-area-context', () => {
-  const { View } = require('react-native');
-  return { SafeAreaView: View };
-});
-
 jest.mock('expo-router', () => ({
   Stack: { Screen: () => null },
   useLocalSearchParams: () => ({}),
