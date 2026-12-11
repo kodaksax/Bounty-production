@@ -371,7 +371,7 @@ export default function UserProfileScreen() {
 
   if (loading) {
     return (
-      <View style={styles.container}>
+      <View style={[styles.container, { paddingTop: insets.top }]}>
         {/* Header */}
         <ScreenHeader
           showBack
@@ -390,7 +390,7 @@ export default function UserProfileScreen() {
 
   if (error || !profile) {
     return (
-      <View style={styles.container}>
+      <View style={[styles.container, { paddingTop: insets.top }]}>
         <ScreenHeader
           showBack
           onBack={handleBack}
@@ -450,7 +450,7 @@ export default function UserProfileScreen() {
   const displayError = !dismissedError && (error || followError);
 
   return (
-      <View style={styles.container}>
+      <View style={[styles.container, { paddingTop: insets.top }]}>
       {/* Header */}
       <ScreenHeader
         showBack

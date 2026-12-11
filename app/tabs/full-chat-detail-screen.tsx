@@ -538,7 +538,8 @@ export function FullChatDetailScreen({
  return (
    <View style={s.container}>
      {/* Header */}
-     <View style={s.header}>
+     {/* Meets the top of the display: its colour runs under the status bar. */}
+     <View style={[s.header, { paddingTop: insets.top + 12 }]}>
        <View style={s.headerInner}>
          <TouchableOpacity
            onPress={onBack}
@@ -885,7 +886,6 @@ function makeStyles(t: AppTheme) {
    
    header: {
      backgroundColor: t.background,
-     paddingTop: 48,
      paddingBottom: 12,
      paddingHorizontal: 16,
      borderBottomWidth: 1,

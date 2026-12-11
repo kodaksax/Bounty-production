@@ -54,6 +54,8 @@ import {
   type OtherOption,
 } from '../../../components/poster';
 import { useConfirmDialog } from '../../../components/poster/confirm-dialog';
+import { RewardRow } from '../../../components/poster/reward-control';
+import { describeRewardSaved } from '../../../lib/utils/reward-change';
 import { CallButton, useCallLauncher } from '../../../components/calls';
 import { PushTransition } from '../../../components/ui/slide-in-screen';
 import { PosterReviewModal } from '../../../components/poster-review-modal';
@@ -73,7 +75,6 @@ import { lastPersonMessageAt, resolveHiredPhase } from '../../../lib/utils/hired
 import { useUnresolvedDeposit } from '../../../hooks/useUnresolvedDeposit';
 import { useRejectRequest } from '../../../hooks/useRejectRequest';
 import { useRequestExpiryPolicy } from '../../../hooks/useRequestExpiryPolicy';
-import { useBackgroundColor } from '../../../lib/context/BackgroundColorContext';
 import { firstName, formatJobAmount, formatJobDay, getBountyCategoryIcon, getBountyCoverUri } from '../../../lib/my-jobs/format';
 import { describeTakeDown, readOpenJobMoney } from '../../../lib/my-jobs/take-down';
 import { useWorksBothSides } from '../../../lib/my-jobs/side-labels-store';
@@ -138,7 +139,6 @@ export default function BountyDashboard() {
   // Acting on that would redirect them off their own job before auth resolved.
   const { session, isLoading: isAuthLoading } = useAuthContext();
   const currentUserId = session?.user?.id ?? null;
-  const { pushColor, popColor } = useBackgroundColor();
   const { theme } = useAppThemeContext();
   const p = theme.poster;
   const s = useMemo(() => makeStyles(p), [p]);
@@ -311,11 +311,6 @@ export default function BountyDashboard() {
   }, [checksCharge, bounty, chargeReadAttempt]);
   const openJobCharge: OpenJobCharge | null = !checksCharge ? null : chargeRead ?? 'checking';
   const retryChargeRead = useCallback(() => setChargeReadAttempt((n) => n + 1), []);
-
-  React.useEffect(() => {
-    pushColor(theme.background);
-    return () => popColor(theme.background);
-  }, [pushColor, popColor, theme.background]);
 
   // A finished job only asks for a rating the poster hasn't given yet. The
   // stage waits for this answer, so "Send rating" never flashes for a poster
@@ -886,6 +881,7 @@ export default function BountyDashboard() {
     bountyId: routeBountyId,
     otherUserId: helperId,
     otherName: helperName ? helperFirst : 'your helper',
+    jobTitle: bounty?.title ?? null,
     onMessage: () => openThread(helperId),
   });
 
@@ -1154,6 +1150,18 @@ export default function BountyDashboard() {
       {toast ? <StageToast text={toast} onHide={() => setToast(null)} /> : null}
 
       <FourQuestions now={view.now} means={view.means} money={view.money} after={view.after} moneyTestID="bounty-payment-state" />
+      {/* #1078: change the reward right here while nobody is chosen; the
+          sheet says why when it can't (money already held, offers pending). */}
+      {isPoster && bounty.status === 'open' && !bounty.accepted_by && !bounty.is_for_honor ? (
+        <RewardRow
+          bountyId={String(bounty.id)}
+          amount={Number(bounty.amount) || 0}
+          onChanged={(next) => {
+            setToast(describeRewardSaved(next));
+            void refresh();
+          }}
+        />
+      ) : null}
       <StageInlineActions
         secondary={view.secondary}
         onAction={(key) => void handleAction(key)}
@@ -1404,14 +1412,17 @@ function JobDetails({
  * is changed underneath them.
  */
 function describeEditLocked(
-  bounty: Pick<Bounty, 'status'> & { accepted_by?: unknown },
+  bounty: Pick<Bounty, 'status'> & { accepted_by?: unknown; is_for_honor?: boolean | null; funding_mode?: string | null },
   applicationCount: number
 ): { title: string; message: string } {
   if (bounty.status === 'open' && !bounty.accepted_by && applicationCount > 0) {
     const who = applicationCount === 1 ? 'A hunter has' : `${applicationCount} hunters have`;
+    // Only where the Reward line is shown and can rise: not honor jobs, and
+    // not jobs paid for at posting (their money is already held).
+    const canRaise = !bounty.is_for_honor && bounty.funding_mode !== 'at_post';
     return {
       title: 'Details are locked',
-      message: `${who} applied on these terms, so they can't change now. Review the applications, or cancel the bounty if you no longer need it.`,
+      message: `${who} applied on these terms, so they can't change now.${canRaise ? ' You can still raise the reward from the Reward line.' : ''} Review the applications, or cancel the bounty if you no longer need it.`,
     };
   }
   if (bounty.accepted_by || bounty.status === 'in_progress' || bounty.status === 'cancellation_requested') {

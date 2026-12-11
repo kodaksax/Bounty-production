@@ -182,3 +182,47 @@ it('a check that finds only a turned-down offer does not say "sent"', async () =
   expect(titles()).not.toContain(OFFER_COPY.foundTitle);
   expect(titles()).toContain(OFFER_COPY.notFoundTitle);
 });
+
+describe('offer message rules on the job detail (#1078)', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { APPLICATION_MESSAGE_INVALID_CODE } = require('../../lib/utils/application-message-rules');
+  const textOf = (n: any): string =>
+    typeof n === 'string' ? n : Array.isArray(n) ? n.map(textOf).join(' ') : n && n.children ? textOf(n.children) : '';
+
+  it('no longer stops at 300 characters: 1,000 is the limit, with a counter', async () => {
+    const utils = render(<BountyDetailModal bounty={job} onClose={jest.fn()} />);
+    await act(async () => {});
+    const input = utils.getByTestId('offer-message-input');
+    expect(input.props.maxLength).toBeUndefined();
+    fireEvent.changeText(input, 'a'.repeat(650));
+    expect(textOf(utils.getByTestId('offer-message-counter'))).toBe('650 / 1,000');
+  });
+
+  it('a phone number is named under the box and the offer is not sent', async () => {
+    const utils = render(<BountyDetailModal bounty={job} onClose={jest.fn()} />);
+    await act(async () => {});
+    fireEvent.changeText(utils.getByTestId('offer-message-input'), 'Text me at 443-547-5892');
+    expect(textOf(utils.getByTestId('offer-message-error'))).toMatch(/^Remove the phone number/);
+    await act(async () => {
+      fireEvent.press(utils.getByText('Offer to do this job'));
+    });
+    expect(titles()).not.toContain(OFFER_COPY.confirmTitle);
+    expect(mockCreate).not.toHaveBeenCalled();
+    expect(utils.getByTestId('offer-message-input').props.value).toBe('Text me at 443-547-5892');
+  });
+
+  it("the server's message refusal shows under the box (no alert) and keeps the text", async () => {
+    mockCreate.mockResolvedValue({
+      success: false,
+      error: 'Remove the website link from your message. You can share contact details once the poster chooses you.',
+      code: APPLICATION_MESSAGE_INVALID_CODE,
+    });
+    const utils = render(<BountyDetailModal bounty={job} onClose={jest.fn()} />);
+    await act(async () => {});
+    fireEvent.changeText(utils.getByTestId('offer-message-input'), 'I am nearby and free today');
+    await sendOffer(utils);
+    expect(textOf(utils.getByTestId('offer-message-error'))).toMatch(/^Remove the website link/);
+    expect(titles()).not.toContain(OFFER_COPY.networkTitle);
+    expect(utils.getByTestId('offer-message-input').props.value).toBe('I am nearby and free today');
+  });
+});

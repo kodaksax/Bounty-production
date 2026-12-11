@@ -7,11 +7,6 @@ import * as WebBrowser from 'expo-web-browser';
 import ConnectOnboardingScreen from '../../app/wallet/connect/embedded-onboarding';
 import { analyticsService } from '../../lib/services/analytics-service';
 
-jest.mock('react-native-safe-area-context', () => {
-  const { View } = require('react-native');
-  return { SafeAreaView: View };
-});
-
 jest.mock('expo-router', () => ({
   Stack: { Screen: () => null },
   useLocalSearchParams: () => ({}),
@@ -80,6 +75,14 @@ function jsonResponse(body: unknown) {
   return { ok: true, status: 200, json: async () => body };
 }
 
+function mockFetch(verifyBody: unknown) {
+  global.fetch = jest.fn(async (url: string) =>
+    String(url).endsWith('/connect/create-account-link')
+      ? jsonResponse({ url: 'https://connect.stripe.com/setup/x' })
+      : jsonResponse(verifyBody)
+  ) as unknown as typeof fetch;
+}
+
 function outcomeEvents() {
   return trackEvent.mock.calls.filter(([name]) => name === 'identity_onboarding_outcome');
 }
@@ -89,11 +92,7 @@ describe('ConnectOnboardingScreen', () => {
     jest.clearAllMocks();
     // The wallet refresh never settles: it must not hold "Finalizing…".
     mockRefreshFromApi.mockImplementation(() => new Promise(() => {}));
-    global.fetch = jest.fn(async (url: string) =>
-      String(url).endsWith('/connect/create-account-link')
-        ? jsonResponse({ url: 'https://connect.stripe.com/setup/x' })
-        : jsonResponse({ onboarded: false, detailsSubmitted: false, requirementsCurrentlyDue: ['external_account'] })
-    ) as unknown as typeof fetch;
+    mockFetch({ onboarded: false, detailsSubmitted: false, requirementsCurrentlyDue: ['external_account'] });
   });
 
   it('shows the outcome from verify-onboarding without waiting for the ancillary refresh', async () => {
@@ -106,6 +105,18 @@ describe('ConnectOnboardingScreen', () => {
     const [[, props]] = outcomeEvents();
     expect(props).toMatchObject({ outcome: 'cancelled', browserResult: 'cancel' });
     expect(typeof props.finalizeMs).toBe('number');
+  });
+
+  it.each([
+    [[], 'pending'],
+    [['individual.verification.document'], 'action_required'],
+  ])('trusts submitted details over a cancelled browser result (due: %j)', async (due, expected) => {
+    openAuthSessionAsync.mockResolvedValue({ type: 'dismiss' });
+    mockFetch({ onboarded: false, detailsSubmitted: true, requirementsCurrentlyDue: due });
+
+    const { findByText } = render(<ConnectOnboardingScreen />);
+
+    expect(await findByText(`outcome:${expected}`)).toBeTruthy();
   });
 
   it('retries the browser launch once when the auth session cannot start', async () => {

@@ -1,14 +1,16 @@
 // app/admin/balance-reconciliation.tsx - Stripe <-> wallet balance sync dashboard
 //
-// Calls the admin-withdrawals Edge Function's balance-reconciliation actions
-// (run_stripe_balance_sync, list_balance_findings, acknowledge_finding). The
+// Findings and the 15-minute check come from admin RPCs (FIN-09, see
+// components/admin/ReconciliationFindingsSection.tsx): acknowledge keeps a
+// finding open, resolve closes it with a note. The Stripe balance sync, its
+// snapshots and failed webhook deliveries still come from the admin-withdrawals
+// Edge Function (run_stripe_balance_sync, list_balance_findings). The
 // same sweep also runs automatically every hour via pg_cron — this screen is
 // for on-demand runs and for reviewing/acknowledging what the hourly sweep
 // and the real-time balance.available webhook have already found. Also
 // surfaces failed webhook deliveries (stripe_events where status='failed')
 // as a combined "what needs attention" view.
 
-import { MaterialIcons } from '@expo/vector-icons';
 import { useAppTheme } from '../../hooks/use-app-theme';
 import type { AppTheme } from '../../lib/themes/types';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -25,19 +27,8 @@ import { AdminCard } from '../../components/admin/AdminCard';
 import { AdminHeader } from '../../components/admin/AdminHeader';
 import { AdminErrorBanner } from '../../components/admin/AdminUI';
 import { errorMessage, useAdminSheet } from '../../components/admin/ConfirmSheet';
+import { ReconciliationFindingsSection } from '../../components/admin/ReconciliationFindingsSection';
 import { supabase } from '../../lib/supabase';
-
-interface ReconciliationFinding {
-  id: string;
-  run_at: string;
-  finding_type: string;
-  severity: 'info' | 'warning' | 'critical';
-  user_id: string | null;
-  details: Record<string, unknown>;
-  acknowledged_at: string | null;
-  auto_repaired: boolean;
-  resolution: string | null;
-}
 
 interface BalanceSnapshot {
   id: string;
@@ -73,15 +64,6 @@ async function callAdminWithdrawals(body: Record<string, unknown>) {
   return data;
 }
 
-/** Severity accents, derived from the theme rather than hardcoded hex. */
-function severityColors(theme: AppTheme): Record<string, string> {
-  return {
-    critical: theme.error,
-    warning: theme.warning,
-    info: theme.textSecondary,
-  };
-}
-
 function formatCents(cents: number): string {
   return `$${(cents / 100).toFixed(2)}`;
 }
@@ -89,8 +71,8 @@ function formatCents(cents: number): string {
 export default function BalanceReconciliationScreen() {
   const { theme } = useAppTheme();
   const styles = useMemo(() => makeStyles(theme), [theme]);
-  const SEVERITY_COLOR = useMemo(() => severityColors(theme), [theme]);
-  const [findings, setFindings] = useState<ReconciliationFinding[]>([]);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [snapshots, setSnapshots] = useState<BalanceSnapshot[]>([]);
   const [failedEvents, setFailedEvents] = useState<FailedWebhookEvent[]>([]);
   const [loading, setLoading] = useState(false);
@@ -105,18 +87,23 @@ export default function BalanceReconciliationScreen() {
     setLoading(true);
     try {
       const data = await callAdminWithdrawals({ action: 'list_balance_findings', limit: 100 });
-      setFindings((data?.findings ?? []) as ReconciliationFinding[]);
       setSnapshots((data?.snapshots ?? []) as BalanceSnapshot[]);
       setFailedEvents((data?.failedWebhookEvents ?? []) as FailedWebhookEvent[]);
       setLoadError(null);
     } catch (err) {
-      setLoadError(errorMessage(err, 'Unknown error'));
+      // A failed read is "couldn't check", never an empty list.
+      setLoadError(err instanceof Error ? err.message : 'Unknown error');
     } finally {
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
+    load();
+  }, [load]);
+
+  const refresh = useCallback(() => {
+    setReloadKey((k) => k + 1);
     load();
   }, [load]);
 
@@ -130,6 +117,11 @@ export default function BalanceReconciliationScreen() {
         message: `Checked ${data.accountsChecked} connected account(s), applied ${data.repairsApplied} auto-repair(s), ${data.errorCount} error(s).`,
       });
       load();
+      Alert.alert(
+        'Sync complete',
+        `Checked ${data.accountsChecked} connected account(s), applied ${data.repairsApplied} auto-repair(s), ${data.errorCount} error(s).`
+      );
+      refresh();
     } catch (err) {
       sheet.notify({ tone: 'error', title: 'Sync failed', message: errorMessage(err, 'Unknown error') });
     } finally {
@@ -177,7 +169,7 @@ export default function BalanceReconciliationScreen() {
       ) : null}
       <ScrollView
         contentContainerStyle={styles.content}
-        refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={theme.primary} />}
+        refreshControl={<RefreshControl refreshing={loading} onRefresh={refresh} tintColor={theme.primary} />}
       >
         <Text style={styles.sectionTitle}>Stripe ↔ Wallet Sync</Text>
         <AdminCard>
@@ -264,6 +256,16 @@ export default function BalanceReconciliationScreen() {
         {loadError && failedEvents.length === 0 ? (
           <Text style={styles.hint}>Couldn&apos;t check webhook deliveries.</Text>
         ) : failedEvents.length === 0 ? (
+        <ReconciliationFindingsSection reloadKey={reloadKey} />
+
+        {loadError ? (
+          <Text style={[styles.hint, { color: theme.error }]}>
+            Couldn&apos;t check the Stripe balance sync or webhook deliveries: {loadError}
+          </Text>
+        ) : null}
+
+        <Text style={styles.sectionTitle}>Failed Webhook Deliveries ({failedEvents.length})</Text>
+        {loadError ? null : failedEvents.length === 0 ? (
           <Text style={styles.hint}>None recorded.</Text>
         ) : (
           failedEvents.map(evt => (
@@ -285,22 +287,6 @@ export default function BalanceReconciliationScreen() {
           ))
         )}
 
-        <Text style={styles.sectionTitle}>Acknowledged ({acknowledged.length})</Text>
-        {acknowledged.length === 0 ? (
-          <Text style={styles.hint}>None yet.</Text>
-        ) : (
-          acknowledged.slice(0, 20).map(finding => (
-            <AdminCard key={finding.id}>
-              <View style={styles.logRow}>
-                <Text style={styles.logAction}>{finding.finding_type}</Text>
-                <Text style={styles.logMeta}>{finding.severity}</Text>
-              </View>
-              <Text style={styles.logDate}>
-                acknowledged {finding.acknowledged_at ? new Date(finding.acknowledged_at).toLocaleString() : ''}
-              </Text>
-            </AdminCard>
-          ))
-        )}
         <View style={{ height: 40 }} />
       </ScrollView>
     </View>
@@ -332,27 +318,12 @@ const makeStyles = (theme: AppTheme) =>
   },
   buttonDisabled: { opacity: 0.6 },
   buttonText: { color: theme.text, fontSize: 14, fontWeight: '700' },
-  ackButton: {
-    backgroundColor: theme.surface,
-    borderRadius: 8,
-    paddingVertical: 10,
-    alignItems: 'center',
-    marginTop: 10,
-    borderWidth: 1,
-    borderColor: theme.primary,
-  },
-  logHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
   logRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     marginBottom: 6,
   },
   logAction: { color: theme.primaryLight, fontWeight: '700', fontSize: 13 },
-  severityBadge: { fontWeight: '700', fontSize: 12 },
   logMeta: { color: theme.textSecondary, fontSize: 12, marginBottom: 2 },
   logDate: { color: theme.textDisabled, fontSize: 11, marginTop: 4 },
   platformRow: {

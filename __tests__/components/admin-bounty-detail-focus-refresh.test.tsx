@@ -121,6 +121,27 @@ describe('AdminBountyDetailScreen focus refresh', () => {
     expect(mockFetchDetail).toHaveBeenCalledTimes(2);
   });
 
+  it('names both people from admin_bounty_detail and flags a restricted account', async () => {
+    mockFetchBounty.mockResolvedValue({ ...BOUNTY, acceptedBy: 'helper-1' });
+    mockFetchDetail.mockResolvedValue({
+      ...detail('wallet_escrow'),
+      poster: { id: 'poster-1', username: 'pat', accountStatus: 'active', riskLevel: 'low' },
+      hunter: { id: 'helper-1', username: 'hal', accountStatus: 'suspended', riskLevel: 'high' },
+    });
+    const screen = await renderHeldScreen();
+
+    expect(screen.getByText('pat')).toBeTruthy();
+    expect(screen.getByText('hal')).toBeTruthy();
+    expect(screen.getByText(/Helper · .* · suspended · high risk/)).toBeTruthy();
+  });
+
+  it('says it could not check accounts when admin_bounty_detail fails', async () => {
+    mockFetchDetail.mockRejectedValue(new Error('rpc down'));
+    const screen = render(<AdminBountyDetailScreen />);
+
+    await waitFor(() => expect(screen.getByText(/check account status/)).toBeTruthy());
+  });
+
   it('keeps the record on screen during the refresh', async () => {
     const screen = await renderHeldScreen();
 

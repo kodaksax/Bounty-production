@@ -141,6 +141,12 @@ type CarouselProps = {
    * back), so the screen can make room for it under the top edge.
    */
   onTabVisibleChange?: (visible: boolean) => void;
+  /**
+   * Where the top edge is: the container's top plus this. Screens are
+   * edge-to-edge, so a container that starts at the top of the display passes
+   * the status-bar inset to keep the cards and the tab below it.
+   */
+  topInset?: number;
 };
 
 const STASHED_KEY = 'BE:bountyProgressStashed';
@@ -181,8 +187,12 @@ export function MyBountyProgressCarousel({
   tabContentColor,
   largeTab = false,
   onTabVisibleChange,
+  topInset = 0,
 }: CarouselProps) {
   const { palette, styles } = useCardStyles();
+  // Off the top of the display, not just the container: the cards start
+  // `topInset` below it.
+  const offscreenExtra = OFFSCREEN_EXTRA + topInset;
   const [width, setWidth] = useState(0);
   // Natural height of the card block; 0 until first measured.
   const [contentHeight, setContentHeight] = useState(0);
@@ -223,8 +233,8 @@ export function MyBountyProgressCarousel({
 
   // Keep a stashed stack fully off screen if its height changes.
   useEffect(() => {
-    if (stashed) drag.value = -(contentHeight + OFFSCREEN_EXTRA);
-  }, [stashed, contentHeight, drag]);
+    if (stashed) drag.value = -(contentHeight + offscreenExtra);
+  }, [stashed, contentHeight, drag, offscreenExtra]);
 
   // JS side of a stash/expand: state + the remembered preference. Stable, so
   // the gestures below are built once, never mid-drag.
@@ -240,14 +250,14 @@ export function MyBountyProgressCarousel({
   // Screen-reader "Hide" action (the drag's stand-in).
   const stash = useCallback(() => {
     drag.value = withTiming(
-      -(heightSV.value + OFFSCREEN_EXTRA),
+      -(heightSV.value + offscreenExtra),
       { duration: 220, easing: REasing.out(REasing.cubic) },
       finished => {
         'worklet';
         if (finished) runOnJS(onStashed)();
       }
     );
-  }, [drag, heightSV, onStashed]);
+  }, [drag, heightSV, onStashed, offscreenExtra]);
 
   const expand = useCallback(() => {
     onExpanded();
@@ -284,7 +294,7 @@ export function MyBountyProgressCarousel({
         const height = heightSV.value;
         if (e.translationY < -height * STASH_DISTANCE || e.velocityY < -STASH_VELOCITY) {
           drag.value = withTiming(
-            -(height + OFFSCREEN_EXTRA),
+            -(height + offscreenExtra),
             { duration: 220, easing: REasing.out(REasing.cubic) },
             finished => {
               'worklet';
@@ -302,7 +312,7 @@ export function MyBountyProgressCarousel({
     return tabPagerGesture
       ? pan.blocksExternalGesture(tabPagerGesture, cardsScrollGesture)
       : pan.blocksExternalGesture(cardsScrollGesture);
-  }, [drag, heightSV, onStashed, tabPagerGesture, cardsScrollGesture]);
+  }, [drag, heightSV, onStashed, tabPagerGesture, cardsScrollGesture, offscreenExtra]);
 
   // Pulling the tab down draws the cards back in under the finger.
   const tabPan = useMemo(() => {
@@ -311,7 +321,7 @@ export function MyBountyProgressCarousel({
       .failOffsetX([-DRAG_FAIL_X, DRAG_FAIL_X])
       .onUpdate(e => {
         'worklet';
-        const hidden = -(heightSV.value + OFFSCREEN_EXTRA);
+        const hidden = -(heightSV.value + offscreenExtra);
         drag.value = Math.min(0, hidden + Math.max(0, e.translationY));
       })
       .onEnd(e => {
@@ -320,17 +330,17 @@ export function MyBountyProgressCarousel({
           runOnJS(onExpanded)();
           drag.value = withTiming(0, SETTLE);
         } else {
-          drag.value = withTiming(-(heightSV.value + OFFSCREEN_EXTRA), SETTLE);
+          drag.value = withTiming(-(heightSV.value + offscreenExtra), SETTLE);
         }
       })
       .onFinalize((_e, success) => {
         'worklet';
         if (!success) {
-          drag.value = withTiming(-(heightSV.value + OFFSCREEN_EXTRA), SETTLE);
+          drag.value = withTiming(-(heightSV.value + offscreenExtra), SETTLE);
         }
       });
     return tabPagerGesture ? pan.blocksExternalGesture(tabPagerGesture) : pan;
-  }, [drag, heightSV, onExpanded, tabPagerGesture]);
+  }, [drag, heightSV, onExpanded, tabPagerGesture, offscreenExtra]);
 
   const cardsStyle = useAnimatedStyle(() => ({ transform: [{ translateY: drag.value }] }));
 
@@ -340,7 +350,7 @@ export function MyBountyProgressCarousel({
 
   return (
     <View
-      style={styles.overlay}
+      style={[styles.overlay, topInset ? { top: topInset } : null]}
       pointerEvents="box-none"
       onLayout={e => setWidth(e.nativeEvent.layout.width)}
     >
@@ -399,7 +409,7 @@ export function MyBountyProgressCarousel({
             const height = e.nativeEvent.layout.height;
             // Move a stashed stack off screen before the re-render reveals it.
             heightSV.value = height;
-            if (stashed) drag.value = -(height + OFFSCREEN_EXTRA);
+            if (stashed) drag.value = -(height + offscreenExtra);
             setContentHeight(height);
           }}
         >

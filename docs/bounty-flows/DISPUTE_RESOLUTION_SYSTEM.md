@@ -281,14 +281,18 @@ const closedCount = await disputeService.autoCloseStaleDisputes();
 **Action:** Mark as escalated for priority review
 **Implementation:**
 
-```typescript
-// Run daily via cron job
-const escalatedCount = await disputeService.escalateUnresolvedDisputes();
+```sql
+-- Daily pg_cron job 'escalate-unresolved-disputes-daily'
+-- (migration 20261210120000_dispute_auto_escalation.sql)
+SELECT public.fn_escalate_unresolved_disputes();
 ```
 
+`disputeService.escalateUnresolvedDisputes()` and `scripts/dispute-automation-cron.js`
+are not scheduled; the script cannot load the service.
+
 **Result:**
-- Sets `escalated = true` and `escalated_at` timestamp
-- Sends high-priority notifications to admin team
+- Sets `escalated = true` (there is no `escalated_at` column)
+- A database trigger notifies admins when `escalated` turns true
 - Appears at top of admin dispute queue
 
 ### 3. Suggested Resolution AI

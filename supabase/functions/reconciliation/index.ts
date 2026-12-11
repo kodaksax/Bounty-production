@@ -23,6 +23,8 @@ import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import Stripe from 'https://esm.sh/stripe@14.21.0?target=deno';
 // @ts-ignore: Allow runtime URL import for Deno/edge function.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { requireAdmin } from '../_shared/admin-auth.ts';
+import { secretMatches } from '../_shared/secret-compare.ts';
 // The pure decision logic, imported rather than copied. Supabase bundles the whole
 // function directory, and relative local imports resolve fine -- eight other functions in
 // this repo already use them (e.g. notifications/index.ts imports './handler.ts',
@@ -113,6 +115,14 @@ interface DriftReport {
   completedWithoutPayout: number;
   /** Withdrawals still pending long past normal payout settlement. */
   paidButNotCompleted: number;
+  /**
+   * Objects this run actually examined: Stripe payouts and transfers listed,
+   * ledger withdrawals in the window, and v3 release rows. A GREEN with 0 here
+   * means nothing was compared, not that everything agreed (FIN-09).
+   */
+  comparedItems: number;
+  /** Connected accounts whose payouts Stripe returned. */
+  accountsChecked: number;
   health: Health;
   unreconciled: UnreconciledEntry[];
 }
@@ -174,15 +184,16 @@ serve(async (req: Request) => {
   // JWT. Health is readable by either; running is restricted to cron/admin
   // so a reconciliation pass cannot be triggered as a denial-of-service.
   // ---------------------------------------------------------------------
-  const isCron = !!cronSecret && bearer === cronSecret;
-  let isAdmin = false;
-  if (!isCron && bearer) {
-    const { data: userData } = await supabase.auth.getUser(bearer);
-    const role = (userData?.user?.app_metadata as { role?: string } | undefined)?.role;
-    isAdmin = role === 'admin';
-  }
-  if (!isCron && !isAdmin) {
-    return jsonResponse({ error: 'Unauthorized' }, 401);
+  const isCron = secretMatches(bearer, cronSecret);
+  if (!isCron) {
+    // Same admin check as every other admin function (matches is_admin()).
+    const adminAuth = await requireAdmin(supabase, authHeader);
+    if (!adminAuth.ok) {
+      // A real admin who only needs MFA, or a failed settings read, is told
+      // so; everyone else keeps the uniform 401 this function always gave.
+      if (adminAuth.body.code) return jsonResponse(adminAuth.body, adminAuth.status);
+      return jsonResponse({ error: 'Unauthorized' }, 401);
+    }
   }
 
   // =====================================================================
@@ -239,8 +250,16 @@ serve(async (req: Request) => {
     else if (criticalOpen > 0) health = 'RED';
     else if (warningOpen > 0 && health === 'GREEN') health = 'YELLOW';
 
+    // GREEN over nothing is not a pass: say "not checked" (FIN-09). NULL
+    // means the run predates compared_items being recorded.
+    const comparedItems =
+      typeof report?.compared_items === 'number' ? (report.compared_items as number) : null;
+    const notChecked = health === 'GREEN' && comparedItems === 0;
+
     return jsonResponse({
       health,
+      notChecked,
+      comparedItems,
       jobStale,
       healthUnreadable,
       minutesSinceLastRun: minutesSinceRun,
@@ -398,6 +417,12 @@ serve(async (req: Request) => {
   let paidButNotCompleted = 0;
   let totalStripeAmountCents = 0;
   let totalLedgerAmountCents = 0;
+  // What this run compared (see DriftReport.comparedItems).
+  let payoutsCompared = 0;
+  let transfersCompared = 0;
+  let v3Compared = 0;
+  let ledgerCompared = 0;
+  let accountsChecked = 0;
 
   try {
     const windowStart = new Date(Date.now() - RECONCILE_WINDOW_HOURS * HOUR_MS);
@@ -424,6 +449,7 @@ serve(async (req: Request) => {
       .gte('created_at', windowStart.toISOString());
 
     const ledger = (ledgerRows ?? []) as Array<Record<string, unknown>>;
+    ledgerCompared = ledger.length;
     const ledgerByPayoutId = new Map<string, Record<string, unknown>>();
     for (const row of ledger) {
       if (typeof row.stripe_payout_id === 'string') {
@@ -507,6 +533,8 @@ serve(async (req: Request) => {
         });
         continue;
       }
+      accountsChecked++;
+      payoutsCompared += payouts.data.length;
 
       for (const payout of payouts.data) {
         seenPayoutIds.add(payout.id);
@@ -786,6 +814,7 @@ serve(async (req: Request) => {
           limit: 100,
           created: { gte: windowStartEpoch },
         });
+        transfersCompared += transfers.data.length;
         for (const tr of transfers.data) {
           const ageH = hoursSince(tr.created);
           // A reversed transfer that the ledger still treats as money in
@@ -1125,6 +1154,7 @@ serve(async (req: Request) => {
       if (v3Err) {
         console.error('[reconciliation] v3 ledger read failed', v3Err);
       } else {
+        v3Compared = (v3Rows ?? []).length;
         for (const row of v3Rows ?? []) {
           const ageH = Math.max(
             0,
@@ -1289,6 +1319,7 @@ serve(async (req: Request) => {
     }
 
     const deltaCents = totalStripeAmountCents - totalLedgerAmountCents;
+    const comparedItems = payoutsCompared + transfersCompared + ledgerCompared + v3Compared;
     const criticalFindings = findings.filter(f => f.severity === 'CRITICAL').length;
     const health = computeHealth({
       mismatched,
@@ -1392,11 +1423,13 @@ serve(async (req: Request) => {
       safeRepairs,
       completedWithoutPayout,
       paidButNotCompleted,
+      comparedItems,
+      accountsChecked,
       health,
       unreconciled,
     };
 
-    const { error: reportWriteErr } = await supabase.from('reconciliation_reports').insert({
+    const reportRow = {
       duration_ms: report.durationMs,
       reconciled,
       mismatched,
@@ -1409,7 +1442,17 @@ serve(async (req: Request) => {
       health,
       safe_repairs: safeRepairs,
       unreconciled,
-    });
+      compared_items: comparedItems,
+      accounts_checked: accountsChecked,
+    };
+    let { error: reportWriteErr } = await supabase.from('reconciliation_reports').insert(reportRow);
+    if (reportWriteErr && /compared_items|accounts_checked/.test(reportWriteErr.message ?? '')) {
+      // Deployed ahead of the migration that adds the columns: keep writing
+      // the report (a missing row reads as a dead job) and say so.
+      console.error('[reconciliation] compared_items column missing; report written without it');
+      const { compared_items: _c, accounts_checked: _a, ...legacyRow } = reportRow;
+      ({ error: reportWriteErr } = await supabase.from('reconciliation_reports').insert(legacyRow));
+    }
     if (reportWriteErr) {
       // Without the row, health reads this run as missing and goes RED once
       // stale; say why now rather than leave it to look like a skipped job.
@@ -1429,6 +1472,8 @@ serve(async (req: Request) => {
       safeRepairs,
       completedWithoutPayout,
       paidButNotCompleted,
+      comparedItems,
+      accountsChecked,
       deltaCents,
       durationMs: report.durationMs,
     });

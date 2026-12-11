@@ -229,7 +229,12 @@ check('helper gets the poster\'s number', r.value?.ok === true && r.value?.phone
 check('both reveals logged', (await reveals()) === before + 2);
 const row = await one(`SELECT * FROM public.call_number_reveals WHERE caller_id = $1 ORDER BY created_at LIMIT 1`, [P]);
 check('log row: job, caller, recipient, role, entry point', row?.bounty_id === B1 && row?.recipient_id === H && row?.caller_role === 'poster' && row?.entry_point === 'job_page', row);
-check('log row holds no phone number', !Object.values(row ?? {}).some((v) => typeof v === 'string' && v.includes('555')));
+// Look for the seeded numbers themselves (any of their national digits), not
+// just "555": the row's UUIDs contain "555" by chance a few percent of the time.
+const SEEDED_NUMBERS = ['2025550101', '2025550102', '2025550103'];
+check('log row holds no phone number',
+  !Object.values(row ?? {}).some((v) => typeof v === 'string' && SEEDED_NUMBERS.some((n) => v.replace(/\D/g, '').includes(n))),
+  row);
 r = await reveal(P, B1, H, 'something_else');
 check('unknown entry point stored as unknown', r.value?.ok === true && (await fn(`SELECT entry_point FROM public.call_number_reveals ORDER BY created_at DESC LIMIT 1`)) === 'unknown');
 

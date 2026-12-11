@@ -210,12 +210,40 @@
       "required_triggers": []
     },
     "profiles": {
-      "commands": [],
+      "commands": ["UPDATE", "DELETE"],
+      "policies": [
+        {
+          "policyname": "profiles_update_own",
+          "cmd": "UPDATE",
+          "permissive": "PERMISSIVE",
+          "roles": [
+            "authenticated"
+          ],
+          "qual": "(auth.uid() = id)",
+          "with_check": "((auth.uid() = id) AND is_account_active(auth.uid()))"
+        }
+      ],
       "required_triggers": [
         "trg_prevent_client_writes_to_protected_profile_columns",
         "guard_connect_account_identity",
         "trg_profiles_guard_is_internal"
       ]
+    },
+    "admin_action_log": {
+      "policies": [
+        {
+          "policyname": "admin_action_log_select_admin",
+          "cmd": "SELECT",
+          "permissive": "PERMISSIVE",
+          "roles": [
+            "authenticated"
+          ],
+          "qual": "( SELECT is_admin() AS is_admin)",
+          "with_check": null
+        }
+      ],
+      "grants": { "anon": [], "authenticated": ["SELECT"] },
+      "required_triggers": ["trg_admin_action_log_append_only", "trg_admin_action_log_no_truncate"]
     },
     "wallet_transactions": {
       "commands": [],
@@ -327,7 +355,7 @@
           "roles": [
             "authenticated"
           ],
-          "qual": "((COALESCE(((auth.jwt() -> 'app_metadata'::text) ->> 'role'::text), ''::text) = 'admin'::text) OR (EXISTS ( SELECT 1\n   FROM bounties b\n  WHERE ((b.id = bounty_disputes.bounty_id) AND ((b.poster_id = ( SELECT auth.uid() AS uid)) OR (b.user_id = ( SELECT auth.uid() AS uid)) OR (b.accepted_by = ( SELECT auth.uid() AS uid)))))))",
+          "qual": "(( SELECT is_admin() AS is_admin) OR (EXISTS ( SELECT 1\n   FROM bounties b\n  WHERE ((b.id = bounty_disputes.bounty_id) AND ((b.poster_id = ( SELECT auth.uid() AS uid)) OR (b.user_id = ( SELECT auth.uid() AS uid)) OR (b.accepted_by = ( SELECT auth.uid() AS uid)))))))",
           "with_check": null
         },
         {
@@ -337,8 +365,8 @@
           "roles": [
             "authenticated"
           ],
-          "qual": "(COALESCE(((auth.jwt() -> 'app_metadata'::text) ->> 'role'::text), ''::text) = 'admin'::text)",
-          "with_check": "(COALESCE(((auth.jwt() -> 'app_metadata'::text) ->> 'role'::text), ''::text) = 'admin'::text)"
+          "qual": "( SELECT is_admin() AS is_admin)",
+          "with_check": "( SELECT is_admin() AS is_admin)"
         }
       ],
       "grants": {
@@ -363,16 +391,26 @@
             "authenticated"
           ],
           "qual": null,
-          "with_check": "((from_user_id = ( SELECT auth.uid() AS uid)) AND is_account_active(( SELECT auth.uid() AS uid)) AND (bounty_id IS NOT NULL) AND (rating >= (1)::numeric) AND (rating <= (5)::numeric) AND (fn_rating_transaction_role(bounty_id, from_user_id, to_user_id) IS NOT NULL))"
+          "with_check": "((from_user_id = ( SELECT auth.uid() AS uid)) AND is_account_active(( SELECT auth.uid() AS uid)) AND (bounty_id IS NOT NULL) AND (rating >= 1) AND (rating <= 5) AND (fn_rating_transaction_role(bounty_id, from_user_id, to_user_id) IS NOT NULL))"
         },
         {
           "policyname": "ratings_select_reputation",
           "cmd": "SELECT",
           "permissive": "PERMISSIVE",
           "roles": [
-            "public"
+            "authenticated"
           ],
-          "qual": "(fn_rating_counts_toward_reputation(verified_at, hidden_at, bounty_id, from_user_id, to_user_id) OR (from_user_id = ( SELECT auth.uid() AS uid)) OR (COALESCE(((( SELECT auth.jwt() AS jwt) -> 'app_metadata'::text) ->> 'role'::text), ''::text) = 'admin'::text))",
+          "qual": "(fn_rating_counts_toward_reputation(verified_at, hidden_at, bounty_id, from_user_id, to_user_id) OR (from_user_id = ( SELECT auth.uid() AS uid)) OR ( SELECT is_admin() AS is_admin))",
+          "with_check": null
+        },
+        {
+          "policyname": "ratings_select_reputation_anon",
+          "cmd": "SELECT",
+          "permissive": "PERMISSIVE",
+          "roles": [
+            "anon"
+          ],
+          "qual": "(fn_rating_counts_toward_reputation(verified_at, hidden_at, bounty_id, from_user_id, to_user_id) OR (from_user_id = ( SELECT auth.uid() AS uid)))",
           "with_check": null
         }
       ],
@@ -399,7 +437,7 @@
             "authenticated"
           ],
           "qual": null,
-          "with_check": "((COALESCE(((auth.jwt() -> 'app_metadata'::text) ->> 'role'::text), ''::text) = 'admin'::text) OR (EXISTS ( SELECT 1\n   FROM (bounty_disputes d\n     JOIN bounties b ON ((b.id = d.bounty_id)))\n  WHERE ((d.id = dispute_audit_log.dispute_id) AND (((( SELECT auth.uid() AS uid) = b.poster_id) OR (( SELECT auth.uid() AS uid) = b.user_id)) OR (( SELECT auth.uid() AS uid) = b.accepted_by))))))"
+          "with_check": "(( SELECT is_admin() AS is_admin) OR (EXISTS ( SELECT 1\n   FROM (bounty_disputes d\n     JOIN bounties b ON ((b.id = d.bounty_id)))\n  WHERE ((d.id = dispute_audit_log.dispute_id) AND ((( SELECT auth.uid() AS uid) = b.poster_id) OR (( SELECT auth.uid() AS uid) = b.user_id) OR (( SELECT auth.uid() AS uid) = b.accepted_by))))))"
         },
         {
           "policyname": "dispute_audit_log_select_admin",
@@ -408,7 +446,7 @@
           "roles": [
             "authenticated"
           ],
-          "qual": "(COALESCE(((auth.jwt() -> 'app_metadata'::text) ->> 'role'::text), ''::text) = 'admin'::text)",
+          "qual": "( SELECT is_admin() AS is_admin)",
           "with_check": null
         }
       ],
@@ -486,7 +524,7 @@
           "roles": [
             "authenticated"
           ],
-          "qual": "(((( SELECT auth.jwt() AS jwt) -> 'app_metadata'::text) ->> 'role'::text) = 'admin'::text)",
+          "qual": "( SELECT is_admin() AS is_admin)",
           "with_check": null
         }
       ],
@@ -515,7 +553,7 @@
     { "signature": "apply_refund_tx(uuid,uuid,numeric)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "apply_refund(uuid,numeric,text,text,text,jsonb)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "apply_dispute_loss_transaction(uuid,numeric,text,text,text)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
-    { "signature": "admin_apply_balance_adjustment(uuid,uuid,numeric,text,text,uuid,boolean)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "admin_apply_balance_adjustment(uuid,uuid,numeric,text,text,uuid,boolean,uuid)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "begin_legacy_withdrawal(uuid,numeric,text,text,text,text,numeric,jsonb)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "fail_legacy_withdrawal(uuid,uuid,text,text,jsonb)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "retry_failed_withdrawal(uuid,uuid,numeric)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
@@ -539,6 +577,13 @@
     { "signature": "rpc_call_reveal_number(uuid,uuid,text)", "forbid_execute": ["anon", "PUBLIC"] },
     { "signature": "rpc_my_call_number()", "forbid_execute": ["anon", "PUBLIC"] },
     { "signature": "rpc_set_calls_enabled(boolean)", "forbid_execute": ["anon", "PUBLIC"] },
+    { "signature": "fn_application_contact_info_kinds(text)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "fn_bounty_requests_message_rules()", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "fn_bounty_reward_block_reason(uuid,numeric,boolean)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "fn_bounty_funding_taken(uuid,integer)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "fn_bounties_guard_reward_change()", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "rpc_bounty_reward_status(uuid)", "forbid_execute": ["anon", "PUBLIC"] },
+    { "signature": "rpc_set_bounty_reward(uuid,numeric,numeric)", "forbid_execute": ["anon", "PUBLIC"] },
     { "signature": "reserve_withdrawal_attempt(uuid,text,text,integer,integer,integer,integer,integer,integer,integer,integer,integer)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "fn_score_and_dispatch_bounty_notification(uuid,uuid[],smallint,text,text,jsonb)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "fn_dispatch_bounty_targeting(uuid,text)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
@@ -879,9 +924,6 @@
       "dangerous_grant:activation_moment_repair_snapshot:authenticated:REFERENCES",
       "dangerous_grant:activation_moment_repair_snapshot:authenticated:TRIGGER",
       "dangerous_grant:activation_moment_repair_snapshot:authenticated:TRUNCATE",
-      "dangerous_grant:admin_action_log:authenticated:REFERENCES",
-      "dangerous_grant:admin_action_log:authenticated:TRIGGER",
-      "dangerous_grant:admin_action_log:authenticated:TRUNCATE",
       "dangerous_grant:admin_warnings:authenticated:REFERENCES",
       "dangerous_grant:admin_warnings:authenticated:TRIGGER",
       "dangerous_grant:admin_warnings:authenticated:TRUNCATE",
@@ -996,9 +1038,6 @@
       "dangerous_grant:payment_methods:authenticated:REFERENCES",
       "dangerous_grant:payment_methods:authenticated:TRIGGER",
       "dangerous_grant:payment_methods:authenticated:TRUNCATE",
-      "dangerous_grant:payout_audit_log:authenticated:REFERENCES",
-      "dangerous_grant:payout_audit_log:authenticated:TRIGGER",
-      "dangerous_grant:payout_audit_log:authenticated:TRUNCATE",
       "dangerous_grant:platform_ledger:authenticated:REFERENCES",
       "dangerous_grant:platform_ledger:authenticated:TRIGGER",
       "dangerous_grant:platform_ledger:authenticated:TRUNCATE",
@@ -1128,7 +1167,6 @@
       "multi_permissive:platform_reserves:SELECT",
       "multi_permissive:profiles:INSERT",
       "multi_permissive:profiles:SELECT",
-      "multi_permissive:profiles:UPDATE",
       "multi_permissive:remediation_workflows:SELECT",
       "multi_permissive:remediation_workflows:UPDATE",
       "multi_permissive:reports:SELECT",

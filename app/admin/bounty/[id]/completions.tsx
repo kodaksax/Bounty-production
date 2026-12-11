@@ -99,7 +99,10 @@ export default function AdminBountyCompletionsScreen() {
       <AdminPanel>
         <View style={styles.header}>
           <Text style={{ flex: 1, fontSize: 16, fontWeight: '600', color: theme.text }}>
-            {item.hunterUsername ?? `Hunter ${shortId(item.hunterId)}`}
+            {item.hunterUsername ??
+              (item.namesUnavailable
+                ? `Couldn't check name · ${shortId(item.hunterId)}`
+                : `Helper ${shortId(item.hunterId)}`)}
           </Text>
           <AdminBadge label={item.status} tone={toneForStatus(item.status)} />
         </View>
@@ -148,7 +151,7 @@ export default function AdminBountyCompletionsScreen() {
               onPress={() => openProof(proof.url)}
               disabled={!proof.url}
               accessibilityRole={proof.url ? 'link' : 'text'}
-              accessibilityLabel={proof.label}
+              accessibilityLabel={proof.notUploaded ? `${proof.label}, not uploaded` : proof.label}
               style={[styles.proofRow, { marginTop: theme.spacing.sm, opacity: proof.url ? 1 : 0.6 }]}
             >
               <MaterialIcons
@@ -162,6 +165,9 @@ export default function AdminBountyCompletionsScreen() {
               >
                 {proof.label}
               </Text>
+              {proof.notUploaded ? (
+                <Text style={{ fontSize: 12, color: theme.warning }}>not uploaded</Text>
+              ) : null}
               {proof.url ? (
                 <MaterialIcons name="open-in-new" size={14} color={theme.primary} />
               ) : null}
@@ -191,7 +197,7 @@ export default function AdminBountyCompletionsScreen() {
           <View style={{ marginTop: theme.spacing.sm }}>
             <AdminLinkRow
               icon="person"
-              label="View hunter"
+              label="View helper"
               detail={shortId(item.hunterId)}
               onPress={() => router.push(ROUTES.ADMIN.USER_DETAIL(item.hunterId!) as never)}
               last
@@ -233,7 +239,7 @@ export default function AdminBountyCompletionsScreen() {
             <AdminEmpty
               icon="assignment-late"
               title="Nothing submitted"
-              description="The hunter has not submitted proof of work for this bounty yet."
+              description="The helper has not sent their work for this bounty yet."
               actionLabel="Refresh"
               onAction={() => load()}
             />

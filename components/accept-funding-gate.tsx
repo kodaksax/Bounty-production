@@ -173,12 +173,15 @@ function AcceptFundingGateContent({ gate, otherApplicantNames, quickConfirm, onL
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const showPaymentPromise = usePaymentPromiseCopy();
 
-  // The root layout already keeps every screen between the status bar and the
-  // home indicator. Only the tab host has the floating bar over this gate.
+  // Screens are edge-to-edge and own their insets (lib/system-bars.ts): the
+  // gate clears the status bar itself, and either the floating tab bar (in the
+  // tab host) or the home indicator.
   const footerClearance = overTabBar
     ? getFloatingTabBarTop(insets.bottom) + getBottomNavContentGap(windowHeight)
-    : insets.bottom > 0 ? 4 : 12;
-  const usableHeight = windowHeight - insets.top - insets.bottom - footerClearance;
+    : insets.bottom + (insets.bottom > 0 ? 4 : 12);
+  const topPadding = insets.top;
+  // footerClearance already includes the bottom inset.
+  const usableHeight = windowHeight - insets.top - footerClearance;
 
   const metrics = useMemo(
     () => getGateMetrics(windowWidth, usableHeight),
@@ -383,7 +386,7 @@ function AcceptFundingGateContent({ gate, otherApplicantNames, quickConfirm, onL
         seconds={quickSeconds}
         ready={!needsPayment || (!stripeLoading && hasPaymentMethod)}
         busy={quickConfirming}
-        paddingTop={metrics.topPadding}
+        paddingTop={topPadding + metrics.topPadding}
         paddingBottom={footerClearance}
         onConfirm={(how) => {
           // Money moves only when the poster taps: a timeout counts only while
@@ -488,7 +491,7 @@ function AcceptFundingGateContent({ gate, otherApplicantNames, quickConfirm, onL
       <View
         style={[
           styles.sheet,
-          { paddingTop: metrics.topPadding, paddingBottom: footerClearance },
+          { paddingTop: topPadding + metrics.topPadding, paddingBottom: footerClearance },
         ]}
       >
         <ScrollView

@@ -14,12 +14,19 @@
 // claims) and verified GMV (what Stripe confirms) are always shown together.
 // Showing the first without the second is how an observability tool ends up
 // lying to its founder.
+//
+// The headline numbers come from admin_overview(), the same server-side RPC as
+// the Dashboard (Admin Operations Audit 2026-12-01: DATA-01/02/03/12, UX-06):
+// external accounts by default with internal as a muted second number, UTC
+// windows stated on every section, one definition of held money, and
+// "Couldn't check <source>" instead of 0 when a source cannot be read.
 import { MaterialIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import React, { useCallback, useMemo, useState } from 'react';
 import { RefreshControl, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { AdminEventRow } from '../../components/admin/AdminEventRow';
 import { AdminHeader } from '../../components/admin/AdminHeader';
+import { OverviewTile } from '../../components/admin/AdminOverviewParts';
 import { OpsAlertsSection } from '../../components/admin/OpsAlertsSection';
 import { KeyboardAwareScrollView } from '../../components/ui/keyboard-avoiding';
 import {
@@ -30,7 +37,6 @@ import {
   AdminErrorBanner,
   AdminFilterChips,
   AdminLoading,
-  AdminMetricTile,
   AdminPanel,
   AdminScreen,
   AdminSection,
@@ -38,20 +44,23 @@ import {
   withAlpha,
 } from '../../components/admin/AdminUI';
 import { useAppTheme } from '../../hooks/use-app-theme';
+import { useCommandCenter } from '../../hooks/useCommandCenter';
 import {
-  COMMAND_CENTER_WINDOWS,
-  useCommandCenter,
-  type CommandCenterWindowId,
-} from '../../hooks/useCommandCenter';
+  formatUtcRange,
+  metricValue,
+  OVERVIEW_WINDOWS,
+  unavailableLabel,
+  type AdminOverview,
+  type OverviewWindowId,
+} from '../../lib/admin/adminOverviewClient';
 import { ROUTES } from '../../lib/routes';
-import type { AdminAnomaly, AdminEventSource, AdminMarketplaceOverview } from '../../lib/types-admin';
+import type { AdminAnomaly, AdminEventSource } from '../../lib/types-admin';
 
-const WINDOW_IDS = COMMAND_CENTER_WINDOWS.map((w) => w.id) as CommandCenterWindowId[];
-const WINDOW_LABEL: Record<CommandCenterWindowId, string> = {
-  '24h': 'Today',
-  '7d': '7 days',
-  '30d': '30 days',
-};
+const WINDOW_IDS = OVERVIEW_WINDOWS.map((w) => w.id) as OverviewWindowId[];
+const WINDOW_LABEL = Object.fromEntries(OVERVIEW_WINDOWS.map((w) => [w.id, w.label])) as Record<
+  OverviewWindowId,
+  string
+>;
 
 /** Feed lenses. "Money only" is the one a founder reaches for under stress. */
 const FEED_LENSES = ['all', 'money', 'marketplace', 'stripe'] as const;
@@ -118,7 +127,7 @@ function lensFilters(lens: FeedLens): { sources?: AdminEventSource[]; types?: st
 export default function CommandCenterScreen() {
   const router = useRouter();
   const { theme } = useAppTheme();
-  const [windowId, setWindowId] = useState<CommandCenterWindowId>('24h');
+  const [windowId, setWindowId] = useState<OverviewWindowId>('today');
   const [lens, setLens] = useState<FeedLens>('all');
 
   const feedFilters = useMemo(() => lensFilters(lens), [lens]);
@@ -156,7 +165,7 @@ export default function CommandCenterScreen() {
         <AdminHeader title="Command Center" showBack backFallback={ROUTES.ADMIN.INDEX} />
         <AdminError
           title="Couldn't load the Command Center"
-          message="The marketplace overview could not be read. The event ledger migration may not have been applied to this environment yet."
+          message="admin_overview could not be read. The migration may not have been applied to this environment yet, or the session is not an admin."
           detail={error}
           onRetry={refetch}
         />
@@ -185,7 +194,11 @@ export default function CommandCenterScreen() {
           <AdminLoading label="Reading the event ledger…" />
         ) : overview ? (
           <>
-            <MoneyIntegrityBand overview={overview} onPress={() => go(ROUTES.ADMIN.ANOMALIES)} />
+            <MoneyIntegrityBand
+              overview={overview}
+              range={formatUtcRange(overview.window.from, overview.window.to)}
+              onPress={() => go(ROUTES.ADMIN.ANOMALIES)}
+            />
 
             {/* ── Ops alerts: open until a person resolves them ───────── */}
             <OpsAlertsSection reloadKey={opsReloadKey} />
@@ -242,120 +255,118 @@ export default function CommandCenterScreen() {
             </AdminSection>
 
             {/* ── Marketplace flow ────────────────────────────────────── */}
-            <AdminSection title={`Marketplace · ${WINDOW_LABEL[windowId].toLowerCase()}`}>
+            <AdminSection
+              title="Marketplace"
+              subtitle={`${WINDOW_LABEL[windowId]} · ${formatUtcRange(overview.window.from, overview.window.to)} · external accounts`}
+            >
               <View style={styles.tiles}>
-                <AdminMetricTile
-                  label="New bounties"
-                  value={overview.newBounties}
+                <OverviewTile
+                  overview={overview}
+                  metric="published"
+                  label="Bounties published"
                   icon="add-circle-outline"
                   onPress={() => go(ROUTES.ADMIN.BOUNTIES)}
                 />
-                <AdminMetricTile
-                  label="Applications"
-                  value={overview.applications}
-                  icon="how-to-reg"
-                />
-                <AdminMetricTile label="Accepts" value={overview.accepts} icon="handshake" />
-                <AdminMetricTile
-                  label="Completions"
-                  value={overview.completions}
+                <OverviewTile overview={overview} metric="offers" label="Offers sent" icon="how-to-reg" />
+                <OverviewTile overview={overview} metric="hires" label="Helpers hired" icon="handshake" />
+                <OverviewTile
+                  overview={overview}
+                  metric="verified_completions"
+                  label="Verified completions"
                   icon="check-circle"
-                  tone="success"
+                  tone={(n) => (n > 0 ? 'success' : 'neutral')}
                 />
-                {/* First-ever post / first-ever application, not raw signups — a
+                {/* First-ever post / first-ever offer, not raw signups — a
                     signup that never posts tells a founder nothing. */}
-                <AdminMetricTile
+                <OverviewTile
+                  overview={overview}
+                  metric="new_posters"
                   label="New posters"
-                  value={overview.newPosters}
                   icon="person-add"
                   hint="First bounty ever posted"
                 />
-                <AdminMetricTile
-                  label="New hunters"
-                  value={overview.newHunters}
+                <OverviewTile
+                  overview={overview}
+                  metric="new_helpers"
+                  label="New helpers"
                   icon="person-search"
-                  hint="First application ever sent"
+                  hint="First offer ever sent"
                 />
               </View>
             </AdminSection>
 
             {/* ── Money ───────────────────────────────────────────────── */}
-            <AdminSection title="Money">
+            <AdminSection title="Money" subtitle="Held and unconfirmed: now. Failures: in the window.">
               <View style={styles.tiles}>
-                <AdminMetricTile
-                  label="Completed GMV"
-                  value={formatMoney(overview.completedGmv)}
-                  icon="trending-up"
-                  hint="What the marketplace claims"
-                />
-                <AdminMetricTile
-                  label="Verified GMV"
-                  value={formatMoney(overview.verifiedGmv)}
-                  icon="verified"
-                  tone={overview.verifiedGmv >= overview.completedGmv ? 'success' : 'warning'}
-                  hint="What Stripe confirms"
-                />
-                <AdminMetricTile
-                  label="Escrow held"
-                  value={formatMoney(overview.escrowHeld)}
+                <OverviewTile
+                  overview={overview}
+                  metric="held"
+                  label="Money held now"
                   icon="lock"
-                  tone="warning"
-                />
-                <AdminMetricTile
-                  label="Pending financial events"
-                  value={overview.pendingFinancialEvents}
-                  icon="hourglass-empty"
-                  tone={overview.pendingFinancialEvents > 0 ? 'warning' : 'neutral'}
-                  onPress={() => go(ROUTES.ADMIN.TRANSACTIONS)}
-                />
-                <AdminMetricTile
-                  label="Payout failures"
-                  value={overview.payoutFailures}
-                  icon="error-outline"
-                  tone={overview.payoutFailures > 0 ? 'error' : 'neutral'}
-                  hint={`${overview.payoutFailuresLifetime.toLocaleString()} all time`}
-                  onPress={() => go(ROUTES.ADMIN.WITHDRAWAL_RECOVERY)}
-                />
-                <AdminMetricTile
-                  label="Unverified completions"
-                  value={overview.unverifiedCompletions}
-                  icon="help-outline"
-                  tone={overview.unverifiedCompletions > 0 ? 'warning' : 'neutral'}
-                  hint="Completed, money unconfirmed"
+                  money
+                  tone={(n) => (n > 0 ? 'warning' : 'neutral')}
                   onPress={() => go(ROUTES.ADMIN.ANOMALIES)}
+                />
+                <OverviewTile
+                  overview={overview}
+                  metric="unconfirmed_completions"
+                  label="Unconfirmed completions"
+                  icon="help-outline"
+                  tone={(n) => (n > 0 ? 'warning' : 'neutral')}
+                  hint="Marked completed, money unconfirmed"
+                  onPress={() => go(ROUTES.ADMIN.ANOMALIES)}
+                />
+                <OverviewTile
+                  overview={overview}
+                  metric="payment_failures"
+                  label="Stripe payment failures"
+                  icon="credit-card-off"
+                  tone={(n) => (n > 0 ? 'error' : 'neutral')}
+                />
+                <OverviewTile
+                  overview={overview}
+                  metric="payout_failures"
+                  label="Payout failures"
+                  icon="error-outline"
+                  tone={(n) => (n > 0 ? 'error' : 'neutral')}
+                  onPress={() => go(ROUTES.ADMIN.WITHDRAWAL_RECOVERY)}
                 />
               </View>
             </AdminSection>
 
             {/* ── Trust & safety ──────────────────────────────────────── */}
-            <AdminSection title="Trust & safety">
+            <AdminSection title="Trust & safety" subtitle="Unresolved now, all accounts">
               <View style={styles.tiles}>
-                <AdminMetricTile
+                <OverviewTile
+                  overview={overview}
+                  metric="suspicious_listings"
                   label="Suspicious listings"
-                  value={overview.suspiciousListings}
                   icon="flag"
-                  tone={overview.suspiciousListings > 0 ? 'warning' : 'neutral'}
-                  onPress={() => go(ROUTES.ADMIN.REPORTS)}
+                  tone={(n) => (n > 0 ? 'warning' : 'neutral')}
+                  onPress={() => go(ROUTES.ADMIN.MODERATION)}
                 />
-                <AdminMetricTile
-                  label="Suspicious applications"
-                  value={overview.suspiciousApplications}
+                <OverviewTile
+                  overview={overview}
+                  metric="suspicious_offers"
+                  label="Suspicious offers"
                   icon="person-off"
-                  tone={overview.suspiciousApplications > 0 ? 'warning' : 'neutral'}
+                  tone={(n) => (n > 0 ? 'warning' : 'neutral')}
                 />
-                <AdminMetricTile
+                <OverviewTile
+                  overview={overview}
+                  metric="open_disputes"
                   label="Open disputes"
-                  value={overview.openDisputes}
                   icon="gavel"
-                  tone={overview.openDisputes > 0 ? 'error' : 'neutral'}
+                  tone={(n) => (n > 0 ? 'error' : 'neutral')}
                   onPress={() => go(ROUTES.ADMIN.DISPUTES)}
                 />
-                <AdminMetricTile
+                <OverviewTile
+                  overview={overview}
+                  metric="webhook_backlog"
                   label="Webhook backlog"
-                  value={overview.unprocessedWebhooks + overview.failedWebhooks}
                   icon="cloud-off"
-                  tone={overview.unprocessedWebhooks + overview.failedWebhooks > 0 ? 'error' : 'neutral'}
-                  hint="Stale or failed Stripe deliveries"
+                  tone={(n) => (n > 0 ? 'error' : 'neutral')}
+                  hint="Unprocessed for over an hour"
                 />
               </View>
             </AdminSection>
@@ -424,21 +435,52 @@ export default function CommandCenterScreen() {
  */
 function MoneyIntegrityBand({
   overview,
+  range,
   onPress,
 }: {
-  overview: AdminMarketplaceOverview;
+  overview: AdminOverview;
+  range: string;
   onPress: () => void;
 }) {
   const { theme } = useAppTheme();
-  const gap = Math.max(0, overview.completedGmv - overview.verifiedGmv);
-  const verified = gap === 0 && overview.completedGmv > 0;
+  const claimed = metricValue(overview, 'gmv_marked_completed');
+  const confirmed = metricValue(overview, 'gmv_stripe_confirmed');
+  const unavailable = unavailableLabel(overview, 'gmv_marked_completed');
+
+  if (claimed == null || confirmed == null) {
+    return (
+      <TouchableOpacity
+        onPress={onPress}
+        accessibilityRole="button"
+        accessibilityLabel={`Couldn't check ${unavailable ?? 'completed value'}`}
+        style={{
+          backgroundColor: withAlpha(theme.warning, 0.1),
+          borderColor: withAlpha(theme.warning, 0.35),
+          borderWidth: 1,
+          borderRadius: theme.radius.lg,
+          padding: theme.spacing.lg,
+          marginBottom: theme.spacing.lg,
+        }}
+      >
+        <View style={styles.inline}>
+          <MaterialIcons name="help-outline" size={20} color={theme.warning} />
+          <Text style={{ fontSize: 15, fontWeight: '700', color: theme.warning, flex: 1 }}>
+            Couldn&apos;t check {unavailable ?? 'completed value'}
+          </Text>
+        </View>
+      </TouchableOpacity>
+    );
+  }
+
+  const gap = Math.max(0, claimed - confirmed);
+  const verified = gap === 0 && claimed > 0;
   const color = verified ? theme.success : gap > 0 ? theme.warning : theme.textSecondary;
 
   return (
     <TouchableOpacity
       onPress={onPress}
       accessibilityRole="button"
-      accessibilityLabel={`Completed GMV ${formatMoney(overview.completedGmv)}, Stripe verified ${formatMoney(overview.verifiedGmv)}`}
+      accessibilityLabel={`Marked completed ${formatMoney(claimed)}, Stripe confirmed ${formatMoney(confirmed)}`}
       style={{
         backgroundColor: withAlpha(color, 0.1),
         borderColor: withAlpha(color, 0.35),
@@ -461,15 +503,15 @@ function MoneyIntegrityBand({
       </View>
       <View style={styles.splitRow}>
         <View style={{ flex: 1 }}>
-          <Text style={{ fontSize: 11, color: theme.textSecondary }}>Marketplace claims</Text>
+          <Text style={{ fontSize: 11, color: theme.textSecondary }}>Marked completed</Text>
           <Text style={{ fontSize: 20, fontWeight: '700', color: theme.text }}>
-            {formatMoney(overview.completedGmv)}
+            {formatMoney(claimed)}
           </Text>
         </View>
         <View style={{ flex: 1 }}>
           <Text style={{ fontSize: 11, color: theme.textSecondary }}>Stripe confirms</Text>
           <Text style={{ fontSize: 20, fontWeight: '700', color }}>
-            {formatMoney(overview.verifiedGmv)}
+            {formatMoney(confirmed)}
           </Text>
         </View>
         <View style={{ flex: 1 }}>
@@ -483,6 +525,9 @@ function MoneyIntegrityBand({
         {gap > 0
           ? 'Unverified money was recorded as moved by our own ledger with no matching Stripe confirmation. Under the v1 wallet architecture that is expected for internal releases — the Stripe leg happens at withdrawal.'
           : 'Every completed bounty in this window has a matching Stripe confirmation.'}
+      </Text>
+      <Text style={{ fontSize: 11, color: theme.textSecondary }}>
+        External accounts, non-honor bounties marked completed · {range}
       </Text>
     </TouchableOpacity>
   );

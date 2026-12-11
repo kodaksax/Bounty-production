@@ -14,6 +14,11 @@ import { AdminBadge, AdminButton, AdminErrorBanner, AdminPanel, AdminSection, fo
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/** When a cleared alert closes itself: 24h after it went healthy. */
+function closesAt(clearedAt: string): string {
+  return new Date(new Date(clearedAt).getTime() + DAY_MS).toISOString();
+}
+
 /** `reloadKey` changes when the parent screen is pulled to refresh. */
 export function OpsAlertsSection({ reloadKey }: { reloadKey: number }) {
   const { theme } = useAppTheme();
@@ -93,8 +98,17 @@ function OpsAlertCard({ alert, onChanged }: { alert: OpsAlert; onChanged: () => 
         Open since {formatDateTime(alert.openedAt)}
         {alert.clearedAt ? ` · cleared ${formatDateTime(alert.clearedAt)}` : ` · last seen ${formatDateTime(alert.lastSeenAt)}`}
         {alert.occurrences > 1 ? ` · came back ${alert.occurrences - 1}×` : ''}
+        {alert.reopenCount > 0 ? ` · reopened ${alert.reopenCount}× after closing itself` : ''}
         {acknowledgedRecently ? ' · acknowledged' : ''}
       </Text>
+
+      {alert.clearedAt ? (
+        <Text style={{ fontSize: 12, color: theme.textSecondary }}>
+          {alert.autoResolve
+            ? `No reminders while it stays healthy. Closes by itself ${formatDateTime(closesAt(alert.clearedAt))} if it does not come back.`
+            : 'No reminders while it stays healthy. Opened before alerts closed themselves, so resolve it by hand.'}
+        </Text>
+      ) : null}
 
       {error ? <Text style={{ fontSize: 12, color: theme.error }}>{error}</Text> : null}
 

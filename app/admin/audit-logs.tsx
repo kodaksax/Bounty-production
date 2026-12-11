@@ -10,6 +10,7 @@ import {
   Modal,
   Platform,
   RefreshControl,
+  ScrollView,
   Share,
   StyleSheet,
   Text,
@@ -20,6 +21,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AdminCard } from '../../components/admin/AdminCard';
 import { AdminHeader } from '../../components/admin/AdminHeader';
+import { AuditEntryNotes } from '../../components/admin/AuditEntryNotes';
 import { ROUTES } from '../../lib/routes';
 import { auditLogService } from '../../lib/services/audit-log-service';
 import type { AuditLogCategory, AuditLogEntry } from '../../lib/types-admin';
@@ -499,8 +501,12 @@ export default function AuditLogsScreen() {
             <View style={{ width: 36 }} />
           </View>
 
-          {/* Modal content */}
-          <View style={styles.modalContent}>
+          {/* Modal content (scrolls: metadata and notes can be long) */}
+          <ScrollView
+            style={{ flex: 1 }}
+            contentContainerStyle={styles.modalContent}
+            keyboardShouldPersistTaps="handled"
+          >
             {/* Category and severity header */}
             <View style={styles.detailHeaderRow}>
               <View
@@ -550,7 +556,9 @@ export default function AuditLogsScreen() {
             </View>
 
             {/* Actor */}
-            {selectedLog.actorName && (
+            {/* Shown whenever there is an actor id: admin_action_log rows carry
+                only the id, and "who did this" is the point of the log. */}
+            {(selectedLog.actorName || selectedLog.actorId) && (
               <View style={styles.detailSection}>
                 <Text style={styles.detailLabel}>Actor</Text>
                 <View style={styles.detailActorRow}>
@@ -558,7 +566,7 @@ export default function AuditLogsScreen() {
                     <MaterialIcons name="person" size={16} color={theme.primaryLight} />
                   </View>
                   <View>
-                    <Text style={styles.detailValue}>{selectedLog.actorName}</Text>
+                    <Text style={styles.detailValue}>{selectedLog.actorName ?? 'Recorded account'}</Text>
                     {selectedLog.actorId && (
                       <Text style={styles.detailSubtext}>ID: {selectedLog.actorId}</Text>
                     )}
@@ -630,7 +638,16 @@ export default function AuditLogsScreen() {
               <Text style={styles.detailLabel}>Log ID</Text>
               <Text style={styles.detailSubtext}>{selectedLog.id}</Text>
             </View>
-          </View>
+
+            {/* Correction notes (admin_action_log only; append-only) */}
+            <AuditEntryNotes
+              entry={selectedLog}
+              onSaved={() => {
+                setShowDetailModal(false);
+                fetchLogs();
+              }}
+            />
+          </ScrollView>
         </View>
       </Modal>
     );
@@ -1058,8 +1075,9 @@ const makeStyles = (theme: AppTheme) =>
     color: theme.text,
   },
   modalContent: {
-    flex: 1,
+    flexGrow: 1,
     padding: 20,
+    paddingBottom: 40,
   },
   detailHeaderRow: {
     flexDirection: 'row',

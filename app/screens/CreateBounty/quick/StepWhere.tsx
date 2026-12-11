@@ -12,6 +12,7 @@ import { useAppThemeContext } from '../../../../lib/themes/AppThemeContext';
 import type { AppTheme } from '../../../../lib/themes/types';
 import type { ComposerTelemetry } from '../composerTelemetry';
 import { QuickStepLayout } from './QuickStepLayout';
+import { findTaskTemplateByTitle } from './taskTemplates';
 import { withAlpha } from '../../../../lib/utils';
 
 interface StepWhereProps {
@@ -19,6 +20,10 @@ interface StepWhereProps {
   onUpdate: (data: Partial<BountyDraft>) => void;
   onNext: () => void;
   onBack: () => void;
+  /** Back to step 1 on the details. With it, a job that came from a template
+   * is summed up above the address, so the poster sees what the template
+   * filled in and can change it. Omitted when editing a live bounty. */
+  onEditTask?: () => void;
   /** True while the parent persists this step onto a live bounty. */
   isSaving?: boolean;
   /** Drop-off events. Omitted when this screen edits a live bounty. */
@@ -38,9 +43,10 @@ interface StepWhereProps {
  * and only falls back to the device geocoder when Places has nothing (outage,
  * no key) so posting is never hard-blocked.
  */
-export function StepWhere({ draft, onUpdate, onNext, onBack, isSaving = false, telemetry, step, totalSteps }: StepWhereProps) {
+export function StepWhere({ draft, onUpdate, onNext, onBack, onEditTask, isSaving = false, telemetry, step, totalSteps }: StepWhereProps) {
   const { theme } = useAppThemeContext();
   const styles = useMemo(() => makeStyles(theme), [theme]);
+  const template = findTaskTemplateByTitle(draft.title);
 
   const [isLocating, setIsLocating] = useState(false);
   const [isResolving, setIsResolving] = useState(false);
@@ -370,6 +376,33 @@ export function StepWhere({ draft, onUpdate, onNext, onBack, isSaving = false, t
       onCta={handleContinue}
       onCtaBlocked={telemetry ? handleContinueBlocked : undefined}
     >
+      {/* What the template filled in on step 1, which this step otherwise
+          never shows: a template tap comes straight here. */}
+      {onEditTask && template ? (
+        <View style={styles.taskSummary} testID="step-where-task-summary">
+          <MaterialIcons name={template.icon} size={18} color={theme.primary} style={styles.taskSummaryIcon} />
+          <View style={styles.taskSummaryText}>
+            <Text style={styles.taskSummaryTitle} numberOfLines={1}>
+              {template.title}
+            </Text>
+            {draft.description?.trim() ? (
+              <Text style={styles.taskSummaryDetail} numberOfLines={2}>
+                {draft.description.trim()}
+              </Text>
+            ) : null}
+          </View>
+          <TouchableOpacity
+            onPress={onEditTask}
+            hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+            accessibilityRole="button"
+            accessibilityLabel="Edit what you need done"
+            testID="step-where-edit-task"
+          >
+            <Text style={styles.taskSummaryEdit}>Edit</Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
+
       {/* Use current location */}
       <TouchableOpacity
         onPress={handleUseCurrentLocation}
@@ -519,5 +552,20 @@ function makeStyles(theme: AppTheme) {
     resolved: { marginTop: 2, marginBottom: 8, fontSize: 14, color: theme.textSecondary },
     error: { marginTop: 4, fontSize: 14, color: theme.error },
     privacy: { marginTop: 20, fontSize: 13, lineHeight: 19, color: theme.textSecondary },
+    taskSummary: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      paddingHorizontal: 18,
+      paddingVertical: 14,
+      marginBottom: 18,
+      borderRadius: 20,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: theme.border,
+    },
+    taskSummaryIcon: { marginTop: 2 },
+    taskSummaryText: { flex: 1, marginLeft: 12, marginRight: 12 },
+    taskSummaryTitle: { fontSize: 16, fontWeight: '700', color: theme.text },
+    taskSummaryDetail: { marginTop: 2, fontSize: 14, lineHeight: 20, color: theme.textSecondary },
+    taskSummaryEdit: { fontSize: 15, fontWeight: '700', color: theme.primary },
   });
 }

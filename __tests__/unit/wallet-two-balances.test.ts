@@ -265,7 +265,8 @@ describe('migration contract', () => {
       'wallet_move(uuid,numeric,numeric)', 'update_earned_balance(uuid,numeric,uuid)',
       'record_payment_failure(uuid,text,text,text,text,text,boolean)', 'begin_wallet_card_refund(uuid,numeric,integer)',
       'complete_wallet_card_refund(uuid,text,text)', 'wallet_uncleared_earnings_hold(uuid)',
-      'admin_apply_balance_adjustment(uuid,uuid,numeric,text,text,uuid,boolean)',
+      // 20261207220100 (FIN-02) added p_bounty_id; the gate checks the live signature.
+      'admin_apply_balance_adjustment(uuid,uuid,numeric,text,text,uuid,boolean,uuid)',
       'wallet_withdrawable_backfill(boolean)', 'admin_clear_earnings_hold(uuid,text)',
     ]) {
       expect(sigs.has(sig)).toBe(true);

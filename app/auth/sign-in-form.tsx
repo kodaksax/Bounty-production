@@ -20,6 +20,7 @@ import {
     TouchableOpacity,
     View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { ErrorBanner } from '../../components/error-banner';
 import { AnimatedScreen } from '../../components/ui/animated-screen';
 import { Button } from '../../components/ui/button';
@@ -36,7 +37,11 @@ import {
     requestEmailSignInCode,
     verifyEmailSignInCode,
 } from '../../lib/auth/email-code-sign-in';
-import { shouldUseNativeGoogleSignIn, signInWithNativeGoogle } from '../../lib/auth/google-native';
+import {
+  hasNativeGoogleConfigError,
+  shouldUseNativeGoogleSignIn,
+  signInWithNativeGoogle,
+} from '../../lib/auth/google-native';
 import { assessSessionMfa } from '../../lib/auth/mfa-gate';
 import { signOutOnThisDevice } from '../../lib/auth/sign-out';
 import {
@@ -45,7 +50,6 @@ import {
     isUserInitiatedGooglePromptResult,
     socialAuthRetryMessage,
 } from '../../lib/auth/social-auth-failure';
-import useScreenBackground from '../../lib/hooks/useScreenBackground';
 import { capture as posthogCapture, identify as posthogIdentify } from '../../lib/posthog';
 import { ROUTES } from '../../lib/routes';
 import { safeManageRedirect } from '../../lib/navigation/manage-route';
@@ -121,8 +125,6 @@ export function SignInForm() {
   };
 
   const { theme, isDark } = useAppThemeContext();
-  // set status/safe-area color to match screen background
-  useScreenBackground(theme.background);
   const router = useRouter();
   const { redirect_to: redirectToParam } = useLocalSearchParams<{ redirect_to?: string | string[] }>();
   const postLoginTarget = safeManageRedirect(redirectToParam);
@@ -644,10 +646,13 @@ export function SignInForm() {
   // Google is available when the native picker is ready (it needs only the
   // web client ID), or when this platform's browser client ID is set for the
   // browser flow. Requiring the Android client ID hid Google on Android
-  // even though the picker never uses it.
+  // even though the picker never uses it. After a Google configuration error
+  // (DEVELOPER_ERROR) Google stays off for the rest of the session: a retry
+  // cannot succeed, so the person goes to email.
   const isGoogleConfigured =
-    useNativeGoogle ||
-    Boolean(googleClientIdForPlatform && !googleClientIdForPlatform.includes('placeholder'));
+    !hasNativeGoogleConfigError() &&
+    (useNativeGoogle ||
+      Boolean(googleClientIdForPlatform && !googleClientIdForPlatform.includes('placeholder')));
 
   // NOTE: Do NOT pass a custom `redirectUri` here. Google's iOS OAuth client
   // only accepts the reversed-client-id scheme (com.googleusercontent.apps.*),
@@ -1220,6 +1225,9 @@ export function SignInForm() {
 
   return (
     <AnimatedScreen animationType="fade" duration={400}>
+      {/* The screen owns its edges: the page colour runs under the status bar
+          and the home indicator, and the form stays between them. */}
+      <SafeAreaView edges={['top', 'bottom']} style={{ flex: 1, backgroundColor: theme.background }}>
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={{ flex: 1 }}
@@ -1808,7 +1816,7 @@ export function SignInForm() {
                       }
                       setSocialAuthLoading(false);
                       if (result.type !== 'cancelled') {
-                        setSocialAuthError(socialAuthRetryMessage('google', 'prompt'));
+                        setSocialAuthError(socialAuthRetryMessage('google', 'prompt', result));
                       }
                       posthogCapture('AUTH_ATTEMPT_FAILED', {
                         correlation_id: socialCorrelationId,
@@ -1914,6 +1922,7 @@ export function SignInForm() {
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
+      </SafeAreaView>
     </AnimatedScreen>
   );
 }

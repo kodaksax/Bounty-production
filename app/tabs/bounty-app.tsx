@@ -10,7 +10,7 @@ import { WalletScreen } from "app/tabs/wallet-screen"
 import type { BountyFeedHandle } from 'components/bounty-feed'
 import { BountyFeed } from 'components/bounty-feed'
 import { ConnectionStatus } from 'components/connection-status'
-import { TabPagerContext } from 'components/ui/tab-pager'
+import { TabOnScreenContext, TabPagerContext } from 'components/ui/tab-pager'
 import type { TabPager } from 'components/ui/tab-pager'
 import { MomentSheet } from '../../components/moments/MomentSheet'
 import { ResumeComposerSheet } from '../../components/resume-composer-sheet'
@@ -49,7 +49,6 @@ import { parseBountyAppTabParams, parseBountyAppTabUrl } from '../../lib/navigat
 import { composerEntryKindForLink, composerEntryKindForPath, type ComposerEntryKind } from '../../lib/analytics/composer-entry'
 import { subscribeComposerRequests } from '../../lib/navigation/composer-request'
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext'
-import { useTopInsetOverlay } from '../../lib/context/TopInsetOverlayContext'
 
 // Main tab bar style. FloatingTabBar is the compact floating pill; BottomNav
 // is the classic full-width bar with the raised crosshair, kept for later —
@@ -229,11 +228,15 @@ function BountyAppInner() {
   // 'notification' when opened from a notification deep link, 'push'
   // otherwise; later same-session tab switches are always 'tab').
   const isFirstActiveScreenReport = useRef(true)
+  // Set when the pager (a swipe) commits the tab, cleared once reported, so
+  // the report below says 'swipe' rather than 'tab' for it.
+  const committedBySwipeRef = useRef(false)
   useEffect(() => {
     const navSource = isFirstActiveScreenReport.current
       ? (source === 'notification' ? 'notification' : 'push')
-      : 'tab'
+      : committedBySwipeRef.current ? 'swipe' : 'tab'
     isFirstActiveScreenReport.current = false
+    committedBySwipeRef.current = false
     trackShellTabView(screenNameForBountyAppTab(activeScreen), { source: navSource })
     // Only the tab identity should retrigger this — `source` is read once,
     // on the very first report.
@@ -321,9 +324,12 @@ function BountyAppInner() {
     setActiveScreenState(key)
   }, [setBar])
 
+  // Only the pager's own scroll callbacks commit through here (a swipe).
   const commitIndex = useCallback((idx: number) => {
     const key = swipeOrderRef.current[idx]
-    if (key) commitScreen(key)
+    if (!key) return
+    if (activeRef.current !== key) committedBySwipeRef.current = true
+    commitScreen(key)
   }, [commitScreen])
 
   const scrollToIndex = useCallback((idx: number, animated: boolean) => {
@@ -426,10 +432,8 @@ function BountyAppInner() {
   )
   const swipeEnabled = showBottomNav && activeIdx !== -1
 
-  // The pager's live scroll position, natively driven: things outside the
-  // pages that must move with them (the status-bar strip's green, which
-  // RootFrame draws above every screen) interpolate it on the UI thread
-  // rather than waiting for the swipe to commit — see pageTranslateX.
+  // The pager's live scroll position, natively driven, for anything that has
+  // to follow a swipe frame by frame on the UI thread.
   const pagerScrollX = useRef(new Animated.Value(initialPagerOffset.x)).current
   const onPagerScrollEvent = useMemo(
     () =>
@@ -443,14 +447,6 @@ function BountyAppInner() {
     () => ({ gesture: pagerGesture, scrollX: pagerScrollX, pageWidth, order: swipeOrder }),
     [pagerGesture, pagerScrollX, pageWidth, swipeOrder]
   )
-
-  // The status-bar icons take their colour from the overlay of the tab
-  // mostly on screen, flipping at the halfway point with the tab bar.
-  const setTopInsetFocusKey = useTopInsetOverlay()?.setFocusKey
-  useEffect(() => {
-    setTopInsetFocusKey?.(barScreen)
-  }, [barScreen, setTopInsetFocusKey])
-  useEffect(() => () => setTopInsetFocusKey?.(null), [setTopInsetFocusKey])
 
   // Track total unread message count for the bottom nav badge
   const { totalUnreadCount: unreadMessageCount } = useConversations()
@@ -754,6 +750,10 @@ function BountyAppInner() {
       onOpenComposer={openComposer}
       suppressed={resumePrompt.draftTitle !== null}
     >
+      {/* Which tab is on screen (flips with the tab bar, halfway through a
+          swipe), so a tab can state the status-bar icon colour its own top
+          edge needs — see TabStatusBarStyle. */}
+      <TabOnScreenContext.Provider value={barScreen}>
       <View style={{ flex: 1, backgroundColor: theme.background, position: 'relative' }}>
         {/* Connection Status Banner - appears at top when offline */}
         <ConnectionStatus showQueueCount={true} />
@@ -818,6 +818,7 @@ function BountyAppInner() {
           onDismiss={resumePrompt.onDismiss}
         />
       </View>
+      </TabOnScreenContext.Provider>
     </MomentsProvider>
   )
 }

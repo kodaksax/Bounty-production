@@ -1,6 +1,7 @@
 import { MaterialIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { Linking, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuthContext } from '../../hooks/use-auth-context';
 import { EMAIL_SUBJECTS, SUPPORT_EMAIL } from '../../lib/constants/support';
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext';
@@ -32,7 +33,7 @@ export default function AccountBannedScreen() {
   };
 
   return (
-    <View style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
       <View style={styles.content}>
         <View style={styles.iconCircle}>
           <MaterialIcons name="block" size={40} color={theme.errorText} />
@@ -55,7 +56,7 @@ export default function AccountBannedScreen() {
           <Text style={styles.secondaryButtonText}>Back to Sign In</Text>
         </TouchableOpacity>
       </View>
-    </View>
+    </SafeAreaView>
   );
 }
 

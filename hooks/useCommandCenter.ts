@@ -7,27 +7,23 @@
 // Deliberately independent failure: a broken anomaly query must not blank the
 // marketplace numbers, and vice versa. Each slice keeps its own error so the
 // screen can degrade to a banner instead of an error page.
+//
+// The headline numbers come from admin_overview() (server-side, by class, per
+// source error flags), the same RPC the Dashboard uses. Windows are UTC.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  adminOverviewClient,
+  resolveWindow,
+  type AdminOverview,
+  type OverviewWindowId,
+} from '../lib/admin/adminOverviewClient';
 import { commandCenterClient } from '../lib/admin/commandCenterClient';
-import type {
-  AdminAnomaly,
-  AdminFeedFilters,
-  AdminLedgerEvent,
-  AdminMarketplaceOverview,
-} from '../lib/types-admin';
-
-export const COMMAND_CENTER_WINDOWS = [
-  { id: '24h', label: 'Today', hours: 24 },
-  { id: '7d', label: '7 days', hours: 24 * 7 },
-  { id: '30d', label: '30 days', hours: 24 * 30 },
-] as const;
-
-export type CommandCenterWindowId = (typeof COMMAND_CENTER_WINDOWS)[number]['id'];
+import type { AdminAnomaly, AdminFeedFilters, AdminLedgerEvent } from '../lib/types-admin';
 
 const FEED_PAGE_SIZE = 40;
 
 interface UseCommandCenterResult {
-  overview: AdminMarketplaceOverview | null;
+  overview: AdminOverview | null;
   events: AdminLedgerEvent[];
   anomalies: AdminAnomaly[];
   isLoading: boolean;
@@ -42,10 +38,10 @@ interface UseCommandCenterResult {
 }
 
 export function useCommandCenter(
-  windowId: CommandCenterWindowId = '24h',
+  windowId: OverviewWindowId = 'today',
   feedFilters: Pick<AdminFeedFilters, 'sources' | 'types'> = {}
 ): UseCommandCenterResult {
-  const [overview, setOverview] = useState<AdminMarketplaceOverview | null>(null);
+  const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [events, setEvents] = useState<AdminLedgerEvent[]>([]);
   const [anomalies, setAnomalies] = useState<AdminAnomaly[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -56,10 +52,6 @@ export function useCommandCenter(
   const [feedError, setFeedError] = useState<string | null>(null);
   const [anomalyError, setAnomalyError] = useState<string | null>(null);
 
-  const hours = useMemo(
-    () => COMMAND_CENTER_WINDOWS.find((w) => w.id === windowId)?.hours ?? 24,
-    [windowId]
-  );
   // Serialised so an inline object literal from the screen does not retrigger
   // the effect on every render.
   const filterKey = useMemo(() => JSON.stringify(feedFilters ?? {}), [feedFilters]);
@@ -75,9 +67,9 @@ export function useCommandCenter(
       if (mode === 'refresh') setIsRefreshing(true);
       else setIsLoading(true);
 
-      const since = new Date(Date.now() - hours * 60 * 60 * 1000);
+      const { from, to } = resolveWindow(windowId);
       const [overviewResult, feedResult, anomalyResult] = await Promise.allSettled([
-        commandCenterClient.fetchOverview(since),
+        adminOverviewClient.fetchOverview({ from, to }),
         commandCenterClient.fetchFeed({ ...filtersRef.current, limit: FEED_PAGE_SIZE }),
         commandCenterClient.fetchAnomalies(200),
       ]);
@@ -109,7 +101,7 @@ export function useCommandCenter(
       setIsLoading(false);
       setIsRefreshing(false);
     },
-    [hours]
+    [windowId]
   );
 
   useEffect(() => {

@@ -15,9 +15,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { useIsScreenFocused } from '../../../../hooks/useRouteFocus';
-import { DEFAULT_OVERLAY_KEY, useTopInsetOverlay } from '../../../../lib/context/TopInsetOverlayContext';
-import { pageTranslateX, useTabPager } from '../../../../components/ui/tab-pager';
+import { TabStatusBarStyle } from '../../../../components/ui/tab-pager';
 import { useComposerTemplateDetails } from '../../../../lib/experiments/composer-template-details';
 import { usePaymentPromiseCopy } from '../../../../lib/experiments/payment-promise-copy';
 import { analyticsService } from '../../../../lib/services/analytics-service';
@@ -33,7 +31,7 @@ import { StepProgressRow, useStepEntrance } from './QuickStepLayout';
 import { SuggestionPlaceholder } from './SuggestionPlaceholder';
 import { withAlpha } from '../../../../lib/utils';
 import { findTaskTemplateByTitle, TASK_TEMPLATES, type TaskTemplate } from './taskTemplates';
-import { detailNeedsMinLength, isTemplateExample, validateTaskDetail } from './taskDetails';
+import { detailNeedsMinLength, isOwnTemplateExample, isTemplateExample, validateTaskDetail } from './taskDetails';
 import { applyWhenChip, selectedWhenChip, WHEN_CHIPS, type WhenChip } from './whenChips';
 import {
   MAX_TITLE_LENGTH as MAX_LENGTH,
@@ -81,18 +79,23 @@ interface StepTaskProps {
   draft: BountyDraft;
   onUpdate: (data: Partial<BountyDraft>) => void;
   onNext: () => void;
+  /** Advances to step 2 after a template tap filled in everything step 1
+   * needs. Called once the tap's draft update has rendered, so the host reads
+   * the filled-in draft. Omit to keep a template tap on step 1. */
+  onTemplateAdvance?: (template: TaskTemplate) => void;
   /** Fired on every focus of an input (or a template tap) with the field it
    * was. The first one is the composer's first real interaction. Optional so
    * tests/older call sites don't need to pass it. */
   onFieldFocus?: (field: 'title' | 'description' | 'template') => void;
   /** Leaves the composer. Omit to hide the close control. */
   onClose?: () => void;
-  /** Paints the status-bar strip above the flow green so the hero reads as
-   * running to the top of the screen. Off when something (the email banner)
-   * sits between the strip and the hero. */
+  /** The hero meets the top edge of the screen, so the status bar sits on its
+   * green: light icons, and a screen-colour backdrop once it scrolls away.
+   * Off when something (the email banner) sits above the hero. */
   tintStatusBar?: boolean;
-  /** The host's top gap, which the later steps sit below. The hero pads its
-   * progress row by it so the row lands where theirs does. */
+  /** The status-bar inset, when the hero meets the top edge (the host's top
+   * gap for the later steps). The hero pads its progress row by it so the row
+   * lands where theirs does. */
   topInset?: number;
   /** Drop-off events. Omitted while the flow is preloaded off-screen. */
   telemetry?: ComposerTelemetry;
@@ -109,16 +112,20 @@ interface StepTaskProps {
  * Step 1 — a green hero with the question, a raised card holding the title
  * field, a required "What exactly, and when?" field (saved as the bounty's
  * description) and the Next button, and a list of concrete task templates
- * below. Tapping a template prefills title, category and a suggested price,
- * then stays here and focuses the details field: a template alone used to be
- * a four-tap path to a title-only listing (SBA-03).
+ * below. Tapping a template prefills title, category, a suggested price and
+ * (with the composer-template-details flag on, the default) the template's
+ * example as editable details, then goes straight to step 2: the template is
+ * a starting point, not a form to fill in again. Step 2 shows what was filled
+ * in, with an Edit that comes back here with the details selected.
  *
- * With the composer-template-details flag on (the default), a template tap
- * into an empty details field writes the template's example there as real
- * text and selects it, so the first keystroke replaces it. Next stays
- * disabled while the details are still exactly an example; any edit passes,
- * even under 20 characters. A typed title keeps the 20-character minimum
- * (quick/taskDetails.ts).
+ * Under its own template title the untouched example passes Next; any edit
+ * passes too, even under 20 characters. An example left under a typed or
+ * different template title does not (it describes another job), and a typed
+ * title keeps the 20-character minimum (quick/taskDetails.ts).
+ *
+ * Until 2026-12-07 the tap stayed here and waited for the poster to change
+ * the example (SBA-03, 2.1.4 on 10-26; #1065). Template posters reaching
+ * step 2 fell from 32 of 35 before 10-26 to 6 of 29 after.
  *
  * Under the details, "When do you need it?" chips (Today, Tomorrow, ...)
  * write the chosen time into the details as an editable sentence ("Take
@@ -135,7 +142,7 @@ interface StepTaskProps {
  * A tap on the disabled Next moves focus to the first field still missing
  * and says, in words, what it needs.
  */
-export function StepTask({ draft, onUpdate, onNext, onFieldFocus, onClose, tintStatusBar = true, topInset = 0, telemetry, focusDetailOnOpen = false, onFocusDetailOnOpenDone, step, totalSteps }: StepTaskProps) {
+export function StepTask({ draft, onUpdate, onNext, onTemplateAdvance, onFieldFocus, onClose, tintStatusBar = true, topInset = 0, telemetry, focusDetailOnOpen = false, onFocusDetailOnOpenDone, step, totalSteps }: StepTaskProps) {
   const { theme } = useAppThemeContext();
   const showPaymentPromise = usePaymentPromiseCopy();
   const templateDetailsOn = useComposerTemplateDetails();
@@ -158,32 +165,14 @@ export function StepTask({ draft, onUpdate, onNext, onFieldFocus, onClose, tintS
   // Set by a tap on the disabled Next; cleared once Next is enabled.
   const [blockedTapped, setBlockedTapped] = useState(false);
 
-  // RootFrame (app/_layout.tsx) reserves the status-bar strip above all app
-  // content in the screen colour. Hand it the hero's green, translated with
-  // the scroll like the grid feed's banner, so there's no tan seam at the top.
+  // The green hero runs under the status bar (the screen is edge-to-edge and
+  // owns its top edge — lib/system-bars.ts). While it covers the bar the icons
+  // are light; once it has scrolled out from under it, a backdrop in the
+  // screen colour fades in so the card never passes beneath the clock.
   const scrollY = useRef(new Animated.Value(0)).current;
   const [heroHeight, setHeroHeight] = useState(0);
-  const setTopInsetOverlay = useTopInsetOverlay()?.setOverlay;
-  // In the tab shell's pager (the Post tab) the green slides with this page,
-  // so it never lingers over a neighbouring tab mid-swipe.
-  const tabPager = useTabPager();
-  const overlayTranslateX = useMemo(() => pageTranslateX(tabPager, 'postings'), [tabPager]);
-  const overlayKey = overlayTranslateX ? 'postings' : DEFAULT_OVERLAY_KEY;
-  // The strip is painted above every route, so it comes down while another
-  // screen is open over the tab shell (which stays mounted underneath) —
-  // otherwise that screen inherits the composer's green strip.
-  const isScreenFocused = useIsScreenFocused();
-  useEffect(() => {
-    if (!tintStatusBar || !isScreenFocused || !setTopInsetOverlay) return;
-    setTopInsetOverlay({
-      colors: [theme.primary, theme.primary],
-      height: heroHeight,
-      scrollY,
-      translateX: overlayTranslateX,
-      barColor: theme.primary,
-    }, overlayKey);
-    return () => setTopInsetOverlay(null, overlayKey);
-  }, [tintStatusBar, isScreenFocused, setTopInsetOverlay, theme.primary, heroHeight, scrollY, overlayTranslateX, overlayKey]);
+  const heroCoverLimit = Math.max(0, heroHeight - topInset);
+  const [heroCoversStatusBar, setHeroCoversStatusBar] = useState(true);
 
   const error = validateTitle(draft.title);
   const length = (draft.title || '').length;
@@ -192,8 +181,11 @@ export function StepTask({ draft, onUpdate, onNext, onFieldFocus, onClose, tintS
   const detailLength = detail.trim().length;
   const detailError = validateTaskDetail(draft);
   // Still exactly a template's example: shown with its "Example" label and
-  // selected on focus, and Next stays disabled.
+  // selected on focus. Under its own template's title that passes Next
+  // (ownExample); anywhere else it blocks Next (blockingExample).
   const uneditedExample = isTemplateExample(detail);
+  const ownExample = isOwnTemplateExample(draft);
+  const blockingExample = uneditedExample && !ownExample;
   const needsMinLength = detailNeedsMinLength(draft);
   // Checked here rather than only at publish, where it surfaces as a generic
   // failure after the poster has already picked a location and price.
@@ -340,7 +332,7 @@ export function StepTask({ draft, onUpdate, onNext, onFieldFocus, onClose, tintS
         : missingField === 'contact'
           ? contactField
           : null;
-  const copyInput = { title: draft.title || '', detail, missingField, uneditedExample, needsMinLength };
+  const copyInput = { title: draft.title || '', detail, missingField, uneditedExample: blockingExample, needsMinLength };
   const blockedNotice = blockedTapped && !canContinue ? stepTaskBlockedNotice(copyInput) : null;
 
   useEffect(() => {
@@ -366,7 +358,7 @@ export function StepTask({ draft, onUpdate, onNext, onFieldFocus, onClose, tintS
   // template tap, before the poster had done anything.
   const detailMessageShown =
     detailErrorShown || (!!blockedNotice && missingField === 'description');
-  const detailRule = uneditedExample ? 'template_example' : 'min_length';
+  const detailRule = blockingExample ? 'template_example' : 'min_length';
 
   useEffect(() => {
     if (!telemetry) return;
@@ -417,22 +409,53 @@ export function StepTask({ draft, onUpdate, onNext, onFieldFocus, onClose, tintS
     return () => clearTimeout(timer);
   }, [detail]);
 
+  // Set by a template tap that fills in everything step 1 needs; the effect
+  // below advances once that draft update has rendered. From then on this
+  // step instance ignores template taps (the host unmounts it for step 2;
+  // coming Back mounts a fresh one), so a double tap can't apply twice or
+  // advance twice.
+  const pendingAdvanceRef = useRef<TaskTemplate | null>(null);
+  const advancedRef = useRef(false);
+  const [templateTapSeq, setTemplateTapSeq] = useState(0);
+  useEffect(() => {
+    const template = pendingAdvanceRef.current;
+    if (!template || (draft.title || '').trim() !== template.title) return;
+    pendingAdvanceRef.current = null;
+    advancedRef.current = true;
+    onTemplateAdvance?.(template);
+    // Waits for the tap's draft update; onTemplateAdvance is read when it lands.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [templateTapSeq, draft.title, draft.description]);
+
   const handleTemplate = (template: TaskTemplate) => {
+    if (pendingAdvanceRef.current || advancedRef.current) return;
     onFieldFocus?.('template');
     // Only into an empty field, or over another template's untouched example:
     // anything the poster wrote is kept.
     const writeExample = templateDetailsOn && (detailLength === 0 || uneditedExample);
-    if (writeExample) {
-      pendingSelectionRef.current = { text: template.detailExample, start: 0, end: template.detailExample.length };
-    }
-    onUpdate({
+    const patch: Partial<BountyDraft> = {
       title: template.title,
       category: template.category,
       requirements: undefined,
       amount: template.amount,
       isForHonor: false,
       ...(writeExample ? { description: template.detailExample, detailExampleId: template.id } : {}),
-    });
+    };
+    const next = { ...draft, ...patch };
+    // Advance when the tap leaves step 1 complete: always for a written
+    // example; for details the poster typed, only if they already pass.
+    const advance =
+      !!onTemplateAdvance &&
+      !validateTitle(next.title) &&
+      !validateTaskDetail(next) &&
+      !validateContactInfo(next.title, next.description);
+    if (advance) {
+      pendingAdvanceRef.current = template;
+      setTemplateTapSeq((n) => n + 1);
+    } else if (writeExample) {
+      pendingSelectionRef.current = { text: template.detailExample, start: 0, end: template.detailExample.length };
+    }
+    onUpdate(patch);
     analyticsService.trackEvent('category_selected', {
       surface: 'create_flow',
       category: template.category,
@@ -447,8 +470,9 @@ export function StepTask({ draft, onUpdate, onNext, onFieldFocus, onClose, tintS
       amount: template.amount,
       composer_screen: composerScreen,
     });
-    // Stay on this step: the template names the job, the poster still has to
-    // say what exactly and when. Any details already typed are kept. The
+    if (advance) return;
+    // Something on step 1 still needs the poster (their own details are too
+    // short, or the flag is off): stay, and take them to the details. The
     // template rows sit below the card, so this also scrolls back up to the
     // field, and focusing it pins Next above the keyboard.
     focusDetail();
@@ -540,7 +564,10 @@ export function StepTask({ draft, onUpdate, onNext, onFieldFocus, onClose, tintS
         onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], {
           useNativeDriver: true,
           listener: (e: { nativeEvent: { contentOffset: { y: number } } }) => {
-            geometryRef.current.scrollY = e.nativeEvent.contentOffset.y;
+            const y = e.nativeEvent.contentOffset.y;
+            geometryRef.current.scrollY = y;
+            const covers = heroHeight === 0 || y <= heroCoverLimit;
+            setHeroCoversStatusBar(prev => (prev === covers ? prev : covers));
           },
         })}
         scrollEventThrottle={16}
@@ -599,7 +626,7 @@ export function StepTask({ draft, onUpdate, onNext, onFieldFocus, onClose, tintS
             </Text>
             {uneditedExample ? (
               <Text style={styles.exampleLabel} testID="step-task-example-label">
-                Example — change it to your task
+                {ownExample ? 'Example from the template — edit anything that’s different' : 'Example — change it to your task'}
               </Text>
             ) : null}
             <TextInput
@@ -620,7 +647,9 @@ export function StepTask({ draft, onUpdate, onNext, onFieldFocus, onClose, tintS
               style={styles.detailInput}
               accessibilityLabel="What exactly, and when?"
               accessibilityHint={
-                uneditedExample
+                ownExample
+                  ? 'Filled in from the template. Edit it to match your task and when.'
+                  : blockingExample
                   ? 'Required. This is an example: change it to your task and when.'
                   : needsMinLength
                     ? `Required, at least ${MIN_DETAIL_LENGTH} characters. For example: ${detailExample}`
@@ -709,6 +738,23 @@ export function StepTask({ draft, onUpdate, onNext, onFieldFocus, onClose, tintS
           {footer}
         </View>
       ) : null}
+
+      {tintStatusBar ? (
+        <>
+          <TabStatusBarStyle tab="postings" style={heroCoversStatusBar ? 'light' : null} />
+          {/* Driven by the same JS scroll state as the icons: an interpolation
+              of the native-driven scroll value, swapped once the hero is
+              measured, never reached the native view on Android. */}
+          <View
+            pointerEvents="none"
+            testID="step-task-status-bar-backdrop"
+            style={[
+              styles.statusBarBackdrop,
+              { height: topInset, opacity: heroCoversStatusBar ? 0 : 1 },
+            ]}
+          />
+        </>
+      ) : null}
     </Animated.View>
   );
 }
@@ -723,6 +769,13 @@ function makeStyles(theme: AppTheme, scale: number) {
   const ms = (n: number) => Math.round(n * scale);
   return StyleSheet.create({
     root: { flex: 1, backgroundColor: theme.background },
+    statusBarBackdrop: {
+      position: 'absolute',
+      top: 0,
+      left: 0,
+      right: 0,
+      backgroundColor: theme.background,
+    },
     scroll: { flex: 1 },
     scrollContent: { paddingBottom: 24 },
     hero: {

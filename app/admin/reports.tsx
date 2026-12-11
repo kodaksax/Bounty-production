@@ -261,6 +261,14 @@ export default function AdminReportsScreen() {
         { label: 'Becomes', value: action === 'suspend' ? 'Suspended' : 'Banned', tone: 'danger' as const },
         { label: 'Report', value: 'Marked resolved' },
       ];
+      const submit = async (reason: string) => {
+        try {
+          // Goes through the service-role admin-profiles Edge Function,
+          // which writes profiles.account_status. A raw anon-key update
+          // here would fail: profiles has no `status`/`suspended_until`
+          // columns, and its UPDATE RLS policy is `auth.uid() = id`
+          // with no admin bypass.
+          const result = await adminDataClient.updateUserStatus(userId, statusValue as 'suspended' | 'banned', reason);
 
       const reason = await sheet.choose<string>({
         title: `${actionLabel} this account?`,
@@ -282,6 +290,19 @@ export default function AdminReportsScreen() {
         typedPhrase: action === 'ban' ? 'BAN' : undefined,
       });
       if (!ok) return;
+          // Say they were told only when the notice was actually written (COM-01).
+          const done = action === 'suspend' ? 'suspended' : 'banned';
+          Alert.alert(
+            'Success',
+            result.notified
+              ? `User has been ${done}, sent a notice, and the report resolved.`
+              : `User has been ${done} and the report resolved, but the user could not be notified.`
+          );
+        } catch (err) {
+          console.error(`Error ${action}ing user:`, err);
+          Alert.alert('Error', err instanceof Error ? err.message : `An error occurred while ${action}ing the user`);
+        }
+      };
 
       try {
         // Goes through the service-role admin-profiles Edge Function,

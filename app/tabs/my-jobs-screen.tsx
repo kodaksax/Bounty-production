@@ -341,7 +341,7 @@ export function MyJobsScreen({ initialTab, linkBountyId, setActiveScreen, isActi
     <View style={{ flex: 1, backgroundColor: theme.background }}>
       <View
         onLayout={(e) => setHeaderHeight(e.nativeEvent.layout.height)}
-        style={s.header}
+        style={[s.header, { paddingTop: insets.top + 4 }]}
       >
         <View style={s.headerRow}>
           <BrandingLogo size="medium" />
@@ -462,8 +462,8 @@ export default MyJobsScreen
 function makeStyles(t: AppTheme) {
   return StyleSheet.create({
     header: {
-      // The root layout already keeps screens below the status bar; pulling the
-      // header up past the top edge clipped the chat icon and its badge.
+      // Meets the top of the display: its background runs under the status bar
+      // and it pads its content below it (paddingTop = inset + 4, set inline).
       position: 'absolute',
       top: 0,
       left: 0,

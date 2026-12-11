@@ -1620,6 +1620,10 @@ describe('DisputeService', () => {
         },
       ];
 
+      const update = jest.fn().mockReturnValue({
+        eq: jest.fn().mockResolvedValue({ error: null }),
+      });
+
       mockFrom.mockImplementation(table => {
         if (table === 'bounty_disputes') {
           return {
@@ -1633,9 +1637,7 @@ describe('DisputeService', () => {
                 }),
               }),
             }),
-            update: jest.fn().mockReturnValue({
-              eq: jest.fn().mockResolvedValue({ error: null }),
-            }),
+            update,
           };
         }
         return {
@@ -1646,6 +1648,8 @@ describe('DisputeService', () => {
       const escalatedCount = await disputeService.escalateUnresolvedDisputes();
 
       expect(escalatedCount).toBe(1);
+      // bounty_disputes has no escalated_at column: naming it fails the whole update.
+      expect(update).toHaveBeenCalledWith({ escalated: true });
     });
   });
 

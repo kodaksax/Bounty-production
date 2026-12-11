@@ -66,9 +66,10 @@ const BAR_SIDE_MARGIN = 16;
 // instead of stretching across the window.
 const BAR_MAX_WIDTH = 440;
 const BAR_PADDING = 5;
-// Gap from the screen edge on devices with no bottom inset. Where there is one, the
-// root layout already reserves it below every screen, so the bar sits right on it
-// (any lower and it would leave its parent and stop taking taps).
+// Gap from the screen edge on devices with no bottom inset. Where there is one
+// (home indicator, gesture bar), the bar floats right on top of it: the tab
+// screens run edge-to-edge underneath, so content scrolls behind the glass all
+// the way to the bottom of the display.
 const MIN_BOTTOM_GAP = 6;
 const ICON_SIZE = 24;
 // Caps Dynamic Type so labels can't push the bar taller than BAR_HEIGHT:
@@ -81,10 +82,10 @@ const LARGE_LABEL_MAX_FONT_SCALE = 1.5;
 const MORE_KEYS: readonly string[] = ["wallet", "profile", "admin"];
 
 function getBarBottom(bottomInset: number) {
-  return bottomInset > 0 ? 0 : MIN_BOTTOM_GAP;
+  return bottomInset > 0 ? bottomInset : MIN_BOTTOM_GAP;
 }
 
-/** Distance from the bottom of the tab screens to the top edge of the floating bar. */
+/** Distance from the bottom of the display (the tab screens' bottom edge) to the top edge of the floating bar. */
 export function getFloatingTabBarTop(bottomInset = 0) {
   return getBarBottom(bottomInset) + BAR_HEIGHT;
 }

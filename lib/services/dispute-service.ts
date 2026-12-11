@@ -64,39 +64,11 @@ async function sendNotification(
   }
 }
 
-/**
- * Helper to create an admin notification for disputes
- */
-async function notifyAdminsOfDispute(
-  disputeId: string,
-  bountyId: string,
-  reason: string
-): Promise<void> {
-  try {
-    if (!isSupabaseConfigured) {
-      logger.error('Supabase not configured for admin notifications');
-      return;
-    }
-
-    const { error } = await supabase.from('admin_notifications').insert({
-      type: 'dispute_escalated',
-      title: `Dispute escalated: ${disputeId.substring(0, 8)}`,
-      message: `Dispute ${disputeId} for bounty ${bountyId} was escalated: ${reason}`,
-      content_type: 'dispute',
-      content_id: disputeId,
-      reporter_id: null,
-      priority: 'high',
-      read: false,
-      created_at: new Date().toISOString(),
-    });
-
-    if (error) {
-      logger.error('Could not create admin notification for dispute', { error, disputeId });
-    }
-  } catch (err) {
-    logger.error('Error notifying admins of dispute', { error: err });
-  }
-}
+// Admins are paged when a dispute is escalated by the AFTER UPDATE OF escalated
+// trigger on public.bounty_disputes (trg_bounty_disputes_notify_admins_escalated
+// -> fn_notify_admins, 20261208130000). The client insert into
+// `admin_notifications` that used to live here targeted a table that never
+// existed; the error was swallowed and nobody was notified.
 
 /**
  * Normalize dispute id for RPCs: if the id is a pure integer (number or numeric
@@ -901,21 +873,7 @@ export const disputeService = {
         reason: reason || 'manual',
       });
 
-      // Notify admins
-      try {
-        // Attempt to fetch dispute to include bounty id
-        const d = await this.getDisputeById(disputeId);
-        await notifyAdminsOfDispute(
-          disputeId,
-          d?.bountyId || '',
-          reason || 'Manually escalated by admin'
-        );
-      } catch (notifyErr) {
-        logger.error('Failed to notify admins after manual escalation', {
-          error: notifyErr,
-          disputeId,
-        });
-      }
+      // Admins are notified by the database trigger on the escalated flag.
 
       return true;
     } catch (err) {
@@ -1841,10 +1799,7 @@ export const disputeService = {
       for (const dispute of unresolvedDisputes) {
         const { error: updateError } = await supabase
           .from('bounty_disputes')
-          .update({
-            escalated: true,
-            escalated_at: new Date().toISOString(),
-          })
+          .update({ escalated: true })
           .eq('id', dispute.id);
 
         if (updateError) {
@@ -1856,20 +1811,6 @@ export const disputeService = {
         await this.logAuditEvent(dispute.id, 'escalated', null, 'system', {
           reason: 'Unresolved for 14 days',
         });
-
-        // Notify admins about escalation
-        try {
-          await notifyAdminsOfDispute(
-            String(dispute.id),
-            String(dispute.bounty_id),
-            'Unresolved for 14 days'
-          );
-        } catch (notifyErr) {
-          logger.error('Error notifying admins about escalated dispute', {
-            error: notifyErr,
-            disputeId: dispute.id,
-          });
-        }
 
         escalatedCount++;
       }

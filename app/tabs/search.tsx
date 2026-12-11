@@ -16,6 +16,7 @@ import {
     TouchableOpacity,
     View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import {
     ActiveHuntersPill,
     MIN_ACTIVE_HUNTERS_TO_SHOW,
@@ -808,6 +809,7 @@ export default function EnhancedSearchScreen() {
   );
 
   return (
+    <SafeAreaView edges={['top', 'bottom']} style={{ flex: 1, backgroundColor: theme.background }}>
     <View style={s.container}>
       {/* The feed's search bar navigates here, so this row is deliberately the
           same component at the same offset: same 44pt field, same gutters,
@@ -1369,6 +1371,7 @@ export default function EnhancedSearchScreen() {
         </KeyboardAvoidingScreen>
       </Modal>
     </View>
+    </SafeAreaView>
   );
 }
 

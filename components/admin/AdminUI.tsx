@@ -44,14 +44,19 @@ export function AdminScreen({
   );
 }
 
-/** Section wrapper with an optional title and trailing action. */
+/**
+ * Section wrapper with an optional title, trailing action and a one-line
+ * subtitle under the title (used to state a section's time window).
+ */
 export function AdminSection({
   title,
+  subtitle,
   action,
   children,
   style,
 }: {
   title?: string;
+  subtitle?: string;
   action?: React.ReactNode;
   children: React.ReactNode;
   style?: StyleProp<ViewStyle>;
@@ -78,6 +83,13 @@ export function AdminSection({
           {action}
         </View>
       )}
+      {subtitle ? (
+        <Text
+          style={{ fontSize: 12, color: theme.textSecondary, marginTop: -6, marginBottom: theme.spacing.md }}
+        >
+          {subtitle}
+        </Text>
+      ) : null}
       {children}
     </View>
   );
@@ -739,6 +751,8 @@ export function AdminMetricTile({
   tone = 'neutral',
   onPress,
   hint,
+  secondary,
+  unavailable,
 }: {
   label: string;
   value: string | number;
@@ -746,21 +760,43 @@ export function AdminMetricTile({
   tone?: 'neutral' | 'success' | 'warning' | 'error' | 'brand';
   onPress?: () => void;
   hint?: string;
+  /** A muted second number next to the value, e.g. "internal 12". */
+  secondary?: string;
+  /**
+   * Set when the number could not be read. The tile then says
+   * "Couldn't check <unavailable>" instead of showing a value: a failed read
+   * must never look like 0.
+   */
+  unavailable?: string;
 }) {
   const { theme } = useAppTheme();
-  const accent = badgeColor(theme, tone === 'neutral' ? 'brand' : tone);
+  const accent = unavailable
+    ? theme.warning
+    : badgeColor(theme, tone === 'neutral' ? 'brand' : tone);
+  const shown = typeof value === 'number' ? value.toLocaleString() : value;
   const body = (
     <>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-        {icon ? <MaterialIcons name={icon} size={16} color={accent} /> : null}
+        {icon ? <MaterialIcons name={unavailable ? 'help-outline' : icon} size={16} color={accent} /> : null}
         <Text style={{ fontSize: 12, color: theme.textSecondary, flex: 1 }} numberOfLines={1}>
           {label}
         </Text>
       </View>
-      <Text style={{ fontSize: 24, fontWeight: '700', color: theme.text, marginTop: 6 }}>
-        {typeof value === 'number' ? value.toLocaleString() : value}
-      </Text>
-      {hint ? (
+      {unavailable ? (
+        <Text style={{ fontSize: 14, fontWeight: '600', color: theme.warning, marginTop: 10 }}>
+          {`Couldn't check ${unavailable}`}
+        </Text>
+      ) : (
+        <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8, marginTop: 6 }}>
+          <Text style={{ fontSize: 24, fontWeight: '700', color: theme.text }}>{shown}</Text>
+          {secondary ? (
+            <Text style={{ fontSize: 12, color: theme.textSecondary }} numberOfLines={1}>
+              {secondary}
+            </Text>
+          ) : null}
+        </View>
+      )}
+      {hint && !unavailable ? (
         <Text style={{ fontSize: 11, color: theme.textSecondary, marginTop: 2 }} numberOfLines={1}>
           {hint}
         </Text>
@@ -784,7 +820,11 @@ export function AdminMetricTile({
         style={tileStyle}
         onPress={onPress}
         accessibilityRole="button"
-        accessibilityLabel={`${label}: ${value}`}
+        accessibilityLabel={
+          unavailable
+            ? `${label}: couldn't check ${unavailable}`
+            : `${label}: ${shown}${secondary ? `, ${secondary}` : ''}`
+        }
       >
         {body}
       </TouchableOpacity>
