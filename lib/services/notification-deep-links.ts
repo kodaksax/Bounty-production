@@ -12,6 +12,31 @@ const WALLET_PATH = bountyAppTabPath('wallet');
 export const FIND_BOUNTIES_PATH = bountyAppTabPath('bounty');
 
 /**
+ * Where an operator's reminder (type 'admin_nudge', data.template) opens: the
+ * screen where the person can do the thing it asks. The server names the
+ * template, never the path, so a payload can't send anyone somewhere odd. An
+ * unknown template (a newer server, an older app) opens the job.
+ */
+export function adminNudgePath(template: unknown, bountyId: string): string {
+  switch (template) {
+    case 'poster_unopened_offers':
+      // "Who offered" for this job, where the poster chooses.
+      return bountyAppTabPath('messages', 'requests', bountyId);
+    case 'poster_no_offers':
+      // The poster's job with the edit sheet open, like the quality nudge.
+      return `/postings/${bountyId}?openEdit=true`;
+    case 'poster_review_waiting':
+      return `/postings/${bountyId}/review-and-verify`;
+    case 'helper_silent':
+      return `/in-progress/${bountyId}/hunter`;
+    case 'cancel_request':
+      return `/bounty/${bountyId}/cancellation-response`;
+    default:
+      return `/bounty/${bountyId}?source=notification`;
+  }
+}
+
+/**
  * Single source of truth for "where does tapping this notification go" and
  * "does tapping it open the rich-action sheet instead of navigating away".
  * Replaces the ad-hoc if/else chains that used to live independently in
@@ -54,6 +79,10 @@ export function supportsActionSheet(ctx: NotificationDeepLinkContext, notificati
   if (ctx.type === 'offer_not_chosen') {
     return false;
   }
+  // A reminder opens the screen it is about; Accept / Decline would be wrong.
+  if (ctx.type === 'admin_nudge') {
+    return false;
+  }
   // A support reply is read and answered in the support conversation itself.
   if (ctx.type === 'support_reply') {
     return false;
@@ -70,6 +99,10 @@ export function resolveNotificationDeepLink(ctx: NotificationDeepLinkContext): D
 
   switch (category) {
     case 'marketplace': {
+      // An operator's reminder: the screen for the step it asks for.
+      if (ctx.type === 'admin_nudge') {
+        return bountyId ? { kind: 'route', path: adminNudgePath(data.template, bountyId) } : { kind: 'none' };
+      }
       // Poster-facing quality nudges go to the poster's own bounty management
       // screen with the edit modal pre-opened, not the public bounty view —
       // the CTA is "Add details", not "View bounty".

@@ -29,6 +29,9 @@ export const NOTIFICATION_TYPE_CATEGORY: Record<NotificationType, NotificationCa
   application_bounty_closed: 'marketplace',
   application_closure_digest: 'marketplace',
   offer_not_chosen: 'marketplace',
+  // An operator's reminder about the person's own job (admin_send_nudge).
+  // Obeys their marketplace switches and quiet hours, like the app's reminders.
+  admin_nudge: 'marketplace',
   rating_reminder: 'marketplace',
   draft_reminder: 'marketplace',
 

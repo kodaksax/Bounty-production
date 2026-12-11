@@ -34,6 +34,11 @@ const NO_TOP_EDGE: Record<string, string> = {
   'app/manage/index.tsx': 'hand-off: a centred ScreenLoader, then redirects',
   'app/profile/index.tsx': 'redirect only',
   'app/in-progress/[bountyId]/hunter/apply.tsx': 'redirect only',
+  'app/admin/bounty/[id]/requests.tsx': 'redirect only (to the case file Offers tab)',
+  'app/admin/bounty/[id]/completions.tsx': 'redirect only (to the case file Work tab)',
+  'app/admin/bounty/[id]/timeline.tsx': 'redirect only (to the case file Timeline tab)',
+  'app/admin/liquidity-board.tsx': 'redirect only (to Today, Liquidity filter)',
+  'app/admin/review-queue.tsx': 'redirect only (to Today, Review filter)',
   'app/auth/splash.tsx': 'centred logo, nothing near the edges',
   'app/onboarding/index.tsx': 'routing step: a centred loader or a centred retry message',
 };
