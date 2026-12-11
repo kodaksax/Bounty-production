@@ -38,6 +38,7 @@ declare const Deno: any
 
 // @ts-ignore: runtime URL import for the Deno edge runtime.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { secretMatches } from '../_shared/secret-compare.ts'
 import { capture } from '../_shared/support-cases.ts'
 import { isTerminal, photonQueryUrl, pickGeocodeHit, precheckAddress, type GeocodeOutcome } from './logic.ts'
 
@@ -55,7 +56,7 @@ Deno.serve(async (req: Request) => {
   const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
   if (!supabaseUrl || !serviceKey) return json({ error: 'Server misconfigured' }, 500)
   const presented = (req.headers.get('Authorization') ?? '').replace(/^Bearer /, '')
-  if (presented !== serviceKey) return json({ error: 'Unauthorized' }, 401)
+  if (!secretMatches(presented, serviceKey)) return json({ error: 'Unauthorized' }, 401)
 
   const admin = createClient(supabaseUrl, serviceKey, { auth: { autoRefreshToken: false, persistSession: false } })
 

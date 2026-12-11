@@ -230,12 +230,19 @@ export default function AdminReportsScreen() {
           // here would fail: profiles has no `status`/`suspended_until`
           // columns, and its UPDATE RLS policy is `auth.uid() = id`
           // with no admin bypass.
-          await adminDataClient.updateUserStatus(userId, statusValue as 'suspended' | 'banned', reason);
+          const result = await adminDataClient.updateUserStatus(userId, statusValue as 'suspended' | 'banned', reason);
 
           // Also resolve the report
           await handleUpdateStatus(reportId, 'resolved');
 
-          Alert.alert('Success', `User has been ${action === 'suspend' ? 'suspended' : 'banned'} and report resolved.`);
+          // Say they were told only when the notice was actually written (COM-01).
+          const done = action === 'suspend' ? 'suspended' : 'banned';
+          Alert.alert(
+            'Success',
+            result.notified
+              ? `User has been ${done}, sent a notice, and the report resolved.`
+              : `User has been ${done} and the report resolved, but the user could not be notified.`
+          );
         } catch (err) {
           console.error(`Error ${action}ing user:`, err);
           Alert.alert('Error', err instanceof Error ? err.message : `An error occurred while ${action}ing the user`);

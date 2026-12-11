@@ -4,6 +4,7 @@
 // Must be called with an Authorization: Bearer <JWT> belonging to an admin user.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { requireAdmin } from '../_shared/admin-auth.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -33,29 +34,13 @@ Deno.serve(async (req: Request) => {
     auth: { autoRefreshToken: false, persistSession: false },
   })
 
-  // Authenticate caller and verify admin role
-  const authHeader = req.headers.get('Authorization')
-  if (!authHeader?.startsWith('Bearer ')) {
-    return jsonResponse({ error: 'Missing or invalid authorization header' }, 401)
+  // Authenticate caller and verify admin role. One shared check that matches
+  // public.is_admin() exactly (live record, not banned, aal2 when required).
+  const adminAuth = await requireAdmin(supabaseAdmin, req.headers.get('Authorization'))
+  if (!adminAuth.ok) {
+    return jsonResponse(adminAuth.body, adminAuth.status)
   }
-  const token = authHeader.substring(7)
-  const { data: { user: adminUser }, error: authError } = await supabaseAdmin.auth.getUser(token)
-  if (authError || !adminUser) {
-    return jsonResponse({ error: 'Invalid or expired token' }, 401)
-  }
-
-  // Only users with admin role may use this endpoint.
-  // We check for an 'admin' claim in app_metadata (set server-side via the Admin API).
-  const roles = adminUser.app_metadata?.roles
-  const hasAdminRole = Array.isArray(roles)
-    ? roles.includes('admin')
-    : typeof roles === 'string'
-      ? roles === 'admin'
-      : false
-  const isAdmin = (adminUser.app_metadata?.role === 'admin') || hasAdminRole
-  if (!isAdmin) {
-    return jsonResponse({ error: 'Forbidden: admin access required' }, 403)
-  }
+  const adminUser = adminAuth.user
 
   let body: { userId?: string; decision?: string; notes?: string }
   try {

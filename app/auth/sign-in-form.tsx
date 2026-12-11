@@ -20,6 +20,7 @@ import {
     TouchableOpacity,
     View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { ErrorBanner } from '../../components/error-banner';
 import { AnimatedScreen } from '../../components/ui/animated-screen';
 import { Button } from '../../components/ui/button';
@@ -49,7 +50,6 @@ import {
     isUserInitiatedGooglePromptResult,
     socialAuthRetryMessage,
 } from '../../lib/auth/social-auth-failure';
-import useScreenBackground from '../../lib/hooks/useScreenBackground';
 import { capture as posthogCapture, identify as posthogIdentify } from '../../lib/posthog';
 import { ROUTES } from '../../lib/routes';
 import { safeManageRedirect } from '../../lib/navigation/manage-route';
@@ -125,8 +125,6 @@ export function SignInForm() {
   };
 
   const { theme, isDark } = useAppThemeContext();
-  // set status/safe-area color to match screen background
-  useScreenBackground(theme.background);
   const router = useRouter();
   const { redirect_to: redirectToParam } = useLocalSearchParams<{ redirect_to?: string | string[] }>();
   const postLoginTarget = safeManageRedirect(redirectToParam);
@@ -1227,6 +1225,9 @@ export function SignInForm() {
 
   return (
     <AnimatedScreen animationType="fade" duration={400}>
+      {/* The screen owns its edges: the page colour runs under the status bar
+          and the home indicator, and the form stays between them. */}
+      <SafeAreaView edges={['top', 'bottom']} style={{ flex: 1, backgroundColor: theme.background }}>
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={{ flex: 1 }}
@@ -1921,6 +1922,7 @@ export function SignInForm() {
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
+      </SafeAreaView>
     </AnimatedScreen>
   );
 }

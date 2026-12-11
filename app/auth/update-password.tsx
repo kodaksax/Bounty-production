@@ -23,6 +23,7 @@ import {
     TouchableOpacity,
     View
 } from 'react-native'
+import { SafeAreaView } from 'react-native-safe-area-context'
 import { ScreenLoader } from '../../components/ui/screen-loader'
 import { BrandingLogo } from '../../components/ui/branding-logo'
 import { useAuthContext } from '../../hooks/use-auth-context'
@@ -257,6 +258,7 @@ export function UpdatePasswordScreen() {
   }
 
   return (
+    <SafeAreaView edges={['top', 'bottom']} style={{ flex: 1, backgroundColor: theme.background }}>
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1 }}>
       <ScrollView contentContainerStyle={{ flexGrow: 1 }} keyboardShouldPersistTaps="handled">
         <View className="flex-1 px-6 pt-20 pb-8" style={{ backgroundColor: theme.background }}>
@@ -481,5 +483,6 @@ export function UpdatePasswordScreen() {
         </View>
       </ScrollView>
     </KeyboardAvoidingView>
+    </SafeAreaView>
   )
 }

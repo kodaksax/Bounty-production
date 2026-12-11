@@ -7,6 +7,7 @@
 import { MaterialIcons } from '@expo/vector-icons';
 import React, { useEffect, useState } from 'react';
 import { Animated, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useOfflineMode } from '../hooks/useOfflineMode';
 import { SIZING, SPACING, TYPOGRAPHY } from '../lib/constants/accessibility';
 import { theme as legacyTheme } from '../lib/theme';
@@ -36,10 +37,13 @@ export function ConnectionStatus({
 }: ConnectionStatusProps = {}) {
   const { theme } = useAppThemeContext();
   const styles = React.useMemo(() => makeStyles(theme), [theme]);
+  // Screens are edge-to-edge: the banner meets the top of the display, so its
+  // colour runs under the status bar and its text sits below it.
+  const insets = useSafeAreaInsets();
   const { isOnline, queuedItemsCount, checkConnection, isChecking } = useOfflineMode();
   const [showStatus, setShowStatus] = useState(false);
   const [wasOffline, setWasOffline] = useState(false);
-  const slideAnim = React.useRef(new Animated.Value(-100)).current;
+  const slideAnim = React.useRef(new Animated.Value(-(100 + insets.top))).current;
 
   // Track online/offline transitions
   useEffect(() => {
@@ -69,7 +73,7 @@ export function ConnectionStatus({
       const timer = setTimeout(() => {
         // Slide up
         Animated.timing(slideAnim, {
-          toValue: -100,
+          toValue: -(100 + insets.top),
           duration: 300,
           useNativeDriver: true,
         }).start(() => {
@@ -80,7 +84,7 @@ export function ConnectionStatus({
 
       return () => clearTimeout(timer);
     }
-  }, [isOnline, wasOffline, dismissDelay, slideAnim]);
+  }, [isOnline, wasOffline, dismissDelay, slideAnim, insets.top]);
 
   if (!showStatus) return null;
 
@@ -98,6 +102,7 @@ export function ConnectionStatus({
       style={[
         styles.container,
         {
+          paddingTop: insets.top + SPACING.COMPACT_GAP,
           backgroundColor,
           transform: [{ translateY: slideAnim }],
         },

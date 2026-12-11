@@ -173,7 +173,9 @@ export function PostingsScreen({ onBack, initialTab, activeScreen, setActiveScre
 
   const insets = useSafeAreaInsets()
   const BOTTOM_ACTIONS_HEIGHT = 64 // compact height to free more scroll space
-  const HEADER_TOP_OFFSET = 55 // how far the header is visually pulled up
+  // The header meets the top of the display and pads itself below the status
+  // bar (it used to be pulled up 55pt to cancel a doubled top inset).
+  const HEADER_TOP_OFFSET = 0
   const STICKY_BOTTOM_EXTRA = 44 // extra height used by chips/title in sticky bar
   const { balance, createEscrow, refundEscrow, refreshFromApi } = useWallet()
   const { theme } = useAppThemeContext()
@@ -291,7 +293,8 @@ export function PostingsScreen({ onBack, initialTab, activeScreen, setActiveScre
       if (!listRef || typeof itemNode?.measureInWindow !== 'function') return
       itemNode.measureInWindow((_x: number, y: number, _w: number, height: number) => {
         const visibleBottom = windowHeight - getBottomNavContentPadding(insets.bottom, 8)
-        const visibleTop = Math.max(72, headerHeight + insets.top + 12)
+        // headerHeight already includes the status-bar inset.
+        const visibleTop = Math.max(72, headerHeight + 12)
         const overflowBelow = y + height - visibleBottom
         if (overflowBelow <= 0) return
         const delta = Math.min(overflowBelow, Math.max(0, y - visibleTop))
@@ -1075,12 +1078,12 @@ export function PostingsScreen({ onBack, initialTab, activeScreen, setActiveScre
           style={[
             {
               position: "absolute",
-              top: -55,
+              top: HEADER_TOP_OFFSET,
               left: 0,
               right: 0,
               zIndex: 20,
               backgroundColor: theme.background,
-              paddingTop: insets.top,
+              paddingTop: insets.top + 4,
             },
             showShadow
               ? {
@@ -1728,7 +1731,7 @@ function makeStyles(theme: AppTheme) {
     },
     headerBase: {
       position: 'absolute',
-      top: -55,
+      top: 0,
       left: 0,
       right: 0,
       zIndex: 20,

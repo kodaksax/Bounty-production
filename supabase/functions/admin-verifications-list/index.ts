@@ -9,6 +9,7 @@
 // and rejects non-admins so the service role is never exposed to clients.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { requireAdmin } from '../_shared/admin-auth.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -63,26 +64,11 @@ Deno.serve(async (req: Request) => {
     auth: { autoRefreshToken: false, persistSession: false },
   })
 
-  // Authenticate caller and verify admin role.
-  const authHeader = req.headers.get('Authorization')
-  if (!authHeader?.startsWith('Bearer ')) {
-    return jsonResponse({ error: 'Missing or invalid authorization header' }, 401)
-  }
-  const token = authHeader.substring(7)
-  const { data: { user: caller }, error: authError } = await supabaseAdmin.auth.getUser(token)
-  if (authError || !caller) {
-    return jsonResponse({ error: 'Invalid or expired token' }, 401)
-  }
-
-  const roles = caller.app_metadata?.roles
-  const hasAdminRole = Array.isArray(roles)
-    ? roles.includes('admin')
-    : typeof roles === 'string'
-      ? roles === 'admin'
-      : false
-  const isAdmin = (caller.app_metadata?.role === 'admin') || hasAdminRole
-  if (!isAdmin) {
-    return jsonResponse({ error: 'Forbidden: admin access required' }, 403)
+  // Authenticate caller and verify admin role. One shared check that matches
+  // public.is_admin() exactly (live record, not banned, aal2 when required).
+  const adminAuth = await requireAdmin(supabaseAdmin, req.headers.get('Authorization'))
+  if (!adminAuth.ok) {
+    return jsonResponse(adminAuth.body, adminAuth.status)
   }
 
   // Fetch pending profiles (oldest first so the queue is FIFO).

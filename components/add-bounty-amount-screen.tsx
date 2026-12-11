@@ -3,10 +3,12 @@
 import { MaterialIcons } from "@expo/vector-icons"
 import { useState } from "react"
 import { Animated, StyleSheet, Text, TouchableOpacity, View } from "react-native"
+import { SafeAreaView } from 'react-native-safe-area-context'
 import { BrandingLogo } from "components/ui/branding-logo"
 import { InfoTooltip } from "components/ui/tooltip"
 import { useHapticFeedback } from '../lib/haptic-feedback'
 import { useAppThemeContext } from '../lib/themes/AppThemeContext';
+import { useStatusBarStyle } from '../lib/system-bars'
 
 interface AddBountyAmountScreenProps {
   onBack: () => void
@@ -16,6 +18,8 @@ interface AddBountyAmountScreenProps {
 
 export function AddBountyAmountScreen({ onBack, onAddAmount, initialAmount = 0 }: AddBountyAmountScreenProps) {
   const { theme } = useAppThemeContext();
+  // Full-screen brand green: light status-bar icons.
+  useStatusBarStyle('light')
   const [amount, setAmount] = useState<string>(initialAmount.toString())
   const [isForHonor, setIsForHonor] = useState<boolean>(false)
   const [animateAmount] = useState<Animated.Value>(new Animated.Value(1))
@@ -286,6 +290,7 @@ export function AddBountyAmountScreen({ onBack, onAddAmount, initialAmount = 0 }
   });
 
   return (
+    <SafeAreaView edges={['top', 'bottom']} style={{ flex: 1, backgroundColor: '#008E2A' }}>
     <View style={styles.container}>
       {/* Header */}
       <View style={styles.header}>
@@ -400,5 +405,6 @@ export function AddBountyAmountScreen({ onBack, onAddAmount, initialAmount = 0 }
         </TouchableOpacity>
       </View>
     </View>
+    </SafeAreaView>
   )
 }

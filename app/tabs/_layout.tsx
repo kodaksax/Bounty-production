@@ -29,7 +29,6 @@ import React from 'react';
 import { ScreenLoader } from '../../components/ui/screen-loader';
 import { useAppTheme } from '../../hooks/use-app-theme';
 import { useAuthContext } from '../../hooks/use-auth-context';
-import useScreenBackground from '../../lib/hooks/useScreenBackground';
 
 export default function TabsLayout() {
   const {
@@ -41,9 +40,6 @@ export default function TabsLayout() {
   } = useAuthContext();
   const { theme } = useAppTheme();
   const pathname = usePathname();
-
-  // Match the safe-area background to the themed screen background.
-  useScreenBackground(theme.background);
 
   // Still resolving the persisted session — hold on a spinner rather than
   // flashing either the shell or a redirect.

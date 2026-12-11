@@ -40,6 +40,10 @@ interface SourceResult {
 
 /* ─────────────────────────── Sources ─────────────────────────── */
 
+function shortId(id: string | null | undefined): string {
+  return id ? id.slice(0, 8) : '';
+}
+
 type AdminActionLogRow = {
   id: string;
   admin_user_id: string | null;
@@ -51,25 +55,64 @@ type AdminActionLogRow = {
   result: string | null;
   metadata: Record<string, unknown> | null;
   created_at: string;
+  /** Added by 20261207220100; absent before it is applied. */
+  target_bounty_id?: string | null;
+  /** Added by 20261207220200: set on 'correction_note' rows only. */
+  corrects_action_id?: string | null;
 };
 
 /**
  * admin_action_log covers both account-status changes and the
  * withdrawal-recovery operations (force-retry, manual balance adjustment)
  * written by the admin-withdrawals Edge Function.
+ *
+ * A 'correction_note' row is an append-only correction to another row (the
+ * log itself can never be edited). It is listed as its own entry and also
+ * attached to the entry it corrects, under `notes`.
  */
 async function fetchAdminActionLog(): Promise<SourceResult> {
   try {
     const { data, error } = await supabase
       .from('admin_action_log')
-      .select(
-        'id, admin_user_id, action_type, target_user_id, target_transaction_id, amount, reason, result, metadata, created_at'
-      )
+      // '*' rather than a column list: target_bounty_id and corrects_action_id
+      // only exist once their migrations are applied, and naming a missing
+      // column would make the whole source unreadable.
+      .select('*')
       .order('created_at', { ascending: false })
       .limit(PER_SOURCE_LIMIT);
     if (error) throw error;
 
-    const entries = ((data ?? []) as AdminActionLogRow[]).map((row): AuditLogEntry => {
+    const rows = (data ?? []) as AdminActionLogRow[];
+    const notesByEntry = new Map<string, NonNullable<AuditLogEntry['notes']>>();
+    for (const row of rows) {
+      if (row.action_type !== 'correction_note' || !row.corrects_action_id) continue;
+      const list = notesByEntry.get(row.corrects_action_id) ?? [];
+      list.push({ id: row.id, text: row.reason ?? '', actorId: row.admin_user_id ?? undefined, timestamp: row.created_at });
+      notesByEntry.set(row.corrects_action_id, list);
+    }
+
+    const entries = rows.map((row): AuditLogEntry => {
+      if (row.action_type === 'correction_note') {
+        const correctedType = String(row.metadata?.corrects_action_type ?? 'entry').replace(/_/g, ' ');
+        return {
+          id: `admin-action-${row.id}`,
+          sourceId: row.id,
+          timestamp: row.created_at,
+          category: 'user',
+          action: 'updated',
+          actorId: row.admin_user_id ?? undefined,
+          targetId: row.target_user_id ?? row.target_transaction_id ?? undefined,
+          targetType: row.target_user_id ? 'user' : 'transaction',
+          description: `Correction note on ${correctedType} ${shortId(row.corrects_action_id)}: ${row.reason ?? ''}`,
+          severity: 'info',
+          metadata: {
+            ...(row.metadata ?? {}),
+            corrects_action_id: row.corrects_action_id,
+            action_type: row.action_type,
+          },
+        };
+      }
+
       const failed = row.result === 'failure';
       const newStatus = row.metadata?.new_status as string | undefined;
       const oldStatus = (row.metadata?.old_status as string | undefined) ?? 'active';
@@ -97,8 +140,10 @@ async function fetchAdminActionLog(): Promise<SourceResult> {
             row.amount != null ? ` (${row.amount})` : ''
           }: ${row.reason ?? 'no reason given'}${failed ? ' — FAILED' : ''}`;
 
+      const notes = notesByEntry.get(row.id);
       return {
         id: `admin-action-${row.id}`,
+        sourceId: row.id,
         timestamp: row.created_at,
         category: 'user',
         action,
@@ -107,7 +152,13 @@ async function fetchAdminActionLog(): Promise<SourceResult> {
         targetType: row.target_user_id ? 'user' : 'transaction',
         description,
         severity,
-        metadata: { ...(row.metadata ?? {}), result: row.result, action_type: row.action_type },
+        metadata: {
+          ...(row.metadata ?? {}),
+          result: row.result,
+          action_type: row.action_type,
+          ...(row.target_bounty_id ? { bounty_id: row.target_bounty_id } : {}),
+        },
+        ...(notes ? { notes } : {}),
       };
     });
 
@@ -324,6 +375,33 @@ function applyFilters(entries: AuditLogEntry[], filters?: AuditLogFilters): Audi
 }
 
 export const auditLogService = {
+  /**
+   * Append a correction note to an admin_action_log entry. The original row is
+   * never edited (the table is append-only); the note is a new row pointing at
+   * it. Admin only (admin_add_action_log_note checks admin_assert_role()).
+   * Sending the same text twice returns the first note instead of a copy.
+   */
+  async addCorrectionNote(
+    entryId: string,
+    note: string
+  ): Promise<{ success: true; noteId: string } | { success: false; error: string }> {
+    const text = note.trim();
+    if (!text) return { success: false, error: 'Write the note first.' };
+    if (text.length > 2000) return { success: false, error: 'Notes can be at most 2,000 characters.' };
+    const { data, error } = await supabase.rpc('admin_add_action_log_note', {
+      p_action_id: entryId,
+      p_note: text,
+    });
+    if (error) {
+      console.error('[audit-log] admin_add_action_log_note failed', error);
+      return {
+        success: false,
+        error: error.code === '42501' ? 'Only admins can add notes.' : "The note wasn't saved. Try again.",
+      };
+    }
+    return { success: true, noteId: String(data) };
+  },
+
   /**
    * Fetch audit logs with filtering.
    *

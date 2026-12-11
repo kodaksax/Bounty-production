@@ -10,6 +10,8 @@ import { cn } from "lib/utils"
 import { ROUTES } from "lib/routes"
 import React, { useCallback, useMemo, useState } from "react"
 import { Alert, FlatList, RefreshControl, Text, TouchableOpacity, View } from "react-native"
+import { useSafeAreaInsets } from "react-native-safe-area-context"
+import { useStatusBarStyle } from "../../../lib/system-bars"
 import { Swipeable } from 'react-native-gesture-handler'
 import { ConnectionStatus } from '../../../components/connection-status'
 import { OfflineStatusBadge } from '../../../components/offline-status-badge'
@@ -59,6 +61,9 @@ export function MessengerScreen({
   onConversationModeChange?: (inConversation: boolean) => void
 }) {
   const { theme } = useAppThemeContext();
+  // The green runs to the top and bottom of the display, under the status bar
+  // (light icons) and the home indicator.
+  const insets = useSafeAreaInsets()
   const router = useRouter()
   const currentUserId = useValidUserId()
   const { conversations, loading, error, markAsRead, deleteConversation, refresh } = useConversations()
@@ -275,10 +280,11 @@ export function MessengerScreen({
   }
 
   return (
-    <View className="flex flex-col min-h-screen bg-[#008E2A]" style={{ marginTop: -20 }}>
+    <View className="flex flex-col min-h-screen bg-[#008E2A]" style={{ paddingTop: insets.top }}>
+      <InboxStatusBar />
       {/* Connection Status Banner - appears at top when offline */}
       <ConnectionStatus showQueueCount={true} />
-      <View className="p-4 pt-8 pb-2">
+      <View className="p-4 pt-3 pb-2">
         <View className="flex-row justify-between items-center mb-2">
           <View className="flex-row items-center">
             <BrandingLogo size="medium" />
@@ -477,3 +483,9 @@ function GroupAvatar() {
 }
 
 export default withReplayMask(MessengerScreen);
+
+/** Light icons on the inbox's green; only while the inbox list is showing. */
+function InboxStatusBar() {
+  useStatusBarStyle('light')
+  return null
+}

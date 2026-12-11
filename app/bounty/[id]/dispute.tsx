@@ -29,6 +29,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { ROUTES } from '../../../lib/routes';
 import { KeyboardAwareScrollView } from '../../../components/ui/keyboard-avoiding';
 import { withReplayMask } from '../../../components/replay-mask';
@@ -364,6 +365,7 @@ function DisputeScreen() {
   }
   
   return (
+    <SafeAreaView edges={['top', 'bottom']} style={{ flex: 1, backgroundColor: theme.background }}>
     <View className="flex-1" style={{ backgroundColor: theme.background }}>
       <KeyboardAwareScrollView className="flex-1">
         {/* Header */}
@@ -608,6 +610,7 @@ function DisputeScreen() {
         </View>
       </Modal>
     </View>
+    </SafeAreaView>
   );
 }
 

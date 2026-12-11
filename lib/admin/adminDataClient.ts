@@ -13,6 +13,7 @@
 import { supabase } from '../supabase';
 import { deriveVerificationStatus } from '../utils/verification-badges';
 import { parseBountyAttachments, type ParsedBountyAttachments } from './bounty-attachments';
+import { parseLegacyIdQueueSummary, type LegacyIdQueueSummary } from './legacyIdQueue';
 import { normalizeProofItems } from './proof-items';
 import {
   ADMIN_PAGE_SIZE,
@@ -22,7 +23,6 @@ import {
   type AdminBountyRequest,
   type AdminCompletionSubmission,
   type AdminBountyStatus,
-  type AdminMetrics,
   type AdminPage,
   type AdminTransaction,
   type AdminTransactionFilters,
@@ -44,6 +44,19 @@ export interface SendWarningParams {
   bountyId?: string;
   violationType: ViolationType;
   message: string;
+}
+
+/**
+ * What an admin action that also tells the user actually did. The record (the
+ * warning row, the status change) and the notice are two writes: the UI may
+ * say "sent" only when `notified` is true, and must say "recorded, but not
+ * delivered" otherwise.
+ */
+export interface AdminNoticeResult {
+  /** The send_system_notification call succeeded (in-app row + outbox row). */
+  notified: boolean;
+  /** Why it did not, when it did not. Safe to show an operator. */
+  notifyError?: string;
 }
 
 /**
@@ -160,7 +173,9 @@ function mapUser(row: any): AdminUserSummary {
     bountiesAccepted: toNumber(stats?.bountiesAccepted),
     bountiesCompleted: toNumber(stats?.bountiesCompleted),
     totalSpent: toNumber(stats?.totalSpent),
-    totalEarned: toNumber(stats?.totalEarned),
+    // Never $0: nothing to add up arrives as null (or 0 from an older
+    // admin-profiles), and both mean there is no figure to show.
+    totalEarned: toNumber(stats?.totalEarned) > 0 ? toNumber(stats?.totalEarned) : undefined,
     balance: toNumber(row.balance),
     balanceOnHold: toNumber(row.balance_on_hold),
     balanceFrozen: row.balance_frozen === true,
@@ -195,6 +210,8 @@ function mapTransaction(row: any): AdminTransaction {
     description: row.description ?? undefined,
     stripePaymentIntentId: row.stripe_payment_intent_id ?? undefined,
     payoutMethod: row.payout_method ?? undefined,
+    platformFee:
+      row.platform_fee != null && Number.isFinite(Number(row.platform_fee)) ? Number(row.platform_fee) : undefined,
   };
 }
 
@@ -202,114 +219,47 @@ function mapTransaction(row: any): AdminTransaction {
 const ACTIVE_BOUNTY_STATUSES: AdminBountyStatus[] = ['open', 'in_progress'];
 
 // Admin data client – all methods require an active admin session (enforced by Supabase RLS)
-export const adminDataClient = {
-  // Fetch admin dashboard metrics.
-  //
-  // Was: `select('status')` over the whole bounties table, counted in JS, with
-  // `totalEscrowVolume` hardcoded to 0. That pulled every row on every
-  // dashboard load and, because the JS counter only knew four of the seven
-  // bounty_status_enum values, the per-status numbers did not add up to the
-  // total. Now every number is a server-side count and escrow volume is real.
-  async fetchAdminMetrics(): Promise<AdminMetrics> {
-    const countOf = async (
-      table: string,
-      apply?: (q: any) => any
-    ): Promise<number> => {
-      let query = supabase.from(table).select('id', { count: 'exact', head: true });
-      if (apply) query = apply(query);
-      const { count, error } = await query;
-      if (error) throw new Error(error.message);
-      return count ?? 0;
-    };
-
-    const [
-      totalBounties,
-      openBounties,
-      inProgressBounties,
-      completedBounties,
-      archivedBounties,
-      cancelledBounties,
-      deletedBounties,
-      totalUsers,
-      totalTransactions,
-      failedTransactions,
-      pendingRequests,
-    ] = await Promise.all([
-      countOf('bounties'),
-      countOf('bounties', (q) => q.eq('status', 'open')),
-      countOf('bounties', (q) => q.eq('status', 'in_progress')),
-      countOf('bounties', (q) => q.eq('status', 'completed')),
-      countOf('bounties', (q) => q.eq('status', 'archived')),
-      countOf('bounties', (q) => q.in('status', ['cancelled', 'cancellation_requested'])),
-      countOf('bounties', (q) => q.eq('status', 'deleted')),
-      countOf('profiles', (q) => q.is('deleted_at', null)),
-      countOf('wallet_transactions'),
-      countOf('wallet_transactions', (q) => q.eq('status', 'failed')),
-      countOf('bounty_requests', (q) => q.eq('status', 'pending')),
-    ]);
-
-    // Operational queues. These tables may be RLS-restricted or absent in some
-    // environments; a failure here must not blank the whole dashboard, so each
-    // degrades to 0 independently rather than rejecting the batch.
-    const safeCount = async (table: string, apply?: (q: any) => any): Promise<number> => {
-      try {
-        return await countOf(table, apply);
-      } catch {
-        return 0;
-      }
-    };
-    const [openDisputes, pendingReports, pendingWithdrawals] = await Promise.all([
-      safeCount('bounty_disputes', (q) => q.in('status', ['open', 'pending', 'under_review', 'escalated'])),
-      safeCount('reports', (q) => q.eq('status', 'pending')),
-      safeCount('wallet_transactions', (q) => q.eq('type', 'withdrawal').eq('status', 'pending')),
-    ]);
-
-    const escrow = await this.fetchEscrowVolume();
-
-    return {
-      totalBounties,
-      openBounties,
-      inProgressBounties,
-      completedBounties,
-      archivedBounties,
-      cancelledBounties,
-      deletedBounties,
-      totalUsers,
-      totalEscrowVolume: escrow.lifetime,
-      heldEscrowVolume: escrow.held,
-      totalTransactions,
-      openDisputes,
-      pendingReports,
-      pendingRequests,
-      pendingWithdrawals,
-      failedTransactions,
-    };
-  },
-
-  /**
-   * Escrow volume, derived from the wallet ledger rather than reported as 0.
-   * `lifetime` is everything ever placed into escrow; `held` subtracts what has
-   * since been released to a hunter or refunded to a poster, i.e. the money the
-   * platform is currently holding on behalf of users.
-   */
-  async fetchEscrowVolume(): Promise<{ lifetime: number; held: number }> {
-    const { data, error } = await supabase
-      .from('wallet_transactions')
-      .select('type, amount')
-      .in('type', ['escrow', 'release', 'refund'])
-      .eq('status', 'completed');
-
-    if (error) throw new Error(error.message);
-
-    let lifetime = 0;
-    let released = 0;
-    for (const row of (data ?? []) as any[]) {
-      const amount = Math.abs(toNumber(row.amount));
-      if (row.type === 'escrow') lifetime += amount;
-      else released += amount;
+/**
+ * Tell a user about an admin action through the one supported path,
+ * send_system_notification (in-app notification row + push outbox row). An
+ * admin JWT is allowed to send 'account_warning' / 'account_restricted' (see
+ * 20261013120000_system_notification_caller_guard.sql). Never throws: the
+ * record the caller just wrote must not be reported as failed because the
+ * notice was.
+ */
+async function sendAccountNotice(
+  userId: string,
+  type: 'account_warning' | 'account_restricted',
+  notice: { title: string; body: string; data?: Record<string, unknown> }
+): Promise<AdminNoticeResult> {
+  try {
+    const { error } = await supabase.rpc('send_system_notification', {
+      p_user_id: userId,
+      p_type: type,
+      p_title: notice.title,
+      p_body: notice.body,
+      p_data: notice.data ?? null,
+    });
+    if (error) {
+      console.error('[adminDataClient.sendAccountNotice]', type, error);
+      return { notified: false, notifyError: error.message };
     }
-    return { lifetime, held: Math.max(0, lifetime - released) };
-  },
+    return { notified: true };
+  } catch (err) {
+    console.error('[adminDataClient.sendAccountNotice]', type, err);
+    return {
+      notified: false,
+      notifyError: err instanceof Error ? err.message : 'The notification could not be sent.',
+    };
+  }
+}
+
+export const adminDataClient = {
+  // Dashboard and Command Center numbers moved to the admin_overview() RPC
+  // (lib/admin/adminOverviewClient.ts). The client-side counts that lived
+  // here (fetchAdminMetrics, fetchEscrowVolume) were RLS-scoped to the
+  // admin's own rows, ignored internal/test accounts and turned read errors
+  // into 0 (Admin Operations Audit 2026-12-01: DATA-01/02/03, UX-06).
 
   // Fetch bounties with filtering, search and pagination.
   async fetchAdminBounties(filters?: AdminBountyFilters): Promise<AdminPage<AdminBounty>> {
@@ -630,12 +580,64 @@ export const adminDataClient = {
   // profiles is `auth.uid() = id`, so this failed for a different admin's
   // target user regardless. Now routed through the service-role
   // admin-profiles function, matching every other admin-panel write path.
-  async updateUserStatus(id: string, status: AdminUserSummary['status'], reason: string): Promise<void> {
+  //
+  // Suspend and ban also tell the user (COM-01): before this, the status
+  // changed and the person found out only by being locked out. The status
+  // change is the source of truth; if the notice fails the status still
+  // stands and the result says `notified: false` so the UI does not claim
+  // otherwise. Restoring ('active') sends nothing: there is no allowed
+  // notification type for it.
+  async updateUserStatus(
+    id: string,
+    status: AdminUserSummary['status'],
+    reason: string
+  ): Promise<AdminNoticeResult> {
     const { data, error } = await supabase.functions.invoke('admin-profiles', {
       body: { action: 'updateStatus', id, status, reason },
     });
     if (error) throw new Error(error.message);
     if (data?.error) throw new Error(data.error);
+
+    if (status !== 'suspended' && status !== 'banned') {
+      return { notified: false };
+    }
+    return sendAccountNotice(id, 'account_restricted', {
+      title: status === 'banned' ? 'Your account has been closed' : 'Your account has been suspended',
+      body:
+        status === 'banned'
+          ? 'Your Bounty account was closed for breaking our community guidelines. If you think this is a mistake, contact support from the sign-in screen.'
+          : 'Your Bounty account was suspended for breaking our community guidelines. If you think this is a mistake, contact support from the sign-in screen.',
+      data: { accountStatus: status },
+    });
+  },
+
+  // How many people are still waiting in the legacy manual ID-review queue
+  // (UX-01). admin_assert_role() gates the RPC server-side. Throws on any
+  // failure: the caller must show "couldn't check", never 0.
+  async fetchLegacyIdQueueSummary(): Promise<LegacyIdQueueSummary> {
+    const { data, error } = await supabase.rpc('admin_legacy_id_queue_summary');
+    if (error) throw new Error(error.message);
+    return parseLegacyIdQueueSummary(data);
+  },
+
+  // Reject one legacy ID submission. One transaction server-side: marks it
+  // rejected + reviewed, writes the audit row and sends the user a notice that
+  // points to the in-app ID check -- or does none of it. `idempotent: true`
+  // means it was already rejected and nothing was sent again.
+  async rejectLegacyIdSubmission(userId: string, notes?: string): Promise<{ idempotent: boolean }> {
+    const { data, error } = await supabase.rpc('admin_reject_legacy_id_submission', {
+      p_user_id: userId,
+      p_notes: notes?.trim() ? notes.trim() : null,
+    });
+    if (error) {
+      if (error.code === '42501') throw new Error("You don't have permission to do this.");
+      if (error.code === '55000') {
+        throw new Error('This is no longer a pending legacy submission. Refresh the queue.');
+      }
+      console.error('[adminDataClient.rejectLegacyIdSubmission]', error);
+      throw new Error("We couldn't reject this submission. Please try again.");
+    }
+    return { idempotent: (data as { idempotent?: boolean } | null)?.idempotent === true };
   },
 
   // Grant or revoke a user's `admin` role. `role: 'admin'` grants; `role:
@@ -653,7 +655,13 @@ export const adminDataClient = {
   },
 
   // Send a guideline warning to a user
-  async sendWarning(params: SendWarningParams): Promise<void> {
+  //
+  // Two writes: the admin_warnings record, then the user's notice
+  // (send_system_notification 'account_warning'). Throws only if the record
+  // fails. Returns `notified: false` when the record exists but the notice
+  // did not go out -- 11 warnings were once recorded with 0 notices because
+  // nothing ever sent one, while the screen said "Warning sent".
+  async sendWarning(params: SendWarningParams): Promise<AdminNoticeResult> {
     const { data: sessionData } = await supabase.auth.getSession();
     const session = sessionData?.session;
     const adminId = session?.user?.id;
@@ -682,6 +690,15 @@ export const adminDataClient = {
       .single();
 
     if (insertError) throw new Error(insertError.message);
+
+    return sendAccountNotice(params.userId, 'account_warning', {
+      title: 'A warning about your account',
+      body: params.message,
+      data: {
+        violationType: params.violationType,
+        ...(params.bountyId ? { bountyId: params.bountyId } : {}),
+      },
+    });
   },
 
   // Fetch transactions (read-only) with filtering, search and pagination.
@@ -692,7 +709,8 @@ export const adminDataClient = {
     let query = supabase
       .from('wallet_transactions')
       .select(
-        'id, type, amount, bounty_id, description, status, created_at, user_id, receiver_id, stripe_payment_intent_id, payout_method',
+        // platform_fee: what a release took (FIN-08), shown on the row.
+        'id, type, amount, bounty_id, description, status, created_at, user_id, receiver_id, stripe_payment_intent_id, payout_method, platform_fee:metadata->>platform_fee',
         { count: 'exact' }
       )
       .order('created_at', { ascending: false })
@@ -753,7 +771,8 @@ export const adminDataClient = {
       id: row.id,
       bountyId: row.bounty_id,
       hunterId: row.hunter_id ?? undefined,
-      hunterUsername: row.hunter_id ? names.get(row.hunter_id) : undefined,
+      hunterUsername: row.hunter_id ? names?.get(row.hunter_id) : undefined,
+      namesUnavailable: names === null,
       posterId: row.poster_id ?? undefined,
       status: row.status ?? 'pending',
       message: row.message ?? undefined,
@@ -791,7 +810,8 @@ export const adminDataClient = {
       id: row.id,
       bountyId: row.bounty_id,
       hunterId: row.hunter_id ?? undefined,
-      hunterUsername: row.hunter_id ? names.get(row.hunter_id) : undefined,
+      hunterUsername: row.hunter_id ? names?.get(row.hunter_id) : undefined,
+      namesUnavailable: names === null,
       message: row.message ?? undefined,
       proofItems: normalizeProofItems(row.proof_items),
       status: row.status ?? 'pending',
@@ -842,8 +862,9 @@ async function attachBountyPosterNames(items: AdminBounty[]): Promise<void> {
 
   const names = await lookupUsernames([...ids]);
   for (const b of items) {
-    b.posterUsername = b.posterUsername ?? (b.user_id ? names.get(b.user_id) : undefined);
-    b.acceptedUsername = b.acceptedBy ? names.get(b.acceptedBy) : undefined;
+    b.namesUnavailable = names === null;
+    b.posterUsername = b.posterUsername ?? (b.user_id ? names?.get(b.user_id) : undefined);
+    b.acceptedUsername = b.acceptedBy ? names?.get(b.acceptedBy) : undefined;
   }
 }
 
@@ -858,27 +879,31 @@ async function attachTransactionLabels(items: AdminTransaction[]): Promise<void>
   }
 
   const [names, titles] = await Promise.all([
-    userIds.size ? lookupUsernames([...userIds]) : Promise.resolve(new Map<string, string>()),
+    lookupUsernames([...userIds]),
     bountyIds.size ? lookupBountyTitles([...bountyIds]) : Promise.resolve(new Map<string, string>()),
   ]);
 
   for (const t of items) {
-    t.fromUsername = t.fromUserId ? names.get(t.fromUserId) : undefined;
-    t.toUsername = t.toUserId ? names.get(t.toUserId) : undefined;
+    t.fromUsername = t.fromUserId ? names?.get(t.fromUserId) : undefined;
+    t.toUsername = t.toUserId ? names?.get(t.toUserId) : undefined;
     t.bountyTitle = t.bountyId ? titles.get(t.bountyId) : undefined;
   }
 }
 
 /**
- * Best-effort username lookup. A missing or restricted profile leaves the id
- * unresolved rather than failing the list -- an operator would rather see a
- * truncated id than an error screen.
+ * Usernames for a set of ids, from `public_profiles`. `profiles` only lets a
+ * user read their own row, so reading it here resolved no name but the admin's.
+ *
+ * Returns null when the read failed, so a screen can say it couldn't check
+ * names instead of showing ids as if those people had none. The list itself
+ * still renders.
  */
-async function lookupUsernames(ids: string[]): Promise<Map<string, string>> {
+async function lookupUsernames(ids: string[]): Promise<Map<string, string> | null> {
   const map = new Map<string, string>();
+  if (ids.length === 0) return map;
   try {
     const { data, error } = await supabase
-      .from('profiles')
+      .from('public_profiles')
       .select('id, username, display_name')
       .in('id', ids);
     if (error) throw error;
@@ -886,8 +911,9 @@ async function lookupUsernames(ids: string[]): Promise<Map<string, string>> {
       const label = row.username ?? row.display_name;
       if (label) map.set(row.id, label);
     }
-  } catch {
-    /* leave ids unresolved */
+  } catch (err) {
+    console.error('[adminDataClient.lookupUsernames]', err);
+    return null;
   }
   return map;
 }

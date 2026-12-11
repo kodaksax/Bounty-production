@@ -33,7 +33,6 @@ import {
 } from '../../lib/auth/email-code-sign-in';
 import { config } from '../../lib/config';
 import { API_BASE_URL } from '../../lib/config/api';
-import useScreenBackground from '../../lib/hooks/useScreenBackground';
 import { ROUTES } from '../../lib/routes';
 import { storage } from '../../lib/storage';
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext';
@@ -216,7 +215,6 @@ export function SignUpForm() {
   // const — the StyleSheet has to be rebuilt when the theme changes, not
   // only when the viewport does.
   const { theme } = useAppThemeContext();
-  useScreenBackground(theme.background);
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
