@@ -1251,7 +1251,7 @@ export const bountyService = {
    * status 'deleted'. Never throws.
    */
   async delete(id: string | number): Promise<boolean> {
-    return (await this.deleteWithOutcome(id)) === 'deleted';
+    return (await bountyService.deleteWithOutcome(id)) === 'deleted';
   },
 
   /**
