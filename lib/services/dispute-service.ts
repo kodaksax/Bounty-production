@@ -1285,6 +1285,53 @@ export const disputeService = {
   },
 
   /**
+   * Every dispute one person is part of, whatever its status: they opened it,
+   * answered it, or it is on a job they posted or were hired for. Backs the
+   * admin Disputes list opened from a user page (?userId=). Throws on a failed
+   * read so the screen says it couldn't check, instead of "no disputes".
+   * (getDisputesForUser below covers only initiator/respondent and returns []
+   * on error.)
+   */
+  async adminDisputesForUser(userId: string): Promise<BountyDispute[]> {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userId)) {
+      throw new Error('Not a valid account id');
+    }
+    const { data: jobs, error: jobsError } = await supabase
+      .from('bounties')
+      .select('id')
+      .or(`poster_id.eq.${userId},accepted_by.eq.${userId}`)
+      .limit(1000);
+    if (jobsError) throw new Error(jobsError.message);
+    const jobIds = (jobs ?? []).map((j: { id: string }) => j.id);
+    const parts = [`initiator_id.eq.${userId}`, `respondent_id.eq.${userId}`];
+    if (jobIds.length > 0) parts.push(`bounty_id.in.(${jobIds.join(',')})`);
+
+    const { data, error } = await supabase
+      .from('bounty_disputes')
+      .select('*')
+      .or(parts.join(','))
+      .order('created_at', { ascending: false })
+      .limit(200);
+    if (error) throw new Error(error.message);
+
+    return (data || []).map((item: any) => ({
+      id: item.id,
+      cancellationId: item.cancellation_id,
+      bountyId: String(item.bounty_id),
+      initiatorId: item.initiator_id,
+      reason: item.reason,
+      evidence: parseEvidenceJson(item.evidence_json),
+      status: item.status,
+      resolution: item.resolution,
+      winner: item.winner || null,
+      resolvedBy: item.resolved_by,
+      resolvedAt: item.resolved_at,
+      createdAt: item.created_at,
+      updatedAt: item.updated_at,
+    }));
+  },
+
+  /**
    * Upload evidence to a dispute using the new evidence table
    */
   async uploadEvidence(
