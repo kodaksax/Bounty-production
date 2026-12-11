@@ -4,7 +4,7 @@ import { isPhase2Bounty, isStripeNativeBounty, isV3Bounty } from 'lib/utils/paym
 import type { BountyDispute, DisputeEvidence, LocalDisputeEvidence } from '../types';
 import { analyticsService } from './analytics-service';
 import { reportError } from './monitoring';
-import { isTransportFailure, normalizeError } from '../utils/app-error';
+import { isMissingFunction, isTransportFailure, normalizeError } from '../utils/app-error';
 import { failureEventProps } from '../utils/stripe-error';
 import { bountyPaymentsService } from './bounty-payments-service';
 import { bountyService } from './bounty-service';
@@ -115,12 +115,6 @@ export class DisputeAlreadyActiveError extends Error {
     this.name = 'DisputeAlreadyActiveError';
     this.existingDisputeId = existingDisputeId;
   }
-}
-
-/** PostgREST could not find the RPC (not deployed to this database yet). */
-function isMissingFunction(error: unknown): boolean {
-  const code = String((error as { code?: unknown } | null)?.code ?? '');
-  return code === 'PGRST202' || code === '42883';
 }
 
 /**

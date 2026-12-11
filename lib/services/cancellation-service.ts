@@ -1,7 +1,7 @@
 import { isSupabaseConfigured, supabase } from 'lib/supabase';
 import { logger } from 'lib/utils/error-logger';
 import type { BountyCancellation } from '../types';
-import { isTransportFailure } from '../utils/app-error';
+import { isMissingFunction, isTransportFailure } from '../utils/app-error';
 import { analyticsService } from './analytics-service';
 import { bountyService } from './bounty-service';
 import type { Bounty } from './database.types';
@@ -49,6 +49,38 @@ export interface RejectCancellationOutcome {
   unknown?: boolean;
   error?: unknown;
 }
+
+/**
+ * Why the server refused to reopen. Nothing was changed in any of these.
+ * - card_payment: paid by card (Stripe-native); only accept-and-refund works
+ * - dispute_open / refund_in_progress / work_submitted: the job has moved on
+ * - no_escrow: the money is no longer held for this bounty
+ * - unavailable: the server doesn't have the reopen function yet
+ */
+export type ReopenRefusal =
+  | 'card_payment'
+  | 'dispute_open'
+  | 'refund_in_progress'
+  | 'work_submitted'
+  | 'no_escrow'
+  | 'unavailable';
+
+export interface ReopenAfterCancellationOutcome {
+  /** The hunter is released and the bounty is open again. */
+  reopened: boolean;
+  /** The request was already answered; nothing was done here. */
+  notPending?: boolean;
+  refusal?: ReopenRefusal;
+  error?: unknown;
+}
+
+const REOPEN_REFUSALS: [string, ReopenRefusal][] = [
+  ['reopen_not_supported_for_card_payment', 'card_payment'],
+  ['reopen_blocked_by_open_dispute', 'dispute_open'],
+  ['reopen_blocked_refund_in_progress', 'refund_in_progress'],
+  ['reopen_blocked_work_submitted', 'work_submitted'],
+  ['reopen_requires_held_escrow', 'no_escrow'],
+];
 
 /**
  * A refund call that threw without an answer from the server (timeout,
@@ -474,8 +506,9 @@ export const cancellationService = {
       }
 
       // Update requester's stats
-      await this.updateUserStats(cancellation.requesterId, 
+      await this.updateUserStats(cancellation.requesterId,
         cancellation.requesterType === 'hunter' ? 'withdrawal' : 'cancellation');
+      await this.trackCancellationAnswer(cancellation.bountyId, cancellationId, 'refund');
 
       return { accepted: true, refund, bountyCancelled, error: bountyError };
     } catch (err) {
@@ -487,6 +520,70 @@ export const cancellationService = {
       });
       return { accepted: false, refund, bountyCancelled: false, error: err };
     }
+  },
+
+  /**
+   * Answer a hunter's pending cancellation by releasing them and putting the
+   * bounty back on the market, escrow kept, instead of refunding it. The
+   * whole change is one server transaction
+   * (20261210130000_reopen_bounty_after_hunter_cancellation.sql); the client
+   * can't do it itself because the lifecycle guard never lets a once-hired
+   * bounty go back to open by direct write. Never throws.
+   */
+  async reopenAfterHunterCancellation(
+    cancellationId: string,
+    responseMessage?: string
+  ): Promise<ReopenAfterCancellationOutcome> {
+    try {
+      if (!isSupabaseConfigured) {
+        throw new Error('Supabase not configured');
+      }
+
+      const { data, error } = await supabase
+        .rpc('reopen_bounty_after_hunter_cancellation', {
+          p_cancellation_id: cancellationId,
+          p_response_message: responseMessage ?? null,
+        })
+        .single();
+
+      if (error) {
+        const message = String((error as { message?: unknown }).message ?? '');
+        if (message.includes('cancellation_not_pending')) {
+          return { reopened: false, notPending: true };
+        }
+        const refusal = REOPEN_REFUSALS.find(([marker]) => message.includes(marker))?.[1];
+        if (refusal) {
+          return { reopened: false, refusal };
+        }
+        if (isMissingFunction(error)) {
+          return { reopened: false, refusal: 'unavailable' };
+        }
+        logger.error('Error reopening bounty after cancellation', { error, cancellationId });
+        return { reopened: false, error };
+      }
+
+      const row = data as { bounty_id: string | number; requester_id: string };
+      await this.updateUserStats(row.requester_id, 'withdrawal');
+      await this.trackCancellationAnswer(row.bounty_id, cancellationId, 'reopen');
+
+      return { reopened: true };
+    } catch (err) {
+      const error = err instanceof Error ? err : new Error('Unknown error');
+      logger.error('Error in reopenAfterHunterCancellation', { cancellationId, error: { message: error.message } });
+      return { reopened: false, error: err };
+    }
+  },
+
+  async trackCancellationAnswer(
+    bountyId: string | number,
+    cancellationId: string,
+    answer: 'reopen' | 'refund' | 'reject'
+  ): Promise<void> {
+    await analyticsService.trackEvent('cancellation_request_answered', {
+      bounty_id: String(bountyId),
+      cancellation_id: cancellationId,
+      answer,
+    });
   },
 
   /**
@@ -560,6 +657,8 @@ export const cancellationService = {
           error: new Error('No pending cancellation request was updated'),
         };
       }
+
+      await this.trackCancellationAnswer(cancellation.bountyId, cancellationId, 'reject');
 
       // Revert bounty status back to 'in_progress' or 'open'
       const bounty = await bountyService.getById(cancellation.bountyId);

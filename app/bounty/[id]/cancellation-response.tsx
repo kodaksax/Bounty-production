@@ -10,8 +10,13 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { ArrowLeft, AlertCircle, CheckCircle, XCircle, HelpCircle, Phone, Mail, Flag } from 'lucide-react-native';
-import { cancellationService, type AcceptCancellationOutcome } from 'lib/services/cancellation-service';
+import { ArrowLeft, AlertCircle, CheckCircle, XCircle, HelpCircle, Phone, Mail, Flag, RotateCcw } from 'lucide-react-native';
+import {
+  cancellationService,
+  type AcceptCancellationOutcome,
+  type ReopenRefusal,
+} from 'lib/services/cancellation-service';
+import { useReopenAfterCancellationEnabled } from 'lib/cancellation/reopen-flag';
 import { analyticsService } from 'lib/services/analytics-service';
 import { failureEventProps } from 'lib/utils/stripe-error';
 import { bountyPaymentsService } from 'lib/services/bounty-payments-service';
@@ -34,6 +39,17 @@ import { withAlpha } from '../../../lib/utils';
 import { showToast } from '../../../lib/toast';
 
 const SCREEN = 'bounty/[id]/cancellation-response';
+
+const REOPEN_REFUSAL_COPY: Record<ReopenRefusal, string> = {
+  card_payment:
+    "This bounty was paid by card, so it can't be reopened. Accept the cancellation to get your refund, then post it again.",
+  dispute_open: "There's an open dispute on this bounty, so it can't be reopened right now.",
+  refund_in_progress: "A refund for this bounty is already under way, so it can't be reopened.",
+  work_submitted:
+    "The hunter already submitted work on this bounty, so it can't be reopened. Accept the cancellation or open a dispute instead.",
+  no_escrow: "The money for this bounty isn't held any more, so it can't be reopened. Refresh to see where it is.",
+  unavailable: "Reopening isn't available yet. Accept the cancellation to get your refund instead.",
+};
 
 /** The refund may have gone through; the page must be re-read before anything else. */
 function refundNotConfirmed(cause: unknown): AppError {
@@ -65,7 +81,8 @@ function CancellationResponseScreen() {
   const [loadError, setLoadError] = useState<AppError | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [responseMessage, setResponseMessage] = useState('');
-  const [action, setAction] = useState<'accept' | 'reject' | null>(null);
+  const [action, setAction] = useState<'accept' | 'reject' | 'reopen' | null>(null);
+  const reopenEnabled = useReopenAfterCancellationEnabled();
   // One answer at a time: accept and reject share the lock, so a double tap
   // (or both buttons) can't run the refund twice or answer twice.
   const respondFlight = useSingleFlight();
@@ -365,6 +382,67 @@ function CancellationResponseScreen() {
     );
   };
 
+  const handleReopen = async () => {
+    if (!userId || !cancellation || !bounty) {
+      Alert.alert("Couldn't reopen the bounty", 'Please try again.');
+      return;
+    }
+
+    Alert.alert(
+      'Reopen for other hunters?',
+      `The hunter comes off the job and the bounty goes back to open. Your $${bounty.amount.toFixed(2)} stays held for whoever you choose next, so nothing is refunded. Earlier applicants won't come back automatically.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Reopen',
+          onPress: () => respondFlight.run(async () => {
+            try {
+              setSubmitting(true);
+              setAction('reopen');
+
+              const outcome = await cancellationService.reopenAfterHunterCancellation(
+                cancellation.id,
+                responseMessage.trim() || undefined
+              );
+
+              if (outcome.reopened) {
+                Alert.alert(
+                  'Bounty reopened',
+                  `It's open to other hunters again, and your $${bounty.amount.toFixed(2)} is still held for the next one.`,
+                  [{ text: 'OK', onPress: () => router.back() }]
+                );
+              } else if (outcome.notPending) {
+                showToast({ tone: 'info', message: 'This request was already answered.' });
+                void loadData();
+              } else if (outcome.refusal) {
+                Alert.alert("Couldn't reopen the bounty", REOPEN_REFUSAL_COPY[outcome.refusal], [
+                  { text: 'OK', onPress: () => void loadData() },
+                ]);
+              } else {
+                presentError(
+                  normalizeError(outcome.error ?? new Error('Bounty not reopened'), {
+                    operation: 'cancellation.reopen',
+                    workflow: 'bounty',
+                    kind: 'write',
+                    userMessage: "We couldn't reopen the bounty. Nothing was changed. Please try again.",
+                    unknownOutcomeMessage: "We couldn't confirm the bounty was reopened. Refresh this page before trying again.",
+                  }),
+                  { onRetry: handleReopen, onCheckStatus: () => void loadData(), screen: SCREEN }
+                );
+              }
+            } catch (error) {
+              console.error('Error reopening bounty:', error);
+              Alert.alert('Something went wrong', 'An unexpected error occurred');
+            } finally {
+              setSubmitting(false);
+              setAction(null);
+            }
+          }),
+        },
+      ]
+    );
+  };
+
   const handleContactSupport = () => {
     const subject = bounty ? EMAIL_SUBJECTS.cancellation(bounty.title) : EMAIL_SUBJECTS.general;
     Linking.openURL(`mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(subject)}`);
@@ -435,6 +513,10 @@ function CancellationResponseScreen() {
     const isAccepted = cancellation.status === 'accepted';
     const isRejected = cancellation.status === 'rejected';
     const isDisputed = cancellation.status === 'disputed';
+    // Reopening records the answer as accepted with nothing refunded, and
+    // leaves the bounty live rather than cancelled.
+    const isReopened =
+      isAccepted && cancellation.refundAmount != null && Number(cancellation.refundAmount) === 0 && bounty.status !== 'cancelled';
     
     return (
       <View className="flex-1 items-center justify-center p-6" style={{ backgroundColor: theme.background }}>
@@ -447,7 +529,10 @@ function CancellationResponseScreen() {
           {isDisputed && 'Under Dispute'}
         </Text>
         <Text className="text-center mt-2" style={{ color: theme.textSecondary }}>
-          {isAccepted && 'This cancellation request has already been accepted and the bounty has been cancelled.'}
+          {isAccepted &&
+            (isReopened
+              ? 'This cancellation request was accepted and the bounty was reopened for other hunters.'
+              : 'This cancellation request has already been accepted and the bounty has been cancelled.')}
           {isRejected && 'This cancellation request was rejected. If you disagree with this decision, you can open a dispute.'}
           {isDisputed && 'This cancellation is currently under dispute. Our support team will review and resolve it.'}
         </Text>
@@ -485,6 +570,10 @@ function CancellationResponseScreen() {
   const refundAmount = cancellation.refundAmount ?? 
     (bounty.amount * (cancellation.refundPercentage ?? 100)) / 100;
   const acceptForeground = submitting ? theme.textSecondary : theme.onPrimary;
+  // The server makes the final call (v1 wallet escrow still held, no dispute,
+  // no submitted work); this only hides the button where it can never work.
+  const canReopen =
+    reopenEnabled && cancellation.requesterType === 'hunter' && !bounty.is_for_honor && !isStripeNativeBounty(bounty);
   
   return (
     <SafeAreaView edges={['top', 'bottom']} style={{ flex: 1, backgroundColor: theme.background }}>
@@ -592,6 +681,29 @@ function CancellationResponseScreen() {
                 </>
               )}
             </TouchableOpacity>
+
+            {canReopen && (
+              <TouchableOpacity accessibilityRole="button"
+                onPress={handleReopen}
+                disabled={submitting}
+                className="flex-row items-center justify-center rounded-lg py-4 border-2"
+                style={{
+                  backgroundColor: submitting ? theme.surfaceSecondary : theme.surface,
+                  borderColor: submitting ? theme.border : theme.primary,
+                }}
+              >
+                {submitting && action === 'reopen' ? (
+                  <ActivityIndicator color={theme.primaryLight} />
+                ) : (
+                  <>
+                    <RotateCcw size={20} color={theme.primaryLight} />
+                    <Text className="text-center font-semibold text-base ml-2" style={{ color: theme.primaryLight }}>
+                      Reopen for other hunters
+                    </Text>
+                  </>
+                )}
+              </TouchableOpacity>
+            )}
             
             <TouchableOpacity accessibilityRole="button"
               onPress={handleReject}
