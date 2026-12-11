@@ -76,9 +76,6 @@ jest.mock('react-native-safe-area-context', () => {
   return { SafeAreaView: View, useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) };
 });
 jest.mock('../../lib/themes/AppThemeContext', () => ({ useAppThemeContext: () => ({ theme: lightTheme }) }));
-jest.mock('../../lib/context/BackgroundColorContext', () => ({
-  useBackgroundColor: () => ({ pushColor: jest.fn(), popColor: jest.fn() }),
-}));
 jest.mock('../../hooks/use-auth-context', () => ({
   useAuthContext: () => ({ session: { user: { id: 'poster-1' } }, isLoading: false }),
 }));

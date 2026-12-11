@@ -12,6 +12,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useStatusBarStyle } from '../../lib/system-bars';
 import { useAuthContext } from '../../hooks/use-auth-context';
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext';
 import type { AppTheme } from '../../lib/themes/types';
@@ -23,6 +24,8 @@ import { withAlpha } from '../../lib/utils';
 export default function SavedSearchesScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  // The green header meets the top edge: light status-bar icons.
+  useStatusBarStyle('light');
   const { session } = useAuthContext();
   const userId = session?.user?.id;
   const { theme } = useAppThemeContext();

@@ -20,6 +20,8 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useStatusBarStyle } from '../lib/system-bars';
 import { WebView } from 'react-native-webview';
 import type { Attachment } from '../lib/types';
 
@@ -50,6 +52,11 @@ export function AttachmentViewerModal({
   attachment,
   onClose,
 }: AttachmentViewerModalProps) {
+  // Full screen and drawn under the status bar on both platforms
+  // (statusBarTranslucent): the dark header pads itself below the bar and the
+  // icons go light while the viewer is up.
+  const insets = useSafeAreaInsets();
+  useStatusBarStyle('light', visible);
   const [isDownloading, setIsDownloading] = useState(false);
   const [videoError, setVideoError] = useState<string | null>(null);
   const hasAttachment = Boolean(attachment);
@@ -418,7 +425,7 @@ export function AttachmentViewerModal({
     >
       <View style={styles.container}>
         {/* Header */}
-        <View style={styles.header}>
+        <View style={[styles.header, { paddingTop: insets.top + 12 }]}>
           <View style={styles.headerInfo}>
             <Text style={styles.fileName} numberOfLines={1}>
               {displayName}
@@ -487,7 +494,6 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: 16,
     paddingVertical: 12,
-    paddingTop: Platform.OS === 'ios' ? 50 : 12,
     backgroundColor: '#1B1E24',
   },
   headerInfo: {

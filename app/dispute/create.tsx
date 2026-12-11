@@ -10,6 +10,7 @@ import {
   Platform,
   StyleSheet,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { disputeService } from '../../lib/services/dispute-service';
@@ -165,6 +166,7 @@ function CreateDisputeScreen() {
   };
 
   return (
+    <SafeAreaView edges={['top', 'bottom']} style={{ flex: 1, backgroundColor: theme.background }}>
     <View style={styles.container}>
       {/* Header */}
       <View style={styles.header}>
@@ -405,6 +407,7 @@ function CreateDisputeScreen() {
         <View style={{ height: 40 }} />
       </KeyboardAwareScrollView>
     </View>
+    </SafeAreaView>
   );
 }
 
@@ -419,7 +422,6 @@ function makeStyles(theme: AppTheme) {
     alignItems: 'center',
     justifyContent: 'space-between',
     padding: 16,
-    paddingTop: 48,
     backgroundColor: theme.background,
   },
   backButton: {

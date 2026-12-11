@@ -196,6 +196,33 @@ class MockEventEmitter {
 global.EventEmitter = MockEventEmitter;
 
 // Mock React Native modules that aren't available in Node.js test environment
+// react-native-safe-area-context ships untranspiled ESM that jest can't load,
+// so every screen that reads insets needs a mock. This is the default (zero
+// insets, SafeAreaView as a plain View so testIDs and children survive); a
+// suite's own jest.mock still wins.
+jest.mock('react-native-safe-area-context', () => {
+  const React = require('react');
+  const ZERO = { top: 0, right: 0, bottom: 0, left: 0 };
+  const FRAME = { x: 0, y: 0, width: 375, height: 812 };
+  const SafeAreaInsetsContext = React.createContext(ZERO);
+  const SafeAreaFrameContext = React.createContext(FRAME);
+  const SafeAreaView = ({ children, edges: _edges, mode: _mode, ...rest }) =>
+    React.createElement('View', rest, children);
+  const SafeAreaProvider = ({ children }) => children;
+  return {
+    SafeAreaView,
+    SafeAreaProvider,
+    SafeAreaInsetsContext,
+    SafeAreaFrameContext,
+    SafeAreaConsumer: SafeAreaInsetsContext.Consumer,
+    initialWindowMetrics: { frame: FRAME, insets: ZERO },
+    useSafeAreaInsets: () => React.useContext(SafeAreaInsetsContext),
+    useSafeAreaFrame: () => React.useContext(SafeAreaFrameContext),
+    withSafeAreaInsets: Component => props =>
+      React.createElement(Component, { ...props, insets: ZERO }),
+  };
+});
+
 jest.mock('react-native', () => {
   const EventEmitter = global.EventEmitter;
   return {
@@ -295,6 +322,14 @@ jest.mock('react-native', () => {
     },
     Modal: 'Modal',
     Image: 'Image',
+    // lib/system-bars pushes focus-scoped icon styles onto RN's entry stack.
+    StatusBar: Object.assign(() => null, {
+      pushStackEntry: jest.fn(props => props),
+      popStackEntry: jest.fn(),
+      replaceStackEntry: jest.fn((_entry, props) => props),
+      setBarStyle: jest.fn(),
+      setHidden: jest.fn(),
+    }),
   };
 });
 

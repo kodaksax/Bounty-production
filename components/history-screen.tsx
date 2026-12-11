@@ -8,6 +8,7 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
+import { SafeAreaView } from 'react-native-safe-area-context';
 import type { Bounty } from "lib/services/database.types";
 import type { WalletTransaction } from "lib/types";
 import { bountyService } from "lib/services/bounty-service";
@@ -193,6 +194,7 @@ export function HistoryScreen({ onBack }: HistoryScreenProps) {
   );
 
   return (
+    <SafeAreaView edges={['top']} style={{ flex: 1, backgroundColor: theme.background }}>
     <View style={styles.container}>
       {/* Header */}
       <View style={styles.header}>
@@ -236,6 +238,7 @@ export function HistoryScreen({ onBack }: HistoryScreenProps) {
         />
       )}
     </View>
+    </SafeAreaView>
   );
 }
 

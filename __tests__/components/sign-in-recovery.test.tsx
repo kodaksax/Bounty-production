@@ -31,6 +31,10 @@ const profileSingle = jest.fn().mockResolvedValue({
   error: null,
 });
 
+jest.mock('react-native-safe-area-context', () => ({
+  SafeAreaView: ({ children }: { children: React.ReactNode }) => children,
+  useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+}));
 jest.mock('lib/supabase', () => ({
   isSupabaseConfigured: true,
   supabase: {
@@ -97,7 +101,6 @@ jest.mock('lib/posthog', () => ({
   capture: jest.fn(),
   identify: jest.fn(),
 }));
-jest.mock('lib/hooks/useScreenBackground', () => ({ __esModule: true, default: () => {} }));
 jest.mock('lib/services/analytics-service', () => ({
   analyticsService: { trackEvent: jest.fn() },
 }));

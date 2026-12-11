@@ -292,7 +292,8 @@ export function WalletScreen({ onBack }: WalletScreenProps = {}) {
 
 
   return (
-    <>
+    // The page colour runs under the status bar; the list starts below it.
+    <View style={[s.container, { paddingTop: insets.top }]}>
       {/* Connection Status Banner - appears at top when offline */}
       <ConnectionStatus showQueueCount={true} />
       {/* Payout Failed Banner - shown when most recent payout failed */}
@@ -605,7 +606,7 @@ export function WalletScreen({ onBack }: WalletScreenProps = {}) {
 
       {/* Modals should be rendered outside the main ScrollView to avoid nesting VirtualizedLists */}
       <PaymentMethodsModal isOpen={showPaymentMethods} onClose={() => setShowPaymentMethods(false)} />
-    </>
+    </View>
   );
 
 }

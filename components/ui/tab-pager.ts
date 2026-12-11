@@ -1,6 +1,7 @@
 import { createContext, useContext } from 'react'
 import type { Animated } from 'react-native'
 import type { Gesture } from 'react-native-gesture-handler'
+import { useStatusBarStyle, type BarStyle } from '../../lib/system-bars'
 
 type NativeGesture = ReturnType<typeof Gesture.Native>
 
@@ -11,8 +12,8 @@ type NativeGesture = ReturnType<typeof Gesture.Native>
  * - `gesture` lets a swipe nested inside a tab take precedence — the Inbox's
  *   My Work / My Bounties pan calls `.blocksExternalGesture(gesture)` so the
  *   pager waits for that pan to fail before it starts scrolling.
- * - `scrollX` (natively driven) plus `pageWidth` / `order` let a tab move
- *   things that live outside its page in step with it — see pageTranslateX.
+ * - `scrollX` (natively driven) plus `pageWidth` / `order` describe where
+ *   the pager is, frame by frame.
  *
  * Null outside the shell (tests, any other host).
  */
@@ -28,24 +29,30 @@ export const TabPagerContext = createContext<TabPager | null>(null)
 export const useTabPager = () => useContext(TabPagerContext)
 
 /**
- * Horizontal offset of tab `key`'s page relative to the screen, following the
- * pager live: 0 while the page is in view, ±pageWidth once it is off either
- * side (clamped there, so it never drifts further). Used to slide the
- * status-bar strip overlay (lib/context/TopInsetOverlayContext.tsx) with its
- * page instead of switching it when the swipe commits. Undefined when `key`
- * isn't in the pager.
+ * The tab that is mostly on screen — the same key the tab bar highlights,
+ * which flips at the halfway point of a swipe. Null outside the shell.
+ *
+ * Kept apart from TabPagerContext so a change here re-renders only what reads
+ * it (a status-bar style), not every tab that holds the pager's gesture.
  */
-export function pageTranslateX(
-  pager: TabPager | null,
-  key: string
-): Animated.AnimatedInterpolation<number> | undefined {
-  if (!pager || pager.pageWidth <= 0) return undefined
-  const idx = pager.order.indexOf(key)
-  if (idx === -1) return undefined
-  const w = pager.pageWidth
-  return pager.scrollX.interpolate({
-    inputRange: [(idx - 1) * w, idx * w, (idx + 1) * w],
-    outputRange: [w, 0, -w],
-    extrapolate: 'clamp',
-  })
+export const TabOnScreenContext = createContext<string | null>(null)
+
+/** True when tab `key` is the one on screen, or when not inside the pager at all. */
+export function useIsTabOnScreen(key: string): boolean {
+  const onScreen = useContext(TabOnScreenContext)
+  return onScreen === null || onScreen === key
+}
+
+/**
+ * States the status-bar icon style a tab needs while it is the one on screen
+ * (and the shell is the focused screen). Every page in the pager is mounted at
+ * once, so a tab can't simply mount a <StatusBar>: the last one mounted would
+ * win regardless of which tab is showing.
+ *
+ * A component rather than a hook so that only it re-renders when the tab on
+ * screen changes, not the (heavy) tab that renders it.
+ */
+export function TabStatusBarStyle({ tab, style }: { tab: string; style: BarStyle | null }) {
+  useStatusBarStyle(style, useIsTabOnScreen(tab))
+  return null
 }

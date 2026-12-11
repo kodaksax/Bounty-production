@@ -2,6 +2,8 @@ import { MaterialIcons } from '@expo/vector-icons';
 import * as Updates from 'expo-updates';
 import { useState } from 'react';
 import { Linking, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useStatusBarStyle } from '../../lib/system-bars';
 import { EMAIL_SUBJECTS, SUPPORT_EMAIL, SUPPORT_RESPONSE_TIMES } from '../../lib/constants/support';
 
 /**
@@ -18,6 +20,8 @@ import { EMAIL_SUBJECTS, SUPPORT_EMAIL, SUPPORT_RESPONSE_TIMES } from '../../lib
  * per the app's "check on launch" policy) without requiring a full reinstall.
  */
 export default function EnvironmentErrorScreen() {
+  // Always drawn on graphite, whatever the theme.
+  useStatusBarStyle('light');
   const [isReloading, setIsReloading] = useState(false);
 
   const handleRetry = async () => {
@@ -38,7 +42,7 @@ export default function EnvironmentErrorScreen() {
   };
 
   return (
-    <View style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
       <View style={styles.content}>
         <View style={styles.iconCircle}>
           <MaterialIcons name="cloud-off" size={40} color="#f59e0b" />
@@ -63,7 +67,7 @@ export default function EnvironmentErrorScreen() {
           <Text style={styles.secondaryButtonText}>Contact support</Text>
         </TouchableOpacity>
       </View>
-    </View>
+    </SafeAreaView>
   );
 }
 

@@ -20,7 +20,6 @@ import { useAppTheme } from '../../hooks/use-app-theme';
 import { useAdmin } from '../../lib/admin-context';
 import { useAdminMfaPreflight } from '../../lib/admin/admin-mfa-preflight';
 import { MFA_CHALLENGE_ROUTE } from '../../lib/auth/mfa-gate';
-import useScreenBackground from '../../lib/hooks/useScreenBackground';
 import { ROUTES } from '../../lib/routes';
 import { withReplayMask } from '../../components/replay-mask';
 
@@ -36,9 +35,6 @@ function AdminLayout() {
   // The security screen is where an admin without an authenticator sets one
   // up, so it must stay reachable while the rest of the console is closed.
   const onSecurityScreen = segments.slice(-2).join('/') === 'settings/security';
-
-  // Match the safe-area background to the themed screen background.
-  useScreenBackground(theme.background);
 
   // Show loading while checking admin status
   if (isLoading) {

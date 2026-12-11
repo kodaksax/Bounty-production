@@ -11,7 +11,7 @@ import { Stack, useRouter } from 'expo-router';
 import React, { useCallback, useMemo } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { ScreenLoader } from '../../components/ui/screen-loader';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ConnectEmbeddedWebView } from '../../components/connect-embedded-webview';
 import { useAuthContext } from '../../hooks/use-auth-context';
@@ -24,6 +24,7 @@ function PaymentsDashboardScreen() {
   const { session, isLoading: authLoading } = useAuthContext();
   const { theme } = useAppThemeContext();
   const styles = useMemo(() => makeStyles(theme), [theme]);
+  const insets = useSafeAreaInsets();
 
   const handleClose = useCallback(() => {
     router.back();
@@ -45,9 +46,11 @@ function PaymentsDashboardScreen() {
   }
 
   return (
-    <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+    // The surface-coloured header meets the top edge and pads itself, so its
+    // colour (not the page's) runs under the status bar.
+    <SafeAreaView style={styles.container} edges={['bottom']}>
       <Stack.Screen options={{ headerShown: false }} />
-      <View style={styles.header}>
+      <View style={[styles.header, { paddingTop: insets.top + 12 }]}>
         <TouchableOpacity
           onPress={handleClose}
           accessibilityRole="button"

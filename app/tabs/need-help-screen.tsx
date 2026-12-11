@@ -69,8 +69,8 @@ export function NeedHelpScreen({ activeScreen, setActiveScreen, onBountyPosted, 
       style={{
         flex: 1,
         backgroundColor: theme.background,
-        // No paddingTop: the flow applies it (topInset) so step 1's hero can
-        // sit flush under the status-bar strip. The flow owns its own CTA spacing, so this screen only clears the
+        // No paddingTop: the flow applies it (topInset) so step 1's green hero
+        // can run under the status bar. The flow owns its own CTA spacing, so this screen only clears the
         // shared BottomNav itself and does not add the extra 16px list gap.
         paddingBottom: getBottomNavBaseClearance(insets.bottom),
       }}

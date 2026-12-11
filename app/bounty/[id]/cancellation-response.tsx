@@ -8,6 +8,7 @@ import {
   Alert,
   Linking,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { ArrowLeft, AlertCircle, CheckCircle, XCircle, HelpCircle, Phone, Mail, Flag } from 'lucide-react-native';
 import { cancellationService, type AcceptCancellationOutcome } from 'lib/services/cancellation-service';
@@ -486,6 +487,7 @@ function CancellationResponseScreen() {
   const acceptForeground = submitting ? theme.textSecondary : theme.onPrimary;
   
   return (
+    <SafeAreaView edges={['top', 'bottom']} style={{ flex: 1, backgroundColor: theme.background }}>
     <View className="flex-1" style={{ backgroundColor: theme.background }}>
       <KeyboardAwareScrollView className="flex-1">
         {/* Header */}
@@ -658,6 +660,7 @@ function CancellationResponseScreen() {
         </View>
       </KeyboardAwareScrollView>
     </View>
+    </SafeAreaView>
   );
 }
 

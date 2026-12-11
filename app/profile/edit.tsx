@@ -365,9 +365,10 @@ export default function EditProfileScreen() {
   const maxBioLength = 160;
 
   return (
-    <View style={[styles.container, { paddingTop: insets.top }]}>
-      {/* Pinned Header: Twitter-style Cancel/Save */}
-      <View style={styles.pinnedHeader}>
+    <View style={styles.container}>
+      {/* Pinned Header: Twitter-style Cancel/Save. It meets the top of the
+          display, so its surface colour runs under the status bar. */}
+      <View style={[styles.pinnedHeader, { paddingTop: insets.top + 14 }]}>
         <TouchableOpacity
           onPress={handleCancel}
           style={styles.headerButton}

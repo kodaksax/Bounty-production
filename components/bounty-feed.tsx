@@ -24,7 +24,7 @@ import { FilterChip, type FilterChipIconName } from 'components/ui/filter-chip';
 import { FilterChipSelect, type FilterChipOption } from 'components/ui/filter-chip-select';
 import { PostingsListSkeleton } from 'components/ui/skeleton-loaders';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useIsFocused, useRouter } from 'expo-router';
+import { useRouter } from 'expo-router';
 import {
     forwardRef,
     useCallback,
@@ -57,8 +57,7 @@ import { useShowTestBounties } from '../hooks/useShowTestBounties';
 import { useValidUserId } from '../hooks/useValidUserId';
 import { consumeIsFirstBountyListViewOfSession } from '../lib/analytics/sessionFlags';
 import { useBountyFormat } from '../lib/bounty-format-context';
-import { useTopInsetOverlay } from '../lib/context/TopInsetOverlayContext';
-import { pageTranslateX, useTabPager } from './ui/tab-pager';
+import { TabStatusBarStyle } from './ui/tab-pager';
 import { API_TIMEOUTS } from '../lib/config/network';
 import { SIZING, SPACING, TYPOGRAPHY } from '../lib/constants/accessibility';
 import { BOUNTY_CATEGORIES } from '../lib/constants/bounty-categories';
@@ -142,9 +141,9 @@ const PAGE_SIZE = 10;
 const MY_ACTIVE_BOUNTIES_PAGE_SIZE = 100;
 const MY_ACTIVE_BOUNTIES_MAX_PAGES = 10;
 
-// Grid banner fill. Solid brand green from the theme context (theme.primary);
-// kept as a 3-stop gradient so RootFrame's status-bar strip and the banner
-// stay one continuous slice. Built per-theme inside the component.
+// Grid banner fill. Solid brand green from the theme context (theme.primary),
+// drawn as a gradient so a future tint needs no layout change. Built per-theme
+// inside the component.
 const GRID_BANNER_GRADIENT_START = { x: 0, y: 0 };
 const GRID_BANNER_GRADIENT_END = { x: 1, y: 1 };
 
@@ -284,25 +283,21 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
   const { bountyFormat } = useBountyFormat();
   const isCompact = bountyFormat === 'compact';
   const insets = useSafeAreaInsets();
-  // Grid layout only. RootFrame (app/_layout.tsx) paints the status-bar strip
-  // itself — app content is laid out beneath it and can't draw there — so the
-  // grid banner, which is pulled flush to the top of the content frame, used to
-  // butt up against a white (light) / black (dark) bar. Handing RootFrame the
-  // banner's own gradient makes that strip the banner's true top slice, so the
-  // green runs unbroken from the top of the display through the banner.
+  // Grid layout: the green banner runs from the very top of the display (the
+  // screen is edge-to-edge and owns its top edge — lib/system-bars.ts), so the
+  // status bar sits on the banner itself. Once the banner has scrolled out
+  // from under it, a backdrop in the screen colour fades in so cards never
+  // pass beneath the clock and battery.
   //
-  // `useTopInsetOverlay` is null outside the provider (tests,
-  // BountyFormatPreview), where there is no inset to paint.
-  const topInsetOverlay = useTopInsetOverlay();
-  // Measured rather than assumed: the banner's height is both the gradient's
-  // full extent and how far you can scroll before it stops touching the top,
-  // and it varies with the active-hunters row and the viewer's font scale.
+  // Measured rather than assumed: the banner's height is how far you can
+  // scroll before it stops covering the status bar, and it varies with the
+  // active-hunters row and the viewer's font scale.
   const [gridBannerHeight, setGridBannerHeight] = useState(0);
   const [gridBannerCoversStatusBar, setGridBannerCoversStatusBar] = useState(true);
   const s = useMemo(() => makeStyles(theme), [theme]);
 
-  // Drives the status-bar overlay's translateY so the seam with the banner
-  // holds while the grid scrolls, without re-rendering RootFrame per frame.
+  // The grid's scroll offset (JS-driven: it is fed by a plain FlatList's
+  // onScroll).
   const gridScrollY = useRef(new Animated.Value(0)).current;
   const bountyListRef = useRef<FlatList>(null);
   const offsetRef = useRef(0);
@@ -844,71 +839,23 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
   const isForYouActive =
     activeCategory === 'all' && !onlineOnly && !sortByHighestPay && isDefaultDistance;
 
-  // The grid list is shifted up by (insets.top + 8) and its content starts with
-  // 8px of padding, so at scroll offset 0 the banner's top edge lands exactly at
-  // the top of the display. It therefore still spans the status-bar strip while
-  // y <= bannerHeight - insets.top. Past that the green would be a floating
-  // stripe over ordinary cards, so the strip returns to the theme background.
+  // The grid list starts 8px above the top of the screen and its content
+  // with 8px of padding, so at scroll offset 0 the banner's top edge is the
+  // top of the display. It still spans the status bar while
+  // y <= bannerHeight - insets.top; past that the backdrop takes over.
+  const gridCoverLimit = Math.max(0, gridBannerHeight - insets.top);
   const handleGridScroll = useMemo(
     () =>
       Animated.event([{ nativeEvent: { contentOffset: { y: gridScrollY } } }], {
-        // The overlay's translateY reads this value; the JS driver is what lets
-        // a plain (non-Animated) FlatList feed it.
         useNativeDriver: false,
         listener: (e: NativeSyntheticEvent<NativeScrollEvent>) => {
           const y = e.nativeEvent.contentOffset.y;
-          const covers = gridBannerHeight === 0 || y <= gridBannerHeight - insets.top;
+          const covers = gridBannerHeight === 0 || y <= gridCoverLimit;
           setGridBannerCoversStatusBar(prev => (prev === covers ? prev : covers));
         },
       }),
-    [gridScrollY, gridBannerHeight, insets.top]
+    [gridScrollY, gridBannerHeight, gridCoverLimit]
   );
-
-  const setTopInsetOverlay = topInsetOverlay?.setOverlay;
-  // The overlay is painted by RootFrame above every route, so it must come
-  // down whenever the tab shell isn't the focused screen — otherwise a screen
-  // pushed from the grid feed (Search, a bounty detail) inherits the banner's
-  // green strip above its own header instead of its own background.
-  const isShellFocused = useIsFocused();
-  // Inside the tab shell's pager the strip slides with the feed's page on the
-  // UI thread, so it stays up while the feed is merely mounted beside the
-  // current tab — it is off-screen then. Gating it on activeScreen instead
-  // left the green behind after swiping away (and late arriving back),
-  // because activeScreen only commits once the swipe settles.
-  const tabPager = useTabPager();
-  const overlayTranslateX = useMemo(() => pageTranslateX(tabPager, 'bounty'), [tabPager]);
-  useEffect(() => {
-    const tinted =
-      bountyFormat === 'grid' &&
-      (overlayTranslateX !== undefined || activeScreen === 'bounty') &&
-      isShellFocused &&
-      gridBannerCoversStatusBar;
-    if (!tinted || !setTopInsetOverlay) return;
-    setTopInsetOverlay({
-      colors: gridBannerGradient,
-      start: GRID_BANNER_GRADIENT_START,
-      end: GRID_BANNER_GRADIENT_END,
-      // The strip is the top `insets.top` of a gradient this tall — the same
-      // slice the banner's own gradient draws and the inset then hides.
-      height: gridBannerHeight || insets.top,
-      scrollY: gridScrollY,
-      translateX: overlayTranslateX,
-      barColor: theme.primary,
-    }, 'bounty');
-    return () => setTopInsetOverlay(null, 'bounty');
-  }, [
-    bountyFormat,
-    activeScreen,
-    overlayTranslateX,
-    isShellFocused,
-    gridBannerCoversStatusBar,
-    gridBannerHeight,
-    insets.top,
-    gridScrollY,
-    setTopInsetOverlay,
-    gridBannerGradient,
-    theme.primary,
-  ]);
 
   const loadBounties = useCallback(
     async ({ reset = false }: { reset?: boolean } = {}) => {
@@ -1817,7 +1764,18 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
   );
 
   return (
-    <View style={s.dashboardArea}>
+    <View
+      style={[
+        s.dashboardArea,
+        // The card and compact layouts start below the status bar; the grid's
+        // banner runs under it (see gridBannerCoversStatusBar).
+        bountyFormat !== 'grid' ? { paddingTop: insets.top } : null,
+      ]}
+    >
+      <TabStatusBarStyle
+        tab="bounty"
+        style={bountyFormat === 'grid' && gridBannerCoversStatusBar ? 'light' : null}
+      />
       {/* Search row — non-grid only (grid has its search inside the banner block
           below). Carries three things on one line: search, the live
           active-hunters pill, and the notification bell.
@@ -1897,7 +1855,7 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
 
       {/* List area */}
       {bountyFormat === 'grid' ? (
-        <View style={{ flex: 1, marginTop: -(insets.top + 8) }}>
+        <View style={{ flex: 1, marginTop: -8 }}>
           <BountyGridFeed
             bounties={filteredBounties}
             bountyDistances={bountyDistances}
@@ -2056,6 +2014,19 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
         pointerEvents="none"
       />
 
+      {/* Grid only: once the banner has scrolled out from under the status
+          bar, the screen colour fills in behind it so cards don't scroll
+          beneath the clock. */}
+      {bountyFormat === 'grid' && (
+        <View
+          pointerEvents="none"
+          style={[
+            s.statusBarBackdrop,
+            { height: insets.top, opacity: gridBannerCoversStatusBar ? 0 : 1 },
+          ]}
+        />
+      )}
+
       {/* Your bounties' progress — every layout (card, compact, grid). Floats
           over the top of the feed (last child, so it layers above everything,
           the grid's green banner and the fade included)
@@ -2065,6 +2036,7 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
       {myActiveBounties.length > 0 && (
         <MyBountyProgressCarousel
           items={myActiveBounties}
+          topInset={insets.top}
           // Grid only: the minimized tab hangs over the green banner, so it
           // drops its frosted background to blend in and is drawn larger so it
           // still stands out. White reads on the
@@ -2092,6 +2064,14 @@ function makeStyles(t: AppTheme) {
     dashboardArea: {
       flex: 1,
       backgroundColor: t.background,
+    },
+    statusBarBackdrop: {
+      position: 'absolute',
+      top: 0,
+      left: 0,
+      right: 0,
+      backgroundColor: t.background,
+      zIndex: 50,
     },
     // Grid banner only — the shared SearchBarRow draws its own leading icon.
     searchIcon: { marginRight: SPACING.COMPACT_GAP },

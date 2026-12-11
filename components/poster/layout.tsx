@@ -28,9 +28,9 @@ import { KeyboardAwareScrollView, KeyboardAvoidingScreen } from '../ui/keyboard-
 export function PinnedFooter({ children, testID = 'pinned-footer' }: { children: React.ReactNode; testID?: string }) {
   const { theme } = useAppThemeContext();
   const insets = useSafeAreaInsets();
-  // The root layout already keeps every screen above the home indicator, so the
-  // footer needs no inset of its own.
-  const paddingBottom = insets.bottom > 0 ? 4 : 12;
+  // The footer meets the bottom edge, so its page colour runs under the home
+  // indicator and its buttons sit just above it.
+  const paddingBottom = insets.bottom + (insets.bottom > 0 ? 4 : 12);
   const s = useMemo(() => makeStyles(theme.poster), [theme.poster]);
   return (
     <View style={[s.footer, { paddingBottom }]} testID={testID}>
@@ -72,8 +72,11 @@ export function StageFooter<K extends string>({
   inlineSecondaryAtLargeText?: boolean;
 }) {
   const large = useLargeText();
+  const insets = useSafeAreaInsets();
   const pinned = large && inlineSecondaryAtLargeText ? [] : secondary.slice(0, 2);
-  if (!primary && pinned.length === 0) return null;
+  // Nothing to pin: still keep the page's last line clear of the home
+  // indicator (WorkspaceLayout leaves the bottom edge to its footer).
+  if (!primary && pinned.length === 0) return insets.bottom > 0 ? <View style={{ height: insets.bottom }} /> : null;
   return (
     <PinnedFooter>
       {primary ? renderStageAction(primary, actions) : null}
@@ -126,7 +129,13 @@ export function WorkspaceLayout({
   const bg = background === 'card' ? p.card : p.bg;
   return (
     <KeyboardAvoidingScreen style={s.root}>
-      <SafeAreaView style={[s.root, { backgroundColor: bg }]} edges={['top']} testID={testID}>
+      {/* Top edge: the page colour runs under the status bar. Bottom edge: a
+          pinned footer pads itself (PinnedFooter); without one the page does. */}
+      <SafeAreaView
+        style={[s.root, { backgroundColor: bg }]}
+        edges={footer ? ['top'] : ['top', 'bottom']}
+        testID={testID}
+      >
         {topBar ? (
           <View style={[s.topBar, { backgroundColor: bg }]} testID="workspace-pinned-top">
             {topBar}

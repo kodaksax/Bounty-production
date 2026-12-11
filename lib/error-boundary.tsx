@@ -7,6 +7,8 @@
 import { MaterialIcons } from '@expo/vector-icons';
 import React, { Component, ReactNode, useState } from 'react';
 import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useStatusBarStyle } from './system-bars';
 import { COLORS, SIZING, SPACING, TYPOGRAPHY } from './constants/accessibility';
 import { captureException as posthogCaptureException } from './posthog';
 import { getSentry } from './services/sentry-init';
@@ -192,11 +194,14 @@ function DefaultErrorFallback({
   const iconName = getIconForErrorType(error.type);
   const iconColor = error.type === 'validation' ? '#f59e0b' : '#dc2626';
   const [showDetails, setShowDetails] = useState(false);
+  // Drawn on brand green in every theme: light status-bar icons, and the
+  // green runs under the status bar and home indicator.
+  useStatusBarStyle('light');
 
   const technicalDetails = formatTechnicalDetails(rawError ?? null, componentStack ?? null);
 
   return (
-    <View style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
@@ -284,7 +289,7 @@ function DefaultErrorFallback({
           ) : null}
         </View>
       </ScrollView>
-    </View>
+    </SafeAreaView>
   );
 }
 

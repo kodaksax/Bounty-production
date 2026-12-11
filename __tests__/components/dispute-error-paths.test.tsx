@@ -18,6 +18,7 @@ jest.mock('expo-router', () => ({
   useLocalSearchParams: () => ({ id: 'job-a' }),
 }));
 jest.mock('react-native-safe-area-context', () => ({
+  SafeAreaView: ({ children }: { children: React.ReactNode }) => children,
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
 jest.mock('lib/supabase', () => ({ isSupabaseConfigured: true, supabase: { from: jest.fn(), rpc: jest.fn() } }));
