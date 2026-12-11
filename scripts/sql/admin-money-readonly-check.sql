@@ -12,13 +12,12 @@
 -- Expected (prod read 2026-12-11 before apply):
 --   B1 policy present, SELECT only, (SELECT is_admin())
 --   B2 six admin_money_* functions: definer, search_path pinned, no anon EXECUTE
---   B3 held per class equals admin_overview held: external $35, internal $231,
---      unknown $51 (12-11); totals must match each other exactly
---   B4 liquidity: Stripe available ~$258.71 (snapshot < 1h old), wallets
---      external ~$67.40, external_restricted ~$727.00, internal ~$169.76
---   B5 fee on last 20 releases: 15 at 8%, 5 below (the five 11-13 Nov 5%
---      releases, FIN-08) until five more releases happen
---   B6 6 withdrawals failed or pending, each with its eligible actions
+--   B3 held per class equals admin_overview held, exactly, for every class
+--   B4 liquidity: a Stripe snapshot less than an hour old; wallets split into
+--      external, external_restricted (suspended, banned or frozen) and internal
+--   B5 fee on last 20 releases: the November 5% releases (FIN-08) show as
+--      "below" until enough newer releases push them out of the window
+--   B6 every failed or pending withdrawal, with the actions the server accepts
 
 -- B1
 SELECT 'B1 policy' AS check, policyname, cmd, qual

@@ -6,8 +6,8 @@
 --          v2/v3 card payments.
 --   FIN-14 Withdrawal recovery took hand-typed UUIDs; nothing listed the
 --          withdrawals that need it.
---   FIN-15 Stripe available ($219 on 12-01) against $950 of wallet balances
---          was invisible.
+--   FIN-15 The platform's Stripe balance against what people hold in their
+--          wallets was invisible.
 --
 -- What this adds: read-only SECURITY DEFINER RPCs, each gated by
 -- admin_assert_role() first, search_path pinned, EXECUTE for authenticated

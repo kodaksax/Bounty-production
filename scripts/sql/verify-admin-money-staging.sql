@@ -4,10 +4,25 @@
 -- One transaction, ROLLED BACK at the end. Run as postgres on STAGING only:
 --   node stg.cjs -f scripts/sql/verify-admin-money-staging.sql
 --
--- Fixtures (staging): admin ca042ec4-…, non-admin poster 82cf749c-… (shoal_poster_05,
--- owns test card payment f1050000-…-0001), other non-admin 5785227f-… (shoal_poster_10).
+-- Fixtures are looked up, not hard-coded: the first admin in auth.users, and
+-- the internal QA accounts shoal_poster_05 (poster), e2e_withdrawal_test
+-- (helper) and shoal_poster_10 (a non-admin with no card payments).
 
 BEGIN;
+CREATE TEMP TABLE _fx ON COMMIT DROP AS
+SELECT 'admin'::text AS k,
+       (SELECT u.id FROM auth.users u
+         WHERE u.raw_app_meta_data ->> 'role' = 'admin' AND u.deleted_at IS NULL
+         ORDER BY u.created_at LIMIT 1) AS id
+UNION ALL SELECT 'poster', (SELECT p.id FROM public.profiles p WHERE p.username = 'shoal_poster_05')
+UNION ALL SELECT 'helper', (SELECT p.id FROM public.profiles p WHERE p.username = 'e2e_withdrawal_test')
+UNION ALL SELECT 'user',   (SELECT p.id FROM public.profiles p WHERE p.username = 'shoal_poster_10');
+GRANT SELECT ON _fx TO anon, authenticated;
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM _fx WHERE id IS NULL) THEN
+    RAISE EXCEPTION 'fixture missing on this project: %', (SELECT string_agg(k, ',') FROM _fx WHERE id IS NULL);
+  END IF;
+END $$;
 CREATE TEMP TABLE _chk (n serial, name text, ok boolean, detail text) ON COMMIT DROP;
 GRANT ALL ON _chk TO anon, authenticated;
 GRANT USAGE ON SEQUENCE _chk_n_seq TO anon, authenticated;
@@ -16,7 +31,7 @@ GRANT SELECT ON _ctx TO anon, authenticated;
 
 -- ── as admin ───────────────────────────────────────────────────────────
 SELECT set_config('request.jwt.claims',
-  '{"sub":"ca042ec4-65a0-4873-abc2-ce74cd6396f6","role":"authenticated","app_metadata":{"role":"admin"},"aal":"aal2"}', true);
+  (SELECT jsonb_build_object('sub', id, 'role', 'authenticated', 'app_metadata', jsonb_build_object('role', 'admin'), 'aal', 'aal2')::text FROM _fx WHERE k = 'admin'), true);
 
 INSERT INTO _chk (name, ok, detail)
 SELECT 'held(' || c || ') = admin_overview held = summary held',
@@ -79,10 +94,10 @@ RESET ROLE;
 -- Guard regression: admin_set_bounty_status still refuses while escrow is held.
 SET LOCAL session_replication_role = replica;
 INSERT INTO public.bounties (id, user_id, poster_id, title, description, amount, status, is_test)
-VALUES ('f1050000-0000-4000-8000-0000000000c1', '82cf749c-c327-4939-ad61-f927c55aee2d', '82cf749c-c327-4939-ad61-f927c55aee2d',
+VALUES ('f1050000-0000-4000-8000-0000000000c1', (SELECT id FROM _fx WHERE k = 'poster'), (SELECT id FROM _fx WHERE k = 'poster'),
         'money verify guard', 'rolled back', 10, 'open', true);
 INSERT INTO public.wallet_transactions (type, amount, bounty_id, status, user_id)
-VALUES ('escrow', -10, 'f1050000-0000-4000-8000-0000000000c1', 'completed', '82cf749c-c327-4939-ad61-f927c55aee2d');
+VALUES ('escrow', -10, 'f1050000-0000-4000-8000-0000000000c1', 'completed', (SELECT id FROM _fx WHERE k = 'poster'));
 SET LOCAL session_replication_role = origin;
 DO $$ BEGIN
   PERFORM public.admin_set_bounty_status('f1050000-0000-4000-8000-0000000000c1', 'cancelled', 'verify');
@@ -93,7 +108,7 @@ END $$;
 
 -- ── non-admin who owns a card payment ──────────────────────────────────
 SELECT set_config('request.jwt.claims',
-  '{"sub":"82cf749c-c327-4939-ad61-f927c55aee2d","role":"authenticated","app_metadata":{}}', true);
+  (SELECT jsonb_build_object('sub', id, 'role', 'authenticated', 'app_metadata', '{}'::jsonb)::text FROM _fx WHERE k = 'poster'), true);
 SET LOCAL ROLE authenticated;
 INSERT INTO _chk (name, ok, detail)
 SELECT 'non-admin participant: only their own bounty_payments rows',
@@ -104,7 +119,7 @@ RESET ROLE;
 
 -- ── non-admin with no card payments ────────────────────────────────────
 SELECT set_config('request.jwt.claims',
-  '{"sub":"5785227f-3fe5-4088-afd7-b8b813c5a798","role":"authenticated","app_metadata":{}}', true);
+  (SELECT jsonb_build_object('sub', id, 'role', 'authenticated', 'app_metadata', '{}'::jsonb)::text FROM _fx WHERE k = 'user'), true);
 SET LOCAL ROLE authenticated;
 INSERT INTO _chk (name, ok, detail)
 SELECT 'non-admin: cannot read others'' bounty_payments rows', count(*) = 0, count(*)::text
