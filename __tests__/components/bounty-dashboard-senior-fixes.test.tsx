@@ -361,6 +361,16 @@ describe('E2E-05: the hire moment and the hired stage', () => {
     expect(mockDismissBanner).toHaveBeenCalled();
   });
 
+  it('the banner goes once the work is in: it is no longer news (golden-path audit 2026-12-11)', () => {
+    hired();
+    mockHireBannerName = 'Ana';
+    mockLifecycleArgs = { submissionStatus: 'pending' };
+    mockSubmission = { id: 's1', status: 'pending', proof_items: [], submitted_at: new Date().toISOString(), hunter_id: 'hunter-1' };
+    render(<BountyDashboard />);
+    expect(screen.getByLabelText('Review the completed work')).toBeTruthy();
+    expect(screen.queryByTestId('hire-banner')).toBeNull();
+  });
+
   it('no banner when nothing is stored for this job', () => {
     hired();
     render(<BountyDashboard />);

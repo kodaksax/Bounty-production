@@ -111,6 +111,7 @@ import {
   type PosterActionKey,
 } from '../../../lib/utils/poster-stage-copy';
 import { jobStage } from '../../../lib/utils/job-stage';
+import { JOB_STEP } from '../../../lib/utils/job-steps';
 import { formatPublicLocation } from '../../../lib/utils/public-location';
 import { jobStory } from '../../../lib/utils/job-story-copy';
 import { markBountyRemovedLocally } from '../../../lib/utils/bounty-visibility';
@@ -996,7 +997,11 @@ export default function BountyDashboard() {
             <View style={s.personNav}>
               <PosterButton
                 kind="secondary"
-                label={`Ask ${personView.first} a question`}
+                // The name is the headline right above; with it, a username
+                // like "shoal_hunter_19" wrapped this half-width button to
+                // three lines (golden-path experience audit 2026-12-11).
+                label="Ask a question"
+                accessibilityLabel={`Ask ${personView.first} a question`}
                 onPress={() => {
                   markEngaged('message');
                   openThread(String((person as any).hunter_id ?? ''));
@@ -1129,8 +1134,11 @@ export default function BountyDashboard() {
         step={view.step}
         stage={view.stage}
       />
-      {hireBanner.name && bounty.accepted_by ? (
-        // E2E-05: stays until dismissed (across reloads), unlike the toast.
+      {hireBanner.name && bounty.accepted_by && view.step <= JOB_STEP.working ? (
+        // E2E-05: stays until dismissed (across reloads), unlike the toast —
+        // but only while it's news. Once the work is in or the job is done,
+        // "X is your helper now" sat above "X says the job is done" and
+        // "Done. Released to X" (golden-path experience audit 2026-12-11).
         <View style={s.hireBanner} testID="hire-banner">
           <NoteBox
             tone="g"

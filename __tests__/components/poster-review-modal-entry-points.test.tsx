@@ -66,6 +66,7 @@ jest.mock('../../components/ui/rating-stars', () => {
 });
 
 import { PosterReviewModal } from '../../components/poster-review-modal';
+import { completionService } from '../../lib/services/completion-service';
 
 const PENDING = {
   id: 's1',
@@ -440,11 +441,69 @@ describe('QA pass 2: accessibility and failure states (2026-11-15)', () => {
     renderModal();
     await openPayoutStep();
     fireEvent.press(screen.getByTestId('approve-something-unfinished'));
-    expect(screen.getByPlaceholderText('Describe the changes needed...')).toBeTruthy();
+    expect(screen.getByText('What still needs doing?')).toBeTruthy();
     expect(screen.queryByText('Is the job finished?')).toBeNull();
     fireEvent.press(screen.getByLabelText('Back to previous step'));
     expect(screen.getByText('Is the job finished?')).toBeTruthy();
     expect(mockApproveAndRelease).not.toHaveBeenCalled();
+  });
+
+  describe('asking for a fix (golden-path experience audit 2026-12-11)', () => {
+    async function openFixForm(props: Partial<React.ComponentProps<typeof PosterReviewModal>> = {}) {
+      renderModal(props);
+      await openPayoutStep();
+      fireEvent.press(screen.getByTestId('approve-something-unfinished'));
+    }
+
+    it('says the money stays held, in plain words, and never "feedback" or "revision"', async () => {
+      await openFixForm();
+      expect(screen.getByText("Something isn't finished")).toBeTruthy();
+      expect(
+        screen.getByText("Tell ana_hunts what to fix. They'll send the work again, and your $60 stays with Bounty until you approve.")
+      ).toBeTruthy();
+      expect(screen.getByLabelText('Send to ana_hunts')).toBeTruthy();
+      expect(screen.queryByText(/feedback|revision|request changes/i)).toBeNull();
+    });
+
+    it('a for-honor job is not told about money', async () => {
+      await openFixForm({ isForHonor: true, bountyAmount: 0 });
+      expect(screen.getByText("Tell ana_hunts what to fix. They'll send the work again when it's done.")).toBeTruthy();
+      expect(screen.queryByText(/stays with Bounty/)).toBeNull();
+    });
+
+    it('Cancel and Send share the row instead of Send taking all of it', async () => {
+      await openFixForm();
+      // Later entries win, as in React Native (this suite's StyleSheet.flatten
+      // doesn't merge arrays).
+      const merged = (style: unknown) => Object.assign({}, ...[style].flat(Infinity).filter(Boolean));
+      const cancel = merged(screen.getByTestId('revision-cancel').props.style);
+      const send = merged(screen.getByTestId('revision-send').props.style);
+      expect(cancel.flex).toBe(1);
+      expect(send.flex).toBe(1);
+      expect(send.width).not.toBe('100%');
+    });
+
+    it('an empty message asks for one and sends nothing', async () => {
+      await openFixForm();
+      fireEvent.press(screen.getByTestId('revision-send'));
+      const [title, message] = lastAlertCall();
+      expect(title).toBe('Say what still needs doing');
+      expect(message).toBe('Write a sentence or two so ana_hunts knows what to fix.');
+      expect(completionService.requestRevision).not.toHaveBeenCalled();
+    });
+
+    it('once sent, says who has it and that the money is still held', async () => {
+      (completionService.requestRevision as jest.Mock).mockResolvedValueOnce(undefined);
+      await openFixForm();
+      fireEvent.changeText(screen.getByLabelText('What still needs doing, for ana_hunts'), 'The couch is still on the porch.');
+      await act(async () => {
+        fireEvent.press(screen.getByTestId('revision-send'));
+      });
+      await waitFor(() => expect(completionService.requestRevision).toHaveBeenCalledWith(expect.any(String), 'The couch is still on the porch.'));
+      const [title, message] = lastAlertCall();
+      expect(title).toBe('Sent to ana_hunts');
+      expect(message).toBe('ana_hunts will fix it and send the work again. Your $60 stays with Bounty until you approve.');
+    });
   });
 });
 

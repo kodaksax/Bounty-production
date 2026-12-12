@@ -126,9 +126,19 @@ describe('payment-promise-copy', () => {
       const { getByText } = renderPay();
       expect(
         getByText(
-          `You pay $40 when you hire, and it's released when you approve the work. Bounty takes a ${PLATFORM_FEE_DISPLAY} service fee out of it, so the hunter takes home $36.80 — and they see that number before they apply.`
+          `Your $40 is released only when you approve the work. Bounty's ${PLATFORM_FEE_DISPLAY} service fee comes out of it, so the hunter takes home $36.80 — and they see that before they apply.`
         )
       ).toBeTruthy();
+    });
+
+    test('before an amount is chosen, the fee sentence names no figures', () => {
+      const { getByText, queryByText } = renderPay({ amount: 0 });
+      expect(
+        getByText(
+          `It's released only when you approve the work. Bounty's ${PLATFORM_FEE_DISPLAY} service fee comes out of it, and the hunter sees what they take home before they apply.`
+        )
+      ).toBeTruthy();
+      expect(queryByText(/\$0\b|\$0\.00/)).toBeNull();
     });
 
     test('on: a for-honor bounty is never told it will be charged', () => {
