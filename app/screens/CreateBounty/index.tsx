@@ -10,6 +10,7 @@ import { StepPostPublish } from 'app/screens/CreateBounty/quick/StepPostPublish'
 import { StepTask } from 'app/screens/CreateBounty/quick/StepTask';
 import { StepWhen } from 'app/screens/CreateBounty/quick/StepWhen';
 import { StepWhere } from 'app/screens/CreateBounty/quick/StepWhere';
+import { publishScheduleFromChip } from 'app/screens/CreateBounty/quick/whenChips';
 import {
   COMPOSER_STEP_TITLES,
   composerScreenForStep,
@@ -185,6 +186,21 @@ export function CreateBountyFlow({
   // The congratulations moment shown once, right after publishing, over the
   // confirmation step it then fades into.
   const [celebrating, setCelebrating] = useState(false);
+  // The poster whose publish hasn't been announced to the moments queue yet.
+  // Announcing it releases the prompts a first bounty was holding back, the
+  // notification ask first; sent at publish, that sheet slid over the
+  // celebration about a second in (golden-path experience audit 2026-12-11).
+  // So it waits for the celebration to finish, or for the flow to unmount.
+  const publishSignalPendingRef = useRef<string | null>(null);
+  const releasePublishSignal = () => {
+    const userId = publishSignalPendingRef.current;
+    if (!userId) return;
+    publishSignalPendingRef.current = null;
+    notifyBountyPublished(userId);
+  };
+  const releasePublishSignalRef = useRef(releasePublishSignal);
+  releasePublishSignalRef.current = releasePublishSignal;
+  useEffect(() => () => releasePublishSignalRef.current(), []);
   // Which optional-detail screen is open over the confirmation screen, and the
   // working copy it edits. Kept separate from `postedDraft` so backing out of a
   // detail screen discards its edits instead of leaving the confirmation
@@ -437,8 +453,9 @@ export function CreateBountyFlow({
         composer_screen: composerScreenForStep(TOTAL_STEPS),
       });
       // Releases the moments a poster's first bounty was holding back, and
-      // lets the notification ask follow right away (lib/moments/publishSignal.ts).
-      notifyBountyPublished(session?.user?.id);
+      // lets the notification ask follow (lib/moments/publishSignal.ts) — once
+      // the celebration below has finished, not over it.
+      publishSignalPendingRef.current = session?.user?.id ?? null;
       // Hand off to the confirmation screen rather than leaving the flow —
       // onComplete now fires from its Continue button, so the host screen
       // still navigates to the feed, just one screen later.
@@ -507,7 +524,9 @@ export function CreateBountyFlow({
     // Backstop so a publish can never outrun its own funnel start — every
     // realistic path here already went through handleNext.
     markComposerStarted('publish');
-    const publishDraft = { ...draft, ...payment };
+    // A step-1 "when" chip becomes the schedule it stands for, so the bounty
+    // isn't published as "Limited details" for a question the poster answered.
+    const publishDraft = { ...draft, ...payment, ...publishScheduleFromChip(draft) };
     publishedDraftRef.current = publishDraft;
     // handlePublish is synchronous: deferred-funding eligibility is prefetched
     // when the amount is chosen, precisely so the tap does not wait on a
@@ -1139,7 +1158,12 @@ export function CreateBountyFlow({
         )}
 
         {postedBountyId && celebrating && (
-          <PostCelebration onDone={() => setCelebrating(false)} />
+          <PostCelebration
+            onDone={() => {
+              setCelebrating(false);
+              releasePublishSignal();
+            }}
+          />
         )}
       </View>
     </Animated.View>

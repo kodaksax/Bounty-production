@@ -10,6 +10,8 @@
  * Pure, so the sentence rules can be tested without the screen.
  */
 
+import { schedulePresetToDates } from '../../../../lib/utils/schedule-utils';
+
 export type WhenChipId = 'today' | 'tomorrow' | 'this_weekend' | 'this_week' | 'say_time';
 
 export interface WhenChip {
@@ -112,4 +114,49 @@ export function applyWhenChip(chip: WhenChip, input: WhenChipInput): string | nu
   }
   if (/[.!?]$/.test(base)) return `${base} ${sentenceForm(chip.phrase)}`;
   return `${base.replace(/[\s,;:]+$/, '')}${clauseForm(chip.phrase)}`;
+}
+
+/** The structured timing a chip stands for, in the fields StepWhen writes. */
+export interface WhenChipSchedule {
+  scheduleType: 'scheduled' | 'flexible';
+  startDate?: string;
+  endDate?: string;
+}
+
+/**
+ * What a chip means as a schedule: Today and Tomorrow are StepWhen's own
+ * presets, This weekend the coming Saturday to Sunday, and Any day this week
+ * flexible timing rather than an invented deadline. "I'll say a time" is
+ * whatever the poster typed, so it maps to nothing.
+ */
+export function scheduleForWhenChip(id: string | null | undefined, now: Date = new Date()): WhenChipSchedule | null {
+  switch (id) {
+    case 'today':
+    case 'tomorrow':
+    case 'this_weekend':
+      return { scheduleType: 'scheduled', ...schedulePresetToDates(id, now) };
+    case 'this_week':
+      return { scheduleType: 'flexible' };
+    default:
+      return null;
+  }
+}
+
+/**
+ * The timing to publish with, from the step-1 chip. A chip only ever wrote
+ * words into the details, so a poster who tapped "This weekend" was published
+ * with no schedule: the feed tagged the bounty "Limited details", ranked it
+ * lower, and the screen after Post Bounty said it couldn't see when the job
+ * needs doing (golden-path experience audit 2026-12-11).
+ *
+ * Empty when the poster set a schedule another way, or has since edited the
+ * chip's words out of the details (the chip no longer speaks for them).
+ */
+export function publishScheduleFromChip(
+  draft: { description?: string | null; whenChipId?: string | null; scheduleType?: string | null },
+  now: Date = new Date()
+): Partial<WhenChipSchedule> {
+  if (draft.scheduleType) return {};
+  const chip = selectedWhenChip(draft.description, draft.whenChipId);
+  return scheduleForWhenChip(chip, now) ?? {};
 }

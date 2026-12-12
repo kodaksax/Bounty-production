@@ -594,7 +594,9 @@ export function describePosterStage(input: PosterStageInput): PosterStageView {
         now: honor ? `Done. ${Helper} finished the job.` : `Done. Released to ${helper}.`,
         means: honor
           ? 'It was for honor, so no money moved. Your job is finished.'
-          : `${Helper} received your ${amount} in Bounty. Your job is finished.`,
+          : // Not "received your $60": the review sheet just said they receive
+            // the reward less the service fee.
+            `${Helper} has been paid through Bounty. Your job is finished.`,
         money: honor
           ? null
           : { kind: 'released', text: `Released to ${helper}${when ? ` ${when}` : ''}. No fees for you.` },
@@ -775,7 +777,14 @@ export function describeHire(input: HireCopyInput) {
     label: `WHAT HAPPENS WHEN YOU CHOOSE ${first.toUpperCase()}`,
     items: [
       { icon: 'payments', title: `You pay ${amount} now`, detail: source },
-      { icon: 'lock', title: 'Bounty holds it', detail: `${first} is paid only after you say the job is done.` },
+      // The hire is where "what if they don't show up?" is asked: the job's
+      // Help sheet has "<name> hasn't replied or didn't come" (help-options.ts),
+      // and nothing is released without the poster's approval.
+      {
+        icon: 'lock',
+        title: 'Bounty holds it',
+        detail: `${first} is paid only after you say the job is done. If they don't show up, tap Help on your job.`,
+      },
       // TODO(E) Q-ENG-1: confirm the other offers are declined and the people
       // told when someone is chosen; this line only says their offers close.
       { icon: 'mark-email-read', title: othersCloseLine(input.otherApplicantNames ?? []), detail: 'Your job stops taking new offers.' },

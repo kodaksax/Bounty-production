@@ -285,11 +285,23 @@ export function formatScheduleDescription(schedule: BountySchedule): string {
  * ISO strings are serialized as UTC (via Date#toISOString) and do not include a
  * local timezone offset; downstream consumers should treat them as UTC.
  */
-export function schedulePresetToDates(preset: 'today' | 'tomorrow' | 'this_week'): {
+export function schedulePresetToDates(
+  preset: 'today' | 'tomorrow' | 'this_week' | 'this_weekend',
+  now: Date = new Date()
+): {
   startDate: string;
   endDate: string;
 } {
-  const now = new Date();
+  if (preset === 'this_weekend') {
+    // The coming Saturday 9 AM to Sunday 11:59 PM; on a weekend day, from
+    // today. Day windows like 'today' and 'tomorrow'.
+    const day = now.getDay(); // 0 = Sunday, 6 = Saturday
+    const daysToStart = day === 6 || day === 0 ? 0 : 6 - day;
+    const daysToSunday = day === 0 ? 0 : 7 - day;
+    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() + daysToStart, 9, 0, 0);
+    const end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + daysToSunday, 23, 59, 59);
+    return { startDate: start.toISOString(), endDate: end.toISOString() };
+  }
 
   if (preset === 'today') {
     const start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 9, 0, 0);

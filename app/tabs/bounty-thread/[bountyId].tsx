@@ -717,12 +717,15 @@ function BountyThreadScreen() {
         )}
         <Text style={s.bannerAmount}>{formatJobAmount(bounty.amount, bounty.is_for_honor)}</Text>
       </View>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.toolRow}>
-        {/* Editing, cancelling and reporting a problem all live on the job
-            page (its "What's going on?" sheet has the report options), so
-            the chat links there instead of repeating them. */}
-        <ToolChip icon="assignment" label={seeJob} onPress={openWorkspace} theme={theme} />
-        {role === 'hunter' && (
+      {/* Editing, cancelling and reporting a problem all live on the job
+          page (its "What's going on?" sheet has the report options), so the
+          chat links there instead of repeating them. The poster's row held
+          only "See the job", a third way to the job under the strip's "Job"
+          and the header button, so it's the helper's alone (golden-path
+          experience audit 2026-12-11). */}
+      {role === 'hunter' ? (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.toolRow}>
+          <ToolChip icon="assignment" label={seeJob} onPress={openWorkspace} theme={theme} />
           <ToolChip
             icon={cancelPending ? 'hourglass-empty' : 'cancel'}
             label={cancelPending ? HUNTER_THREAD_COPY.cancelPending : HUNTER_THREAD_COPY.requestCancel}
@@ -731,8 +734,8 @@ function BountyThreadScreen() {
             onPress={requestCancellation}
             theme={theme}
           />
-        )}
-      </ScrollView>
+        </ScrollView>
+      ) : null}
     </View>
   );
 
