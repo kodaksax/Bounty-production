@@ -46,6 +46,11 @@ import {
 import { radarOutcomeArgs } from '../_shared/radar-outcome.ts';
 import { reserveAccountOperation, finishAccountOperation, isDefinitiveStripeRejection } from '../_shared/connect-account-operations.ts';
 import { summarizeRefundCoverage } from '../_shared/refund-reflection.ts';
+import {
+  priorV3ReleaseTransfer,
+  type PriorV3ReleaseTransfer,
+  type TransferLike,
+} from '../_shared/v3-release-transfer.ts';
 
 declare const Deno: any;
 
@@ -966,6 +971,34 @@ Deno.serve(async (req: Request) => {
           return reply({ error: 'Only the poster can release funds.', code: 'not_poster' }, 403);
         }
 
+        // A transfer already went out for this bounty and it is neither
+        // released nor in flight: Stripe reversed it, fully or partly (an admin
+        // clawback, or a reversal on the Connect side). The webhook sets the
+        // row back to capture_failed, which looks retryable. But the transfer's
+        // idempotency key lapses after 24h, so a retry would send a new full
+        // transfer. That overpays the hunter or undoes the clawback. A bounty
+        // pays out through at most one transfer. After a reversal, support
+        // decides what happens next.
+        if (v3Funding.stripe_transfer_id) {
+          console.error('[bounty-payments] v3 release refused: this bounty already has a transfer', {
+            bountyId,
+            requestId,
+            state: v3Funding.state,
+            transferId: v3Funding.stripe_transfer_id,
+            lastErrorCode: v3Funding.last_error_code ?? null,
+          });
+          return reply(
+            {
+              error:
+                'The payment for this bounty was already sent and then reversed. Our team needs to review it, so no new payment was sent.',
+              code: 'transfer_reversed',
+              transferId: v3Funding.stripe_transfer_id,
+              architectureVersion: 3,
+            },
+            409
+          );
+        }
+
         if (
           !['authorized', 'awaiting_hunter_onboarding', 'capture_failed'].includes(v3Funding.state)
         ) {
@@ -1324,59 +1357,117 @@ Deno.serve(async (req: Request) => {
           });
         }
 
-        // 2. Transfer the after-fee amount, drawn from this exact charge and
-        //    carrying the bounty's transfer_group.
-        let v3Transfer: any;
+        // 2. Ask Stripe whether this bounty already has a release transfer.
+        //    The funding row can miss one, because the write after
+        //    transfers.create can fail. Once the 24h key window passes, a retry
+        //    would not replay that transfer. It would send a second one.
+        //    Stripe's transfer list is the record, so read it first.
+        const v3TransferGroup = v3Funding.transfer_group ?? `bounty_${bountyId}`;
+        let v3Prior: PriorV3ReleaseTransfer;
         try {
-          v3Transfer = await stripe.transfers.create(
-            {
-              amount: v3HunterCents,
-              currency: 'usd',
-              destination: v3Hunter.stripe_connect_account_id,
-              source_transaction: v3ChargeId,
-              transfer_group: v3Funding.transfer_group ?? `bounty_${bountyId}`,
-              // No request id: a retry must replay this exact request.
-              metadata: {
-                bounty_id: bountyId,
-                hunter_id: v3HunterId,
-                purpose: 'bounty_release_v3',
-                payment_architecture_version: '3',
-              },
-            },
-            { idempotencyKey: `v3_release_${bountyId}` }
-          );
-        } catch (trErr: any) {
-          if (isDefinitiveStripeRejection(trErr)) await finishAccountOperation(supabaseAdmin, accountOperation);
-          // Captured but not transferred: the money is sitting on the platform
-          // balance, so this must be loud rather than silent.
-          console.error('[bounty-payments] v3 transfer failed AFTER capture', {
+          const listed = await stripe.transfers.list({ transfer_group: v3TransferGroup, limit: 100 });
+          v3Prior = priorV3ReleaseTransfer(listed?.data as TransferLike[] | undefined, bountyId);
+        } catch (listErr: any) {
+          console.error('[bounty-payments] v3 could not list prior transfers', {
             bountyId,
             requestId,
-            chargeId: v3ChargeId,
-            trErr,
+            listErrType: listErr?.type,
           });
-          return await failCapture(
-            'transfer_failed_after_capture',
-            isDefinitiveStripeRejection(trErr)
-              ? (trErr?.message ?? 'The payment was captured but could not be sent to the hunter.')
-              : 'We could not confirm the transfer. Financial operations are blocked until support reconciles this release.',
-            trErr?.type === 'StripeIdempotencyError' ? 409 : 502,
-            isDefinitiveStripeRejection(trErr) ? 'transfer' : 'unconfirmed'
+          await finishAccountOperation(supabaseAdmin, accountOperation);
+          return reply(
+            {
+              error:
+                'We could not reach Stripe to check this payment. The hunter has not been paid yet — please try again.',
+              code: 'stripe_unavailable',
+              retryable: true,
+            },
+            503
+          );
+        }
+        if (v3Prior.kind === 'reversed') {
+          await finishAccountOperation(supabaseAdmin, accountOperation);
+          console.error('[bounty-payments] CRITICAL: v3 release refused, Stripe reversed this bounty\'s transfer', {
+            bountyId,
+            requestId,
+            transferId: v3Prior.transfer.id,
+            amountReversed: v3Prior.transfer.amount_reversed ?? null,
+          });
+          return reply(
+            {
+              error:
+                'The payment for this bounty was already sent and then reversed. Our team needs to review it, so no new payment was sent.',
+              code: 'transfer_reversed',
+              transferId: v3Prior.transfer.id,
+              architectureVersion: 3,
+            },
+            409
           );
         }
 
-        // 3. Ledger. app_state='succeeded' because Stripe accepted both
+        // 3. Transfer the after-fee amount, drawn from this exact charge and
+        //    carrying the bounty's transfer_group. If Stripe already has one,
+        //    record that transfer and do not send another.
+        let v3Transfer: any = v3Prior.kind === 'existing' ? v3Prior.transfer : null;
+        if (v3Transfer) {
+          console.warn('[bounty-payments] v3 release adopting existing transfer instead of sending again', {
+            bountyId,
+            requestId,
+            transferId: v3Transfer.id,
+          });
+        } else {
+          try {
+            v3Transfer = await stripe.transfers.create(
+              {
+                amount: v3HunterCents,
+                currency: 'usd',
+                destination: v3Hunter.stripe_connect_account_id,
+                source_transaction: v3ChargeId,
+                transfer_group: v3TransferGroup,
+                // No request id: a retry must replay this exact request.
+                metadata: {
+                  bounty_id: bountyId,
+                  hunter_id: v3HunterId,
+                  purpose: 'bounty_release_v3',
+                  payment_architecture_version: '3',
+                },
+              },
+              { idempotencyKey: `v3_release_${bountyId}` }
+            );
+          } catch (trErr: any) {
+            if (isDefinitiveStripeRejection(trErr)) await finishAccountOperation(supabaseAdmin, accountOperation);
+            // Captured but not transferred: the money is sitting on the platform
+            // balance, so this must be loud rather than silent.
+            console.error('[bounty-payments] v3 transfer failed AFTER capture', {
+              bountyId,
+              requestId,
+              chargeId: v3ChargeId,
+              trErr,
+            });
+            return await failCapture(
+              'transfer_failed_after_capture',
+              isDefinitiveStripeRejection(trErr)
+                ? (trErr?.message ?? 'The payment was captured but could not be sent to the hunter.')
+                : 'We could not confirm the transfer. Financial operations are blocked until support reconciles this release.',
+              trErr?.type === 'StripeIdempotencyError' ? 409 : 502,
+              isDefinitiveStripeRejection(trErr) ? 'transfer' : 'unconfirmed'
+            );
+          }
+        }
+
+        // 4. Ledger. app_state='succeeded' because Stripe accepted both
         //    requests. stripe_state stays 'pending' — only transfer.created
         //    with reversed=false promotes it to 'confirmed'. A 200 from the
         //    API is never proof; this is the rule v1 withdrawals enforce.
+        //    The amount is what Stripe actually sent, which matters when an
+        //    existing transfer was adopted above.
         const { error: v3RelLedgerErr } = (await withDbTimeout(
           supabaseAdmin.from('ledger_entries').insert({
             bounty_id: bountyId,
-            transfer_group: v3Funding.transfer_group ?? `bounty_${bountyId}`,
+            transfer_group: v3TransferGroup,
             leg: 'capture_release',
             app_state: 'succeeded',
             stripe_state: 'pending',
-            amount_cents: v3HunterCents,
+            amount_cents: Number(v3Transfer.amount ?? v3HunterCents),
             currency: 'usd',
             stripe_payment_intent_id: v3Funding.stripe_payment_intent_id,
             stripe_charge_id: v3ChargeId,

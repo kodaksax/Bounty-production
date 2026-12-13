@@ -2696,6 +2696,20 @@ Deno.serve(async (req: Request) => {
               .maybeSingle();
             if (v3RowErr) throw v3RowErr;
             const replay = v3Row?.state === 'released' && v3Row.stripe_transfer_id === transfer.id;
+            // transfer.reversed already ran for this transfer (Stripe does not
+            // order events). The row holds this transfer id in capture_failed,
+            // which used to look like "not yet recorded" below. That threw, and
+            // Stripe retried for days. Acknowledge it, and never re-confirm a
+            // reversed transfer.
+            const alreadyReversed =
+              v3Row?.state === 'capture_failed' && v3Row.stripe_transfer_id === transfer.id;
+            if (alreadyReversed) {
+              console.warn('[webhooks] v3 transfer.created for a transfer already reversed — not confirming', {
+                transferId: transfer.id,
+                bountyId: v3BountyId,
+              });
+              break;
+            }
             if (!replay) {
               const awaitingRecord =
                 !!v3Row &&
