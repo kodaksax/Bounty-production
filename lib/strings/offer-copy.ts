@@ -21,6 +21,10 @@ export const OFFER_COPY = {
   confirmTitle: 'Send your offer?',
   confirmSend: 'Send offer',
   cancel: 'Cancel',
+  /** Confirm dialog when the job is in person and far away (lib/utils/far-offer.ts). */
+  farConfirmTitle: 'This job is in person',
+  farConfirmBody: (miles: number) =>
+    `It's about ${miles.toLocaleString('en-US')} miles from you, and the poster needs someone who can be there. Send your offer only if you can get there.`,
 
   sentTitle: 'Offer sent',
   seeOffer: 'See your offer',

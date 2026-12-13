@@ -58,6 +58,7 @@ import {
 import { withAlpha } from '../lib/utils';
 import { useSingleFlightCallback } from 'hooks/useSingleFlight'
 import { OFFER_COPY } from '../lib/strings/offer-copy'
+import { farOfferMiles } from '../lib/utils/far-offer'
 import { describeTakeHome, offerToldEitherWay } from '../lib/utils/hunter-stage-copy'
 import { releasesToBountyWallet } from '../lib/utils/payment-architecture'
 import { TakeHomeBox, ToldEitherWay } from './hunter/take-home-box'
@@ -593,10 +594,19 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
       // The ZIP prompt (if needed) comes first, so the saved point is on the
       // profile before the insert measures distance from it.
       void applyLocationGate.run({ bountyId: String(bounty.id), workType: bounty.work_type }, () => {
-        Alert.alert(OFFER_COPY.confirmTitle, trustSafetyStrings.beforeAcceptance, [
-          { text: OFFER_COPY.cancel, style: 'cancel' },
-          { text: OFFER_COPY.confirmSend, onPress: () => handleApplyForBounty(true) },
-        ])
+        // In person and over 50 miles away: ask once whether they can get
+        // there, in the dialog they already see. Nothing is blocked.
+        const farMiles = farOfferMiles(bounty.work_type, bounty.distance)
+        Alert.alert(
+          farMiles != null ? OFFER_COPY.farConfirmTitle : OFFER_COPY.confirmTitle,
+          farMiles != null
+            ? `${OFFER_COPY.farConfirmBody(farMiles)}\n\n${trustSafetyStrings.beforeAcceptance}`
+            : trustSafetyStrings.beforeAcceptance,
+          [
+            { text: OFFER_COPY.cancel, style: 'cancel' },
+            { text: OFFER_COPY.confirmSend, onPress: () => handleApplyForBounty(true) },
+          ]
+        )
       })
       return
     }
