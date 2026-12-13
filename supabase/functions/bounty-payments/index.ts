@@ -48,6 +48,8 @@ import { reserveAccountOperation, finishAccountOperation, isDefinitiveStripeReje
 import { summarizeRefundCoverage } from '../_shared/refund-reflection.ts';
 import {
   priorV3ReleaseTransfer,
+  recordV3ReleaseFinding,
+  v3ReleaseAmounts,
   type PriorV3ReleaseTransfer,
   type TransferLike,
 } from '../_shared/v3-release-transfer.ts';
@@ -987,6 +989,13 @@ Deno.serve(async (req: Request) => {
             transferId: v3Funding.stripe_transfer_id,
             lastErrorCode: v3Funding.last_error_code ?? null,
           });
+          await recordV3ReleaseFinding(supabaseAdmin, 'reversed', {
+            bountyId,
+            hunterId: v3Bounty.accepted_by ?? null,
+            transferId: v3Funding.stripe_transfer_id,
+            amountCents: v3Funding.hunter_amount_cents ?? null,
+            source: 'funding_row',
+          });
           return reply(
             {
               error:
@@ -1392,6 +1401,14 @@ Deno.serve(async (req: Request) => {
             transferId: v3Prior.transfer.id,
             amountReversed: v3Prior.transfer.amount_reversed ?? null,
           });
+          await recordV3ReleaseFinding(supabaseAdmin, 'reversed', {
+            bountyId,
+            hunterId: v3HunterId,
+            transferId: v3Prior.transfer.id,
+            amountCents: v3Prior.transfer.amount ?? null,
+            amountReversedCents: v3Prior.transfer.amount_reversed ?? null,
+            source: 'stripe_listing',
+          });
           return reply(
             {
               error:
@@ -1408,11 +1425,27 @@ Deno.serve(async (req: Request) => {
         //    carrying the bounty's transfer_group. If Stripe already has one,
         //    record that transfer and do not send another.
         let v3Transfer: any = v3Prior.kind === 'existing' ? v3Prior.transfer : null;
+        // What actually moves: an adopted transfer's own amount, not today's
+        // recomputation (the fee rate may have changed since the first try).
+        const v3Sent = v3ReleaseAmounts(v3Prior, v3AmountCents, {
+          hunterCents: v3HunterCents,
+          feeCents: v3FeeCents,
+        });
         if (v3Transfer) {
           console.warn('[bounty-payments] v3 release adopting existing transfer instead of sending again', {
             bountyId,
             requestId,
             transferId: v3Transfer.id,
+            amountCents: v3Sent.hunterCents,
+          });
+          // The transfer.created event for it may already be exhausted, and it
+          // is the only thing that confirms a release. Tell support.
+          await recordV3ReleaseFinding(supabaseAdmin, 'adopted', {
+            bountyId,
+            hunterId: v3HunterId,
+            transferId: v3Transfer.id,
+            amountCents: v3Sent.hunterCents,
+            source: 'stripe_listing',
           });
         } else {
           try {
@@ -1477,8 +1510,9 @@ Deno.serve(async (req: Request) => {
               source: 'bounty_payments_v3_release',
               payment_architecture_version: 3,
               request_id: requestId,
-              platform_fee_cents: v3FeeCents,
+              platform_fee_cents: v3Sent.feeCents,
               gross_amount_cents: v3AmountCents,
+              ...(v3Sent.adopted ? { adopted_existing_transfer: true } : {}),
             },
           })
         )) as any;
@@ -1500,6 +1534,11 @@ Deno.serve(async (req: Request) => {
             .update({
               state: 'capturing',
               stripe_transfer_id: v3Transfer.id,
+              // Step 1 wrote today's split. An adopted transfer replaces it
+              // with what Stripe actually sent.
+              ...(v3Sent.adopted
+                ? { platform_fee_cents: v3Sent.feeCents, hunter_amount_cents: v3Sent.hunterCents }
+                : {}),
               last_error_code: null,
               last_error_message: null,
               updated_at: new Date().toISOString(),
@@ -1539,10 +1578,11 @@ Deno.serve(async (req: Request) => {
           transferId: v3Transfer.id,
           hunterId: v3HunterId,
           amount: v3AmountCents / 100,
-          platformFee: v3FeeCents / 100,
-          hunterAmount: v3HunterCents / 100,
+          platformFee: v3Sent.feeCents / 100,
+          hunterAmount: v3Sent.hunterCents / 100,
           status: 'release_pending',
           architectureVersion: 3,
+          ...(v3Sent.adopted ? { adoptedExistingTransfer: true } : {}),
         });
       }
 

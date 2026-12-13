@@ -17,6 +17,10 @@ import * as path from 'path';
 import {
   isTransferReversed,
   priorV3ReleaseTransfer,
+  recordV3ReleaseFinding,
+  v3ReleaseAmounts,
+  v3ReleaseFinding,
+  V3_RELEASE_FINDING_TYPES,
 } from '../../supabase/functions/_shared/v3-release-transfer';
 
 const BOUNTY = 'b-1';
@@ -67,6 +71,109 @@ describe('priorV3ReleaseTransfer', () => {
 
   it('isTransferReversed treats a missing amount_reversed as not reversed', () => {
     expect(isTransferReversed({ id: 'tr', reversed: null, amount_reversed: null })).toBe(false);
+  });
+});
+
+// Review finding P3: an adopted transfer's split must be what Stripe sent.
+describe('v3ReleaseAmounts', () => {
+  const computed = { hunterCents: 9200, feeCents: 800 }; // $100 at 8%
+
+  it('uses the computed split when nothing is adopted', () => {
+    expect(v3ReleaseAmounts({ kind: 'none' }, 10000, computed)).toEqual({ ...computed, adopted: false });
+  });
+
+  it("uses an adopted transfer's own amount, even when today's rate would differ", () => {
+    // First attempt ran at 5% ($95.00 sent); today's computation says 8%.
+    const prior = { kind: 'existing' as const, transfer: release({ amount: 9500 }) };
+    expect(v3ReleaseAmounts(prior, 10000, computed)).toEqual({ hunterCents: 9500, feeCents: 500, adopted: true });
+  });
+
+  it('never records a negative fee if Stripe sent more than the gross', () => {
+    const prior = { kind: 'existing' as const, transfer: release({ amount: 10500 }) };
+    expect(v3ReleaseAmounts(prior, 10000, computed)).toEqual({ hunterCents: 10500, feeCents: 0, adopted: true });
+  });
+
+  it('falls back to the computed split when the adopted transfer has no usable amount', () => {
+    for (const amount of [undefined, null, 0, -5, 12.5]) {
+      const prior = { kind: 'existing' as const, transfer: release({ amount }) };
+      expect(v3ReleaseAmounts(prior, 10000, computed)).toEqual({ ...computed, adopted: false });
+    }
+  });
+});
+
+// Review findings P2: reversed and adopted releases must reach support.
+describe('v3ReleaseFinding', () => {
+  const base = { bountyId: BOUNTY, hunterId: 'h-1', transferId: 'tr_1', source: 'stripe_listing' as const };
+
+  it('raises a reversed refusal as critical, keyed by bounty and transfer', () => {
+    const f = v3ReleaseFinding('reversed', { ...base, amountCents: 9200, amountReversedCents: 2000 });
+    expect(f.finding_type).toBe('v3_release_reversed_retry_refused');
+    expect(f.severity).toBe('critical');
+    expect(f.user_id).toBe('h-1');
+    expect(f.details).toMatchObject({
+      bounty_id: BOUNTY,
+      transfer_id: 'tr_1',
+      amount_cents: 9200,
+      amount_reversed_cents: 2000,
+      source: 'stripe_listing',
+    });
+    expect(String(f.details.next_step)).toContain('docs/runbooks/v3-release-reversed.md');
+  });
+
+  it('raises an adopted transfer as a warning with the resend instruction', () => {
+    const f = v3ReleaseFinding('adopted', base);
+    expect(f.finding_type).toBe(V3_RELEASE_FINDING_TYPES.adopted);
+    expect(f.severity).toBe('warning');
+    expect(String(f.details.next_step)).toContain('resend transfer.created');
+  });
+});
+
+/** Minimal PostgREST-shaped fake: records the dedupe filters and the insert. */
+function fakeFindingsClient(opts: { open?: unknown[]; selectError?: unknown; insertError?: unknown } = {}) {
+  const calls: { filters: [string, string, unknown][]; inserted: unknown[] } = { filters: [], inserted: [] };
+  const query: any = {
+    select: () => query,
+    eq: (col: string, val: unknown) => (calls.filters.push(['eq', col, val]), query),
+    is: (col: string, val: unknown) => (calls.filters.push(['is', col, val]), query),
+    limit: async () => ({ data: opts.open ?? [], error: opts.selectError ?? null }),
+    insert: async (row: unknown) => (calls.inserted.push(row), { error: opts.insertError ?? null }),
+  };
+  return { client: { from: (table: string) => (expect(table).toBe('reconciliation_findings'), query) }, calls };
+}
+
+describe('recordV3ReleaseFinding', () => {
+  const input = { bountyId: BOUNTY, hunterId: 'h-1', transferId: 'tr_1', source: 'funding_row' as const };
+  let errorSpy: jest.SpyInstance;
+  beforeEach(() => {
+    errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+  });
+  afterEach(() => errorSpy.mockRestore());
+
+  it('inserts one finding when none is open, filtering by type, bounty and unacknowledged', async () => {
+    const { client, calls } = fakeFindingsClient();
+    await expect(recordV3ReleaseFinding(client, 'reversed', input)).resolves.toBe('recorded');
+    expect(calls.filters).toEqual([
+      ['eq', 'finding_type', 'v3_release_reversed_retry_refused'],
+      ['eq', 'details->>bounty_id', BOUNTY],
+      ['is', 'acknowledged_at', null],
+    ]);
+    expect(calls.inserted).toHaveLength(1);
+  });
+
+  it('does not insert a duplicate while a finding for this bounty is still open (poster retries)', async () => {
+    const { client, calls } = fakeFindingsClient({ open: [{ id: 'f-1' }] });
+    await expect(recordV3ReleaseFinding(client, 'reversed', input)).resolves.toBe('already_open');
+    expect(calls.inserted).toHaveLength(0);
+  });
+
+  it('never throws: a read or write failure is logged and the refusal still goes out', async () => {
+    const readFail = fakeFindingsClient({ selectError: { message: 'boom' } });
+    await expect(recordV3ReleaseFinding(readFail.client, 'reversed', input)).resolves.toBe('failed');
+    expect(readFail.calls.inserted).toHaveLength(0);
+
+    const writeFail = fakeFindingsClient({ insertError: { message: 'boom' } });
+    await expect(recordV3ReleaseFinding(writeFail.client, 'adopted', input)).resolves.toBe('failed');
+    expect(errorSpy).toHaveBeenCalled();
   });
 });
 
@@ -142,6 +249,39 @@ describe('/bounty-payments/release (v3) never sends a second transfer', () => {
 
   it('records the amount Stripe actually sent', () => {
     expect(v3Release).toContain('amount_cents: Number(v3Transfer.amount ?? v3HunterCents)');
+  });
+
+  it('raises a critical finding on both refusals, before replying', () => {
+    const rowGuard = v3Release.indexOf('if (v3Funding.stripe_transfer_id) {');
+    const rowBranch = v3Release.slice(rowGuard, v3Release.indexOf('409', rowGuard));
+    expect(rowBranch).toContain("recordV3ReleaseFinding(supabaseAdmin, 'reversed'");
+    expect(rowBranch.indexOf('recordV3ReleaseFinding(')).toBeLessThan(rowBranch.indexOf('return reply('));
+
+    const listGuard = v3Release.indexOf("if (v3Prior.kind === 'reversed') {");
+    const listBranch = v3Release.slice(listGuard, v3Release.indexOf('409', listGuard));
+    expect(listBranch).toContain("recordV3ReleaseFinding(supabaseAdmin, 'reversed'");
+    expect(listBranch.indexOf('recordV3ReleaseFinding(')).toBeLessThan(listBranch.indexOf('return reply('));
+  });
+
+  it('raises a finding when it adopts a transfer, and never on the newly-sent path', () => {
+    const adopt = v3Release.indexOf("v3Prior.kind === 'existing' ? v3Prior.transfer : null");
+    const create = v3Release.indexOf('stripe.transfers.create(');
+    expect(v3Release.slice(adopt, create)).toContain("recordV3ReleaseFinding(supabaseAdmin, 'adopted'");
+    const createBranch = v3Release.slice(create, v3Release.indexOf('// 4. Ledger.'));
+    expect(createBranch).not.toContain('recordV3ReleaseFinding(');
+  });
+
+  it("writes an adopted transfer's split to the funding row, ledger metadata and response", () => {
+    expect(v3Release).toContain('const v3Sent = v3ReleaseAmounts(v3Prior, v3AmountCents,');
+    const capturing = v3Release.slice(v3Release.indexOf("state: 'capturing',"));
+    expect(capturing.slice(0, 600)).toContain(
+      'platform_fee_cents: v3Sent.feeCents, hunter_amount_cents: v3Sent.hunterCents'
+    );
+    expect(v3Release).toContain('platform_fee_cents: v3Sent.feeCents,\n              gross_amount_cents');
+    expect(v3Release).toContain('platformFee: v3Sent.feeCents / 100');
+    expect(v3Release).toContain('hunterAmount: v3Sent.hunterCents / 100');
+    // Today's computation still decides what a new transfer sends.
+    expect(v3Release).toContain('amount: v3HunterCents,\n                currency');
   });
 });
 

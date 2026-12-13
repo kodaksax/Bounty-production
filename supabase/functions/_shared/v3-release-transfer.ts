@@ -11,7 +11,11 @@
 //     clawback or a Connect-side pull-back, and only support may decide what
 //     happens next.
 //
-// Pure module (no Deno APIs) so jest can exercise it.
+// It also decides which amounts to record and raises reconciliation findings
+// for the cases only support can resolve.
+//
+// No Deno APIs (the finding writer takes the client as an argument) so jest
+// can exercise all of it.
 
 export interface TransferLike {
   id: string;
@@ -48,4 +52,121 @@ export function priorV3ReleaseTransfer(
   const reversed = mine.find(isTransferReversed);
   if (reversed) return { kind: 'reversed', transfer: reversed };
   return { kind: 'existing', transfer: mine[0] };
+}
+
+export interface V3ReleaseAmounts {
+  hunterCents: number;
+  feeCents: number;
+  /** True when the amounts come from a transfer Stripe already holds. */
+  adopted: boolean;
+}
+
+/**
+ * The split to record for this release. A newly sent transfer uses today's
+ * computation. An adopted transfer uses what Stripe actually sent: the fee
+ * rate may have changed since the first attempt, and the funding row, ledger
+ * and response must describe the money that moved, not a recomputation.
+ */
+export function v3ReleaseAmounts(
+  prior: PriorV3ReleaseTransfer,
+  grossCents: number,
+  computed: { hunterCents: number; feeCents: number }
+): V3ReleaseAmounts {
+  if (prior.kind === 'existing') {
+    const sent = Number(prior.transfer.amount);
+    if (Number.isInteger(sent) && sent > 0) {
+      return { hunterCents: sent, feeCents: Math.max(0, grossCents - sent), adopted: true };
+    }
+  }
+  return { hunterCents: computed.hunterCents, feeCents: computed.feeCents, adopted: false };
+}
+
+/**
+ * reconciliation_findings rows the release raises for support. Both cases are
+ * ones the poster cannot fix, so they must reach the admin console, not only
+ * the response:
+ *   - reversed: a release was refused because Stripe reversed this bounty's
+ *     transfer. The poster was charged and the helper is unpaid until support
+ *     acts (docs/runbooks/v3-release-reversed.md).
+ *   - adopted: the release recorded a transfer Stripe already held instead of
+ *     sending one. Only transfer.created confirms it; if Stripe has stopped
+ *     retrying that event, support resends it from the Stripe dashboard.
+ */
+export type V3ReleaseFindingKind = 'reversed' | 'adopted';
+
+export const V3_RELEASE_FINDING_TYPES: Record<V3ReleaseFindingKind, string> = {
+  reversed: 'v3_release_reversed_retry_refused',
+  adopted: 'v3_release_transfer_adopted',
+};
+
+export function v3ReleaseFinding(
+  kind: V3ReleaseFindingKind,
+  input: {
+    bountyId: string;
+    hunterId: string | null;
+    transferId: string;
+    amountCents?: number | null;
+    amountReversedCents?: number | null;
+    source: 'funding_row' | 'stripe_listing';
+  }
+): {
+  finding_type: string;
+  severity: 'warning' | 'critical';
+  user_id: string | null;
+  details: Record<string, unknown>;
+} {
+  return {
+    finding_type: V3_RELEASE_FINDING_TYPES[kind],
+    severity: kind === 'reversed' ? 'critical' : 'warning',
+    user_id: input.hunterId,
+    details: {
+      bounty_id: input.bountyId,
+      transfer_id: input.transferId,
+      amount_cents: input.amountCents ?? null,
+      amount_reversed_cents: input.amountReversedCents ?? null,
+      source: input.source,
+      next_step:
+        kind === 'reversed'
+          ? 'Poster was charged and the helper is unpaid. Follow docs/runbooks/v3-release-reversed.md.'
+          : 'If the bounty is still release_pending after an hour, resend transfer.created for this transfer from the Stripe dashboard.',
+    },
+  };
+}
+
+/**
+ * Writes the finding (reconciliation_findings: the admin console lists it and
+ * the daily digest counts it). One open finding per bounty and kind, so a
+ * poster who keeps retrying does not flood the queue. Best effort: a failure
+ * is logged and resolves normally, because it must never change the release
+ * response or block the refusal.
+ */
+export async function recordV3ReleaseFinding(
+  // deno-lint-ignore no-explicit-any
+  supabaseAdmin: any,
+  kind: V3ReleaseFindingKind,
+  input: Parameters<typeof v3ReleaseFinding>[1]
+): Promise<'recorded' | 'already_open' | 'failed'> {
+  const row = v3ReleaseFinding(kind, input);
+  try {
+    const { data: open, error: openErr } = await supabaseAdmin
+      .from('reconciliation_findings')
+      .select('id')
+      .eq('finding_type', row.finding_type)
+      .eq('details->>bounty_id', input.bountyId)
+      .is('acknowledged_at', null)
+      .limit(1);
+    if (openErr) throw openErr;
+    if (open?.length) return 'already_open';
+    const { error: insertErr } = await supabaseAdmin.from('reconciliation_findings').insert(row);
+    if (insertErr) throw insertErr;
+    return 'recorded';
+  } catch (err) {
+    console.error('[v3-release] could not record finding', {
+      kind,
+      bountyId: input.bountyId,
+      transferId: input.transferId,
+      err,
+    });
+    return 'failed';
+  }
 }
