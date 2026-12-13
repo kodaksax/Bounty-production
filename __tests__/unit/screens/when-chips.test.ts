@@ -16,6 +16,7 @@ import {
 } from '../../../app/screens/CreateBounty/quick/whenChips';
 import { validateTaskDetail } from '../../../app/screens/CreateBounty/quick/taskDetails';
 import { getDraftCompleteness } from '../../../lib/utils/bounty-completeness';
+import { isBountyDeadlinePassed, schedulePresetToDates } from '../../../lib/utils/schedule-utils';
 
 const chip = (id: WhenChipId) => findWhenChip(id)!;
 
@@ -137,6 +138,33 @@ describe('scheduleForWhenChip', () => {
     const tomorrow = scheduleForWhenChip('tomorrow', wednesday)!;
     expect(local(tomorrow.startDate)).toEqual([2026, 12, 17, 9, 0]);
     expect(local(tomorrow.endDate)).toEqual([2026, 12, 17, 23, 59]);
+  });
+
+  // Review decision (PR #1127, F5): a tapped Today/Tomorrow chip publishes
+  // exactly what StepWhen's Today/Tomorrow write, deadline included. So a
+  // chip post leaves the feed when its day ends, like a StepWhen post does.
+  // That's on purpose: the poster said when. The "has reached its end time"
+  // notice wording is a separate, server-side fix that covers both paths.
+  it('Today and Tomorrow equal StepWhen exactly (schedulePresetToDates), so both expire the same way', () => {
+    for (const id of ['today', 'tomorrow'] as const) {
+      expect(scheduleForWhenChip(id, wednesday)).toEqual({
+        scheduleType: 'scheduled',
+        ...schedulePresetToDates(id, wednesday),
+      });
+    }
+    const today = scheduleForWhenChip('today', wednesday)!;
+    const beforeMidnight = new Date(2026, 11, 16, 23, 0, 0).getTime();
+    const afterMidnight = new Date(2026, 11, 17, 0, 1, 0).getTime();
+    const passed = (now: number) => {
+      const spy = jest.spyOn(Date, 'now').mockReturnValue(now);
+      try {
+        return isBountyDeadlinePassed({ status: 'open', end_date: today.endDate });
+      } finally {
+        spy.mockRestore();
+      }
+    };
+    expect(passed(beforeMidnight)).toBe(false);
+    expect(passed(afterMidnight)).toBe(true);
   });
 
   it('This weekend is the coming Saturday morning to Sunday night', () => {
