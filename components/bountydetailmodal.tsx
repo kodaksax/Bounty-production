@@ -185,9 +185,9 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
   const [currentImageIndex, setCurrentImageIndex] = useState(0)
   const [carouselWidth, setCarouselWidth] = useState(0)
 
-  // Track mounted state to prevent showing alerts after unmount
+  // Track mounted state so a late reload doesn't set state after unmount
   const isMountedRef = useRef(true)
-  // Where to go once the sheet has finished closing (set after a sent offer).
+  // Where to go once the sheet has finished closing.
   const routeAfterCloseRef = useRef<string | null>(null)
   // Anchor for bounty_claim_submitted's seconds_from_view_to_submit — this
   // modal only mounts while the user is looking at the detail view, so its
@@ -496,9 +496,7 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
 
   const handleClosed = () => {
     onClose()
-    const route = routeAfterCloseRef.current
-    routeAfterCloseRef.current = null
-    if (route) router.push(route as never)
+    if (routeAfterCloseRef.current) router.push(routeAfterCloseRef.current as never)
   }
 
   // Check if user has already applied
@@ -1188,8 +1186,8 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
           })
           setShowIdRequirementModal(false)
           markTrustContentSurface('bounty_detail')
-          router.push('/verification/onboarding-explainer')
-          setTimeout(() => handleClose(), 50)
+          routeAfterCloseRef.current = '/verification/onboarding-explainer'
+          handleClose()
         }}
       />
       </>

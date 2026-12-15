@@ -24,6 +24,7 @@
  *                 Denied".
  *  - rejected     Anything else the server refused, with the mapped copy.
  */
+import { isRlsViolation } from './account-status-errors';
 import { isTransportFailure } from './app-error';
 import { APPLICATION_MESSAGE_INVALID_CODE } from './application-message-rules';
 import { getUserFriendlyError } from './error-messages';
@@ -58,8 +59,6 @@ export const APPLY_REFUSED_COPY = {
     "This job couldn't take your offer. Try again later, or pick another job.",
 } as const;
 
-const RLS_REFUSAL_CODE = '42501';
-
 function messageOf(error: unknown): string {
   if (typeof error === 'string') return error;
   if (error && typeof error === 'object') {
@@ -89,7 +88,7 @@ export function classifyApplyFailure(error: unknown, code?: string | null): Appl
   if (/requires id verification/i.test(text)) {
     return { kind: 'id_required', ...ID_REQUIRED_COPY, retryable: false };
   }
-  if (code === RLS_REFUSAL_CODE || /row-level security/i.test(text)) {
+  if (isRlsViolation({ code, message: text })) {
     return { kind: 'refused', ...APPLY_REFUSED_COPY, retryable: false };
   }
   // getUserFriendlyError keeps user-actionable copy ("no longer accepting
