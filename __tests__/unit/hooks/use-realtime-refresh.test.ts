@@ -5,7 +5,11 @@ jest.mock('../../../lib/supabase', () => ({
   supabase: {
     channel: jest.fn((topic: string) => {
       const ch: any = { topic, handlers: [], configs: [], status: null };
-      ch.on = jest.fn((_t: string, config: any, handler: () => void) => {
+      ch.on = jest.fn((type: string, config: any, handler: any) => {
+        if (type === 'system') {
+          ch.system = handler;
+          return ch;
+        }
         ch.configs.push(config);
         ch.handlers.push(handler);
         return ch;
@@ -101,4 +105,53 @@ it('inFilter caps at the 100 ids Realtime accepts', () => {
   expect(inFilter('id', ['a', 'b'])).toBe('id=in.(a,b)');
   const many = Array.from({ length: 150 }, (_, i) => `x${i}`);
   expect(inFilter('id', many)!.split(',')).toHaveLength(100);
+});
+
+describe('a screen opened before the sign-in is restored', () => {
+  const realtime = supabase as unknown as { realtime?: { setAuth: () => Promise<void> } };
+  afterEach(() => {
+    delete realtime.realtime;
+  });
+  const holdSignIn = () => {
+    let restored!: () => void;
+    realtime.realtime = { setAuth: () => new Promise<void>(resolve => (restored = resolve)) };
+    return () => act(async () => restored());
+  };
+
+  it('joins once signed in, not before', async () => {
+    const restore = holdSignIn();
+    mount(jest.fn());
+    expect(channels).toHaveLength(0);
+    await restore();
+    expect(channels).toHaveLength(1);
+    act(() => void jest.advanceTimersByTime(10_000));
+    expect(channels).toHaveLength(1);
+  });
+
+  it('joins anyway if that never finishes', () => {
+    holdSignIn();
+    mount(jest.fn());
+    act(() => void jest.advanceTimersByTime(5000));
+    expect(channels).toHaveLength(1);
+  });
+
+  it('never joins for a screen already left', async () => {
+    const restore = holdSignIn();
+    mount(jest.fn()).unmount();
+    await restore();
+    act(() => void jest.advanceTimersByTime(10_000));
+    expect(channels).toHaveLength(0);
+  });
+});
+
+it('looks once more when the server starts listening', () => {
+  const onChange = jest.fn();
+  mount(onChange);
+  channels[0].system({ extension: 'postgres_changes', status: 'error' });
+  channels[0].system({ extension: 'presence', status: 'ok' });
+  settle();
+  expect(onChange).not.toHaveBeenCalled();
+  channels[0].system({ extension: 'postgres_changes', status: 'ok' });
+  settle();
+  expect(onChange).toHaveBeenCalledTimes(1);
 });

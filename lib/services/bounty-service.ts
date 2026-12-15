@@ -8,6 +8,7 @@ import { validateContactInfo, validateTitle } from 'lib/utils/bounty-validation'
 import { getAccountStatusErrorMessage } from 'lib/utils/account-status-errors';
 import { logger } from 'lib/utils/error-logger';
 import { getReachableApiBaseUrl } from 'lib/utils/network';
+import { usableName } from 'lib/utils/placeholder-name';
 import { escapeIlike, quotePostgrestValue } from 'lib/utils/postgrest-utils';
 import { analyticsService } from './analytics-service';
 import { BountyUpdateError, toBountyUpdateError } from './bounty-update-error';
@@ -209,6 +210,27 @@ export const bountyService = {
    */
   async attachPosterProfiles<T extends { poster_id?: string | null }>(rows: T[]): Promise<T[]> {
     return (await attachProfilesToBounties(rows)) as T[];
+  },
+
+  /**
+   * The given bounties as the database has them now, in the feed's columns and
+   * any status. Poster names are not attached. Ids that are gone, or that the
+   * caller may not see, are missing from the result; a failed read throws.
+   */
+  async getRowsByIds(ids: readonly (string | number)[]): Promise<Bounty[]> {
+    if (ids.length === 0 || !isSupabaseConfigured) return [];
+    const { data, error } = await supabase
+      .from('bounties')
+      .select(FEED_SAFE_BOUNTY_COLUMNS)
+      .in('id', ids.map(String));
+    if (error) throw error;
+    return ((data ?? []) as any[]).map(row => ({
+      ...row,
+      poster_id: row.poster_id ?? row.user_id,
+      user_id: row.user_id ?? row.poster_id,
+      // The stored copy, which is often only a placeholder.
+      username: usableName(row.username) ?? undefined,
+    })) as Bounty[];
   },
 
   /**

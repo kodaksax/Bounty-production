@@ -10,6 +10,11 @@ import { act, fireEvent, render } from '@testing-library/react-native';
 import * as React from 'react';
 import { Alert } from 'react-native';
 
+// Live updates have their own tests; unmocked, this opens a real socket.
+jest.mock('../../hooks/useRealtimeRefresh', () => ({
+  ...jest.requireActual('../../hooks/useRealtimeRefresh'),
+  useRealtimeRefresh: jest.fn(),
+}));
 jest.mock('@expo/vector-icons/MaterialIcons', () => () => null);
 jest.mock('../../components/ui/avatar', () => ({
   Avatar: ({ children }: { children?: React.ReactNode }) => children ?? null,

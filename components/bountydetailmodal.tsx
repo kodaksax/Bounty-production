@@ -32,7 +32,7 @@ import { bountyRequestService } from "../lib/services/bounty-request-service"
 import { bountyService } from '../lib/services/bounty-service'
 import { markHunterActivated } from '../lib/analytics/lifecycle'
 import { analyticsService } from '../lib/services/analytics-service'
-import type { AttachmentMeta } from '../lib/services/database.types'
+import type { AttachmentMeta, Bounty } from '../lib/services/database.types'
 import { storageService } from '../lib/services/storage-service'
 import type { BountyScheduleType, Message } from '../lib/types'
 import { AttachmentViewerModal } from './attachment-viewer-modal'
@@ -43,8 +43,11 @@ import { IdRequirementModal } from './id-requirement-modal'
 import { markTrustContentSurface } from '../lib/analytics/trust-content'
 import { classifyApplyFailure } from '../lib/utils/apply-failure'
 import { useApplyLocationGate } from '../hooks/useApplyLocationGate'
+import { useMarkBountyDetailOpen } from '../hooks/useOpenBountyDetail'
+import { useRealtimeRefresh } from '../hooks/useRealtimeRefresh'
 import { AppModal, type ModalOrigin } from './ui/app-modal'
 import { useKeyboardInset } from './ui/keyboard-avoiding'
+import { LiveScope, LiveText } from './ui/live-motion'
 import { TrustSafetyNotice } from './ui/trust-safety-notice'
 import { trustSafetyStrings } from '../lib/strings/trust-safety'
 import { getApplicationSafetyMessage } from '../lib/utils/bounty-lifecycle'
@@ -117,6 +120,7 @@ interface BountyDetailModalProps {
     /** bounties.payment_architecture_version: decides the "how you get paid" sentence. */
     payment_architecture_version?: number | null
     category?: string
+    updated_at?: string | null
     requirements_payload?: import('../lib/capabilities').BountyRequirementsInput | null
     created_at?: string
     /** 0-based index in the feed's rendered order, for bounty_viewed's
@@ -131,6 +135,18 @@ interface BountyDetailModalProps {
   onNavigateToChat?: (conversationId: string) => void
   /** Window rect of the card that was tapped, so the detail grows out of it. */
   origin?: ModalOrigin | null
+}
+
+/** A freshly read row over what the sheet has. The row's reward is `amount`; the sheet's is `price`. */
+function withServerRow(
+  shown: BountyDetailModalProps['bounty'],
+  row: Bounty
+): BountyDetailModalProps['bounty'] {
+  return {
+    ...shown,
+    ...(row as unknown as Partial<BountyDetailModalProps['bounty']>),
+    price: Number(row.amount ?? shown.price),
+  }
 }
 
 export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateToChat, origin }: BountyDetailModalProps) {
@@ -163,8 +179,11 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
   // Local state to hold a fuller bounty object if we need to fetch details
   const [detailBounty, setDetailBounty] = useState<typeof initialBounty | null>(initialBounty as any)
 
-  // Effective bounty used through the component (prefer fetched detail)
-  const bounty = detailBounty || initialBounty
+  // Effective bounty used through the component (prefer fetched detail). The
+  // distance is the opening card's, which works it out again if the job moves.
+  const bounty = detailBounty ? { ...detailBounty, distance: initialBounty.distance } : initialBounty
+  // The sheet outlives changes to the card's place on the board.
+  useMarkBountyDetailOpen()
 
   // Resolve poster identity - prefer poster_id, fall back to user_id for compatibility
   const [displayUsername, setDisplayUsername] = useState<string>(bounty.username || 'Loading...')
@@ -175,7 +194,7 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
   const isLocationParticipant =
     currentUserId != null &&
     (String(posterId ?? '') === String(currentUserId) || String(bounty.accepted_by ?? '') === String(currentUserId))
-  const { exact: exactLocation } = useBountyExactLocation(bounty.id, isLocationParticipant)
+  const { exact: exactLocation } = useBountyExactLocation(bounty.id, isLocationParticipant, bounty.updated_at)
   const locationText = formatExactAddress(exactLocation) || formatPublicLocation(bounty)
   const [actualAttachments, setActualAttachments] = useState<AttachmentMeta[]>([])
   const [cachedImageUris, setCachedImageUris] = useState<Record<string, string>>({})
@@ -271,8 +290,7 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
         try {
           const full = await bountyService.getById(initialBounty.id)
           if (mounted && full) {
-            // Merge - prefer fields already present in initialBounty when available
-            const merged = { ...initialBounty, ...full } as any
+            const merged = withServerRow(initialBounty, full)
             setDetailBounty(merged)
             fireBountyViewed(merged)
           } else if (mounted) {
@@ -287,7 +305,29 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
       })()
 
     return () => { mounted = false }
-  }, [initialBounty])
+    // Once per bounty: the card passes a new object every render, and later
+    // changes arrive below.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialBounty.id])
+
+  // The poster may change the job while someone is reading it or writing an
+  // offer. Only the newest read may land; a failed one keeps what is shown.
+  const rereadSeqRef = useRef(0)
+  useRealtimeRefresh({
+    topic: `bounty-detail:${initialBounty.id}`,
+    enabled: !!initialBounty.id,
+    watch: [{ table: 'bounties', filter: `id=eq.${initialBounty.id}` }],
+    onChange: () => {
+      const seq = ++rereadSeqRef.current
+      bountyService
+        .getById(initialBounty.id, { throwOnError: true })
+        .then(full => {
+          if (!full || !isMountedRef.current || seq !== rereadSeqRef.current) return
+          setDetailBounty(prev => withServerRow(prev ?? initialBounty, full))
+        })
+        .catch(e => console.error('Failed to refresh bounty details:', e))
+    },
+  })
 
   // Effect B: parse attachments anytime the active bounty changes (detailBounty preferred)
   useEffect(() => {
@@ -732,7 +772,7 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
           setHasApplied(true)
           setRequestStatus(offer.status)
           const latestBounty = await bountyService.getById(bounty.id)
-          if (latestBounty) setDetailBounty({ ...bounty, ...latestBounty } as any)
+          if (latestBounty) setDetailBounty(withServerRow(bounty, latestBounty))
           Alert.alert(OFFER_COPY.foundTitle, getApplicationSafetyMessage({
             bounty: latestBounty ?? bounty,
             viewerId: currentUserId,
@@ -762,7 +802,7 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
             : Promise.resolve([]),
         ])
         if (!isMountedRef.current) return
-        if (latestBounty) setDetailBounty({ ...bounty, ...latestBounty } as any)
+        if (latestBounty) setDetailBounty(withServerRow(bounty, latestBounty))
         if (requests.length > 0) {
           setHasApplied(true)
           setRequestStatus(requests[0].status ?? null)
@@ -855,7 +895,7 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
       variant="dialog"
       origin={origin}
     >
-      <>
+      <LiveScope>
         {/* Shadow wrapper (no overflow) */}
         <View
           style={[
@@ -969,7 +1009,7 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
                           </AvatarFallback>
                         </Avatar>
                         <View style={styles.userTextInfo}>
-                          <Text style={styles.username}>{displayUsername}</Text>
+                          <LiveText style={styles.username}>{displayUsername}</LiveText>
                           {/* Real age of the post. This line used to be a hard-coded
                               "Posted 2h ago" on every bounty, months-old ones included. */}
                           {!!postedAgo && <Text style={styles.postTime}>Posted {postedAgo}</Text>}
@@ -982,7 +1022,7 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
                   </TouchableOpacity>
 
                   {/* Title */}
-                  <Text style={styles.title}>{bounty.title}</Text>
+                  <LiveText style={styles.title}>{bounty.title}</LiveText>
                   {((bounty as any)?.category) && (
                     <View style={styles.categoryPill}>
                       <Text style={styles.categoryPillText}>{formatCategoryLabel((bounty as any).category)}</Text>
@@ -995,7 +1035,7 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
                       {(bounty as any).is_for_honor ? (
                         <Text style={styles.priceText}>♥ For Honor</Text>
                       ) : (
-                        <Text style={styles.priceText}>${bounty.price}</Text>
+                        <LiveText style={styles.priceText}>${bounty.price}</LiveText>
                       )}
                     </View>
                     {bounty.work_type === 'online' ? (
@@ -1029,7 +1069,7 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
                   {!!description && (
                     <View style={styles.descriptionContainer}>
                       <Text style={styles.sectionHeader}>Description</Text>
-                      <Text style={styles.descriptionText}>{description}</Text>
+                      <LiveText style={styles.descriptionText}>{description}</LiveText>
                     </View>
                   )}
 
@@ -1065,15 +1105,15 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
                           urgent: true,
                         },
                       ].filter(Boolean) as DetailRow[]).map((detail, index, array) => (
-                        <View key={index} style={[styles.detailRow, index === array.length - 1 && { marginBottom: 0 }]}>
+                        <View key={detail.label} style={[styles.detailRow, index === array.length - 1 && { marginBottom: 0 }]}>
                           <MaterialIcons name={detail.icon} size={16} color={detail.color} />
                           <View style={styles.detailContent}>
                             <Text style={[styles.detailLabel, detail.urgent && { color: theme.warningText }]}>
                               {detail.label}
                             </Text>
-                            <Text style={[styles.detailValue, detail.urgent && { color: theme.warningText, fontWeight: '600' }]}>
+                            <LiveText style={[styles.detailValue, detail.urgent && { color: theme.warningText, fontWeight: '600' }]}>
                               {detail.value}
-                            </Text>
+                            </LiveText>
                           </View>
                         </View>
                       ))}
@@ -1200,7 +1240,7 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
           handleClose()
         }}
       />
-      </>
+      </LiveScope>
     </AppModal>
   )
 }

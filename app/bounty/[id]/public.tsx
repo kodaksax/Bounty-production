@@ -52,6 +52,7 @@ import { useRequestExpiryPolicy } from '../../../hooks/useRequestExpiryPolicy';
 import { deriveCoarseVerificationStatus } from '../../../lib/utils/normalize-profile';
 import { formatPostedAgo } from '../../../lib/utils/format-relative-date';
 import { BountyTrustSignals } from '../../../components/bounty-trust-signals';
+import { LiveText } from '../../../components/ui/live-motion';
 import { BountyRequirementsSummary } from '../../../components/bounty-requirements-summary';
 import { withAlpha } from '../../../lib/utils';
 import { FactsList, NoteBox } from '../../../components/poster/blocks';
@@ -126,13 +127,18 @@ export default function PublicBountyDetail() {
    *   spinner — used by the focus refresh below, where flashing a loader over
    *   content the reader is already looking at is worse than a brief staleness.
    */
+  // Two quick edits start two reads; only the newest may land.
+  const loadSeqRef = useRef(0);
   const loadBounty = async (bountyId: string, silent = false) => {
+    const seq = ++loadSeqRef.current;
+    const superseded = () => seq !== loadSeqRef.current;
     try {
       if (!silent) setIsLoading(true);
       setError(null);
       // throwOnError: only a read that worked and found no row is "not
       // available"; a dropped connection goes to the catch and its retry.
       const data = await bountyService.getById(bountyId, { throwOnError: true });
+      if (superseded()) return;
 
       if (!data) {
         setNotFound(true);
@@ -171,10 +177,12 @@ export default function PublicBountyDetail() {
           userId: currentUserId,
           throwOnError: true,
         });
+        if (superseded()) return;
         setHasApplied(requests.length > 0);
         setRequestStatus(requests[0]?.status ?? null);
       }
     } catch (err) {
+      if (superseded()) return;
       const appError = normalizeReadError(err, { operation: 'bounty.detail.load', workflow: 'bounty' });
       reportError(appError, { screen: 'bounty_public', recovery: silent ? 'none' : 'retry_offered' });
       // A silent background re-read must not replace a perfectly readable
@@ -192,7 +200,8 @@ export default function PublicBountyDetail() {
       }
       setError(appError.message);
     } finally {
-      if (!silent) setIsLoading(false);
+      // Whichever read is newest ends the spinner, even if it was a silent one.
+      if (!superseded()) setIsLoading(false);
     }
   };
 
@@ -590,7 +599,7 @@ export default function PublicBountyDetail() {
               <Text style={s.bountyAge}>{formatPostedAgo(bounty.created_at)}</Text>
             </View>
 
-            <Text style={s.bountyTitle}>{bounty.title}</Text>
+            <LiveText style={s.bountyTitle}>{bounty.title}</LiveText>
             
             <View style={s.priceRow}>
               {bounty.is_for_honor ? (
@@ -599,7 +608,7 @@ export default function PublicBountyDetail() {
                   <Text style={s.honorText}>For Honor</Text>
                 </View>
               ) : (
-                <Text style={s.amount}>${bounty.amount}</Text>
+                <LiveText style={s.amount}>${bounty.amount}</LiveText>
               )}
               {((bounty as any)?.category) ? (
                 <View style={s.categoryPill}>
@@ -616,7 +625,7 @@ export default function PublicBountyDetail() {
               </View>
               <View style={s.posterTextGroup}>
                 <Text style={s.posterLabel}>Posted by</Text>
-                <Text style={s.posterName}>{(bounty as any).username || 'Anonymous'}</Text>
+                <LiveText style={s.posterName}>{(bounty as any).username || 'Anonymous'}</LiveText>
               </View>
             </View>
           </View>
@@ -691,7 +700,7 @@ export default function PublicBountyDetail() {
           {/* Details Section */}
           <View style={s.detailsCard}>
             <Text style={s.sectionTitle}>Description</Text>
-            <Text style={s.description}>{bounty.description ? `“${bounty.description}”` : ''}</Text>
+            <LiveText style={s.description}>{bounty.description ? `“${bounty.description}”` : ''}</LiveText>
             <BountyRequirementsSummary value={bounty.requirements_payload} />
             
             <View style={s.infoGrid}>
@@ -701,7 +710,7 @@ export default function PublicBountyDetail() {
                     <MaterialIcons name="place" size={20} color={theme.primary} />
                   </View>
                   <Text style={s.infoBoxLabel}>Location</Text>
-                  <Text style={s.infoBoxValue}>{formatPublicLocation(bounty)}</Text>
+                  <LiveText style={s.infoBoxValue}>{formatPublicLocation(bounty)}</LiveText>
                 </View>
               ) : null}
               

@@ -15,7 +15,7 @@
  *
  * Writes: about seven "[qa sync]" $5 online bounties owned by Shoal pool
  * accounts. All but one are cancelled at the end; the claimed one stays
- * in_progress and holds $5 of the pool poster's seeded staging credit. Stripe
+ * in_progress and holds $6 of the pool poster's seeded staging credit. Stripe
  * is never called.
  *
  * Exit 0 only when every check passes.
@@ -164,6 +164,55 @@ async function main() {
   const ed = await A.client.from('bounties').update({ title: '[qa sync] edited title' }).eq('id', b1.id).select('id');
   check('edit saved', !ed.error && ed.data?.length === 1, ed.error?.message);
   await expectEvent(B, b1.id, 'UPDATE', at, 'B receives the edit', r => r.title === '[qa sync] edited title');
+
+  // What lib/utils/live-bounty.ts relies on. Every field a poster can change
+  // arrives with the value a read returns, apart from the two noted.
+  const photos = [{ id: 'a', name: 'x.jpg', mimeType: 'image/jpeg', remoteUri: 'https://example.com/x.jpg' }];
+  const change = {
+    title: '[qa sync] every field', amount: 7.5, description: 'QA check on staging. Pick up a parcel and bring it back.',
+    category: 'labor', work_type: 'in_person', location: 'Baltimore, MD', neighborhood: 'Downtown',
+    latitude: 39.2904, longitude: -76.6122, schedule_type: 'scheduled', start_date: '2027-01-04T15:00:00Z',
+    end_date: '2027-01-04T17:00:00Z', latest_arrival_time: '2027-01-04T16:00:00Z', duration_minutes: 60,
+    conditional_end_note: 'Or when done', timeline: 'Weekday', skills_required: 'Driving', is_time_sensitive: true,
+    deadline: '2027-01-05T17:00:00Z', attachments_json: JSON.stringify(photos), attachments: photos,
+  };
+  at = Date.now();
+  const every = await A.client.from('bounties').update(change).eq('id', b1.id).select('id');
+  check('an edit to every field saved', !every.error, every.error?.message);
+  const full = await expectEvent(B, b1.id, 'UPDATE', at, 'B receives it', r => r.title === change.title);
+  const read = (await B.client.from('bounties').select('*').eq('id', b1.id).single()).data;
+  const differs = Object.keys(change).filter(f => JSON.stringify(full?.row[f]) !== JSON.stringify(read[f]));
+  check('it matches a read, except photos, which arrive parsed', differs.join() === 'attachments_json' && Array.isArray(full.row.attachments_json), differs.join());
+
+  const long = `QA check on staging. ${Array.from({ length: 480 }, () => Math.random().toString(36).slice(2, 9)).join(' ')}`.slice(0, 3900);
+  await A.client.from('bounties').update({ description: long }).eq('id', b1.id);
+  at = Date.now();
+  await A.client.from('bounties').update({ title: '[qa sync] after long text' }).eq('id', b1.id);
+  const partial = await expectEvent(B, b1.id, 'UPDATE', at, 'B receives a title edit on a job with long text', r => r.title === '[qa sync] after long text');
+  check('unchanged long text is left out of the record', partial && !('description' in partial.row));
+
+  console.log('\n# Rapid edits');
+  const before = B.events.length;
+  for (let i = 1; i <= 10; i++) await A.client.from('bounties').update({ title: `[qa sync] rapid ${i}`, amount: 5 + i / 10 }).eq('id', b1.id);
+  await until(() => seen(B, b1.id, 'UPDATE', r => r.title === '[qa sync] rapid 10'));
+  const run = B.events.slice(before).filter(e => e.id === b1.id).map(e => e.row);
+  check('they arrive in the order they were saved', run.length >= 10 && run.every((r, i) => !i || r.updated_at >= run[i - 1].updated_at), `${run.length} events`);
+  check('the last one is the stored one', run.at(-1)?.title === '[qa sync] rapid 10' && run.at(-1)?.amount === 6);
+
+  console.log('\n# A poster takes a new name');
+  const { data: was } = await A.client.from('profiles').select('username').eq('id', A.id).single();
+  const renamed = `qa_sync_${Date.now().toString(36)}`;
+  at = Date.now();
+  const rn = await A.client.from('profiles').update({ username: renamed }).eq('id', A.id).select('id');
+  try {
+    check('renamed', !rn.error && rn.data?.length === 1, rn.error?.message);
+    await expectEvent(B, b1.id, 'UPDATE', at, 'it reaches B through the bounty', r => r.username === renamed);
+    const pub = await B.client.from('public_profiles').select('username').eq('id', A.id).single();
+    check("B can read it from the poster's public profile", pub.data?.username === renamed);
+  } finally {
+    const back = await A.client.from('profiles').update({ username: was.username }).eq('id', A.id).select('id');
+    check('name restored', !back.error && back.data?.length === 1, back.error?.message);
+  }
 
   console.log('\n# Claim');
   const app = await B.client.from('bounty_requests')

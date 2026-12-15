@@ -5,7 +5,8 @@
  * stays the source of truth, so a duplicate or out-of-order event is harmless.
  * Realtime never replays what was missed while the socket was down, so
  * `onChange` also runs when the channel rejoins after a drop and when the app
- * returns from the background.
+ * returns from the background. It runs once when the server starts listening,
+ * too: a change between the screen's own first read and then is in neither.
  *
  * The home feed has its own channel (components/bounty-feed.tsx): it patches a
  * paginated list row by row instead of re-reading it.
@@ -24,6 +25,9 @@ export interface RealtimeWatch {
 
 /** One action often writes several rows (accepting touches the bounty and every offer). */
 export const REALTIME_REFRESH_COALESCE_MS = 200;
+
+/** Join without the sign-in rather than never, if restoring it hangs. */
+const AUTH_WAIT_MS = 5000;
 
 /** The most values Realtime accepts in an `in` filter. */
 const MAX_IN_VALUES = 100;
@@ -65,33 +69,56 @@ export function useRealtimeRefresh({
     };
 
     let channel: ReturnType<typeof supabase.channel> | null = null;
-    try {
-      let building = supabase.channel(uniqueRealtimeTopic(topic));
-      for (const [table, filter] of JSON.parse(watchKey) as [string, string][]) {
-        building = building.on(
-          'postgres_changes',
-          { event: '*', schema: 'public', table, filter },
-          refreshSoon
-        );
-      }
-      channel = building.subscribe(status => {
-        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-          dropped = true;
-        } else if (status === 'SUBSCRIBED' && dropped) {
-          dropped = false;
-          refreshSoon();
+    let left = false;
+    const join = () => {
+      if (left || channel) return;
+      try {
+        let building = supabase.channel(uniqueRealtimeTopic(topic));
+        for (const [table, filter] of JSON.parse(watchKey) as [string, string][]) {
+          building = building.on(
+            'postgres_changes',
+            { event: '*', schema: 'public', table, filter },
+            refreshSoon
+          );
         }
-      });
-    } catch {
-      channel = null; // realtime unavailable: focus and foreground re-reads still run
+        building = building.on('system', {}, message => {
+          if (message?.extension === 'postgres_changes' && message.status === 'ok') refreshSoon();
+        });
+        channel = building.subscribe(status => {
+          if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+            dropped = true;
+          } else if (status === 'SUBSCRIBED' && dropped) {
+            dropped = false;
+            refreshSoon();
+          }
+        });
+      } catch {
+        channel = null; // realtime unavailable: focus and foreground re-reads still run
+      }
+    };
+
+    // A screen opened from a link or a notification mounts before the saved
+    // sign-in is restored. Joined then, the channel is a signed-out visitor's:
+    // the server refuses it for good if it names a table they may not read.
+    const signedIn = supabase.realtime?.setAuth?.();
+    let authTimer: ReturnType<typeof setTimeout> | null = null;
+    if (signedIn) {
+      authTimer = setTimeout(join, AUTH_WAIT_MS);
+      signedIn.then(join, join);
+    } else {
+      join();
     }
 
     return () => {
+      left = true;
+      if (authTimer) clearTimeout(authTimer);
       if (timer) clearTimeout(timer);
+      // Best effort: it can reject as well as throw, and leaving a screen must
+      // not surface either.
       try {
-        if (channel) void supabase.removeChannel(channel);
+        if (channel) supabase.removeChannel(channel)?.catch?.(() => {});
       } catch {
-        /* best-effort cleanup */
+        /* as above */
       }
     };
   }, [topic, watchKey, active]);

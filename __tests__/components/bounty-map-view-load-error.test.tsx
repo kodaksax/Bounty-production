@@ -6,6 +6,11 @@
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import * as React from 'react';
 
+// Live updates have their own tests; unmocked, this opens a real socket.
+jest.mock('../../hooks/useRealtimeRefresh', () => ({
+  ...jest.requireActual('../../hooks/useRealtimeRefresh'),
+  useRealtimeRefresh: jest.fn(),
+}));
 jest.mock('../../lib/config/maps', () => ({ isNativeMapAvailable: true, mapProvider: undefined }));
 jest.mock('react-native-map-clustering', () => {
   const ReactMock = require('react');

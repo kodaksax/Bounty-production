@@ -1,6 +1,7 @@
 import { getBountyCategoryDef } from '../lib/constants/bounty-categories'
 import type { Bounty } from '../lib/services/database.types'
 import type { BountyCompleteness } from '../lib/utils/bounty-completeness'
+import type { LiveBounty } from '../lib/utils/live-bounty'
 
 // Ordering for the grid feed. Kept out of bounty-grid-feed.tsx so the rules
 // below can be exercised without pulling in the card components (and, through
@@ -14,26 +15,34 @@ export function getBountyCategory(bounty: Bounty): string {
 }
 
 export type FeaturedCarouselRow = { type: 'featuredCarousel'; items: Array<{ item: Bounty; categoryKey: string }> }
-export type PairRow             = { type: 'pair'; left: Bounty; right: Bounty | null; categoryKey: string; rightCategoryKey: string | null }
+export type PairRow             = { type: 'pair'; left: Bounty; right: Bounty | null; categoryKey: string; rightCategoryKey: string | null; key: string }
 export type GridRow             = FeaturedCarouselRow | PairRow
 
 const FEATURED_COUNT = 3
 
 export function buildGridRows(
-  bounties: Bounty[],
+  bounties: LiveBounty[],
   completenessById: Map<string, BountyCompleteness>,
   // Just-posted bounties, newest first. They lead the rows under the carousel
   // (unless their price already put them in it), so a new post is seen
   // without scrolling past every higher-paid or complete listing.
-  pinnedIds: string[] = []
+  pinnedIds: string[] = [],
+  // "Highest pay" is on: the hunter asked for this order, so a live reward
+  // change moves the card. Otherwise an edited card keeps its slot until the
+  // next refresh (LiveBounty.held_order).
+  sortByHighestPay = false
 ): GridRow[] {
   // Sort globally: highest price first, honor (no price) last
+  const paid = (b: LiveBounty) =>
+    (!sortByHighestPay && b.held_order) || {
+      honor: Boolean(b.is_for_honor),
+      amount: Number(b.amount || 0),
+    }
   const byPrice = [...bounties].sort((a, b) => {
-    const aHonor = Boolean(a.is_for_honor)
-    const bHonor = Boolean(b.is_for_honor)
-    if (aHonor && !bHonor) return 1
-    if (!aHonor && bHonor) return -1
-    return Number(b.amount || 0) - Number(a.amount || 0)
+    const pa = paid(a)
+    const pb = paid(b)
+    if (pa.honor !== pb.honor) return pa.honor ? 1 : -1
+    return pb.amount - pa.amount
   })
 
   // The carousel is the top of the price order, full stop: the highest-paying
@@ -49,8 +58,8 @@ export function buildGridRows(
   // timing) below complete ones — a barebones "$10, Location TBD" card is not
   // something a hunter can act on. Stable partition, so price order is
   // preserved within each group.
-  const isIncomplete = (b: Bounty) =>
-    completenessById.get(String(b.id))?.isComplete === false
+  const isIncomplete = (b: LiveBounty) =>
+    b.held_order?.incomplete ?? completenessById.get(String(b.id))?.isComplete === false
   const pinRank = new Map(pinnedIds.map((id, i) => [id, i] as const))
   const remaining = byPrice.filter(b => !featuredIds.has(String(b.id)))
   const pinned = remaining
@@ -58,7 +67,6 @@ export function buildGridRows(
     .sort((a, b) => pinRank.get(String(a.id))! - pinRank.get(String(b.id))!)
   const unpinned = remaining.filter(b => !pinRank.has(String(b.id)))
   const rest = [
-    ...pinned,
     ...unpinned.filter(b => !isIncomplete(b)),
     ...unpinned.filter(b => isIncomplete(b)),
   ]
@@ -72,15 +80,26 @@ export function buildGridRows(
     })
   }
 
+  const pair = (key: string, left: Bounty, right: Bounty | null): PairRow => ({
+    type: 'pair',
+    key,
+    left,
+    right,
+    categoryKey: getBountyCategory(left),
+    rightCategoryKey: right ? getBountyCategory(right) : null,
+  })
+
+  // Pinned bounties get rows of their own, filled from the oldest up, so a new
+  // one only touches the first of those rows. Sharing rows with the grid below
+  // would shift every card on the board by one slot. Until a second one arrives
+  // (or the next refresh) the slot to its right is empty.
+  const odd = pinned.length % 2
+  if (odd) rows.push(pair(`live-${(pinned.length + 1) / 2}`, pinned[0], null))
+  for (let i = odd; i < pinned.length; i += 2) {
+    rows.push(pair(`live-${(pinned.length - i) / 2}`, pinned[i], pinned[i + 1]))
+  }
   for (let i = 0; i < rest.length; i += 2) {
-    const right = rest[i + 1] ?? null
-    rows.push({
-      type: 'pair',
-      left: rest[i],
-      right,
-      categoryKey: getBountyCategory(rest[i]),
-      rightCategoryKey: right ? getBountyCategory(right) : null,
-    })
+    rows.push(pair(`p-${i / 2}`, rest[i], rest[i + 1] ?? null))
   }
 
   return rows

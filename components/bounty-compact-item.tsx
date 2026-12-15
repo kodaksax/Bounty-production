@@ -12,6 +12,7 @@ import type { AppTheme } from '../lib/themes/types'
 import { BountyDetailModal } from "./bountydetailmodal"
 import { press } from "../lib/motion"
 import { useModalOrigin } from "./ui/app-modal"
+import { LiveText } from './ui/live-motion'
 import { Avatar, AvatarFallback, AvatarImage } from './ui/avatar'
 import { formatBountyWhere } from '../lib/utils/bounty-distance'
 import { withAlpha } from '../lib/utils';
@@ -37,6 +38,12 @@ export interface BountyCompactItemProps {
   /** 0-based index in the feed's rendered order — forwarded to bounty_viewed
    * as position_in_list. See components/bounty-feed.tsx. */
   position?: number
+  /**
+   * Looks the position up when the card is opened, instead of `position`. A
+   * live arrival moves every row down one; as a prop that would re-render every
+   * card on screen for a number only analytics reads.
+   */
+  getPosition?: (id: string | number) => number | undefined
   /** bounty-ranking-v2 experiment arm this row was rendered under, if any. */
   rankingVariant?: 'control' | 'test'
   /** Pre-jitter rank_score from the ranking-v2 formula, for bounty_viewed debugging. */
@@ -54,7 +61,7 @@ export interface BountyCompactItemProps {
 function BountyCompactItemComponent({
   id, title, username, price, distance, location, description,
   isForHonor, user_id, work_type, poster_avatar, incomplete, missingSummary,
-  category, createdAt, position, rankingVariant, rankScore, sectionLabel, onPress
+  category, createdAt, position, getPosition, rankingVariant, rankScore, sectionLabel, onPress
 }: BountyCompactItemProps) {
   const { theme } = useAppThemeContext()
   const s = useMemo(() => makeStyles(theme), [theme])
@@ -131,9 +138,9 @@ function BountyCompactItemComponent({
               {sectionLabel === 'honor' ? 'Honor bounties' : 'Dormant — low recent interest'}
             </Text>
           )}
-          <Text style={s.title} numberOfLines={2}>{title}</Text>
+          <LiveText style={s.title} numberOfLines={2}>{title}</LiveText>
           <View style={s.metaRow}>
-            <Text style={s.username}>{resolvedUsername}</Text>
+            <LiveText style={s.username}>{resolvedUsername}</LiveText>
             <View style={s.dot} />
             {work_type === 'online' ? (
               <View style={s.onlineBadge}>
@@ -141,9 +148,9 @@ function BountyCompactItemComponent({
                 <Text style={s.onlineText}>Online</Text>
               </View>
             ) : (
-              <Text style={s.distance} numberOfLines={1}>
+              <LiveText style={s.distance} numberOfLines={1}>
                 {formatBountyWhere(distance, location) ?? 'Location TBD'}
-              </Text>
+              </LiveText>
             )}
           </View>
           {incomplete && (
@@ -164,7 +171,7 @@ function BountyCompactItemComponent({
               <Text style={s.honorText}>For Honor</Text>
             </View>
           ) : (
-            <Text style={s.price}>${price}</Text>
+            <LiveText style={s.price}>${price}</LiveText>
           )}
           <MaterialIcons name="chevron-right" size={20} color={theme.textSecondary} />
         </View>
@@ -176,7 +183,7 @@ function BountyCompactItemComponent({
           bounty={{
             id, username: resolvedUsername, title, price, distance, location: location ?? undefined,
             description, user_id, work_type, poster_avatar: poster_avatar ?? undefined, is_for_honor: isForHonor,
-            category, created_at: createdAt, position_in_list: position,
+            category, created_at: createdAt, position_in_list: getPosition?.(id) ?? position,
             ranking_variant: rankingVariant, rank_score: rankScore,
           }}
           onClose={() => setShowDetail(false)}
@@ -203,6 +210,7 @@ export const BountyCompactItem = React.memo(BountyCompactItemComponent, (prev, n
   prev.category === next.category &&
   prev.createdAt === next.createdAt &&
   prev.position === next.position &&
+  prev.getPosition === next.getPosition &&
   prev.rankingVariant === next.rankingVariant &&
   prev.rankScore === next.rankScore &&
   prev.sectionLabel === next.sectionLabel &&

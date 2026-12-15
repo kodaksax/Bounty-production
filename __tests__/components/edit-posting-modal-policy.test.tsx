@@ -72,7 +72,7 @@ describe('EditPostingModal posting policy', () => {
     fireEvent.changeText(getByDisplayValue('Mount a TV'), 'Mount a big TV');
     fireEvent.press(getByText('Save Changes'));
     await waitFor(() =>
-      expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ title: 'Mount a big TV', amount: 3 }))
+      expect(onSave).toHaveBeenCalledWith({ title: 'Mount a big TV' })
     );
   });
 });

@@ -22,6 +22,7 @@ import { validateContactInfo } from "../lib/utils/bounty-validation";
 import { detectOffPlatformRisk } from "../lib/utils/off-platform-risk";
 import { TrustSafetyNotice } from "./ui/trust-safety-notice";
 import { BountyRequirementsEditor } from './bounty-requirements-editor';
+import { describeEditedLocation } from '../lib/services/bounty-edited-location';
 import type { BountyRequirementsInput } from '../lib/capabilities';
 
 interface EditPostingModalProps {
@@ -52,44 +53,61 @@ export function EditPostingModal({
   const { exact: exactLocation } = useBountyExactLocation(bounty?.id, visible);
   const initialLocation = exactLocation?.location || bounty.location || "";
 
-  const [formData, setFormData] = useState({
+  const saved = {
     title: bounty.title || "",
     description: bounty.description || "",
     amount: bounty.amount || 0,
     isForHonor: bounty.is_for_honor || false,
     location: initialLocation,
-  });
+  };
+  const [formData, setFormData] = useState(saved);
+  // What each field held when the poster last saw it untouched. Only fields
+  // that differ from this are theirs to save.
+  const [baseline, setBaseline] = useState(saved);
   const [requirements, setRequirements] = useState<BountyRequirementsInput | null | undefined>(bounty.requirements_payload);
   const [category, setCategory] = useState(bounty.category || '');
   const [requirementsChanged, setRequirementsChanged] = useState(false);
 
-  // Sync state with props when bounty changes (e.g. when modal is reused)
+  // Opening the form, or opening it for another bounty, starts it fresh. While
+  // it is open the bounty can change underneath it (an offer arrives, the
+  // poster's other phone saves something): fields they haven't touched follow,
+  // and what they have typed stays.
+  const openedForRef = React.useRef<string | null>(null);
   React.useEffect(() => {
-    if (visible && bounty) {
-      setFormData({
-        title: bounty.title || "",
-        description: bounty.description || "",
-        amount: bounty.amount || 0,
-        isForHonor: bounty.is_for_honor || false,
-        location: initialLocation,
-      });
+    if (!visible) {
+      openedForRef.current = null;
+      return;
+    }
+    const opening = openedForRef.current !== String(bounty.id);
+    openedForRef.current = String(bounty.id);
+    if (opening) {
+      setFormData(saved);
+      setBaseline(saved);
       setError(null);
+      setRequirementsChanged(false);
+    } else {
+      const follow = <K extends keyof typeof saved>(form: typeof saved, key: K) =>
+        form[key] === baseline[key] ? { [key]: saved[key] } : null;
+      const keys = Object.keys(saved) as (keyof typeof saved)[];
+      setFormData(prev => Object.assign({}, prev, ...keys.map(key => follow(prev, key))));
+      setBaseline(prev => Object.assign({}, prev, ...keys.map(key => follow(formData, key))));
+    }
+    if (opening || !requirementsChanged) {
       setRequirements(bounty.requirements_payload);
       setCategory(bounty.category || '');
-      setRequirementsChanged(false);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- reset on open/bounty change only
-  }, [visible, bounty]);
-
-  // The exact address usually lands just after opening: swap it in unless the
-  // poster has already started editing the field.
-  const exactAddress = exactLocation?.location;
-  React.useEffect(() => {
-    if (!exactAddress) return;
-    setFormData((prev) =>
-      prev.location === (bounty.location || "") ? { ...prev, location: exactAddress } : prev
-    );
-  }, [exactAddress, bounty.location]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the bounty changes, not on typing
+  }, [
+    visible,
+    bounty.id,
+    saved.title,
+    saved.description,
+    saved.amount,
+    saved.isForHonor,
+    saved.location, // the exact address usually lands just after opening
+    bounty.category,
+    JSON.stringify(bounty.requirements_payload ?? null),
+  ]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -114,7 +132,8 @@ export function EditPostingModal({
     }
     // Only a changed amount must meet today's minimum: a listing posted before
     // the minimum existed can still have its title or description edited.
-    const amountChanged = formData.amount !== (bounty.amount || 0) || formData.isForHonor !== !!bounty.is_for_honor;
+    const amountChanged =
+      formData.amount !== baseline.amount || formData.isForHonor !== baseline.isForHonor;
     if (!formData.isForHonor && amountChanged && formData.amount < minimumAmount) {
       setError(`Amount must be at least $${minimumAmount}`);
       return;
@@ -124,19 +143,27 @@ export function EditPostingModal({
       setIsSubmitting(true);
       setError(null);
 
-      await onSave({
+      // Only what the poster changed: sending the rest back would undo an
+      // edit made elsewhere since this form opened. For the location it would
+      // also replace the stored private address with the public label.
+      const address = formData.location.trim();
+      const updates: Partial<Bounty> = {
         ...(requirementsChanged ? { category, requirements_payload: requirements } : {}),
-        title: formData.title.trim(),
-        description: formData.description.trim(),
-        amount: formData.isForHonor ? 0 : formData.amount,
-        is_for_honor: formData.isForHonor,
-        // Only send a location the poster actually changed: re-sending the
-        // public label would replace the stored private address with it.
-        location:
-          formData.location.trim() !== initialLocation.trim()
-            ? formData.location.trim() || undefined
-            : undefined,
-      });
+        ...(formData.title !== baseline.title ? { title: formData.title.trim() } : {}),
+        ...(formData.description !== baseline.description
+          ? { description: formData.description.trim() }
+          : {}),
+        ...(amountChanged
+          ? {
+              amount: formData.isForHonor ? 0 : formData.amount,
+              is_for_honor: formData.isForHonor,
+            }
+          : {}),
+        ...(address && address !== baseline.location.trim()
+          ? await describeEditedLocation(address, bounty.work_type)
+          : {}),
+      };
+      if (Object.keys(updates).length > 0) await onSave(updates);
 
       onClose();
     } catch (err) {
@@ -152,13 +179,8 @@ export function EditPostingModal({
   const handleClose = () => {
     if (!isSubmitting) {
       // Reset form data to original values
-      setFormData({
-        title: bounty.title,
-        description: bounty.description,
-        amount: bounty.amount,
-        isForHonor: bounty.is_for_honor,
-        location: initialLocation,
-      });
+      setFormData(saved);
+      setBaseline(saved);
       setError(null);
       onClose();
     }

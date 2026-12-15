@@ -1,6 +1,6 @@
 'use client';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { ErrorState } from '../../../../components/ui/error-state';
 import { ScreenLoader } from '../../../../components/ui/screen-loader';
@@ -9,6 +9,7 @@ import FullChatDetailScreen from 'app/tabs/full-chat-detail-screen';
 import { withReplayMask } from 'components/replay-mask';
 import { messageService } from '../../../../lib/services/message-service';
 import * as supabaseMessaging from '../../../../lib/services/supabase-messaging';
+import { inFilter, useRealtimeRefresh } from '../../../../hooks/useRealtimeRefresh';
 import { fetchPairJobs } from '../../../../lib/services/pair-jobs';
 import {
   buildJobChatThreads,
@@ -152,6 +153,27 @@ function UserConversationRoute() {
   }, [loadConversation, userId, attempt]);
 
   const conversation = loaded?.conversation ?? null;
+
+  // The jobs' titles and stages, which also decide which thread a message goes to.
+  const jobIdsFilter = inFilter(
+    'id',
+    (loaded?.jobThreads ?? []).map((t) => String(t.bountyId)).sort()
+  );
+  const jobsSeqRef = useRef(0);
+  useRealtimeRefresh({
+    topic: `chat-jobs:${userId}`,
+    enabled: !!jobIdsFilter,
+    watch: jobIdsFilter ? [{ table: 'bounties', filter: jobIdsFilter }] : [],
+    onChange: () => {
+      if (!conversation) return;
+      const seq = ++jobsSeqRef.current;
+      withJobs(conversation)
+        .then(({ jobThreads }) => {
+          if (seq === jobsSeqRef.current) setLoaded((cur) => (cur ? { ...cur, jobThreads } : cur));
+        })
+        .catch(() => {}); // keeps the jobs on screen
+    },
+  });
   const backingConversationIds = useMemo(() => {
     if (!conversation) return [];
     return conversation.backingConversationIds?.length

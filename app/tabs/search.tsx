@@ -71,6 +71,8 @@ import {
 } from '../../lib/utils/search-post-fallback';
 import { coarseRegionFromLocationText, getDeviceServiceabilityContext } from '../../lib/utils/serviceable-region';
 import { KeyboardAvoidingScreen } from '../../components/ui/keyboard-avoiding';
+import { LiveText } from '../../components/ui/live-motion';
+import { inFilter, useRealtimeRefresh } from '../../hooks/useRealtimeRefresh';
 import { isNativeMapAvailable } from '../../lib/config/maps';
 import { withAlpha } from '../../lib/utils';
 import { runNavigationPress } from '../../lib/navigation/navigation-guard';
@@ -436,10 +438,14 @@ export default function EnhancedSearchScreen() {
   const { showTestBounties } = useShowTestBounties();
 
   const performBountySearch = useCallback(
-    async (searchQuery: string, searchFilters: BountySearchFilters) => {
+    async (searchQuery: string, searchFilters: BountySearchFilters, quiet = false) => {
+      // `quiet` re-runs the search on screen because a result changed: no
+      // spinner, no analytics, and a failure keeps the results.
       const requestId = ++searchRequestIdRef.current;
-      setIsSearching(true);
-      setError(null);
+      if (!quiet) {
+        setIsSearching(true);
+        setError(null);
+      }
       try {
         // throwOnError: a failed search must reach the catch below. Resolved
         // as `[]` it read as "No bounties found", offered to post the query
@@ -463,6 +469,7 @@ export default function EnhancedSearchScreen() {
           ...mapped.filter(m => m.incomplete),
         ]);
         setSearchedBountyQuery(searchQuery.trim());
+        if (quiet) return;
 
         const filtersApplied = describeBountyFilters(searchFilters);
         const trimmedLength = searchQuery.trim().length;
@@ -497,7 +504,7 @@ export default function EnhancedSearchScreen() {
           await loadRecentSearches();
         }
       } catch (e: any) {
-        if (requestId !== searchRequestIdRef.current) return;
+        if (requestId !== searchRequestIdRef.current || quiet) return;
         setError(searchFailedMessage(e, 'search.bounties'));
       } finally {
         if (requestId === searchRequestIdRef.current) setIsSearching(false);
@@ -505,6 +512,20 @@ export default function EnhancedSearchScreen() {
     },
     [mapBounty, isInternalViewer, showTestBounties]
   );
+
+  // The results are other people's jobs, which can be edited or taken while
+  // they are being read. Skipped while a search is already on its way.
+  const resultIdsFilter = inFilter('id', bountyResults.map(b => b.id).sort());
+  useRealtimeRefresh({
+    topic: 'search-results',
+    enabled: activeTab === 'bounties' && !!resultIdsFilter,
+    watch: resultIdsFilter ? [{ table: 'bounties', filter: resultIdsFilter }] : [],
+    onChange: () => {
+      if (!isSearching && searchedBountyQuery === query.trim()) {
+        void performBountySearch(query, filters, true);
+      }
+    },
+  });
 
   const performUserSearch = useCallback(async (searchQuery: string) => {
     const requestId = ++searchRequestIdRef.current;
@@ -649,7 +670,7 @@ export default function EnhancedSearchScreen() {
           accessibilityHint="Opens bounty details"
         >
           <View style={s.cardHeader}>
-            <Text style={s.cardTitle}>{item.title}</Text>
+            <LiveText style={s.cardTitle}>{item.title}</LiveText>
             {item.is_for_honor && (
               <View style={s.honorBadge}>
                 <Text style={s.honorText}>Honor</Text>
@@ -657,9 +678,9 @@ export default function EnhancedSearchScreen() {
             )}
           </View>
           {item.description ? (
-            <Text style={s.cardDesc} numberOfLines={2}>
+            <LiveText style={s.cardDesc} numberOfLines={2}>
               {item.description}
-            </Text>
+            </LiveText>
           ) : null}
           {item.incomplete && (
             <View style={s.limitedBadge}>
@@ -671,14 +692,14 @@ export default function EnhancedSearchScreen() {
           )}
           <View style={s.metaRow}>
             {item.amount != null && !item.is_for_honor && (
-              <Text style={s.amount}>${item.amount}</Text>
+              <LiveText style={s.amount}>${item.amount}</LiveText>
             )}
             {item.location && (
               <View style={s.locationWrap}>
                 <MaterialIcons name="place" size={14} color={theme.textSecondary} accessibilityElementsHidden />
-                <Text style={s.location} numberOfLines={1}>
+                <LiveText style={s.location} numberOfLines={1}>
                   {item.location}
-                </Text>
+                </LiveText>
               </View>
             )}
             {item.created_at && <Text style={s.time}>{timeAgo(item.created_at)}</Text>}

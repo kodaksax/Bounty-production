@@ -101,7 +101,12 @@ export function useMyJobsData(userId: string | undefined): MyJobsData {
     }
   }, [])
 
+  // A burst of edits starts several reads of each list; only the newest of
+  // each may land, or a slow early one would put old details back.
+  const postedSeqRef = useRef(0)
+  const offersSeqRef = useRef(0)
   const reloadPosted = React.useCallback(async () => {
+    const seq = ++postedSeqRef.current
     if (!userId) {
       setMyBounties([])
       setPendingApplications([])
@@ -113,6 +118,7 @@ export function useMyJobsData(userId: string | undefined): MyJobsData {
       // throwOnError: a failed load must surface as an error and keep the last
       // list, never read as "Nothing posted yet".
       const mine = await bountyService.getAll({ userId, limit: 200, throwOnError: true })
+      if (seq !== postedSeqRef.current) return
       // The shared lifecycle filter, re-applied on every load: it also drops
       // bounties this client just removed, so a query that raced the mutation
       // can't put them back (see lib/utils/bounty-visibility).
@@ -120,14 +126,16 @@ export function useMyJobsData(userId: string | undefined): MyJobsData {
       setMyBounties(active)
       await loadPendingApplications(active)
     } catch (e) {
+      if (seq !== postedSeqRef.current) return
       console.error('Error loading your posted jobs:', e)
       setError("We couldn't load your jobs.")
     } finally {
-      setLoadingPosted(false)
+      if (seq === postedSeqRef.current) setLoadingPosted(false)
     }
   }, [userId, loadPendingApplications])
 
   const reloadOffers = React.useCallback(async () => {
+    const seq = ++offersSeqRef.current
     if (!userId) {
       setHunterRequests([])
       setLoadingOffers(false)
@@ -137,6 +145,7 @@ export function useMyJobsData(userId: string | undefined): MyJobsData {
       setError(null)
       // Every status (pending, accepted, rejected) so closed offers can be listed.
       const requests = await bountyRequestService.getAllWithDetails({ userId, throwOnError: true })
+      if (seq !== offersSeqRef.current) return
       const visible = new Set(
         filterManagementBounties(requests.map((r) => r?.bounty).filter((b): b is Bounty => !!b)).map((b) =>
           String(b.id)
@@ -144,10 +153,11 @@ export function useMyJobsData(userId: string | undefined): MyJobsData {
       )
       setHunterRequests(requests.filter((r) => r?.bounty && visible.has(String(r.bounty.id))))
     } catch (e) {
+      if (seq !== offersSeqRef.current) return
       console.error('Error loading the work you offered to do:', e)
       setError("We couldn't load your jobs.")
     } finally {
-      setLoadingOffers(false)
+      if (seq === offersSeqRef.current) setLoadingOffers(false)
     }
   }, [userId])
 

@@ -37,6 +37,7 @@ import { bountyAppTabPath } from '../../../../lib/navigation/bounty-app-tab';
 import { trackWorkspacePrimaryTapped } from '../../../../lib/services/focus-analytics';
 import { hunterReceiptRows, type HunterActionKey } from '../../../../lib/utils/hunter-stage-copy';
 import { jobStage } from '../../../../lib/utils/job-stage';
+import { withLiveDetails } from '../../../../lib/utils/live-bounty';
 import { HelperPayoutSetup } from '../../../../components/wallet/payout-setup-card';
 import { calculateHunterEarnings } from '../../../../lib/constants/fees';
 import { payoutSetupAmount } from '../../../../lib/wallet/helper-wallet';
@@ -55,7 +56,7 @@ export default function HunterPayoutScreen() {
   );
   const insets = useSafeAreaInsets();
   const currentUserId = getCurrentUserId();
-  const [bounty, setBounty] = useState<Bounty | null>(null);
+  const [loadedBounty, setBounty] = useState<Bounty | null>(null);
   const [request, setRequest] = useState<BountyRequest | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<AppError | null>(null);
@@ -76,6 +77,11 @@ export default function HunterPayoutScreen() {
   // The resolved lifecycle (shared with the poster and My Jobs) drives the copy.
   const { session } = useAuthContext();
   const lifecycle = useBountyLifecycle(routeBountyId, session?.user?.id ?? currentUserId ?? null);
+  // "Add details" can change the job after hiring; the lifecycle hears about it.
+  const bounty = React.useMemo(
+    () => withLiveDetails(loadedBounty, lifecycle.bounty),
+    [loadedBounty, lifecycle.bounty]
+  );
 
   useEffect(() => {
     if (!routeBountyId) {

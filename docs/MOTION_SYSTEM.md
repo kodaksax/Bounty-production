@@ -26,6 +26,8 @@ tokens.
 | `duration.fast` | 160ms | touch-up, chevrons, toggles, small state changes |
 | `duration.base` | 220ms | content swaps, dialogs opening, crossfades |
 | `duration.screen` | 260ms | route entrances |
+| `duration.arrive` | 320ms | a card arriving on a board already on screen |
+| `duration.accent` | 1200ms | the green accent on a live change fading away |
 | `duration.exit` | 180ms | anything leaving |
 | `duration.loaderDelay` | 220ms | wait before a loading indicator may appear |
 | `press.scale` | 0.97 | buttons and cards that depress |
@@ -70,6 +72,51 @@ workflow sheets keep the native `presentationStyle="pageSheet"` slide.
 back for `duration.loaderDelay` so fast loads never flash a spinner. Inline
 placeholders use `Skeleton`, which shares one clock across every instance on
 screen.
+
+**Live data.** When data changes under someone (Realtime), only the affected
+card moves. `components/ui/live-motion.tsx` has the pieces:
+
+- `LiveCard` wraps a card and plays a *cue* once. `new` fades in over 8px with a
+  green accent (#18a772) that fades away; `updated` is the accent alone, and the
+  card stays put; `settle` is the board's first load; `fields` is for words that
+  changed without an edit (the poster took a new name), so no accent. A cue is
+  marked played, so list recycling, re-renders and repeated events never replay
+  it.
+- `LiveText` takes the place of a `Text` whose words can be edited live, and
+  fades to the new ones. Inside a `LiveCard` it answers only to that card's cue,
+  so a distance that changes because the viewer is walking just updates.
+  `ChangeFade` does the same around several elements.
+- `FloatingFade` is for things that appear over a list, so nothing shifts.
+
+Rules for a live list: key cards by record, so an update never recreates one.
+At the top, show the arrival; scrolled down, hold the position
+(`maintainVisibleContentPosition`) and offer a pill. Catch up after a reconnect
+or a return to the app quietly: re-read everything that was loaded, keep the
+order, no skeleton, no cues. Skeletons are for an empty first load only.
+
+**Live data is never trusted over the database.** `lib/utils/live-bounty.ts`
+holds the rules for laying a Realtime record over a loaded bounty. An older
+version (`updated_at`) never replaces a newer one; when the order is in doubt,
+or Realtime says the record was too big to send whole, the feed reads the row
+back. Screens that show one bounty re-read it instead (`useRealtimeRefresh`),
+and only the newest read may land.
+
+**When an edit affects sorting or filtering.** Wrong results go at once; a card
+that still belongs doesn't move under someone reading it.
+
+| Edited | On a board that filters by it | Order |
+| --- | --- | --- |
+| Reward, honor | not a filter | "Highest pay" on: moves at once. Otherwise keeps its place until the next refresh |
+| Location | leaves the radius at once, joins when it moves in. An address with no map point leaves, as it does in the search | keeps its place |
+| Category, online / in person | leaves or joins at once | keeps its place |
+| Description, schedule | not a filter. The "Limited details" badge updates at once | keeps its place |
+| Deadline passed, status, test flag | leaves at once | n/a |
+| Title, photos, requirements, poster name | not a filter | n/a |
+
+"Keeps its place" is `held_order`: pull to refresh, or changing a filter, sorts
+it normally. While a detail sheet is open, boards keep every card where it is,
+because the sheet belongs to its card (`hooks/useOpenBountyDetail.ts`). Search
+results re-run the search, so they follow its sort at once.
 
 **Switches.** Spread `switchColors(theme)` (lib/themes/switch-colors.ts) onto
 every React Native `<Switch>`.

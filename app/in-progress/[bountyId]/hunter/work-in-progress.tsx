@@ -55,6 +55,7 @@ import { bountyAppTabPath } from '../../../../lib/navigation/bounty-app-tab';
 import { trackWorkspacePrimaryTapped } from '../../../../lib/services/focus-analytics';
 import { type HunterActionKey } from '../../../../lib/utils/hunter-stage-copy';
 import { jobStage } from '../../../../lib/utils/job-stage';
+import { withLiveDetails } from '../../../../lib/utils/live-bounty';
 import { HelperPayoutSetup } from '../../../../components/wallet/payout-setup-card';
 import { calculateHunterEarnings } from '../../../../lib/constants/fees';
 import { payoutSetupAmount } from '../../../../lib/wallet/helper-wallet';
@@ -74,7 +75,7 @@ export default function HunterWorkInProgressScreen() {
   const insets = useSafeAreaInsets();
   const currentUserId = getCurrentUserId();
 
-  const [bounty, setBounty] = useState<Bounty | null>(null);
+  const [loadedBounty, setBounty] = useState<Bounty | null>(null);
   const [request, setRequest] = useState<BountyRequest | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<AppError | null>(null);
@@ -89,15 +90,6 @@ export default function HunterWorkInProgressScreen() {
   const [showDisputeModal, setShowDisputeModal] = useState(false);
   const [hasActiveDispute, setHasActiveDispute] = useState(false);
   const [activeDisputeId, setActiveDisputeId] = useState<string | null>(null);
-  // bounty.location is only a "City, ST" label; the accepted hunter gets the
-  // street address from the access-checked RPC.
-  const { exact: exactLocation } = useBountyExactLocation(
-    bounty?.id,
-    !!bounty && !!currentUserId && String(bounty.accepted_by ?? '') === String(currentUserId)
-  );
-  const locationText =
-    formatExactAddress(exactLocation) || (bounty ? formatPublicLocation(bounty) : null);
-
   const routeBountyId = React.useMemo(() => {
     const raw = Array.isArray(bountyId) ? bountyId[0] : bountyId;
     return raw && String(raw).trim().length > 0 ? String(raw) : null;
@@ -108,6 +100,20 @@ export default function HunterWorkInProgressScreen() {
   // what this screen says; the loaders below still guard who may see it.
   const { session } = useAuthContext();
   const lifecycle = useBountyLifecycle(routeBountyId, session?.user?.id ?? currentUserId ?? null);
+  // "Add details" can change the job after hiring; the lifecycle hears about it.
+  const bounty = React.useMemo(
+    () => withLiveDetails(loadedBounty, lifecycle.bounty),
+    [loadedBounty, lifecycle.bounty]
+  );
+  // bounty.location is only a "City, ST" label; the accepted hunter gets the
+  // street address from the access-checked RPC.
+  const { exact: exactLocation } = useBountyExactLocation(
+    bounty?.id,
+    !!bounty && !!currentUserId && String(bounty.accepted_by ?? '') === String(currentUserId),
+    lifecycle.bounty?.updated_at
+  );
+  const locationText =
+    formatExactAddress(exactLocation) || (bounty ? formatPublicLocation(bounty) : null);
   const worksBothSides = useWorksBothSides(currentUserId);
   const jobConversation = useJobConversation({
     viewerId: currentUserId,

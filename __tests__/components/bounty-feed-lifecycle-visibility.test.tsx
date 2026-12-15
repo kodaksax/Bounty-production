@@ -410,7 +410,9 @@ describe('BountyFeed lifecycle visibility', () => {
 
     // The acceptance was withdrawn: the authoritative state is open again, so
     // the local suppression must be lifted rather than outliving the backend.
-    emitRealtime('UPDATE', { new: { id: '2', title: 'Claimed then released', status: 'open' } });
+    emitRealtime('UPDATE', {
+      new: { id: '2', title: 'Claimed then released', description: 'A job', status: 'open' },
+    });
     act(() => {
       ref.current.refresh();
     });

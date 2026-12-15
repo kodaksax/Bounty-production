@@ -53,6 +53,7 @@ it('never shows a raw PostgREST message', async () => {
     message: 'new row violates row-level security policy for table "bounties"',
   });
   renderModal(onSave);
+  fireEvent.changeText(screen.getByDisplayValue('40'), '80');
   fireEvent.press(screen.getByText('Save Changes'));
   await waitFor(() => expect(screen.getByText('You can only change bounties you posted.')).toBeTruthy());
   expect(screen.queryByText(/row-level security/)).toBeNull();

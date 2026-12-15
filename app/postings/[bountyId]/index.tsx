@@ -168,7 +168,7 @@ export default function BountyDashboard() {
   } = useBountyLifecycle(routeBountyId, currentUserId);
 
   // Poster sees their own exact address; bounty.location is only the public label.
-  const { exact: exactLocation } = useBountyExactLocation(bounty?.id, role === 'poster');
+  const { exact: exactLocation } = useBountyExactLocation(bounty?.id, role === 'poster', bounty?.updated_at);
   const locationText = formatExactAddress(exactLocation) || (bounty ? formatPublicLocation(bounty) : null);
 
   const [isRefreshing, setIsRefreshing] = useState(false);
