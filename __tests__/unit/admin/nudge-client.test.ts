@@ -168,17 +168,17 @@ describe('which Today rows get which nudge', () => {
     // Unanswered past 48h: no userId, so who asked decides who to nudge.
     [
       'B5',
-      { posterId: P, helperId: H, userId: null, waitingOn: 'admin', facts: { requested_by: 'poster' } },
+      { posterId: P, helperId: H, userId: null, waitingOn: 'admin' as const, facts: { requested_by: 'poster' } },
       [{ userId: H, role: 'helper', preferred: 'cancel_request' }],
     ],
     [
       'B5',
-      { posterId: P, helperId: H, userId: null, waitingOn: 'admin', facts: { requested_by: 'helper' } },
+      { posterId: P, helperId: H, userId: null, waitingOn: 'admin' as const, facts: { requested_by: 'helper' } },
       [{ userId: P, role: 'poster', preferred: 'cancel_request' }],
     ],
     [
       'B5',
-      { posterId: P, helperId: H, userId: null, waitingOn: 'admin', facts: { requested_by: 'unknown' } },
+      { posterId: P, helperId: H, userId: null, waitingOn: 'admin' as const, facts: { requested_by: 'unknown' } },
       [
         { userId: P, role: 'poster', preferred: 'cancel_request' },
         { userId: H, role: 'helper', preferred: 'cancel_request' },
