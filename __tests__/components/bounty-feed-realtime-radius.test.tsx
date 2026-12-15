@@ -776,7 +776,7 @@ describe('BountyFeed realtime INSERT under a radius', () => {
       act(() => subscribeCallbacks.forEach(cb => cb('SUBSCRIBED')));
       expect(queryByTestId('skeleton')).toBeNull();
       await act(async () => {});
-      expect(searchBountiesNearby.mock.calls.at(-1)[0]).toMatchObject({ offset: 0, limit: 2 * PAGE_SIZE });
+      expect(searchBountiesNearby.mock.lastCall[0]).toMatchObject({ offset: 0, limit: 2 * PAGE_SIZE });
       expect(titles(queryAllByTestId)).toHaveLength(2 * PAGE_SIZE);
       expect(mockMounts).toHaveLength(mounted);
       expect(accents(queryAllByTestId)).toBe(0);
@@ -795,7 +795,7 @@ describe('BountyFeed realtime INSERT under a radius', () => {
 
   describe('edits made on another device', () => {
     const at = (second: number) => `2026-12-15T18:00:${String(second).padStart(2, '0')}.000001+00:00`;
-    const row = (over: Record<string, unknown> = {}) =>
+    const row = (over: Record<string, unknown> = {}): Record<string, any> =>
       nearbyRow({
         poster_id: 'poster-1',
         username: 'dana',
