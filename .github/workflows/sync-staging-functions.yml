@@ -1,0 +1,93 @@
+name: Sync staging edge functions
+
+# deploy-edge-functions.yml deploys to production only, so staging fell two to
+# three months behind (found 2026-12-14: payments, wallet, connect and more).
+# This keeps staging equal to main.
+#
+#   push to main   deploys every function whose DEPLOYED source or verify_jwt
+#                  differs from main, not only the ones in the push
+#   daily          reports drift and fails, deploys nothing
+#   manual         report, or deploy all or some
+#
+# A separate workflow on purpose: the production workflow diffs from its own last
+# successful run, which a failing staging job would disturb.
+#
+# To test a PR branch's function on staging without it being overwritten, list it
+# in the repository variable STAGING_HOLD_FUNCTIONS (space-separated), and remove
+# it when done.
+#
+# Secrets: SUPABASE_ACCESS_TOKEN (must be able to reach the staging project) and
+# STAGING_DATABASE_URL. Both already exist for other workflows.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'supabase/functions/**'
+      - 'supabase/config.toml'
+      # Imported by process-notification and bounty-ranking.
+      - 'lib/matching/**'
+      - 'lib/ranking/**'
+  schedule:
+    - cron: '41 9 * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'report = change nothing; deploy = make staging match main'
+        type: choice
+        options: [report, deploy]
+        default: report
+      functions:
+        description: 'Space-separated function names (blank = all)'
+        required: false
+        default: ''
+
+concurrency:
+  group: sync-staging-functions
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    name: Staging matches main
+    # Staging follows main. A manual run from another branch would deploy that
+    # branch over everyone's staging.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.x
+
+      - name: Setup Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: 2.93.1 # same pin as deploy-edge-functions.yml
+
+      - name: Staging has main's migrations
+        env:
+          DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
+          NODE_PATH: ${{ runner.temp }}/pg/node_modules
+        run: |
+          npm install --prefix "$RUNNER_TEMP/pg" --no-audit --no-fund pg@8
+          node scripts/check-staging-migrations.js
+
+      - name: Compare with main, and deploy what differs
+        # A report is still useful when a migration is missing; a deploy is not safe.
+        if: success() || (failure() && (github.event_name == 'schedule' || inputs.mode == 'report'))
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_BIN: supabase
+          STAGING_HOLD_FUNCTIONS: ${{ vars.STAGING_HOLD_FUNCTIONS }}
+          MODE: ${{ github.event_name == 'push' && 'deploy' || inputs.mode || 'report' }}
+          # Through env, never pasted into the script.
+          REQUESTED: ${{ inputs.functions }}
+        run: |
+          read -ra fns <<< "$REQUESTED"
+          if [ "$MODE" = "deploy" ]; then fns+=(--deploy); fi
+          node scripts/sync-staging-functions.mjs "${fns[@]}"
