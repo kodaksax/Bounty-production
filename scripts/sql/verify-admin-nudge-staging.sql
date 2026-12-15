@@ -170,6 +170,26 @@ SELECT pg_temp.try('history', format('SELECT public.admin_nudge_history(%L::uuid
   (SELECT array_agg(id) FROM seed_ids WHERE k LIKE 'b\_%')));
 RESET ROLE;
 
+-- A pending submission on a job that is no longer in progress is not work to
+-- review. Put the status back before the later asserts.
+DO $$
+DECLARE
+  v_job    uuid := (SELECT id FROM seed_ids WHERE k = 'b_review');
+  v_poster uuid := (SELECT id FROM seed_ids WHERE k = 'poster');
+  v_c      jsonb;
+BEGIN
+  BEGIN
+    UPDATE public.bounties SET status = 'cancelled' WHERE id = v_job;
+    v_c := public.fn_admin_nudge_compose(v_job, v_poster, 'poster_review_waiting');
+    IF (v_c ->> 'eligible')::boolean OR v_c ->> 'refusal' <> 'This job isn''t in progress now.' THEN
+      RAISE EXCEPTION 'FAIL dead job still offers the review reminder: %', v_c;
+    END IF;
+    RAISE EXCEPTION 'undo_status' USING ERRCODE = 'P0099';
+  EXCEPTION WHEN SQLSTATE 'P0099' THEN
+    RAISE NOTICE 'PASS review reminder refused on a job that is not in progress';
+  END;
+END $$;
+
 -- The 24h window ends: age the b_none nudge to 25h and send again.
 UPDATE public.admin_nudges SET created_at = now() - interval '25 hours'
  WHERE bounty_id = (SELECT id FROM seed_ids WHERE k = 'b_none');

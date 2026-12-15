@@ -36,9 +36,10 @@
 --                  48h, then on an admin.
 --   B6 [today]     zombie listing: open 14+ days, poster not seen for 7+ days.
 --   B7 [this_week] open 5+ days with no offers (and not already in B6).
---   B8 [this_week] hired, marked completed or approved, not honor, no
---                  completed v1 release and no v2 stripe_transfer_id: the
---                  payment cannot be verified. Dead jobs are B1 instead.
+--   B8 [this_week] hired, marked completed or approved, not honor, and
+--                  fn_admin_bounty_facts().paid is false: the payment cannot be
+--                  verified. After 20261211200000, paid means release proof, so
+--                  an unconfirmed or reversed transfer counts. Dead jobs are B1.
 --   B9 [watch]     contradictions: completed / in progress with no helper,
 --                  helper is the poster, open with a helper set, pending
 --                  offers on a job that is no longer open.
@@ -410,7 +411,7 @@ BEGIN
                b.title, f.cls, 'admin' AS waiting_on,
                COALESCE(f.approved_at, b.completed_at AT TIME ZONE 'UTC', b.updated_at) AS since,
                NULL::timestamptz AS due_at, b.amount, NULL::integer AS item_count,
-               format('%s, but no release or Stripe transfer is recorded',
+               format('%s, but the release isn''t proven',
                       CASE WHEN f.status = 'completed' THEN 'Marked completed' ELSE 'Work approved' END) AS reason,
                'Open the job and check where the helper''s payment went.' AS suggested_action,
                NULL::text AS queue,

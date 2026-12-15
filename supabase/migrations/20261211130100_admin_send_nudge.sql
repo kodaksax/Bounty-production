@@ -30,7 +30,7 @@
 --   poster_unopened_offers  [poster]  open, unhired, >=1 pending offer the
 --                                     poster never opened
 --   poster_no_offers        [poster]  open, no offers at all
---   poster_review_waiting   [poster]  a submission is pending review
+--   poster_review_waiting   [poster]  in progress, a submission pending review
 --   helper_silent           [helper]  in progress, no submission pending
 --   cancel_request          [poster or helper] a request to cancel is pending
 --                                     and this person has to answer it
@@ -183,6 +183,8 @@ BEGIN
   ELSIF p_template = 'poster_review_waiting' THEN
     IF v_role <> 'poster' THEN
       v_refusal := 'This reminder is for the poster.';
+    ELSIF v_b.status::text <> 'in_progress' THEN
+      v_refusal := 'This job isn''t in progress now.';
     ELSIF NOT EXISTS (SELECT 1 FROM public.completion_submissions cs
                        WHERE cs.bounty_id = p_bounty_id AND cs.status = 'pending') THEN
       v_refusal := 'Nothing is waiting for the poster to review on this job.';

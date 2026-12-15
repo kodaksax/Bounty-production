@@ -10,6 +10,7 @@ import {
   escrowHoldReasonLabel,
   financialStatusMeta,
   isCompletedButUnverified,
+  releaseProofLabel,
 } from '../../../lib/admin/commandCenterClient';
 import { ROUTES } from '../../../lib/routes';
 import type { AdminBountyFinancialSummary } from '../../../lib/types-admin';
@@ -20,11 +21,14 @@ export function MoneyTab({
   bountyId,
   caseFile,
   financial,
+  financialFailed = false,
 }: {
   bountyId: string;
   caseFile: AdminBountyCase | 'failed' | null;
   /** admin_bounty_detail's summary: carries the admin adjustments (FIN-02). */
   financial: AdminBountyFinancialSummary | null;
+  /** True when that read failed, so release proof is unknown rather than "No". */
+  financialFailed?: boolean;
 }) {
   const { theme } = useAppTheme();
   const router = useRouter();
@@ -46,7 +50,7 @@ export function MoneyTab({
                 <AdminBadge
                   label={financialStatusMeta(money.financialStatus).label}
                   tone={financialStatusMeta(money.financialStatus).tone}
-                  icon={money.stripeConfirmed ? 'verified' : 'hourglass-empty'}
+                  icon={financial?.releaseVerified ? 'verified' : 'hourglass-empty'}
                 />
                 {caseFile && caseFile !== 'failed' ? (
                   <AdminBadge label={PAYMENT_TYPE_LABELS[caseFile.paymentType]} tone="info" />
@@ -73,22 +77,45 @@ export function MoneyTab({
               ) : null}
               <AdminRow label="Pending ledger rows" value={money.pendingLedgerCount} icon="hourglass-empty" />
               <AdminRow
-                label="Stripe confirmed"
-                value={money.stripeConfirmed ? `Yes · ${money.webhookEvents} webhook event${money.webhookEvents === 1 ? '' : 's'}` : 'No'}
+                label="Stripe webhook events"
+                value={`${money.webhookEvents} (payments and transfers)`}
                 icon="bolt"
-                last
               />
+              {/* FIN-05: proof comes from fn_bounty_release_proof(), never from
+                  a funding webhook. Unknown is not "No". */}
+              <AdminRow
+                label="Release proven"
+                value={
+                  financial ? releaseProofLabel(financial) : financialFailed ? "Couldn't check" : 'Checking…'
+                }
+                icon="verified"
+                last={financial?.helperCashedOut === undefined}
+              />
+              {financial?.helperCashedOut !== undefined ? (
+                <AdminRow
+                  label="Helper cashed out"
+                  value={
+                    financial.helperCashedOut
+                      ? 'Yes · a payout reached their bank after this release'
+                      : 'Not yet'
+                  }
+                  icon="account-balance"
+                  last
+                />
+              ) : null}
             </AdminPanel>
             {(financial?.adjustments ?? []).map((a) => (
               <Text key={a.transactionId} style={{ fontSize: 13, color: theme.textSecondary, lineHeight: 18, marginBottom: 4 }}>
-                {`${a.amount < 0 ? '−' : '+'}${formatMoney(Math.abs(a.amount))}${a.username ? ` @${a.username}` : ''}: ${
-                  a.reason ?? 'no reason recorded'
-                }`}
+                {`${a.amount < 0 ? '−' : '+'}${formatMoney(Math.abs(a.amount))} (${adjustmentPartyLabel(
+                  a.userId,
+                  financial
+                )}${a.username ? ` @${a.username}` : ''}): ${a.reason ?? 'no reason recorded'}`}
               </Text>
             ))}
             {financial && isCompletedButUnverified(financial) ? (
               <CaseNote icon="warning-amber">
-                Completed, but no signature-verified Stripe event confirms this job&apos;s money moved.
+                Completed, but the release isn&apos;t proven: no completed wallet release, and no transfer Stripe
+                confirmed and hasn&apos;t reversed.
               </CaseNote>
             ) : null}
           </>
@@ -105,7 +132,11 @@ export function MoneyTab({
                 value={[
                   formatDateTime(p.createdAt),
                   p.charged ? 'charged' : 'not charged',
-                  p.transferred ? 'sent to helper' : null,
+                  p.transferred
+                    ? p.status === 'failed'
+                      ? 'transfer reversed or failed'
+                      : 'sent to helper'
+                    : null,
                   p.refunded ? 'refunded' : null,
                   p.fee != null ? `fee ${formatMoney(p.fee)}` : null,
                 ]
@@ -137,4 +168,13 @@ export function MoneyTab({
       </AdminSection>
     </View>
   );
+}
+
+function adjustmentPartyLabel(
+  userId: string | undefined,
+  financial: Pick<AdminBountyFinancialSummary, 'posterId' | 'hunterId'> | null
+): string {
+  if (userId && userId === financial?.posterId) return 'poster';
+  if (userId && userId === financial?.hunterId) return 'helper';
+  return 'other user';
 }

@@ -305,11 +305,20 @@ export function nudgeTargetsForItem(item: AttentionItem): NudgeTarget[] {
     case 'B4':
       return item.helperId ? [{ userId: item.helperId, role: 'helper', preferred: 'helper_silent' }] : [];
     case 'B5': {
-      // The person who has to answer. After 48h the row waits on us, but the
-      // other side still hasn't answered.
-      const who = item.userId ?? (item.waitingOn === 'helper' ? item.helperId : poster);
-      if (!who) return [];
-      return [{ userId: who, role: who === poster ? 'poster' : 'helper', preferred: 'cancel_request' }];
+      // The person who has to answer. After 48h the row waits on us (no userId),
+      // so it comes from who asked: the other side still hasn't answered. When
+      // that is unknown, offer both and let the server refuse the wrong one.
+      const askedBy = item.facts.requested_by;
+      const posterTarget: NudgeTarget[] = poster
+        ? [{ userId: poster, role: 'poster', preferred: 'cancel_request' }]
+        : [];
+      const helperTarget: NudgeTarget[] = item.helperId
+        ? [{ userId: item.helperId, role: 'helper', preferred: 'cancel_request' }]
+        : [];
+      if (item.userId) return item.userId === poster ? posterTarget : helperTarget;
+      if (askedBy === 'poster') return helperTarget;
+      if (askedBy === 'helper') return posterTarget;
+      return [...posterTarget, ...helperTarget];
     }
     case 'B6':
       return poster ? [{ userId: poster, role: 'poster', preferred: null }] : [];

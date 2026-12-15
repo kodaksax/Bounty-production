@@ -277,17 +277,24 @@ export default function AdminDashboard() {
   const [windowId, setWindowId] = useState<OverviewWindowId>('30d');
   const { overview, funnel, isLoading, isRefreshing, error, funnelError, refetch } =
     useAdminOverview(windowId);
+  const today = useNeedsAttention('external');
   const { preferences } = useAdminPreferences();
+
+  // Pull and auto-refresh cover the Today line as well as the overview.
+  const refreshAll = () => {
+    void refetch();
+    void today.refetch();
+  };
 
   // Auto-refresh is an operator preference (Settings -> Console preferences).
   // 0 disables it. The ref keeps the interval from being torn down and rebuilt
   // on every render just because `refetch` changed identity.
-  const refetchRef = useRef(refetch);
-  refetchRef.current = refetch;
+  const refetchRef = useRef(refreshAll);
+  refetchRef.current = refreshAll;
   useEffect(() => {
     const seconds = preferences.autoRefreshSeconds;
     if (!seconds) return;
-    const timer = setInterval(() => void refetchRef.current(), seconds * 1000);
+    const timer = setInterval(() => refetchRef.current(), seconds * 1000);
     return () => clearInterval(timer);
   }, [preferences.autoRefreshSeconds]);
 
@@ -339,7 +346,7 @@ export default function AdminDashboard() {
         style={styles.scroll}
         contentContainerStyle={{ padding: theme.spacing.lg, paddingBottom: 48 }}
         refreshControl={
-          <RefreshControl refreshing={isRefreshing} onRefresh={refetch} tintColor={theme.primary} />
+          <RefreshControl refreshing={isRefreshing} onRefresh={refreshAll} tintColor={theme.primary} />
         }
       >
         {isLoading && !overview ? (
@@ -348,7 +355,7 @@ export default function AdminDashboard() {
           <>
             {/* ── Today inbox ─────────────────────────────────────────── */}
             <AdminSection title="Today" subtitle="Waiting on someone now · external accounts">
-              <TodaySummary onOpen={() => go(ROUTES.ADMIN.TODAY)} />
+              <TodaySummary inbox={today} onOpen={() => go(ROUTES.ADMIN.TODAY)} />
             </AdminSection>
 
             {/* ── Needs attention ─────────────────────────────────────── */}
@@ -501,9 +508,15 @@ export default function AdminDashboard() {
  * One line per urgency group from admin_needs_attention(). A failed source is
  * named, never folded into a lower number.
  */
-function TodaySummary({ onOpen }: { onOpen: () => void }) {
+function TodaySummary({
+  inbox,
+  onOpen,
+}: {
+  inbox: ReturnType<typeof useNeedsAttention>;
+  onOpen: () => void;
+}) {
   const { theme } = useAppTheme();
-  const { data, error, isLoading } = useNeedsAttention('external');
+  const { data, error, isLoading } = inbox;
   const groups = data ? groupByUrgency(data.items) : [];
   const failed = data ? failedSources(data.sources) : [];
   const byUrgency = Object.fromEntries(groups.map((g) => [g.urgency, g.items.length]));

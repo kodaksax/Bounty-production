@@ -34,6 +34,8 @@ export type OfferOutcome =
   | 'expired'
   | 'closed_poster_absent'
   | 'closed_job_closed'
+  | 'closed_job_deleted'
+  | 'closed_helper_cancelled'
   | 'closed_unknown_reason'
   | 'past_expiry_still_open'
   | 'waiting';
@@ -296,6 +298,8 @@ export const OFFER_OUTCOME_LABELS: Record<OfferOutcome, string> = {
   expired: 'Closed: no answer in time',
   closed_poster_absent: 'Closed: poster away',
   closed_job_closed: 'Closed: job closed',
+  closed_job_deleted: 'Closed: poster deleted the job',
+  closed_helper_cancelled: 'Closed: helper cancelled',
   closed_unknown_reason: 'Closed (no reason recorded)',
   past_expiry_still_open: 'Past its expiry, still open',
   waiting: 'Waiting for the poster',
@@ -347,6 +351,16 @@ function idCheck(raw: any): IdCheckState | null {
     avatar_url: raw.avatar ?? undefined,
     bio: raw.about ?? undefined,
   });
+}
+
+// Rejection sources newer than admin_bounty_case(), which reports them as
+// 'closed_unknown_reason' (20261211170100, 20261210130000).
+function offerOutcome(o: any): OfferOutcome {
+  const outcome = (o.outcome ?? 'waiting') as OfferOutcome;
+  if (outcome !== 'closed_unknown_reason') return outcome;
+  if (o.rejection_source === 'poster_deleted') return 'closed_job_deleted';
+  if (o.rejection_source === 'system_hunter_cancelled') return 'closed_helper_cancelled';
+  return outcome;
 }
 
 function person(raw: any): CasePerson | null {
@@ -466,7 +480,7 @@ export function mapBountyCase(raw: any): AdminBountyCase | AdminDeletedBountyCas
         acceptedAt: str(o.accepted_at),
         rejectedAt: str(o.rejected_at),
         expiresAt: str(o.expires_at),
-        outcome: (o.outcome ?? 'waiting') as OfferOutcome,
+        outcome: offerOutcome(o),
       }))
     ),
     offerPolicy: {

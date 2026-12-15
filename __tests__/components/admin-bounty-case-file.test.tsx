@@ -13,12 +13,13 @@ const mockFetchDetail = jest.fn();
 const mockFetchCase = jest.fn();
 const mockFetchComms = jest.fn();
 const mockFetchTimeline = jest.fn();
+const mockPush = jest.fn();
 let mockParams: Record<string, string> = { id: 'bounty-1' };
 
 jest.mock('expo-router', () => {
   const { useEffect } = jest.requireActual('react');
   return {
-    useRouter: () => ({ push: jest.fn(), replace: jest.fn(), back: jest.fn(), setParams: jest.fn() }),
+    useRouter: () => ({ push: mockPush, replace: jest.fn(), back: jest.fn(), setParams: jest.fn() }),
     useLocalSearchParams: () => mockParams,
     useFocusEffect: (cb: () => void) => {
       useEffect(() => cb(), [cb]);
@@ -60,6 +61,8 @@ jest.mock('../../lib/admin/bountyCaseClient', () => ({
 import AdminBountyDetailRoute from '../../app/admin/bounty/[id]/index';
 import { AdminSheetProvider } from '../../components/admin/ConfirmSheet';
 import { mapBountyCase, mapBountyCommunications } from '../../lib/admin/bountyCaseClient';
+import { mapFinancialSummary } from '../../lib/admin/commandCenterClient';
+import { ROUTES } from '../../lib/routes';
 
 function Screen() {
   return (
@@ -166,6 +169,68 @@ describe('Admin bounty case file', () => {
     const before = screen.getAllByText(/break-glass decision/).length;
     fireEvent.press(read);
     expect(screen.getAllByText(/break-glass decision/).length).toBe(before + 1);
+  });
+
+  it('Money: proves a wallet release and names whose balance an adjustment hit', async () => {
+    mockParams = { id: 'bounty-1', tab: 'money' };
+    mockFetchDetail.mockResolvedValue({
+      financial: mapFinancialSummary({
+        bounty_id: 'bounty-1',
+        marketplace_status: 'completed',
+        financial_status: 'released_verified',
+        release_verified: true,
+        release_proof: 'wallet_release',
+        helper_cashed_out: false,
+        poster_id: 'poster-1',
+        hunter_id: 'helper-1',
+        adjustments: [{ transaction_id: 't1', user_id: 'helper-1', amount: -20, reason: 'clawback' }],
+      }),
+    });
+    const screen = render(<Screen />);
+    await waitFor(() => expect(screen.getByText('Yes · wallet release (credited in the app)')).toBeTruthy());
+    expect(screen.getByText('Helper cashed out')).toBeTruthy();
+    expect(screen.getByText(/\(helper\): clawback/)).toBeTruthy();
+    expect(screen.queryByText(/release isn't proven/)).toBeNull();
+  });
+
+  it("Money: an unread release proof says so, never \"No\"", async () => {
+    mockParams = { id: 'bounty-1', tab: 'money' };
+    mockFetchDetail.mockRejectedValue(new Error('rpc down'));
+    const screen = render(<Screen />);
+    await waitFor(() => expect(screen.getByText("Couldn't check")).toBeTruthy());
+    expect(screen.queryByText('No')).toBeNull();
+  });
+
+  it('shows open reports and flags, and opens a review item where it can be resolved', async () => {
+    mockFetchDetail.mockResolvedValue({
+      financial: null,
+      moderation: { reports: 2, reportsOpen: 1, disputes: 0, warnings: 1, suspiciousReasons: ['off_platform_payment'] },
+    });
+    const screen = render(<Screen />);
+    await waitFor(() => expect(screen.getByText('Moderation')).toBeTruthy());
+    expect(screen.getByText('1 open of 2')).toBeTruthy();
+    fireEvent.press(screen.getByText(/Review: review overdue/));
+    expect(mockPush).toHaveBeenCalledWith(ROUTES.ADMIN.REVIEW_ACTIONS);
+  });
+
+  it('labels offers closed by a poster delete or a helper cancel', () => {
+    const closed = (rejection_source: string) => ({
+      ...OFFER(1),
+      status: 'rejected',
+      rejection_source,
+      outcome: 'closed_unknown_reason',
+    });
+    const mapped = mapBountyCase({
+      found: true,
+      deleted: false,
+      bounty: { id: 'bounty-1' },
+      offers: [closed('poster_deleted'), closed('system_hunter_cancelled'), closed('something_new')],
+    }) as { offers: { outcome: string }[] };
+    expect(mapped.offers.map((o) => o.outcome)).toEqual([
+      'closed_job_deleted',
+      'closed_helper_cancelled',
+      'closed_unknown_reason',
+    ]);
   });
 
   it('opens a hard-deleted job read-only instead of "not found"', async () => {

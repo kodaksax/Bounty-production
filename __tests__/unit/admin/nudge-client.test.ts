@@ -165,6 +165,25 @@ describe('which Today rows get which nudge', () => {
     ['B4', { posterId: P, helperId: H, userId: H }, [{ userId: H, role: 'helper', preferred: 'helper_silent' }]],
     ['B5', { posterId: P, helperId: H, userId: P }, [{ userId: P, role: 'poster', preferred: 'cancel_request' }]],
     ['B5', { posterId: P, helperId: H, userId: H }, [{ userId: H, role: 'helper', preferred: 'cancel_request' }]],
+    // Unanswered past 48h: no userId, so who asked decides who to nudge.
+    [
+      'B5',
+      { posterId: P, helperId: H, userId: null, waitingOn: 'admin', facts: { requested_by: 'poster' } },
+      [{ userId: H, role: 'helper', preferred: 'cancel_request' }],
+    ],
+    [
+      'B5',
+      { posterId: P, helperId: H, userId: null, waitingOn: 'admin', facts: { requested_by: 'helper' } },
+      [{ userId: P, role: 'poster', preferred: 'cancel_request' }],
+    ],
+    [
+      'B5',
+      { posterId: P, helperId: H, userId: null, waitingOn: 'admin', facts: { requested_by: 'unknown' } },
+      [
+        { userId: P, role: 'poster', preferred: 'cancel_request' },
+        { userId: H, role: 'helper', preferred: 'cancel_request' },
+      ],
+    ],
     ['B6', { posterId: P }, [{ userId: P, role: 'poster', preferred: null }]],
     ['B7', { posterId: P, userId: null }, [{ userId: P, role: 'poster', preferred: 'poster_no_offers' }]],
   ])('%s %j', (bucket, over, expected) => {

@@ -152,7 +152,7 @@ export interface NudgeHistoryState {
 }
 
 /** Latest nudge per job and person for the jobs on screen. */
-export function useNudgeHistory(bountyIds: string[]): NudgeHistoryState {
+export function useNudgeHistory(bountyIds: string[], version?: unknown): NudgeHistoryState {
   const key = useMemo(() => [...new Set(bountyIds)].sort().join(','), [bountyIds]);
   const [records, setRecords] = useState<Map<string, NudgeRecord>>(new Map());
   const [failed, setFailed] = useState(false);
@@ -181,9 +181,10 @@ export function useNudgeHistory(bountyIds: string[]): NudgeHistoryState {
     }
   }, [key]);
 
+  // `version` is the inbox read the rows came from: a new one re-reads history.
   useEffect(() => {
     void refetch();
-  }, [refetch]);
+  }, [refetch, version]);
 
   return { records, failed, loaded, refetch };
 }

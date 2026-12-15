@@ -131,7 +131,7 @@ export function TodayInbox({
     () => items.filter((i) => nudgeTargetsForItem(i).length > 0).map((i) => i.bountyId as string),
     [items]
   );
-  const nudgeHistory = useNudgeHistory(nudgeBountyIds);
+  const nudgeHistory = useNudgeHistory(nudgeBountyIds, data);
   const refreshAll = useCallback(async () => {
     await Promise.all([refetch(), nudgeHistory.refetch()]);
   }, [refetch, nudgeHistory]);

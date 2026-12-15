@@ -3,6 +3,9 @@
 // Inside the RPC each source fails on its own and comes back as a source row;
 // this hook only handles the whole call failing. A refresh that fails while
 // rows are on screen keeps them and reports the error.
+// Returning to a screen re-reads quietly, so a job settled or nudged from a row
+// does not stay listed until someone pulls.
+import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AdminMetricClass } from '../lib/admin/adminOverviewClient';
 import { needsAttentionClient, type NeedsAttention } from '../lib/admin/needsAttentionClient';
@@ -23,10 +26,10 @@ export function useNeedsAttention(cls: AdminMetricClass = 'external'): UseNeedsA
   const seq = useRef(0);
 
   const load = useCallback(
-    async (mode: 'initial' | 'refresh') => {
+    async (mode: 'initial' | 'refresh' | 'silent') => {
       const ticket = ++seq.current;
       if (mode === 'refresh') setIsRefreshing(true);
-      else setIsLoading(true);
+      else if (mode === 'initial') setIsLoading(true);
       try {
         const next = await needsAttentionClient.fetch(cls);
         if (ticket !== seq.current) return;
@@ -50,6 +53,15 @@ export function useNeedsAttention(cls: AdminMetricClass = 'external'): UseNeedsA
     setData(null);
     void load('initial');
   }, [load]);
+
+  // The first focus is the mount, which the effect above already reads.
+  const focused = useRef(false);
+  useFocusEffect(
+    useCallback(() => {
+      if (focused.current) void load('silent');
+      focused.current = true;
+    }, [load])
+  );
 
   const refetch = useCallback(() => load('refresh'), [load]);
 

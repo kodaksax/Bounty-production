@@ -185,6 +185,8 @@ export default function AdminBountyDetailScreen() {
   const [parties, setParties] = useState<
     Pick<AdminCommandBountyDetail, 'poster' | 'hunter'> | 'failed' | null
   >(null);
+  // Reports, warnings and suspicious flags on this job (from the same read).
+  const [moderation, setModeration] = useState<AdminCommandBountyDetail['moderation'] | null>(null);
   // admin_bounty_case(): stage, offers, work, money, and deleted-job rebuild.
   const [caseLoad, setCaseLoad] = useState<CaseLoad>({ state: 'loading' });
   const [isLoading, setIsLoading] = useState(true);
@@ -251,6 +253,7 @@ export default function AdminBountyDetailScreen() {
               if (!isCurrent()) return;
               setFinancial(detail?.financial ?? null);
               setParties({ poster: detail?.poster, hunter: detail?.hunter });
+              setModeration(detail?.moderation ?? null);
             })
             .catch(() => {
               if (!isCurrent() || silent) return;
@@ -582,7 +585,12 @@ export default function AdminBountyDetailScreen() {
         {tab === 'offers' ? (live ? <OffersTab caseFile={live} /> : <CaseUnavailable load={caseLoad} />) : null}
         {tab === 'work' ? (live ? <WorkTab caseFile={live} /> : <CaseUnavailable load={caseLoad} />) : null}
         {tab === 'messages' ? <MessagesTab bountyId={bounty.id} /> : null}
-        {tab === 'money' ? <MoneyTab bountyId={bounty.id} caseFile={caseForHeader} financial={financial} /> : null}
+        {tab === 'money' ? <MoneyTab
+            bountyId={bounty.id}
+            caseFile={caseForHeader}
+            financial={financial}
+            financialFailed={parties === 'failed'}
+          /> : null}
         {tab === 'timeline' ? <TimelineTab bountyId={bounty.id} /> : null}
       </ScrollView>
     </AdminScreen>
@@ -730,6 +738,33 @@ export default function AdminBountyDetailScreen() {
           ) : null}
         </AdminSection>
 
+        {/* ── Moderation: shown only when there is something to see ──── */}
+        {parties === 'failed' ? (
+          <Text style={{ fontSize: 12, color: theme.warning, lineHeight: 18 }}>
+            Couldn&apos;t check reports and flags for this job.
+          </Text>
+        ) : null}
+        {moderation &&
+        (moderation.reports > 0 || moderation.warnings > 0 || moderation.suspiciousReasons.length > 0) ? (
+          <AdminSection title="Moderation">
+            <AdminPanel>
+              <AdminRow
+                label="Reports"
+                value={`${moderation.reportsOpen} open of ${moderation.reports}`}
+                icon="report"
+              />
+              <AdminRow label="Warnings issued" value={moderation.warnings} icon="warning" last />
+              {moderation.suspiciousReasons.length > 0 ? (
+                <View style={styles.statusRow}>
+                  {moderation.suspiciousReasons.map((reason) => (
+                    <AdminBadge key={reason} label={reason.replace(/_/g, ' ')} tone="warning" icon="flag" />
+                  ))}
+                </View>
+              ) : null}
+            </AdminPanel>
+          </AdminSection>
+        ) : null}
+
         {/* ── Disputes and review items ─────────────────────────────── */}
         <AdminSection title="Disputes and reviews">
           <AdminPanel style={{ paddingVertical: 0 }}>
@@ -763,7 +798,7 @@ export default function AdminBountyDetailScreen() {
                 detail={`${q.status.replace(/_/g, ' ')} · ${
                   q.dueAt ? `due ${formatDateTime(q.dueAt)}` : 'no due date set'
                 } · opened ${formatDateTime(q.openedAt)}`}
-                onPress={() => router.push(ROUTES.ADMIN.REVIEW_QUEUE as never)}
+                onPress={() => router.push(ROUTES.ADMIN.REVIEW_ACTIONS as never)}
                 last={i === (reviews?.length ?? 0) - 1}
               />
             ))}
