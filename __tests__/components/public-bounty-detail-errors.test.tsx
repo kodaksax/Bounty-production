@@ -30,6 +30,13 @@ jest.mock('../../hooks/use-auth-context', () => ({
 }));
 jest.mock('../../hooks/useAuthProfile', () => ({ useAuthProfile: () => ({ profile: null }) }));
 jest.mock('../../hooks/useNormalizedProfile', () => ({ useNormalizedProfile: () => ({ profile: null, loading: false }) }));
+// The page's live channel: no real socket in a test.
+const mockLive: { current: any } = { current: null };
+jest.mock('../../hooks/useRealtimeRefresh', () => ({
+  useRealtimeRefresh: (options: any) => {
+    mockLive.current = options;
+  },
+}));
 jest.mock('../../hooks/useSafeBack', () => ({ useSafeBack: () => jest.fn() }));
 jest.mock('../../hooks/useRequestExpiryPolicy', () => ({ useRequestExpiryPolicy: () => ({ expiryHours: 72 }) }));
 jest.mock('../../hooks/useApplyLocationGate', () => ({
@@ -113,6 +120,18 @@ describe('loading the job', () => {
     await renderPage();
     expect(mockGetById).toHaveBeenCalledWith('job-1', { throwOnError: true });
     expect(mockGetAll).toHaveBeenCalledWith(expect.objectContaining({ userId: 'helper-1', throwOnError: true }));
+  });
+
+  it('re-reads in place when the job changes on another device', async () => {
+    mockGetById.mockResolvedValue(job);
+    const utils = await renderPage();
+    expect(mockLive.current).toMatchObject({
+      enabled: true,
+      watch: [{ table: 'bounties', filter: 'id=eq.job-1' }],
+    });
+    mockGetById.mockResolvedValue({ ...job, title: 'Mow both lawns' });
+    await act(async () => mockLive.current.onChange());
+    expect(utils.getByText('Mow both lawns')).toBeTruthy();
   });
 
   it('a failed read offers "Try again", not "isn\'t available anymore"', async () => {

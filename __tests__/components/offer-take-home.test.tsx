@@ -14,6 +14,11 @@ import { FOCUS_POLICY } from '../../lib/constants/focus-policy';
 
 const mockProfile: { profile: { username: string } | null; loading: boolean } = { profile: null, loading: true };
 
+// Live updates have their own tests; unmocked, this opens a real socket.
+jest.mock('../../hooks/useRealtimeRefresh', () => ({
+  ...jest.requireActual('../../hooks/useRealtimeRefresh'),
+  useRealtimeRefresh: jest.fn(),
+}));
 jest.mock('@expo/vector-icons/MaterialIcons', () => () => null);
 jest.mock('../../components/ui/avatar', () => ({
   Avatar: ({ children }: { children?: React.ReactNode }) => children ?? null,

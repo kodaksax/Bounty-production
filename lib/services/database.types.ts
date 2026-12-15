@@ -13,7 +13,7 @@ export type Bounty = {
   location: string;
   // Optional ZIP code, saved as metadata so users with a matching profile
   // ZIP can eventually be matched/notified about this bounty.
-  zip_code?: string;
+  zip_code?: string | null;
   // Write-only: sent when posting/editing, always NULL when read back (the
   // trigger moves them to bounty_private_locations).
   latitude?: number | null;
@@ -28,6 +28,8 @@ export type Bounty = {
   timeline: string;
   skills_required: string;
   poster_id: string;
+  // Set by the server on every write: tells two copies of the row apart.
+  updated_at?: string | null;
   user_id?: string | null;  // Legacy column (NOT NULL in DB, but optional in API contract for backwards compatibility)
   created_at: string;
   status: BountyStatus;

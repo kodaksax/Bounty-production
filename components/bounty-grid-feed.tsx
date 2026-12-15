@@ -1,6 +1,6 @@
 "use client"
 
-import React, { useCallback, useEffect, useMemo, useRef } from "react"
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Animated, Dimensions, FlatList, ScrollView, StyleSheet, View } from "react-native"
 import type { FlatListProps } from "react-native"
 import { SPACING } from '../lib/constants/accessibility'
@@ -19,6 +19,10 @@ import {
 import { BountyFeaturedItem, FEATURED_CARD_HEIGHT } from './bounty-featured-item'
 import { buildGridRows, getBountyCategory, type GridRow } from './bounty-grid-rows'
 import { BountyGridItem, GRID_CARD_WIDTH } from './bounty-grid-item'
+import { LiveCard, type LiveCue } from './ui/live-motion'
+import { useHeldWhileDetailOpen } from '../hooks/useOpenBountyDetail'
+import type { LiveBounty } from '../lib/utils/live-bounty'
+import { distance, duration, easeOut } from '../lib/motion'
 
 // ── Category definitions ───────────────────────────────────────────────────
 // Keyed by label to match the categoryKey values produced by getBountyCategory
@@ -36,24 +40,32 @@ const CATEGORY_DEFS: Record<string, CategoryDef> = Object.fromEntries(
 
 // ── Animated row wrapper (staggered entrance) ──────────────────────────────
 
+/** Rows drawn within this of the first ones are the opening; later ones just appear. */
+const ENTRANCE_WINDOW_MS = 600
+
 interface AnimatedRowProps {
   index: number
+  /** Read once, on mount: a row scrolled back into the window must not replay. */
+  enter: boolean
   children: React.ReactNode
 }
 
-function AnimatedRow({ index, children }: AnimatedRowProps) {
-  const anim = useRef(new Animated.Value(0)).current
+function AnimatedRow({ index, enter, children }: AnimatedRowProps) {
+  const [entering] = useState(enter)
+  const [anim] = useState(() => new Animated.Value(entering ? 0 : 1))
 
   useEffect(() => {
+    if (!entering) return
     Animated.timing(anim, {
       toValue: 1,
-      duration: 380,
-      delay: Math.min(index, 6) * 65,
+      duration: duration.arrive,
+      delay: Math.min(index, 6) * 45,
+      easing: easeOut,
       useNativeDriver: true,
     }).start()
   }, [])
 
-  const translateY = anim.interpolate({ inputRange: [0, 1], outputRange: [22, 0] })
+  const translateY = anim.interpolate({ inputRange: [0, 1], outputRange: [distance.content, 0] })
 
   return (
     <Animated.View style={{ opacity: anim, transform: [{ translateY }] }}>
@@ -65,7 +77,9 @@ function AnimatedRow({ index, children }: AnimatedRowProps) {
 // ── Props ──────────────────────────────────────────────────────────────────
 
 interface BountyGridFeedProps {
-  bounties: Bounty[]
+  bounties: LiveBounty[]
+  /** The hunter asked for highest pay first, so a changed reward re-sorts at once. */
+  sortByHighestPay?: boolean
   bountyDistances: Map<string, number | null>
   listHeader?: React.ReactElement
   /** Forwarded to the underlying FlatList — the feed uses it to tint the
@@ -75,11 +89,31 @@ interface BountyGridFeedProps {
   /** Just-posted bounties, newest first: placed first under the carousel
    *  instead of in price order. See buildGridRows. */
   pinnedIds?: string[]
+  listRef?: React.Ref<FlatList>
+  /** What, if anything, a card should animate. See ui/live-motion. */
+  getCue?: (id: string | number) => LiveCue | undefined
+  reduceMotion?: boolean
+  /** Keep the rows being read still while rows above them change. */
+  holdPosition?: boolean
 }
+
+const HOLD_POSITION = { minIndexForVisible: 0 }
+const CARD_ACCENT = { borderRadius: 16 }
 
 // ── Component ──────────────────────────────────────────────────────────────
 
-export function BountyGridFeed({ bounties, bountyDistances, listHeader, onScroll, pinnedIds }: BountyGridFeedProps) {
+export function BountyGridFeed({
+  bounties,
+  sortByHighestPay = false,
+  bountyDistances,
+  listHeader,
+  onScroll,
+  pinnedIds,
+  listRef,
+  getCue,
+  reduceMotion = false,
+  holdPosition = false,
+}: BountyGridFeedProps) {
   const { theme } = useAppThemeContext()
   const s = useMemo(() => makeStyles(theme), [theme])
 
@@ -91,10 +125,30 @@ export function BountyGridFeed({ bounties, bountyDistances, listHeader, onScroll
     return m
   }, [bounties])
 
-  const rows = useMemo(
-    () => buildGridRows(bounties, completenessById, pinnedIds),
-    [bounties, completenessById, pinnedIds]
+  const liveRows = useMemo(
+    () => buildGridRows(bounties, completenessById, pinnedIds, sortByHighestPay),
+    [bounties, completenessById, pinnedIds, sortByHighestPay]
   )
+  // A card that changes rows is a new card, which would close its detail sheet.
+  const rows = useHeldWhileDetailOpen<GridRow[]>(liveRows, kept => {
+    const now = new Map(bounties.map(b => [String(b.id), b] as const))
+    const latest = (b: Bounty) => now.get(String(b.id)) ?? b
+    return kept.map(row =>
+      row.type === 'featuredCarousel'
+        ? { ...row, items: row.items.map(i => ({ ...i, item: latest(i.item) })) }
+        : { ...row, left: latest(row.left), right: row.right && latest(row.right) }
+    )
+  })
+
+  const openingRef = useRef(true)
+  const hasRows = rows.length > 0
+  useEffect(() => {
+    if (!hasRows) return
+    const t = setTimeout(() => {
+      openingRef.current = false
+    }, ENTRANCE_WINDOW_MS)
+    return () => clearTimeout(t)
+  }, [hasRows])
 
   const renderRow = useCallback(({ item, index }: { item: GridRow; index: number }) => {
     const incompleteProps = (b: Bounty) => {
@@ -104,6 +158,11 @@ export function BountyGridFeed({ bounties, bountyDistances, listHeader, onScroll
         : { incomplete: false, missingSummary: '' }
     }
     let content: React.ReactNode
+    // The rows make the grid's entrance, so a 'settle' cue has nothing to add.
+    const cueFor = (b: Bounty) => {
+      const cue = getCue?.(b.id)
+      return cue?.kind === 'settle' ? undefined : cue
+    }
 
     if (item.type === 'featuredCarousel') {
       content = (
@@ -116,7 +175,13 @@ export function BountyGridFeed({ bounties, bountyDistances, listHeader, onScroll
           {item.items.map(({ item: b, categoryKey }) => {
             const def = CATEGORY_DEFS[categoryKey]
             return (
-              <View key={String(b.id)} style={{ width: FEATURED_CARD_WIDTH, height: FEATURED_CARD_HEIGHT }}>
+              <LiveCard
+                key={String(b.id)}
+                cue={cueFor(b)}
+                reduceMotion={reduceMotion}
+                accentStyle={CARD_ACCENT}
+                style={{ width: FEATURED_CARD_WIDTH, height: FEATURED_CARD_HEIGHT }}
+              >
                 <BountyFeaturedItem
                   id={b.id}
                   title={b.title}
@@ -139,7 +204,7 @@ export function BountyGridFeed({ bounties, bountyDistances, listHeader, onScroll
                   duration_minutes={b.duration_minutes}
                   is_time_sensitive={b.is_time_sensitive}
                 />
-              </View>
+              </LiveCard>
             )
           })}
         </ScrollView>
@@ -150,51 +215,67 @@ export function BountyGridFeed({ bounties, bountyDistances, listHeader, onScroll
       const rightDef = item.rightCategoryKey ? CATEGORY_DEFS[item.rightCategoryKey] : null
       content = (
         <View style={s.pairRow}>
-          <BountyGridItem
-            id={left.id}
-            title={left.title}
-            username={left.username}
-            price={Number(left.amount)}
-            distance={bountyDistances.get(String(left.id)) ?? null}
-            location={formatPublicLocation(left) ?? undefined}
-            description={left.description}
-            isForHonor={Boolean(left.is_for_honor)}
-            user_id={left.user_id}
-            work_type={left.work_type}
-            poster_avatar={left.poster_avatar ?? undefined}
-            end_date={left.end_date ?? left.deadline}
-            attachments_json={left.attachments_json}
-            schedule_type={left.schedule_type}
-            start_date={left.start_date}
-            duration_minutes={left.duration_minutes}
-            is_time_sensitive={left.is_time_sensitive}
-            categoryColor={leftDef.color}
-            categoryLabel={leftDef.label}
-            {...incompleteProps(left)}
-          />
-          {right ? (
+          {/* Keyed by bounty, so a card keeps its own state (an open detail
+              sheet) instead of handing it to whichever bounty takes its slot. */}
+          <LiveCard
+            key={String(left.id)}
+            cue={cueFor(left)}
+            reduceMotion={reduceMotion}
+            accentStyle={CARD_ACCENT}
+          >
             <BountyGridItem
-              id={right.id}
-              title={right.title}
-              username={right.username}
-              price={Number(right.amount)}
-              distance={bountyDistances.get(String(right.id)) ?? null}
-              location={formatPublicLocation(right) ?? undefined}
-              description={right.description}
-              isForHonor={Boolean(right.is_for_honor)}
-              user_id={right.user_id}
-              work_type={right.work_type}
-              poster_avatar={right.poster_avatar ?? undefined}
-              end_date={right.end_date ?? right.deadline}
-              attachments_json={right.attachments_json}
-              schedule_type={right.schedule_type}
-              start_date={right.start_date}
-              duration_minutes={right.duration_minutes}
-              is_time_sensitive={right.is_time_sensitive}
-              categoryColor={rightDef?.color}
-              categoryLabel={rightDef?.label}
-              {...incompleteProps(right)}
+              id={left.id}
+              title={left.title}
+              username={left.username}
+              price={Number(left.amount)}
+              distance={bountyDistances.get(String(left.id)) ?? null}
+              location={formatPublicLocation(left) ?? undefined}
+              description={left.description}
+              isForHonor={Boolean(left.is_for_honor)}
+              user_id={left.user_id}
+              work_type={left.work_type}
+              poster_avatar={left.poster_avatar ?? undefined}
+              end_date={left.end_date ?? left.deadline}
+              attachments_json={left.attachments_json}
+              schedule_type={left.schedule_type}
+              start_date={left.start_date}
+              duration_minutes={left.duration_minutes}
+              is_time_sensitive={left.is_time_sensitive}
+              categoryColor={leftDef.color}
+              categoryLabel={leftDef.label}
+              {...incompleteProps(left)}
             />
+          </LiveCard>
+          {right ? (
+            <LiveCard
+              key={String(right.id)}
+              cue={cueFor(right)}
+              reduceMotion={reduceMotion}
+              accentStyle={CARD_ACCENT}
+            >
+              <BountyGridItem
+                id={right.id}
+                title={right.title}
+                username={right.username}
+                price={Number(right.amount)}
+                distance={bountyDistances.get(String(right.id)) ?? null}
+                location={formatPublicLocation(right) ?? undefined}
+                description={right.description}
+                isForHonor={Boolean(right.is_for_honor)}
+                user_id={right.user_id}
+                work_type={right.work_type}
+                poster_avatar={right.poster_avatar ?? undefined}
+                end_date={right.end_date ?? right.deadline}
+                attachments_json={right.attachments_json}
+                schedule_type={right.schedule_type}
+                start_date={right.start_date}
+                duration_minutes={right.duration_minutes}
+                is_time_sensitive={right.is_time_sensitive}
+                categoryColor={rightDef?.color}
+                categoryLabel={rightDef?.label}
+                {...incompleteProps(right)}
+              />
+            </LiveCard>
           ) : (
             <View style={{ width: GRID_CARD_WIDTH }} />
           )}
@@ -203,18 +284,18 @@ export function BountyGridFeed({ bounties, bountyDistances, listHeader, onScroll
     }
 
     return (
-      <AnimatedRow index={index}>
+      <AnimatedRow index={index} enter={openingRef.current && !reduceMotion}>
         {content}
       </AnimatedRow>
     )
-  }, [bountyDistances, s, completenessById])
+  }, [bountyDistances, s, completenessById, getCue, reduceMotion])
 
   return (
     <FlatList
       data={rows}
-      keyExtractor={(item, i) =>
-        item.type === 'featuredCarousel' ? 'featured-carousel' : `p-${i}`
-      }
+      ref={listRef}
+      keyExtractor={item => (item.type === 'featuredCarousel' ? 'featured-carousel' : item.key)}
+      maintainVisibleContentPosition={holdPosition ? HOLD_POSITION : undefined}
       renderItem={renderRow}
       contentContainerStyle={s.list}
       showsVerticalScrollIndicator={false}

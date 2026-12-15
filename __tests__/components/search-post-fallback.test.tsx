@@ -10,6 +10,11 @@
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 
 const mockStore = new Map<string, string>();
+// Live updates have their own tests; unmocked, this opens a real socket.
+jest.mock('../../hooks/useRealtimeRefresh', () => ({
+  ...jest.requireActual('../../hooks/useRealtimeRefresh'),
+  useRealtimeRefresh: jest.fn(),
+}));
 jest.mock('lib/storage', () => ({
   storage: {
     getItem: jest.fn(async (key: string) => mockStore.get(key) ?? null),

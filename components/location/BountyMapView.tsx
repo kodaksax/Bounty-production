@@ -13,6 +13,7 @@ import ClusteredMapView from 'react-native-map-clustering';
 import { Marker, type Region } from 'react-native-maps';
 import { isNativeMapAvailable, mapProvider } from '../../lib/config/maps';
 import { useLocation } from '../../app/hooks/useLocation';
+import { inFilter, useRealtimeRefresh } from '../../hooks/useRealtimeRefresh';
 import { consumeIsFirstBountyListViewOfSession } from '../../lib/analytics/sessionFlags';
 import { analyticsService } from '../../lib/services/analytics-service';
 import { authProfileService } from '../../lib/services/auth-profile-service';
@@ -108,8 +109,11 @@ function BountyMapViewInner({ category, height = '100%' }: BountyMapViewProps) {
   const [loadFailed, setLoadFailed] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    setIsLoading(true);
+  const loadSeqRef = useRef(0);
+  /** `quiet`: a pin changed while the map is open. No spinner, no analytics. */
+  const load = useCallback(async (quiet = false) => {
+    const seq = ++loadSeqRef.current;
+    if (!quiet) setIsLoading(true);
     try {
       const results = await searchBountiesNearby({
         latitude: userLocation?.latitude,
@@ -119,11 +123,13 @@ function BountyMapViewInner({ category, height = '100%' }: BountyMapViewProps) {
         limit: 100,
         throwOnError: true,
       });
+      if (seq !== loadSeqRef.current) return;
       setLoadFailed(false);
       const plottable = results.filter(
         b => b.approx_latitude != null && b.approx_longitude != null
       );
       setBounties(plottable);
+      if (quiet) return;
       analyticsService.trackEvent('bounty_list_viewed', {
         results_count: plottable.length,
         source: 'map',
@@ -137,19 +143,29 @@ function BountyMapViewInner({ category, height = '100%' }: BountyMapViewProps) {
         ...getDeviceServiceabilityContext(),
       });
     } catch (error) {
+      if (quiet || seq !== loadSeqRef.current) return;
       reportError(normalizeReadError(error, { operation: 'map.load', workflow: 'bounty' }), {
         screen: 'bounty_map',
         recovery: 'retry_offered',
       });
       setLoadFailed(true);
     } finally {
-      setIsLoading(false);
+      if (seq === loadSeqRef.current) setIsLoading(false);
     }
   }, [userLocation?.latitude, userLocation?.longitude, category, permission?.granted]);
 
   useEffect(() => {
     load();
   }, [load]);
+
+  // A job on the map may be edited, moved or taken while it is open.
+  const pinIdsFilter = inFilter('id', bounties.map(b => b.id).sort());
+  useRealtimeRefresh({
+    topic: 'bounty-map',
+    enabled: !!pinIdsFilter,
+    watch: pinIdsFilter ? [{ table: 'bounties', filter: pinIdsFilter }] : [],
+    onChange: () => void load(true),
+  });
 
   const initialRegion: Region = useMemo(() => {
     if (userLocation) {

@@ -50,10 +50,10 @@ describe('posting safety', () => {
 
   it('leaves ordinary task descriptions uncluttered and editable', async () => {
     const screen = setup();
+    const ordinary = `${bounty.description} Tools are provided.`;
+    fireEvent.changeText(screen.getByDisplayValue(bounty.description), ordinary);
     expect(screen.queryByText(trustSafetyStrings.posting)).toBeNull();
     fireEvent.press(screen.getByText('Save Changes'));
-    await waitFor(() => expect(screen.onSave).toHaveBeenCalledWith(
-      expect.objectContaining({ description: bounty.description, amount: 40 }),
-    ));
+    await waitFor(() => expect(screen.onSave).toHaveBeenCalledWith({ description: ordinary }));
   });
 });

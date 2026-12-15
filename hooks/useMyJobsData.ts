@@ -23,10 +23,9 @@ import { buildMyJobs } from '../lib/my-jobs/build-my-jobs'
 import { fetchLastPersonMessages } from '../lib/services/last-person-message'
 import { fetchPublicNames } from '../lib/services/public-names'
 import type { MyJobsModel } from '../lib/my-jobs/types'
-import { supabase } from '../lib/supabase'
-import { uniqueRealtimeTopic } from '../lib/utils/realtime-topic'
 import { useBountyStatusFilters } from './useBountyStatusFilters'
 import { useConversations } from './useConversations'
+import { inFilter, useRealtimeRefresh } from './useRealtimeRefresh'
 
 /** Over: no dispute or cancellation can still be open on these. */
 const PAST = new Set(['completed', 'cancelled', 'archived', 'deleted'])
@@ -102,7 +101,12 @@ export function useMyJobsData(userId: string | undefined): MyJobsData {
     }
   }, [])
 
+  // A burst of edits starts several reads of each list; only the newest of
+  // each may land, or a slow early one would put old details back.
+  const postedSeqRef = useRef(0)
+  const offersSeqRef = useRef(0)
   const reloadPosted = React.useCallback(async () => {
+    const seq = ++postedSeqRef.current
     if (!userId) {
       setMyBounties([])
       setPendingApplications([])
@@ -114,6 +118,7 @@ export function useMyJobsData(userId: string | undefined): MyJobsData {
       // throwOnError: a failed load must surface as an error and keep the last
       // list, never read as "Nothing posted yet".
       const mine = await bountyService.getAll({ userId, limit: 200, throwOnError: true })
+      if (seq !== postedSeqRef.current) return
       // The shared lifecycle filter, re-applied on every load: it also drops
       // bounties this client just removed, so a query that raced the mutation
       // can't put them back (see lib/utils/bounty-visibility).
@@ -121,14 +126,16 @@ export function useMyJobsData(userId: string | undefined): MyJobsData {
       setMyBounties(active)
       await loadPendingApplications(active)
     } catch (e) {
+      if (seq !== postedSeqRef.current) return
       console.error('Error loading your posted jobs:', e)
       setError("We couldn't load your jobs.")
     } finally {
-      setLoadingPosted(false)
+      if (seq === postedSeqRef.current) setLoadingPosted(false)
     }
   }, [userId, loadPendingApplications])
 
   const reloadOffers = React.useCallback(async () => {
+    const seq = ++offersSeqRef.current
     if (!userId) {
       setHunterRequests([])
       setLoadingOffers(false)
@@ -138,6 +145,7 @@ export function useMyJobsData(userId: string | undefined): MyJobsData {
       setError(null)
       // Every status (pending, accepted, rejected) so closed offers can be listed.
       const requests = await bountyRequestService.getAllWithDetails({ userId, throwOnError: true })
+      if (seq !== offersSeqRef.current) return
       const visible = new Set(
         filterManagementBounties(requests.map((r) => r?.bounty).filter((b): b is Bounty => !!b)).map((b) =>
           String(b.id)
@@ -145,10 +153,11 @@ export function useMyJobsData(userId: string | undefined): MyJobsData {
       )
       setHunterRequests(requests.filter((r) => r?.bounty && visible.has(String(r.bounty.id))))
     } catch (e) {
+      if (seq !== offersSeqRef.current) return
       console.error('Error loading the work you offered to do:', e)
       setError("We couldn't load your jobs.")
     } finally {
-      setLoadingOffers(false)
+      if (seq === offersSeqRef.current) setLoadingOffers(false)
     }
   }, [userId])
 
@@ -208,8 +217,10 @@ export function useMyJobsData(userId: string | undefined): MyJobsData {
     }
   }, [userId])
 
-  // Realtime offers: one list-level subscription covering bounty_requests for
-  // every open job the viewer posted. Rebuilt only when that set of ids changes.
+  // Live updates, one list-level channel per side. Posted: the viewer's own
+  // jobs, and offers landing on the open ones. Offers: the viewer's own offers,
+  // and the jobs behind them (the poster editing, cancelling or completing one
+  // changes only the job's row).
   const myBountiesRef = useRef(myBounties)
   useEffect(() => {
     myBountiesRef.current = myBounties
@@ -218,27 +229,44 @@ export function useMyJobsData(userId: string | undefined): MyJobsData {
     () => myBounties.filter((b) => b.status === 'open').map((b) => String(b.id)).sort().join(','),
     [myBounties]
   )
-  useEffect(() => {
-    const ids = openIdsKey ? openIdsKey.split(',') : []
-    if (!userId || ids.length === 0) return
-    const channel = supabase
-      .channel(uniqueRealtimeTopic(`my-jobs-offers:${userId}`))
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'bounty_requests', filter: `bounty_id=in.(${ids.join(',')})` },
-        () => {
-          loadPendingApplications(myBountiesRef.current)
-        }
-      )
-      .subscribe()
-    return () => {
-      try {
-        supabase.removeChannel(channel)
-      } catch {
-        // best-effort cleanup
-      }
+  const openIdsFilter = inFilter('bounty_id', openIdsKey ? openIdsKey.split(',') : [])
+  useRealtimeRefresh({
+    topic: `my-jobs-offers:${userId}`,
+    enabled: !!userId && !!openIdsFilter,
+    watch: openIdsFilter ? [{ table: 'bounty_requests', filter: openIdsFilter }] : [],
+    onChange: () => loadPendingApplications(myBountiesRef.current),
+  })
+  useRealtimeRefresh({
+    topic: `my-jobs-posted:${userId}`,
+    enabled: !!userId,
+    watch: [{ table: 'bounties', filter: `poster_id=eq.${userId}` }],
+    onChange: () => {
+      reloadPosted()
+      reloadOverlays()
+    },
+  })
+  // Jobs still going first, so the filter's size limit only ever drops old ones.
+  const offeredIdsKey = useMemo(() => {
+    const live: string[] = []
+    const past: string[] = []
+    for (const r of hunterRequests) {
+      if (r?.bounty) (PAST.has(String(r.bounty.status)) ? past : live).push(String(r.bounty.id))
     }
-  }, [openIdsKey, userId, loadPendingApplications])
+    return [...live.sort(), ...past.sort()].join(',')
+  }, [hunterRequests])
+  const offeredIdsFilter = inFilter('id', offeredIdsKey ? offeredIdsKey.split(',') : [])
+  useRealtimeRefresh({
+    topic: `my-jobs-mine:${userId}`,
+    enabled: !!userId,
+    watch: [
+      { table: 'bounty_requests', filter: `hunter_id=eq.${userId}` },
+      ...(offeredIdsFilter ? [{ table: 'bounties' as const, filter: offeredIdsFilter }] : []),
+    ],
+    onChange: () => {
+      reloadOffers()
+      reloadOverlays()
+    },
+  })
 
   // ---- Per-bounty state the list rows don't carry ----
   // Funding mode (for the money truth), open disputes and pending cancellation

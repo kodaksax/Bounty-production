@@ -10,13 +10,14 @@ import { useCountdown } from '../hooks/useCountdown';
 import { usePressAnimation } from '../hooks/use-accessible-animation';
 import { press } from '../lib/motion';
 import { useHapticFeedback } from '../lib/haptic-feedback';
-import type { AttachmentMeta } from '../lib/services/database.types';
 import { useAppThemeContext } from '../lib/themes/AppThemeContext';
 import type { AppTheme } from '../lib/themes/types';
+import { getBountyCoverUri } from '../lib/utils/bounty-cover';
 import { formatBountyWhere } from '../lib/utils/bounty-distance';
 import { getScheduleChip } from '../lib/utils/schedule-utils';
 import { BountyDetailModal } from './bountydetailmodal';
 import { useModalOrigin } from './ui/app-modal';
+import { LiveText } from './ui/live-motion';
 import { CountdownBadge, URGENT_CHIP_FILL } from './ui/countdown-badge';
 import { withAlpha } from '../lib/utils';
 
@@ -139,16 +140,7 @@ function BountyGridItemComponent({
     setResolvedUsername(profileLoading ? 'Loading...' : 'Anonymous');
   }, [username, posterProfile?.username, profileLoading]);
 
-  const firstImageUri = useMemo(() => {
-    if (!attachments_json) return null;
-    try {
-      const attachments: AttachmentMeta[] = JSON.parse(attachments_json);
-      const found = attachments.find(a => a.remoteUri && a.mimeType?.startsWith('image/'));
-      return found?.remoteUri ?? null;
-    } catch {
-      return null;
-    }
-  }, [attachments_json]);
+  const firstImageUri = useMemo(() => getBountyCoverUri(attachments_json), [attachments_json]);
 
   const scheduleChip = useMemo(() => {
     if (schedule_type) {
@@ -278,17 +270,17 @@ function BountyGridItemComponent({
               has content; the description renders as an empty line rather
               than collapsing. */}
           <View style={s.info}>
-            <Text style={s.title} numberOfLines={2} maxFontSizeMultiplier={CARD_MAX_FONT_SCALE}>
+            <LiveText style={s.title} numberOfLines={2} maxFontSizeMultiplier={CARD_MAX_FONT_SCALE}>
               {title}
-            </Text>
-            <Text
+            </LiveText>
+            <LiveText
               style={s.description}
               numberOfLines={1}
               maxFontSizeMultiplier={CARD_MAX_FONT_SCALE}
             >
               {description || ''}
-            </Text>
-            <Text
+            </LiveText>
+            <LiveText
               style={s.location}
               numberOfLines={1}
               maxFontSizeMultiplier={CARD_MAX_FONT_SCALE}
@@ -296,7 +288,7 @@ function BountyGridItemComponent({
               {work_type === 'online'
                 ? 'Online'
                 : formatBountyWhere(distance, location) ?? 'In person'}
-            </Text>
+            </LiveText>
             <View style={s.metaRow}>
               {isForHonor ? (
                 <View style={s.honorBadge}>
@@ -306,17 +298,17 @@ function BountyGridItemComponent({
                   </Text>
                 </View>
               ) : (
-                <Text style={s.amount} maxFontSizeMultiplier={CARD_MAX_FONT_SCALE}>
+                <LiveText style={s.amount} maxFontSizeMultiplier={CARD_MAX_FONT_SCALE}>
                   ${price}
-                </Text>
+                </LiveText>
               )}
-              <Text
+              <LiveText
                 style={s.username}
                 numberOfLines={1}
                 maxFontSizeMultiplier={CARD_MAX_FONT_SCALE}
               >
                 @{resolvedUsername}
-              </Text>
+              </LiveText>
             </View>
           </View>
         </TouchableOpacity>

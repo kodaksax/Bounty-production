@@ -120,3 +120,22 @@ it('a disputed job waits for the overlays before its first paint', async () => {
   expect(shown.length).toBeGreaterThan(0);
   expect(shown.filter((s) => /working/i.test(s!))).toEqual([]);
 });
+
+it('two quick edits: the slower, older read of the list cannot replace the newer one', async () => {
+  const { result } = renderHook(() => useMyJobsData(ME));
+  await release('posted', [submittedJob]);
+  await release('offers', []);
+  await release('applications', []);
+  await release('submissions', new Map());
+
+  let first!: Promise<unknown>;
+  act(() => void (first = result.current.reloadPosted()));
+  const slow = pending.posted.splice(0)[0];
+  act(() => void result.current.reloadPosted());
+  await release('posted', [{ ...submittedJob, title: 'Second edit' }]);
+  await act(async () => {
+    slow.resolve([{ ...submittedJob, title: 'First edit' }]);
+    await first;
+  });
+  expect(result.current.myBounties[0].title).toBe('Second edit');
+});

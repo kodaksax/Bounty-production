@@ -54,6 +54,10 @@ import { useFeedLocation } from '../hooks/useFeedLocation';
 import { useForegroundRefresh } from '../hooks/useForegroundRefresh';
 import { useRefreshOnReturn } from '../hooks/useRouteFocus';
 import { useShowTestBounties } from '../hooks/useShowTestBounties';
+import { useAccessibleAnimation } from '../hooks/use-accessible-animation';
+import { useHeldWhileDetailOpen } from '../hooks/useOpenBountyDetail';
+import { duration } from '../lib/motion';
+import { FloatingFade, LiveCard, liveCue, type LiveCue } from './ui/live-motion';
 import { useValidUserId } from '../hooks/useValidUserId';
 import { consumeIsFirstBountyListViewOfSession } from '../lib/analytics/sessionFlags';
 import { useBountyFormat } from '../lib/bounty-format-context';
@@ -100,6 +104,14 @@ import {
 import { formatPublicLocation } from '../lib/utils/public-location';
 import { isBountyDeadlinePassed } from '../lib/utils/schedule-utils';
 import { coarseRegionFromLocationText, getDeviceServiceabilityContext } from '../lib/utils/serviceable-region';
+import {
+    holdOrder,
+    isOlderVersion,
+    MARKED_FIELDS,
+    toLiveBounty,
+    withLiveChange,
+    type LiveBounty,
+} from '../lib/utils/live-bounty';
 import { withTimeout } from '../lib/utils/withTimeout';
 import { normalizeReadError } from '../lib/utils/read-error';
 import { presentError } from '../lib/utils/present-error';
@@ -136,6 +148,21 @@ interface BountyFeedProps {
 }
 
 const PAGE_SIZE = 10;
+/** The most rows a quiet re-sync reads at once (the nearby search's own cap). */
+const MAX_SYNC_ROWS = 100;
+/**
+ * The first live change shows at once; any others in the next moment wait and
+ * land together, so a burst is a few calm updates rather than a flicker each.
+ * Splitting a batch into smaller steps was measured: it dropped more frames.
+ */
+const LIVE_BATCH_MS = 150;
+/** Keeps the first visible row where it is when rows above it change. */
+const HOLD_POSITION = { minIndexForVisible: 0 };
+/** Scrolled less than this counts as being at the top. */
+const AT_TOP_PX = 24;
+/** Over a compact row (its radius, above its bottom margin), and inside a full page. */
+const COMPACT_ACCENT = { borderRadius: SPACING.ELEMENT_GAP, bottom: 10 };
+const PAGE_ACCENT = { borderRadius: 24, top: 4, bottom: 4, left: 4, right: 4 };
 // The progress cards page through the poster's whole live set. Nearly every
 // poster fits in one page; the page cap only bounds a runaway loop.
 const MY_ACTIVE_BOUNTIES_PAGE_SIZE = 100;
@@ -177,6 +204,56 @@ type FilterBarItem =
   // rows, so it composes with every category/workType/distance combination.
   | { kind: 'sort'; id: typeof HIGHEST_PAY_ITEM_ID };
 
+/**
+ * Whether a bounty belongs under a radius, by the same check
+ * search_bounties_nearby does: online jobs always match (SBA-02), in-person
+ * work matches when its approximate point (the one the server's geom is built
+ * from) is inside it. 'unknown' means the point, or the viewer's, isn't known.
+ */
+function radiusFit(
+  row: Bounty,
+  filter: DistanceFilterValue,
+  from: { latitude: number; longitude: number } | null | undefined
+): { fit: 'in' | 'out' | 'unknown'; miles: number | null } {
+  // Never the row's own distance_miles: the job may have moved since.
+  const miles =
+    filter !== DISTANCE_OFF ? bountyDistanceMiles({ ...row, distance_miles: null }, from) : null;
+  if (typeof filter !== 'number' || row.work_type === 'online') return { fit: 'in', miles };
+  if (miles == null) return { fit: 'unknown', miles };
+  return { fit: miles > filter ? 'out' : 'in', miles };
+}
+
+/**
+ * search_bounties_nearby returns the rows but not their schedule, photos,
+ * full location label or version, and only the stored copy of the poster's
+ * name. Without those every nearby listing read as "Limited details", one live
+ * edit filled them in and moved the card, and the grid showed
+ * "@user_unknown". If a read fails the rows are still shown, as they were.
+ */
+async function withFullRows(nearby: Bounty[]): Promise<Bounty[]> {
+  if (nearby.length === 0) return nearby;
+  try {
+    const [rows, posters] = await Promise.all([
+      bountyService.getRowsByIds(nearby.map(b => b.id)),
+      bountyService.attachPosterProfiles(nearby), // same order; never throws
+    ]);
+    const full = new Map(rows.map(b => [String(b.id), b] as const));
+    return nearby.map((b, i) => ({
+      ...b,
+      ...full.get(String(b.id)),
+      distance_miles: b.distance_miles,
+      username: usableName(posters[i]?.username) ?? b.username,
+      poster_avatar:
+        posters[i]?.poster_avatar !== undefined ? posters[i].poster_avatar : b.poster_avatar,
+    }));
+  } catch (error) {
+    logger.warning('feed.nearby_rows.request_failed', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return nearby;
+  }
+}
+
 function nearbyToBounty(nb: NearbyBounty): Bounty {
   return {
     id: nb.id,
@@ -194,7 +271,7 @@ function nearbyToBounty(nb: NearbyBounty): Bounty {
     status: nb.status as Bounty['status'],
     category: nb.category || undefined,
     deadline: nb.deadline || undefined,
-    username: nb.username || undefined,
+    username: usableName(nb.username) ?? undefined,
     poster_avatar: nb.avatar,
     approx_latitude: nb.approx_latitude,
     approx_longitude: nb.approx_longitude,
@@ -216,7 +293,7 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
 ) {
   const router = useRouter();
   const [listHeight, setListHeight] = useState(0);
-  const [bounties, setBounties] = useState<Bounty[]>([]);
+  const [bounties, setBounties] = useState<LiveBounty[]>([]);
   const [isLoadingBounties, setIsLoadingBounties] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(true);
@@ -246,14 +323,37 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
   // Bounties that arrived live since the last reset load, newest first. They
   // sit at the top of every layout so a just-posted bounty is seen where it
   // lands, instead of being sorted below every complete or closer listing.
-  // Cleared by the next reset load (pull-to-refresh, filter change,
-  // foreground, reconnect), after which they sort like any other row. An
+  // Cleared by the next refresh or filter change, after which they sort like
+  // any other row; a quiet catch-up (foreground, reconnect) keeps them. An
   // explicit "Highest pay" sort still wins.
   const [livePinnedIds, setLivePinnedIds] = useState<string[]>([]);
   const livePinRank = useMemo(
     () => new Map(livePinnedIds.map((id, i) => [id, i] as const)),
     [livePinnedIds]
   );
+  // Live arrivals the viewer hasn't seen because they were scrolled down. They
+  // are in the list already, above the rows being read; the pill offers them.
+  const [unseenIds, setUnseenIds] = useState<string[]>([]);
+  // At the top, a new bounty shows where it lands. Anywhere else the list holds
+  // the row being read still while rows are added or removed above it.
+  const [holdPosition, setHoldPosition] = useState(false);
+  const atTopRef = useRef(true);
+  const trackScroll = useCallback((y: number) => {
+    const atTop = y < AT_TOP_PX;
+    if (atTop === atTopRef.current) return;
+    atTopRef.current = atTop;
+    setHoldPosition(!atTop);
+    if (atTop) setUnseenIds(prev => (prev.length ? [] : prev));
+  }, []);
+  const handleListScroll = useCallback(
+    (e: NativeSyntheticEvent<NativeScrollEvent>) => trackScroll(e.nativeEvent.contentOffset.y),
+    [trackScroll]
+  );
+  const { prefersReducedMotion } = useAccessibleAnimation();
+  // Which cards have something to show for themselves. A ref: a cue is always
+  // set together with the row change that re-renders its card.
+  const cuesRef = useRef(new Map<string, LiveCue>());
+  const getCue = useCallback((id: string | number) => cuesRef.current.get(String(id)), []);
   // Server-side total of open bounties for the active category — the stable,
   // accurate figure behind the "N active" badge. null until first fetched (and
   // on count-fetch failure), in which case the badge falls back to the loaded
@@ -438,10 +538,14 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
       // can't act on, so it belongs below everything they can, regardless of
       // distance. Unknown (not yet evaluated) counts as complete so a row
       // never sinks just because its completeness map entry is missing.
-      const aIncomplete = bountyCompleteness.get(String(a.id))?.isComplete === false;
-      const bIncomplete = bountyCompleteness.get(String(b.id))?.isComplete === false;
+      // `held_order`: an edited card keeps its place until the next refresh.
+      const aIncomplete =
+        a.held_order?.incomplete ?? bountyCompleteness.get(String(a.id))?.isComplete === false;
+      const bIncomplete =
+        b.held_order?.incomplete ?? bountyCompleteness.get(String(b.id))?.isComplete === false;
       if (aIncomplete !== bIncomplete) return aIncomplete ? 1 : -1;
 
+      // An explicit order, so a changed reward moves the card at once.
       // "Highest pay" is a sort toggle, not a filter — it reorders within
       // whatever category/online/distance selection is already active, with
       // distance left as the tiebreaker for equal amounts.
@@ -453,8 +557,8 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
         if (amtA == null && amtB != null) return 1;
       }
 
-      const distA = bountyDistances.get(String(a.id));
-      const distB = bountyDistances.get(String(b.id));
+      const distA = a.held_order ? a.held_order.miles : bountyDistances.get(String(a.id));
+      const distB = b.held_order ? b.held_order.miles : bountyDistances.get(String(b.id));
       if (distA == null && distB == null) return 0;
       if (distA == null) return 1;
       if (distB == null) return -1;
@@ -579,6 +683,15 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
       rankScoreById,
     };
   }, [filteredBounties, rankingResult, livePinRank]);
+
+  // With a detail sheet open the board keeps its cards, in their places, with
+  // their latest contents; arrivals and departures show once it closes.
+  const latestRows = (kept: LiveBounty[]) => {
+    const now = new Map(bounties.map(b => [String(b.id), b] as const));
+    return kept.map(b => now.get(String(b.id)) ?? b);
+  };
+  const shownInOrder = useHeldWhileDetailOpen<LiveBounty[]>(rankedFeedMeta.ordered, latestRows);
+  const shownInGrid = useHeldWhileDetailOpen<LiveBounty[]>(filteredBounties, latestRows);
 
   // bounty_list_viewed — fires once the feed's actual result set for the
   // current filters is known (skeleton fully resolved), including the
@@ -779,6 +892,8 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
   searchCoordsRef.current = searchCoords;
   const includeTestBountiesRef = useRef(includeTestBounties);
   includeTestBountiesRef.current = includeTestBounties;
+  const calculateDistanceRef = useRef(calculateDistance);
+  calculateDistanceRef.current = calculateDistance;
   // Bounties already added live, so each shifts the page offset exactly once
   // even if React replays the state updater that adds it.
   const liveInsertedIdsRef = useRef(new Set<string>());
@@ -787,9 +902,30 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
   const bountiesRef = useRef(bounties);
   bountiesRef.current = bounties;
   // Reset-reload for the realtime channel to call after a reconnect.
-  const loadBountiesRef = useRef<(opts?: { reset?: boolean }) => Promise<void>>(async () => {});
+  const loadBountiesRef = useRef<(opts?: { reset?: boolean; quiet?: boolean }) => Promise<void>>(
+    async () => {}
+  );
   // True after the bounties channel errored or timed out, until it rejoins.
   const channelDroppedRef = useRef(false);
+  // Numbers the reset loads. Only the newest may write to the list: a slower
+  // older one (a filter change, or a foreground and a reconnect at once) would
+  // otherwise land last and put back rows for the wrong filter.
+  const loadSeqRef = useRef(0);
+  // Realtime changes by bounty id, kept for as long as a load that started
+  // before them could still land. That load's rows were read before the change,
+  // so it is laid back over them instead of being overwritten.
+  const liveChangesRef = useRef(new Map<string, { at: number; row: LiveBounty; added: boolean }>());
+  // Bounties this feed saw stop being open. One that opens again comes back.
+  const leftFeedIdsRef = useRef(new Set<string>());
+  // The first rows have been drawn; from here on the board only changes in place.
+  const boardShownRef = useRef(false);
+  // Loads on their way, and whether to catch up once they are in.
+  const loadsInFlightRef = useRef(0);
+  const catchUpRef = useRef(false);
+  // The last load that succeeded reached the end of the list.
+  const allLoadedRef = useRef(false);
+  // The app came back from the background while another tab was showing.
+  const missedForegroundRef = useRef(false);
 
   // The filter carousel is ONE selection group: at most a single chip can read
   // as active at a time. Category, Online, Highest pay and Distance used to be
@@ -850,16 +986,28 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
         useNativeDriver: false,
         listener: (e: NativeSyntheticEvent<NativeScrollEvent>) => {
           const y = e.nativeEvent.contentOffset.y;
+          trackScroll(y);
           const covers = gridBannerHeight === 0 || y <= gridCoverLimit;
           setGridBannerCoversStatusBar(prev => (prev === covers ? prev : covers));
         },
       }),
-    [gridScrollY, gridBannerHeight, gridCoverLimit]
+    [gridScrollY, gridBannerHeight, gridCoverLimit, trackScroll]
   );
 
   const loadBounties = useCallback(
-    async ({ reset = false }: { reset?: boolean } = {}) => {
-      if (reset) {
+    /**
+     * `quiet` (with `reset`) catches up after a reconnect or a return to the
+     * app. It re-reads everything already loaded, not just page one, and keeps
+     * the order on screen, so the board neither shortens nor reshuffles under
+     * someone who is scrolled down. No skeleton, no card animations.
+     */
+    async ({ reset = false, quiet = false }: { reset?: boolean; quiet?: boolean } = {}) => {
+      const limit = quiet
+        ? Math.min(MAX_SYNC_ROWS, Math.max(PAGE_SIZE, offsetRef.current))
+        : PAGE_SIZE;
+      if (quiet) {
+        setLoadError(null);
+      } else if (reset) {
         setIsLoadingBounties(true);
         setLoadError(null);
       } else {
@@ -867,10 +1015,14 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
       }
       const pageOffset = reset ? 0 : offsetRef.current;
       const startedAt = Date.now();
+      if (reset) loadSeqRef.current += 1;
+      const seq = loadSeqRef.current;
+      const superseded = () => seq !== loadSeqRef.current;
+      loadsInFlightRef.current += 1;
       logger.info('feed.bounties.request_started', {
         reset,
         offset: pageOffset,
-        pageSize: PAGE_SIZE,
+        pageSize: limit,
       });
       try {
         const fetchedBounties =
@@ -880,7 +1032,7 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
                   latitude: searchCoords?.latitude,
                   longitude: searchCoords?.longitude,
                   radiusMiles: distanceFilter,
-                  limit: PAGE_SIZE,
+                  limit,
                   offset: pageOffset,
                   includeTest: includeTestBounties,
                   // A radius limits in-person work only (SBA-02).
@@ -888,7 +1040,7 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
                   // Without it a dropped connection resolves `[]` and reads
                   // as "No bounties within 25 miles of you".
                   throwOnError: true,
-                }).then(rows => rows.map(nearbyToBounty)),
+                }).then(rows => withFullRows(rows.map(nearbyToBounty))),
                 API_TIMEOUTS.DEFAULT
               )
             : await withTimeout(
@@ -897,13 +1049,14 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
                 // load-error state below.
                 bountyService.getAll({
                   status: 'open',
-                  limit: PAGE_SIZE,
+                  limit,
                   offset: pageOffset,
                   includeTest: includeTestBounties,
                   throwOnError: true,
                 }),
                 API_TIMEOUTS.DEFAULT
               );
+        if (superseded()) return;
         const pageRows = Array.isArray(fetchedBounties) ? fetchedBounties : [];
         // Lifecycle filtering is re-applied to EVERY result set, not just
         // trusted from the query: a bounty completed/removed while this fetch
@@ -911,17 +1064,53 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
         // merged straight back into the list. `existing` is filtered too, so a
         // row that became ineligible while it sat in state cannot survive a
         // pagination merge either.
-        const safeBounties = filterOpenFeedBounties(pageRows);
-        const mergeUniqueById = (existing: Bounty[], incoming: Bounty[]) => {
-          const map = new Map<string, Bounty>();
+        const changedDuringLoad = new Map(
+          [...liveChangesRef.current].filter(([, change]) => change.at >= startedAt)
+        );
+        const milesOf = calculateDistanceRef.current;
+        const safeBounties = filterOpenFeedBounties(pageRows as LiveBounty[]).flatMap(b => {
+          const change = changedDuringLoad.get(String(b.id));
+          if (!change) return [b];
+          const row = withLiveChange(b, change.row, milesOf);
+          // Moved out of the radius while this page was on its way.
+          return radiusFit(row, distanceFilter, searchCoords).fit === 'out' ? [] : [row];
+        });
+        const mergeUniqueById = (existing: LiveBounty[], incoming: LiveBounty[]) => {
+          const map = new Map<string, LiveBounty>();
           filterOpenFeedBounties(existing.concat(incoming)).forEach(b => {
             map.set(String(b.id), b);
           });
           return Array.from(map.values());
         };
+        let arrivedDuringLoad: LiveBounty[] = [];
         if (reset) {
-          setLivePinnedIds([]);
-          setBounties(mergeUniqueById([], safeBounties));
+          // Posted after this page was read: not in it, so keep them on top.
+          const pageIds = new Set(pageRows.map(b => String(b.id)));
+          arrivedDuringLoad = [...changedDuringLoad.values()]
+            .filter(change => change.added && !pageIds.has(String(change.row.id)))
+            .sort((a, b) => b.at - a.at)
+            .map(change => change.row);
+          liveChangesRef.current = changedDuringLoad;
+          const arrivedIds = arrivedDuringLoad.map(b => String(b.id));
+          // A refresh or filter change sorts earlier arrivals like any other
+          // row. A quiet catch-up leaves them where they are.
+          setLivePinnedIds(prev =>
+            quiet ? [...arrivedIds, ...prev.filter(id => !arrivedIds.includes(id))] : arrivedIds
+          );
+          if (!boardShownRef.current && safeBounties.length > 0) {
+            boardShownRef.current = true;
+            safeBounties.forEach(b => cuesRef.current.set(String(b.id), liveCue('settle')));
+          }
+          setBounties(prev => {
+            const next = mergeUniqueById(arrivedDuringLoad, safeBounties);
+            if (!quiet) return next;
+            // Edits picked up by a catch-up keep their place too.
+            const shown = new Map(prev.map(b => [String(b.id), b] as const));
+            return next.map(b => {
+              const before = shown.get(String(b.id));
+              return before ? holdOrder(before, b, milesOf) : b;
+            });
+          });
         } else {
           setBounties(prev => mergeUniqueById(prev, safeBounties));
         }
@@ -929,8 +1118,14 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
         // rows that survived filtering: advancing the offset by the filtered
         // count would re-request rows already consumed, and a page that filters
         // down to fewer than PAGE_SIZE items does not mean the list ended.
-        offsetRef.current = pageOffset + pageRows.length;
-        setHasMore(pageRows.length === PAGE_SIZE);
+        // Without a radius the page is newest-first, so each row posted since
+        // pushed the loaded ones down by one (see addLiveRow).
+        offsetRef.current =
+          pageOffset +
+          pageRows.length +
+          (distanceFilter === DISTANCE_OFF ? arrivedDuringLoad.length : 0);
+        setHasMore(pageRows.length === limit);
+        allLoadedRef.current = pageRows.length < limit;
         setLoadError(null);
         logger.info('feed.bounties.request_completed', {
           reset,
@@ -939,6 +1134,8 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
           success: true,
         });
       } catch (error) {
+        // A newer load owns the list now, including its error state.
+        if (superseded()) return;
         const message = (error as { message?: string } | null)?.message ?? String(error);
         logger.error('feed.bounties.request_failed', {
           reset,
@@ -949,7 +1146,7 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
         if (reset) {
           setLoadError(error instanceof Error ? error : new Error(message));
           setBounties(prev => (prev.length === 0 ? [] : prev));
-          setHasMore(false);
+          if (!quiet) setHasMore(false);
           // With nothing on screen the list renders the load-error state.
           // With cards showing, that state never renders, so a failed refresh
           // was silent: keep the cards and say the refresh didn't work.
@@ -969,9 +1166,15 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
         }
       } finally {
         // Guaranteed exit: both loading flags are always cleared so the skeleton
-        // can never persist because of this request.
-        setIsLoadingBounties(false);
+        // can never persist because of this request. A superseded load leaves
+        // the skeleton to the newer one, which always reaches this line.
+        if (!superseded()) setIsLoadingBounties(false);
         setLoadingMore(false);
+        loadsInFlightRef.current -= 1;
+        if (catchUpRef.current && loadsInFlightRef.current === 0) {
+          catchUpRef.current = false;
+          void loadBountiesRef.current({ reset: true, quiet: true });
+        }
       }
     },
     [distanceFilter, searchCoords, includeTestBounties]
@@ -1095,20 +1298,49 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
   // are inside it) — complete or not; an incomplete one gets the usual
   // "Limited details" badge and ranking.
   useEffect(() => {
-    // Under a radius, the same check search_bounties_nearby does: online jobs
-    // always match (SBA-02), in-person work matches when its approximate point
-    // (the one the server's geom is built from) is inside the radius.
-    const radiusFit = (row: Bounty, filter: DistanceFilterValue) => {
-      const miles =
-        filter !== DISTANCE_OFF ? bountyDistanceMiles(row, searchCoordsRef.current) : null;
-      if (typeof filter !== 'number' || row.work_type === 'online') {
-        return { fit: 'in' as const, miles };
-      }
-      if (miles == null) return { fit: 'unknown' as const, miles };
-      return { fit: miles > filter ? ('out' as const) : ('in' as const), miles };
+    const noteChange = (row: LiveBounty, added: boolean) => {
+      const id = String(row.id);
+      const earlier = liveChangesRef.current.get(id);
+      if (earlier && isOlderVersion(row, earlier.row)) return;
+      liveChangesRef.current.set(id, {
+        at: Date.now(),
+        row: { ...earlier?.row, ...row },
+        added: added || !!earlier?.added,
+      });
     };
 
-    const addLiveRow = (row: Bounty, radiusSearch: boolean) => {
+    // One queue for every live change, so they apply in the order they came.
+    let batchTimer: ReturnType<typeof setTimeout> | null = null;
+    let waiting: (() => void)[] = [];
+    let closed = false;
+    const openBatch = () => {
+      batchTimer = setTimeout(() => {
+        batchTimer = null;
+        if (waiting.length === 0) return;
+        const changes = waiting;
+        waiting = [];
+        openBatch();
+        changes.forEach(apply => apply()); // one React commit for all of them
+      }, LIVE_BATCH_MS);
+    };
+    const applyLive = (apply: () => void) => {
+      if (batchTimer) {
+        waiting.push(apply);
+        return;
+      }
+      openBatch();
+      apply();
+    };
+
+    const addLiveRow = (row: LiveBounty, radiusSearch: boolean) => {
+      noteChange(row, true);
+      const rowId = String(row.id);
+      if (!bountiesRef.current.some(b => String(b.id) === rowId) && !cuesRef.current.has(rowId)) {
+        cuesRef.current.set(rowId, liveCue('new'));
+        if (!atTopRef.current) {
+          setUnseenIds(prev => (prev.includes(rowId) ? prev : [rowId, ...prev]));
+        }
+      }
       setBounties(prev => {
         const id = String(row.id);
         if (prev.some(b => String(b.id) === id)) return prev;
@@ -1131,7 +1363,7 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
     // Fill in the poster's avatar after the row is already on screen. Reuses
     // a loaded row by the same poster when there is one; otherwise one
     // public_profiles read. A failed lookup leaves the row as it is.
-    const enrichPoster = (row: Bounty) => {
+    const enrichPoster = (row: LiveBounty) => {
       const posterId = row.poster_id;
       if (!posterId) return;
       const id = String(row.id);
@@ -1158,6 +1390,296 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
         .catch(() => {});
     };
 
+    // A record that can't be trusted to be whole, or that is older than what is
+    // on screen, is settled by the database. One read at a time per bounty; a
+    // change that lands during it asks for another.
+    const reading = new Map<string, boolean>();
+    const readBack = (id: string) => {
+      if (reading.has(id)) {
+        reading.set(id, true);
+        return;
+      }
+      reading.set(id, false);
+      const askedAt = Date.now();
+      bountyService
+        .getRowsByIds([id])
+        .then(([fresh]) => {
+          if (closed) return;
+          const since = liveChangesRef.current.get(id);
+          const overtaken = !!since && since.at > askedAt && isOlderVersion(fresh ?? {}, since.row);
+          // No row: deleted, or no longer this viewer's to see.
+          if (!fresh) onDelete(id);
+          else if (!overtaken) onUpdate(fresh, true);
+        })
+        .catch(error => {
+          logger.warning('feed.read_back.failed', {
+            error: error instanceof Error ? error.message : String(error),
+          });
+        })
+        .finally(() => {
+          const again = reading.get(id);
+          reading.delete(id);
+          if (again && !closed) readBack(id);
+        });
+    };
+
+    // A new name or photo is copied onto all of the poster's bounties, so it
+    // arrives as a change to each. The copy can be out of date, so it only says
+    // when to look: one read covers every poster and card in the burst.
+    const renamed = new Map<string, string | undefined>();
+    let renameTimer: ReturnType<typeof setTimeout> | null = null;
+    const refreshPoster = (posterId: string, copiedName: string | undefined) => {
+      renamed.set(posterId, copiedName);
+      if (renameTimer) return;
+      renameTimer = setTimeout(() => {
+        renameTimer = null;
+        const asked = new Map(renamed);
+        renamed.clear();
+        bountyService
+          .attachPosterProfiles<Pick<LiveBounty, 'poster_id' | 'username' | 'poster_avatar'>>(
+            [...asked].map(([poster_id, username]) => ({ poster_id, username }))
+          )
+          .then(posters => {
+            if (closed) return;
+            const byId = new Map(posters.map(p => [p.poster_id, p] as const));
+            const patched = (b: LiveBounty) => {
+              const poster = byId.get(b.poster_id);
+              if (!poster) return b;
+              const username = usableName(poster.username) ?? b.username;
+              const poster_avatar =
+                poster.poster_avatar !== undefined ? poster.poster_avatar : b.poster_avatar;
+              return username === b.username && poster_avatar === b.poster_avatar
+                ? b
+                : { ...b, username, poster_avatar };
+            };
+            bountiesRef.current.forEach(b => {
+              const cue = cuesRef.current.get(String(b.id));
+              const playing = cue && cue.kind !== 'settle' && Date.now() - cue.at < duration.accent;
+              if (patched(b) !== b && !playing) {
+                cuesRef.current.set(String(b.id), liveCue('fields'));
+              }
+            });
+            setBounties(prev => prev.map(patched));
+          })
+          .catch(() => {}); // keeps the names on screen
+      }, LIVE_BATCH_MS);
+    };
+
+    const onInsert = (inserted: Bounty, receivedAt: number, trimmed: boolean) => {
+      const uid = validUserIdRef.current;
+      const isOwn = !!uid && (inserted.poster_id === uid || inserted.user_id === uid);
+      if (isOwn) {
+        loadMyActiveBountiesRef.current();
+      }
+      // Same test-bounty rule the feed query applies server-side.
+      if (inserted.is_test && !includeTestBountiesRef.current) return;
+      const filter = distanceFilterRef.current;
+      const radiusSearch = filter !== DISTANCE_OFF;
+      // How long post -> this device took, so delivery delay is measured
+      // rather than guessed. Best-effort; never blocks the render below.
+      const report = (outcome: string) => {
+        const createdMs = Date.parse(String(inserted.created_at ?? ''));
+        void analyticsService
+          .trackEvent('feed_realtime_insert_received', {
+            latency_ms: Number.isFinite(createdMs) ? receivedAt - createdMs : undefined,
+            outcome,
+            is_own: isOwn,
+            radius_miles: typeof filter === 'number' ? filter : undefined,
+            radius_active: radiusSearch,
+            work_type: inserted.work_type ?? undefined,
+          })
+          .catch(() => {});
+      };
+      const { fit, miles } = radiusFit(inserted, filter, searchCoordsRef.current);
+      if (fit === 'out') {
+        report('out_of_radius');
+        return;
+      }
+      // No known distance under a radius: the hunter pulls it in via the pill.
+      if (fit === 'unknown') {
+        report('pill');
+        setNewBountiesCount(prev => prev + 1);
+        return;
+      }
+
+      // Fast path: render the payload in the same tick. It is the full
+      // row Realtime already checked against this viewer's RLS, it carries
+      // `username` (a NOT NULL column) and the approximate point, and the
+      // exact location is not on this table. Only the avatar is missing;
+      // enrichPoster fills it in afterwards. Later changes to the row
+      // reach it through the UPDATE handler below. This used to wait on
+      // getById (a row read, then a profile read) before anything showed.
+      if (inserted.id != null && inserted.title && !trimmed) {
+        const row: LiveBounty = {
+          ...toLiveBounty(inserted),
+          ...(radiusSearch ? { distance_miles: miles } : {}),
+        };
+        if (filterOpenFeedBounties([row]).length === 0) {
+          report('filtered');
+          return;
+        }
+        addLiveRow(row, radiusSearch);
+        report('rendered');
+        enrichPoster(row);
+        return;
+      }
+
+      // Slow path: Realtime trims larger values out of an oversized payload,
+      // so that row is read back in full.
+      report('read_back');
+      bountyService
+        .getById(inserted.id)
+        .then(fresh => {
+          // The filter may have changed while the row was loading; the
+          // reload it started decides what belongs in the feed.
+          if (distanceFilterRef.current !== filter) return;
+          if (!fresh) {
+            setNewBountiesCount(prev => prev + 1);
+            return;
+          }
+          if (filterOpenFeedBounties([fresh]).length === 0) return;
+          if (fresh.is_test && !includeTestBountiesRef.current) return;
+          const fresher = radiusFit(fresh, filter, searchCoordsRef.current);
+          if (fresher.fit === 'out') return;
+          if (fresher.fit === 'unknown') {
+            setNewBountiesCount(prev => prev + 1);
+            return;
+          }
+          // Carry the distance the nearby search would return, so the row
+          // sorts and reads like the rows around it.
+          addLiveRow(
+            radiusSearch ? { ...fresh, distance_miles: fresher.miles } : fresh,
+            radiusSearch
+          );
+        })
+        .catch(() => setNewBountiesCount(prev => prev + 1));
+    };
+
+    /** `authoritative`: just read from the database, rather than an event. */
+    const onUpdate = (updated: Bounty, authoritative = false) => {
+      // One of the viewer's own bounties changed — it may have just been
+      // accepted (card advances) or completed/cancelled (card goes away).
+      const uid = validUserIdRef.current;
+      if (uid && (updated.poster_id === uid || updated.user_id === uid)) {
+        loadMyActiveBountiesRef.current();
+      }
+      const id = String(updated.id);
+      const before = bountiesRef.current.find(b => String(b.id) === id);
+      // Events can come late, and updated_at can run backwards when two writes
+      // overlap, so which one is right is the database's call.
+      if (!authoritative && before && isOlderVersion(updated, before)) {
+        readBack(id);
+        return;
+      }
+
+      const filter = distanceFilterRef.current;
+      const radiusSearch = filter !== DISTANCE_OFF;
+      const { fit, miles } = radiusFit(updated, filter, searchCoordsRef.current);
+      const open = isBountyVisibleInOpenFeed(updated);
+      // Open, but edited out of what this feed shows: moved outside the radius
+      // (or to an address with no map point, which the search leaves out too),
+      // or marked as a test bounty. Category and online are filtered at render.
+      const outside =
+        (updated.is_test && !includeTestBountiesRef.current) ||
+        fit === 'out' ||
+        (fit === 'unknown' && !!searchCoordsRef.current);
+
+      // A bounty that's no longer open (accepted/completed/cancelled/removed)
+      // should drop out of the open-bounties feed rather than linger with a
+      // stale status — and must stay out even if an in-flight or cached
+      // query returns its old row moments later, hence the registry mark.
+      if (!open || outside) {
+        // The rows after it move up one on the server, so the next page does
+        // too. Once per departure: one edit can arrive as two events.
+        if (before && !leftFeedIdsRef.current.has(id)) {
+          offsetRef.current = Math.max(0, offsetRef.current - 1);
+        }
+        leftFeedIdsRef.current.add(id);
+        liveInsertedIdsRef.current.delete(id);
+        cuesRef.current.delete(id); // if it comes back, that is an arrival
+        if (open) {
+          noteChange(toLiveBounty(updated), false);
+        } else {
+          liveChangesRef.current.delete(id);
+          markBountyRemovedLocally(updated.id, ['feed']);
+        }
+        setBounties(prev => prev.filter(b => String(b.id) !== id));
+        return;
+      }
+      // Reopened (e.g. an acceptance was withdrawn): the backend says it is
+      // eligible again, so lift any earlier local suppression.
+      clearBountyRemovedLocally(updated.id, ['feed']);
+
+      const row: LiveBounty = {
+        ...toLiveBounty(updated),
+        ...(radiusSearch ? { distance_miles: miles } : {}),
+      };
+      // Through the updater rather than bountiesRef: a row added in this same
+      // tick is in state but not rendered yet, and its edit must still land.
+      noteChange(row, false);
+      const milesOf = calculateDistanceRef.current;
+      const cue = cuesRef.current.get(id);
+      // Not over an arrival still playing: the edit lands under that accent.
+      const stillArriving = cue?.kind === 'new' && Date.now() - cue.at < duration.accent;
+      if (
+        before &&
+        !stillArriving &&
+        MARKED_FIELDS.some(
+          f => row[f] !== undefined && String(row[f] ?? '') !== String(before[f] ?? '')
+        )
+      ) {
+        cuesRef.current.set(id, liveCue('updated'));
+      }
+      setBounties(prev =>
+        prev.some(b => String(b.id) === id)
+          ? prev.map(b =>
+              String(b.id) === id ? withLiveChange(b, row, milesOf, authoritative) : b
+            )
+          : prev
+      );
+      if (before) {
+        const copiedPhoto = (updated as { avatar?: string | null }).avatar;
+        if (
+          row.poster_id &&
+          ((row.username && before.username && row.username !== before.username) ||
+            (copiedPhoto !== undefined &&
+              before.poster_avatar !== undefined &&
+              (copiedPhoto ?? '') !== (before.poster_avatar ?? '')))
+        ) {
+          refreshPoster(row.poster_id, row.username);
+        }
+        return;
+      }
+      // Open but not on screen. It belongs here if this feed saw it leave, if
+      // every open bounty is already loaded, or if it sorts above one that is
+      // (say it just moved nearer): then it is new to the feed. Otherwise it is
+      // just further down than has been loaded.
+      const belongs =
+        leftFeedIdsRef.current.has(id) ||
+        allLoadedRef.current ||
+        bountiesRef.current.some(b => {
+          if (!radiusSearch) return b.created_at < updated.created_at;
+          const theirs = b.work_type === 'online' ? null : b.distance_miles;
+          return miles != null && theirs != null && theirs > miles;
+        });
+      if (!belongs || !initialLoadStartedRef.current || fit !== 'in') return;
+      // An event leaves out long text that didn't change, and there is no
+      // loaded row here to supply it.
+      if (!updated.title || row.description === undefined) {
+        if (!authoritative) readBack(id);
+        return;
+      }
+      leftFeedIdsRef.current.delete(id);
+      addLiveRow(row, radiusSearch);
+      enrichPoster(row);
+    };
+
+    const onDelete = (deletedId: string | number) => {
+      markBountyRemovedLocally(deletedId);  // gone for good, every list
+      liveChangesRef.current.delete(String(deletedId));
+      setBounties(prev => prev.filter(b => String(b.id) !== String(deletedId)));
+    };
+
     const channel = supabase
       .channel(`bounty-feed:bounties:${instanceId}`)
       .on(
@@ -1165,149 +1687,41 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
         { event: 'INSERT', schema: 'public', table: 'bounties', filter: 'status=eq.open' },
         payload => {
           const receivedAt = Date.now();
-          const inserted = payload.new as Bounty;
-          const uid = validUserIdRef.current;
-          const isOwn = !!uid && (inserted.poster_id === uid || inserted.user_id === uid);
-          if (isOwn) {
-            loadMyActiveBountiesRef.current();
-          }
-          // Same test-bounty rule the feed query applies server-side.
-          if (inserted.is_test && !includeTestBountiesRef.current) return;
-          const filter = distanceFilterRef.current;
-          const radiusSearch = filter !== DISTANCE_OFF;
-          // How long post -> this device took, so delivery delay is measured
-          // rather than guessed. Best-effort; never blocks the render below.
-          const report = (outcome: string) => {
-            const createdMs = Date.parse(String(inserted.created_at ?? ''));
-            void analyticsService
-              .trackEvent('feed_realtime_insert_received', {
-                latency_ms: Number.isFinite(createdMs) ? receivedAt - createdMs : undefined,
-                outcome,
-                is_own: isOwn,
-                radius_miles: typeof filter === 'number' ? filter : undefined,
-                radius_active: radiusSearch,
-                work_type: inserted.work_type ?? undefined,
-              })
-              .catch(() => {});
-          };
-          const { fit, miles } = radiusFit(inserted, filter);
-          if (fit === 'out') {
-            report('out_of_radius');
-            return;
-          }
-          // No known distance under a radius: the hunter pulls it in via the pill.
-          if (fit === 'unknown') {
-            report('pill');
-            setNewBountiesCount(prev => prev + 1);
-            return;
-          }
-
-          // Fast path: render the payload in the same tick. It is the full
-          // row Realtime already checked against this viewer's RLS, it carries
-          // `username` (a NOT NULL column) and the approximate point, and the
-          // exact location is not on this table. Only the avatar is missing;
-          // enrichPoster fills it in afterwards. Later changes to the row
-          // reach it through the UPDATE handler below. This used to wait on
-          // getById (a row read, then a profile read) before anything showed.
-          if (inserted.id != null && inserted.title) {
-            const { geom: _geom, search_tsv: _tsv, ...rest } = inserted as Bounty & {
-              geom?: unknown;
-              search_tsv?: unknown;
-            };
-            const row: Bounty = {
-              ...rest,
-              poster_id: inserted.poster_id ?? inserted.user_id,
-              user_id: inserted.user_id ?? inserted.poster_id,
-              ...(radiusSearch ? { distance_miles: miles } : {}),
-            };
-            if (filterOpenFeedBounties([row]).length === 0) {
-              report('filtered');
-              return;
-            }
-            addLiveRow(row, radiusSearch);
-            report('rendered');
-            enrichPoster(row);
-            return;
-          }
-
-          // Slow path: Realtime trims large column values out of an oversized
-          // payload, so a row with no title is read back in full.
-          report('read_back');
-          bountyService
-            .getById(inserted.id)
-            .then(fresh => {
-              // The filter may have changed while the row was loading; the
-              // reload it started decides what belongs in the feed.
-              if (distanceFilterRef.current !== filter) return;
-              if (!fresh) {
-                setNewBountiesCount(prev => prev + 1);
-                return;
-              }
-              if (filterOpenFeedBounties([fresh]).length === 0) return;
-              if (fresh.is_test && !includeTestBountiesRef.current) return;
-              const fresher = radiusFit(fresh, filter);
-              if (fresher.fit === 'out') return;
-              if (fresher.fit === 'unknown') {
-                setNewBountiesCount(prev => prev + 1);
-                return;
-              }
-              // Carry the distance the nearby search would return, so the row
-              // sorts and reads like the rows around it.
-              addLiveRow(
-                radiusSearch ? { ...fresh, distance_miles: fresher.miles } : fresh,
-                radiusSearch
-              );
-            })
-            .catch(() => setNewBountiesCount(prev => prev + 1));
+          const trimmed = !!payload.errors?.length;
+          applyLive(() => onInsert(payload.new as Bounty, receivedAt, trimmed));
         }
       )
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'bounties' }, payload => {
-        const updated = payload.new as Bounty;
-        // One of the viewer's own bounties changed — it may have just been
-        // accepted (card advances) or completed/cancelled (card goes away).
-        const uid = validUserIdRef.current;
-        if (uid && (updated.poster_id === uid || updated.user_id === uid)) {
-          loadMyActiveBountiesRef.current();
-        }
-        // A bounty that's no longer open (accepted/completed/cancelled/removed)
-        // should drop out of the open-bounties feed rather than linger with a
-        // stale status — and must stay out even if an in-flight or cached
-        // query returns its old row moments later, hence the registry mark.
-        if (isBountyVisibleInOpenFeed(updated)) {
-          // Reopened (e.g. an acceptance was withdrawn): the backend says it is
-          // eligible again, so lift any earlier local suppression.
-          clearBountyRemovedLocally(updated.id, ['feed']);
-        } else {
-          markBountyRemovedLocally(updated.id, ['feed']);
-        }
-        setBounties(prev => {
-          const exists = prev.some(b => String(b.id) === String(updated.id));
-          if (!exists) return prev;
-          if (!isBountyVisibleInOpenFeed(updated)) {
-            return prev.filter(b => String(b.id) !== String(updated.id));
-          }
-          return prev.map(b => (String(b.id) === String(updated.id) ? { ...b, ...updated } : b));
-        });
+        const changed = payload.new as Bounty;
+        // `errors`: the record was too big to send whole, so what is missing
+        // from it may be exactly what changed.
+        applyLive(() =>
+          payload.errors?.length ? readBack(String(changed.id)) : onUpdate(changed)
+        );
       })
       .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'bounties' }, payload => {
         const deletedId = (payload.old as Partial<Bounty>)?.id;
-        if (deletedId == null) return;
-        markBountyRemovedLocally(deletedId);  // gone for good, every list
-        setBounties(prev => prev.filter(b => String(b.id) !== String(deletedId)));
+        if (deletedId != null) applyLive(() => onDelete(deletedId));
+      })
+      // The server has started listening. Anything that changed after the rows
+      // on screen were read, and before now, is in neither: look once more.
+      .on('system', {}, message => {
+        if (message?.extension !== 'postgres_changes' || message.status !== 'ok') return;
+        if (!initialLoadStartedRef.current) return; // that load is still to come
+        if (loadsInFlightRef.current > 0) catchUpRef.current = true;
+        else void loadBountiesRef.current({ reset: true, quiet: true });
       })
       // Realtime does not replay events missed while the socket was down
       // (a network drop, a server restart). supabase-js rejoins on its own,
-      // so after a rejoin, reload page one to pick up anything posted during
-      // the gap. The first SUBSCRIBED is skipped: the initial load covers it.
+      // so after a rejoin, quietly re-read the loaded rows to pick up anything
+      // posted during the gap. The first SUBSCRIBED is skipped: the initial load covers it.
       .subscribe(status => {
         if (status === 'SUBSCRIBED') {
           if (channelDroppedRef.current) {
             channelDroppedRef.current = false;
             // Before the first load the feed has nothing to catch up on.
             if (!initialLoadStartedRef.current) return;
-            offsetRef.current = 0;
-            setHasMore(true);
-            void loadBountiesRef.current({ reset: true });
+            void loadBountiesRef.current({ reset: true, quiet: true });
           }
         } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
           channelDroppedRef.current = true;
@@ -1315,6 +1729,10 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
       });
 
     return () => {
+      closed = true;
+      if (batchTimer) clearTimeout(batchTimer);
+      if (renameTimer) clearTimeout(renameTimer);
+      waiting = [];
       try {
         supabase.removeChannel(channel);
       } catch {
@@ -1400,6 +1818,12 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
     if (activeScreen === 'bounty') {
       loadUserApplications();
       loadMyActiveBounties();
+      // The foreground refresh below skips while another tab is showing; make
+      // it up here, once, on the way back.
+      if (missedForegroundRef.current) {
+        missedForegroundRef.current = false;
+        void loadBountiesRef.current({ reset: true, quiet: true });
+      }
     }
   }, [activeScreen, loadUserApplications, loadMyActiveBounties]);
 
@@ -1417,11 +1841,12 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
   // tab at the moment the foreground resume fires.
   useForegroundRefresh(
     useCallback(() => {
-      if (activeScreen !== 'bounty') return;
+      if (activeScreen !== 'bounty') {
+        missedForegroundRef.current = true;
+        return;
+      }
       logger.info('feed.foreground.refresh_started', { targets: ['bounties', 'applications'] });
-      offsetRef.current = 0;
-      setHasMore(true);
-      loadBounties({ reset: true });
+      loadBounties({ reset: true, quiet: true });
       loadUserApplications().catch(err => {
         logger.warning('feed.foreground.applications_refresh_failed', {
           error: err instanceof Error ? err.message : String(err),
@@ -1472,8 +1897,17 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
     []
   );
 
+  const positionsRef = useRef(new Map<string, number>());
+  useEffect(() => {
+    positionsRef.current = new Map(rankedFeedMeta.ordered.map((b, i) => [String(b.id), i]));
+  }, [rankedFeedMeta]);
+  const getPosition = useCallback(
+    (id: string | number) => positionsRef.current.get(String(id)),
+    []
+  );
+
   const renderBountyItem = useCallback(
-    ({ item, index }: { item: Bounty; index: number }) => {
+    ({ item }: { item: Bounty }) => {
       const distance =
         bountyDistances.get(String(item.id)) ?? calculateDistance(item);
       const completeness = bountyCompleteness.get(String(item.id));
@@ -1510,21 +1944,41 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
         missingSummary: incomplete ? summarizeMissingDetails(completeness!.missing) : '',
         category: item.category,
         createdAt: item.created_at,
-        position: index,
+        getPosition,
         rankingVariant: rankedFeedMeta.variant,
         rankScore: rankedFeedMeta.rankScoreById.get(idStr),
         sectionLabel,
       };
-      if (isCompact) {
-        return <BountyCompactItem {...props} />;
-      }
       return (
-        <View style={{ height: listHeight }}>
-          <BountyListItem {...props} />
-        </View>
+        <LiveCard
+          cue={getCue(idStr)}
+          reduceMotion={prefersReducedMotion}
+          style={isCompact ? undefined : { height: listHeight }}
+          accentStyle={isCompact ? COMPACT_ACCENT : PAGE_ACCENT}
+        >
+          {isCompact ? <BountyCompactItem {...props} /> : <BountyListItem {...props} />}
+        </LiveCard>
       );
     },
-    [bountyDistances, calculateDistance, listHeight, isCompact, bountyCompleteness, rankedFeedMeta]
+    [
+      bountyDistances,
+      calculateDistance,
+      listHeight,
+      isCompact,
+      bountyCompleteness,
+      rankedFeedMeta,
+      getCue,
+      getPosition,
+      prefersReducedMotion,
+    ]
+  );
+
+  // Every page in the card layout is exactly listHeight. Saying so keeps the
+  // list drawing the right pages when arrivals shift them: going by measured
+  // offsets, someone scrolled down was left on a blank page after two.
+  const getPageLayout = useCallback(
+    (_data: unknown, index: number) => ({ length: listHeight, offset: listHeight * index, index }),
+    [listHeight]
   );
 
   const handleEndReached = useCallback(() => {
@@ -1763,6 +2217,14 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
     </View>
   );
 
+  // Counts only arrivals still in the list under the current filters.
+  const pillCount =
+    newBountiesCount +
+    (unseenIds.length > 0
+      ? filteredBounties.filter(b => unseenIds.includes(String(b.id))).length
+      : 0);
+  const pillText = `${pillCount} new bount${pillCount === 1 ? 'y' : 'ies'}`;
+
   return (
     <View
       style={[
@@ -1832,32 +2294,17 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
       {/* Filter row — outside FlatList for non-grid; grid gets it inside listHeader */}
       {bountyFormat !== 'grid' && renderFilterBar()}
 
-      {/* New-bounties pill — the fallback for realtime INSERTs that couldn't be
-          rendered live (distance unknown under a radius, or the fetch
-          failed). Sits above the list so it works across all three feed
-          layouts. */}
-      {newBountiesCount > 0 && (
-        <TouchableOpacity
-          style={s.newBountiesPill}
-          onPress={() => {
-            bountyListRef.current?.scrollToOffset?.({ offset: 0, animated: true });
-            onRefresh();
-          }}
-          accessibilityRole="button"
-          accessibilityLabel={`${newBountiesCount} new bounty${newBountiesCount === 1 ? '' : 'ies'} available, tap to refresh`}
-        >
-          <MaterialIcons name="arrow-upward" size={16} color="#ffffff" style={{ marginRight: 6 }} />
-          <Text style={s.newBountiesPillText}>
-            {newBountiesCount} new bount{newBountiesCount === 1 ? 'y' : 'ies'}
-          </Text>
-        </TouchableOpacity>
-      )}
-
       {/* List area */}
+      <View style={s.listArea}>
       {bountyFormat === 'grid' ? (
         <View style={{ flex: 1, marginTop: -8 }}>
           <BountyGridFeed
-            bounties={filteredBounties}
+            listRef={bountyListRef}
+            getCue={getCue}
+            reduceMotion={prefersReducedMotion}
+            holdPosition={holdPosition}
+            bounties={shownInGrid}
+            sortByHighestPay={sortByHighestPay}
             bountyDistances={bountyDistances}
             pinnedIds={sortByHighestPay ? undefined : livePinnedIds}
             onScroll={handleGridScroll}
@@ -1969,11 +2416,12 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
         <View style={{ flex: 1 }} onLayout={e => setListHeight(e.nativeEvent.layout.height)}>
           <Animated.FlatList
             ref={bountyListRef}
-            data={rankedFeedMeta.ordered}
+            data={shownInOrder}
             keyExtractor={keyExtractor}
             pagingEnabled={!isCompact}
             snapToInterval={isCompact ? undefined : listHeight}
             snapToAlignment="start"
+            getItemLayout={isCompact || listHeight === 0 ? undefined : getPageLayout}
             decelerationRate="fast"
             showsVerticalScrollIndicator={false}
             contentContainerStyle={{
@@ -1994,6 +2442,9 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
             ListEmptyComponent={EmptyListComponent}
             ListFooterComponent={ListFooterComponent}
             renderItem={renderBountyItem}
+            onScroll={handleListScroll}
+            scrollEventThrottle={16}
+            maintainVisibleContentPosition={holdPosition ? HOLD_POSITION : undefined}
             removeClippedSubviews={true}
             maxToRenderPerBatch={5}
             windowSize={5}
@@ -2001,6 +2452,37 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
           />
         </View>
       )}
+
+      {/* New-bounties pill: arrivals above the rows being read (already in the
+          list, so it only scrolls up), and realtime INSERTs that couldn't be
+          rendered live (distance unknown under a radius, or the fetch failed),
+          which need a refresh. Floats over the list, so showing it moves
+          nothing. */}
+      {pillCount > 0 && (
+        <FloatingFade
+          style={{
+            top: bountyFormat === 'grid' ? insets.top + SPACING.COMPACT_GAP : SPACING.COMPACT_GAP,
+          }}
+        >
+          <TouchableOpacity
+            style={s.newBountiesPill}
+            onPress={() => {
+              bountyListRef.current?.scrollToOffset?.({
+                offset: 0,
+                animated: !prefersReducedMotion,
+              });
+              setUnseenIds([]);
+              if (newBountiesCount > 0) onRefresh();
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={`${pillText}, tap to see ${pillCount === 1 ? 'it' : 'them'}`}
+          >
+            <MaterialIcons name="arrow-upward" size={16} color="#ffffff" style={{ marginRight: 6 }} />
+            <Text style={s.newBountiesPillText}>{pillText}</Text>
+          </TouchableOpacity>
+        </FloatingFade>
+      )}
+      </View>
 
       <LinearGradient
         colors={
@@ -2093,17 +2575,14 @@ function makeStyles(t: AppTheme) {
     },
 
     // ── New-bounties pill ────────────────────────────────────────────────────
+    listArea: { flex: 1 },
     newBountiesPill: {
       flexDirection: 'row',
       alignItems: 'center',
-      alignSelf: 'center',
       backgroundColor: t.primary,
       paddingHorizontal: 16,
-      height: 36,
       borderRadius: 999,
-      marginBottom: SPACING.COMPACT_GAP,
       minHeight: SIZING.MIN_TOUCH_TARGET,
-      zIndex: 10,
     },
     newBountiesPillText: {
       color: '#ffffff',

@@ -121,4 +121,44 @@ describe('buildGridRows live pins', () => {
     expect(featuredOf(rows)).toEqual(['new', 'a', 'b']);
     expect(gridOrder(rows)).toEqual(['c']);
   });
+
+  it('a new pin leaves every row under the live ones exactly as it was', () => {
+    const list = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((id, i) => bounty(id, 900 - i * 100));
+    const live = ['n1', 'n2', 'n3'].map(id => bounty(id, 5));
+    const shape = (pins: string[]) =>
+      buildGridRows([...list, ...live.filter(b => pins.includes(String(b.id)))], completeness({}), pins)
+        .flatMap(r => (r.type === 'pair' ? [[r.key, r.left.id, r.right?.id ?? null]] : []));
+
+    const before = shape([]);
+    expect(shape(['n1'])).toEqual([['live-1', 'n1', null], ...before]);
+    expect(shape(['n2', 'n1'])).toEqual([['live-1', 'n2', 'n1'], ...before]);
+    expect(shape(['n3', 'n2', 'n1'])).toEqual([
+      ['live-2', 'n3', null],
+      ['live-1', 'n2', 'n1'],
+      ...before,
+    ]);
+  });
+});
+
+describe('buildGridRows — an edited card', () => {
+  const held = { incomplete: false, miles: null, amount: 20, honor: false };
+  const board = [
+    bounty('a', 100),
+    bounty('b', 90),
+    bounty('c', 80),
+    bounty('d', 70),
+    bounty('edited', 500, { held_order: held } as never),
+    bounty('e', 10),
+  ];
+
+  it('keeps its slot until the next refresh', () => {
+    const rows = buildGridRows(board, completeness({}));
+    expect(featuredOf(rows)).toEqual(['a', 'b', 'c']);
+    expect(gridOf(rows)).toEqual(['d', 'edited', 'e']);
+  });
+
+  it('moves at once when the hunter sorts by highest pay', () => {
+    const rows = buildGridRows(board, completeness({}), [], true);
+    expect(featuredOf(rows)).toEqual(['edited', 'a', 'b']);
+  });
 });

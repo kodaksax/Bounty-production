@@ -104,6 +104,7 @@ it('edit modal submits structured changes in its existing save and keeps failed 
 it('edit modal omits unchanged structured fields so old-style title edits remain compatible', async () => {
   const onSave = jest.fn().mockResolvedValue(undefined);
   const view = render(<EditPostingModal visible bounty={bounty} onClose={jest.fn()} onSave={onSave} />);
+  fireEvent.changeText(view.getByDisplayValue(bounty.title), 'A clearer title');
   fireEvent.press(view.getByText('Save Changes'));
   await waitFor(() => expect(onSave).toHaveBeenCalled());
   expect(onSave.mock.calls[0][0]).not.toHaveProperty('requirements_payload');

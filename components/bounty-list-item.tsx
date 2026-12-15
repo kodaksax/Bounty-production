@@ -13,6 +13,7 @@ import { formatBountyWhere } from '../lib/utils/bounty-distance';
 import { getScheduleChip, scheduleChipIcon } from '../lib/utils/schedule-utils';
 import { BountyDetailModal } from './bountydetailmodal';
 import { useModalOrigin } from './ui/app-modal';
+import { LiveText } from './ui/live-motion';
 import { Avatar, AvatarFallback, AvatarImage } from './ui/avatar';
 import { withAlpha } from '../lib/utils';
 import { OFFER_COPY } from '../lib/strings/offer-copy';
@@ -50,6 +51,12 @@ export interface BountyListItemProps {
   /** 0-based index in the feed's rendered order — forwarded to bounty_viewed
    * as position_in_list. See components/bounty-feed.tsx. */
   position?: number;
+  /**
+   * Looks the position up when the card is opened, instead of `position`. A
+   * live arrival moves every row down one; as a prop that would re-render every
+   * card on screen for a number only analytics reads.
+   */
+  getPosition?: (id: string | number) => number | undefined;
   /** bounty-ranking-v2 experiment arm this card was rendered under, if any. */
   rankingVariant?: 'control' | 'test';
   /** Pre-jitter rank_score from the ranking-v2 formula, for bounty_viewed debugging. */
@@ -83,6 +90,7 @@ function BountyListItemComponent({
   category,
   createdAt,
   position,
+  getPosition,
   rankingVariant,
   rankScore,
   sectionLabel,
@@ -168,7 +176,7 @@ function BountyListItemComponent({
             </Avatar>
           </TouchableOpacity>
           <View>
-            <Text style={s.posterName}>{resolvedUsername}</Text>
+            <LiveText style={s.posterName}>{resolvedUsername}</LiveText>
             <Text style={s.posterLabel}>{OFFER_COPY.postedAJob}</Text>
           </View>
           <View style={s.workTypeBadge}>
@@ -194,7 +202,7 @@ function BountyListItemComponent({
             </Text>
           )}
           <View style={s.titleRow}>
-            <Text style={s.title}>{title}</Text>
+            <LiveText style={s.title}>{title}</LiveText>
             {isForHonor && (
               <View style={s.honorBadgeLarge}>
                 <MaterialIcons name="favorite" size={16} color={theme.primaryLight} />
@@ -204,9 +212,9 @@ function BountyListItemComponent({
           </View>
 
           {description ? (
-            <Text style={s.description} numberOfLines={4}>
+            <LiveText style={s.description} numberOfLines={4}>
               {description}
-            </Text>
+            </LiveText>
           ) : null}
 
           {incomplete && (
@@ -222,9 +230,9 @@ function BountyListItemComponent({
             {work_type !== 'online' && (
               <>
                 <MaterialIcons name="near-me" size={14} color={theme.textSecondary} />
-                <Text style={s.locationText} numberOfLines={1}>
+                <LiveText style={s.locationText} numberOfLines={1}>
                   {formatBountyWhere(distance, location) ?? 'Location to be confirmed'}
-                </Text>
+                </LiveText>
               </>
             )}
             {scheduleChip && (
@@ -241,7 +249,7 @@ function BountyListItemComponent({
                   size={12}
                   color={theme.textSecondary}
                 />
-                <Text style={s.scheduleChipText}>{scheduleChip.label}</Text>
+                <LiveText style={s.scheduleChipText}>{scheduleChip.label}</LiveText>
               </View>
             )}
           </View>
@@ -258,7 +266,7 @@ function BountyListItemComponent({
             ) : (
               <>
                 <Text style={s.priceLabel}>Reward</Text>
-                <Text style={s.priceValue}>${price}</Text>
+                <LiveText style={s.priceValue}>${price}</LiveText>
                 {!!feedTakeHome(price) && (
                   <Text style={s.takeHome} testID="feed-take-home">{feedTakeHome(price)}</Text>
                 )}
@@ -297,7 +305,7 @@ function BountyListItemComponent({
             payment_architecture_version: paymentArchitectureVersion ?? undefined,
             category,
             created_at: createdAt,
-            position_in_list: position,
+            position_in_list: getPosition?.(id) ?? position,
             ranking_variant: rankingVariant,
             rank_score: rankScore,
           }}
@@ -333,6 +341,7 @@ export const BountyListItem = React.memo(
     prev.category === next.category &&
     prev.createdAt === next.createdAt &&
     prev.position === next.position &&
+    prev.getPosition === next.getPosition &&
     prev.rankingVariant === next.rankingVariant &&
     prev.rankScore === next.rankScore &&
     prev.sectionLabel === next.sectionLabel

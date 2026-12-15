@@ -18,6 +18,7 @@ import { getScheduleChip } from '../lib/utils/schedule-utils'
 import { BountyDetailModal } from "./bountydetailmodal"
 import { useModalOrigin } from "./ui/app-modal"
 import { CountdownBadge, URGENT_CHIP_FILL } from "./ui/countdown-badge"
+import { LiveText } from './ui/live-motion'
 import { withAlpha } from '../lib/utils';
 
 // Every slot in the card below the cover is a fixed height, and the price row
@@ -200,27 +201,27 @@ function BountyFeaturedItemComponent({
           <View style={s.info}>
             {/* Each slot keeps its height whether or not it has content — the
                 description renders as an empty line rather than collapsing. */}
-            <Text
+            <LiveText
               style={s.title}
               numberOfLines={2}
               maxFontSizeMultiplier={CARD_MAX_FONT_SCALE}
             >
               {title}
-            </Text>
-            <Text
+            </LiveText>
+            <LiveText
               style={s.description}
               numberOfLines={1}
               maxFontSizeMultiplier={CARD_MAX_FONT_SCALE}
             >
               {description || ''}
-            </Text>
-            <Text
+            </LiveText>
+            <LiveText
               style={s.location}
               numberOfLines={1}
               maxFontSizeMultiplier={CARD_MAX_FONT_SCALE}
             >
               {work_type === 'online' ? 'Online' : formatBountyWhere(distance, location) ?? 'In person'}
-            </Text>
+            </LiveText>
             <View style={s.metaRow}>
               {isForHonor ? (
                 <View style={s.honorBadge}>
@@ -228,15 +229,15 @@ function BountyFeaturedItemComponent({
                   <Text style={s.honorText} maxFontSizeMultiplier={CARD_MAX_FONT_SCALE}>For Honor</Text>
                 </View>
               ) : (
-                <Text style={s.price} maxFontSizeMultiplier={CARD_MAX_FONT_SCALE}>${price}</Text>
+                <LiveText style={s.price} maxFontSizeMultiplier={CARD_MAX_FONT_SCALE}>${price}</LiveText>
               )}
-              <Text
+              <LiveText
                 style={s.username}
                 numberOfLines={1}
                 maxFontSizeMultiplier={CARD_MAX_FONT_SCALE}
               >
                 @{resolvedUsername}
-              </Text>
+              </LiveText>
             </View>
           </View>
         </TouchableOpacity>
@@ -259,6 +260,12 @@ function BountyFeaturedItemComponent({
 export const BountyFeaturedItem = React.memo(BountyFeaturedItemComponent, (prev, next) =>
   prev.id === next.id &&
   prev.title === next.title &&
+  prev.username === next.username &&
+  prev.description === next.description &&
+  prev.isForHonor === next.isForHonor &&
+  prev.work_type === next.work_type &&
+  prev.poster_avatar === next.poster_avatar &&
+  prev.categoryLabel === next.categoryLabel &&
   prev.price === next.price &&
   prev.location === next.location &&
   prev.distance === next.distance &&

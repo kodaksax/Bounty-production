@@ -38,6 +38,7 @@ import { useAuthContext } from '../../../../hooks/use-auth-context';
 import { useBountyLifecycle } from '../../../../hooks/useBountyLifecycle';
 import { firstName } from '../../../../lib/my-jobs/format';
 import { hunterMoney } from '../../../../lib/utils/hunter-stage-copy';
+import { withLiveDetails } from '../../../../lib/utils/live-bounty';
 
 const LOAD_CONTEXT = { operation: 'hunter.send_work.load', workflow: 'bounty', kind: 'read' } as const;
 
@@ -54,7 +55,7 @@ export default function HunterReviewAndVerifyScreen() {
   const insets = useSafeAreaInsets();
   const currentUserId = getCurrentUserId();
 
-  const [bounty, setBounty] = useState<Bounty | null>(null);
+  const [loadedBounty, setBounty] = useState<Bounty | null>(null);
   const [request, setRequest] = useState<BountyRequest | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<AppError | null>(null);
@@ -110,6 +111,11 @@ export default function HunterReviewAndVerifyScreen() {
   // For the poster's name in the copy (the same lifecycle every job screen reads).
   const { session } = useAuthContext();
   const lifecycle = useBountyLifecycle(routeBountyId, session?.user?.id ?? currentUserId ?? null);
+  // "Add details" can change the job after hiring; the lifecycle hears about it.
+  const bounty = React.useMemo(
+    () => withLiveDetails(loadedBounty, lifecycle.bounty),
+    [loadedBounty, lifecycle.bounty]
+  );
 
   // Sending again after a requested change (M.3 → H.8): start from the
   // submission that was sent back, the same contract the job thread's

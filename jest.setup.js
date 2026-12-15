@@ -260,7 +260,8 @@ jest.mock('react-native', () => {
       // Scroll-linked values (onScroll={Animated.event(...)}) just need a handler.
       event: jest.fn(() => jest.fn()),
       View: 'Animated.View',
-      Text: 'Animated.Text',
+      // The real one renders a Text, so queries by text must find it.
+      Text: 'Text',
       ScrollView: 'Animated.ScrollView',
     },
     Easing: {

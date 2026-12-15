@@ -24,6 +24,10 @@ export const duration = {
   base: 220,
   /** Route-level entrances. */
   screen: 260,
+  /** A card arriving on a board that is already on screen. */
+  arrive: 320,
+  /** The green accent on a live change fading away. */
+  accent: 1200,
   /** Anything leaving the screen. */
   exit: 180,
   /** Delay before a loading indicator is allowed to appear, so a fast load never flashes one. */

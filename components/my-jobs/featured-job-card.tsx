@@ -28,6 +28,7 @@ import type { AppTheme } from '../../lib/themes/types'
 import type { BountyLifecycleTone } from '../../lib/utils/bounty-lifecycle'
 import { PosterButton } from '../poster/poster-button'
 import { SidePill } from '../poster/side-label'
+import { ChangeFade, LiveText } from '../ui/live-motion'
 import { ManageActionsList } from './job-bits'
 
 export interface FeaturedJobCardProps {
@@ -133,14 +134,17 @@ export function FeaturedJobCard({ job, showSideLabel, manageActions, onPrimary, 
           <Text style={s.kicker} numberOfLines={1}>
             {job.contextLine}
           </Text>
-          <Text style={s.title} numberOfLines={3}>
+          <LiveText style={s.title} numberOfLines={3}>
             {job.title}
-          </Text>
+          </LiveText>
 
-          <View style={s.statusRow} testID="featured-job-status">
-            <MaterialIcons name={job.status.icon} size={26} color={statusColor} />
-            <Text style={[s.status, { color: statusColor }]}>{job.status.text}</Text>
-          </View>
+          {/* Same card, new words: an offer arriving or a hire fades the line over. */}
+          <ChangeFade value={`${job.bountyId}:${job.status.text}`}>
+            <View style={s.statusRow} testID="featured-job-status">
+              <MaterialIcons name={job.status.icon} size={26} color={statusColor} />
+              <Text style={[s.status, { color: statusColor }]}>{job.status.text}</Text>
+            </View>
+          </ChangeFade>
           {job.detail ? <Text style={s.detail}>{job.detail}</Text> : null}
 
           {job.historyLine ? (

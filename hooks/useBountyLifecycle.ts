@@ -53,6 +53,7 @@ import { normalizeReadError } from '../lib/utils/read-error';
 import { reportError } from '../lib/services/monitoring';
 import { uniqueRealtimeTopic } from '../lib/utils/realtime-topic';
 import { checkStageMove, PAYING_POLL_MS, PAYING_POLL_STOP_MS, type StageFacts } from '../lib/utils/stage-progress';
+import { useRealtimeRefresh } from './useRealtimeRefresh';
 import { useRequestExpiryPolicy } from './useRequestExpiryPolicy';
 
 export interface BountyLifecycleContext {
@@ -362,6 +363,18 @@ export function useBountyLifecycle(
   const refresh = useCallback(async () => {
     if (bountyId) await load(bountyId, currentUserId);
   }, [bountyId, currentUserId, load]);
+
+  // The job's own row and its offers: a hire, edit, cancellation, completion
+  // or new offer made on another device. Submissions have their own watch below.
+  useRealtimeRefresh({
+    topic: `bounty-lifecycle:${bountyId}`,
+    enabled: !!bountyId,
+    watch: [
+      { table: 'bounties', filter: `id=eq.${bountyId}` },
+      { table: 'bounty_requests', filter: `bounty_id=eq.${bountyId}` },
+    ],
+    onChange: () => void refresh(),
+  });
 
   const shown = snapshot && snapshot.key === currentKey ? snapshot : null;
   const bounty = shown?.bounty ?? null;

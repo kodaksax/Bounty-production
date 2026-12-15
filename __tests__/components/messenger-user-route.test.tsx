@@ -11,6 +11,11 @@ const mockSubscribeToMessages = jest.fn(() => jest.fn());
 const mockFetchPairJobs = jest.fn();
 let mockScreenProps: any = null;
 
+// Live updates have their own tests; unmocked, this opens a real socket.
+jest.mock('../../hooks/useRealtimeRefresh', () => ({
+  ...jest.requireActual('../../hooks/useRealtimeRefresh'),
+  useRealtimeRefresh: jest.fn(),
+}));
 jest.mock('expo-router', () => ({
   useLocalSearchParams: () => ({ userId: 'other-user-id' }),
   useRouter: () => ({ back: mockBack }),
