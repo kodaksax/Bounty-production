@@ -175,7 +175,7 @@ describe('after choosing someone', () => {
         step: 5,
         stage: 'Step 5 of 5 · Finished',
         now: 'Done. Released to Ada.',
-        means: 'Ada received your $60 in Bounty. Your job is finished.',
+        means: 'Ada has been paid through Bounty. Your job is finished.',
         money: { kind: 'released', text: 'Released to Ada today. No fees for you.' },
       })
     );
@@ -312,7 +312,7 @@ describe('E — hiring confirmation', () => {
     expect(hire.label).toBe('WHAT HAPPENS WHEN YOU CHOOSE ADA');
     expect(hire.items.map((i) => [i.title, i.detail])).toEqual([
       ['You pay $60 now', '$15 from your Bounty balance and $45 from your card.'],
-      ['Bounty holds it', 'Ada is paid only after you say the job is done.'],
+      ['Bounty holds it', "Ada is paid only after you say the job is done. If they don't show up, tap Help on your job."],
       ["Priya's and Sam's offers close", 'Your job stops taking new offers.'],
       ['Ada starts the work', 'You can message each other any time.'],
     ]);

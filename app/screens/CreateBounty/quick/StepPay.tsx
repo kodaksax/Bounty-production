@@ -6,7 +6,6 @@ import { StyleSheet, Switch, Text, TextInput, TouchableOpacity, View } from 'rea
 import { usePostingCardGate } from '../../../../hooks/usePostingCardGate';
 import { usePostingPolicy } from '../../../../hooks/usePostingPolicy';
 import { analyticsService } from '../../../../lib/services/analytics-service';
-import { PLATFORM_FEE_DISPLAY, calculateHunterEarnings } from '../../../../lib/constants/fees';
 import { usePaymentPromiseCopy } from '../../../../lib/experiments/payment-promise-copy';
 import { paymentPromiseStrings } from '../../../../lib/strings/payment-promise';
 import { useAppThemeContext } from '../../../../lib/themes/AppThemeContext';
@@ -16,6 +15,7 @@ import { detectTrustTier } from '../../../../lib/utils/trust-tier';
 import { MAX_ESCROW_CENTS, validateAmount, validateBalance, validateContactInfo } from '../../../../lib/utils/bounty-validation';
 import { useWallet } from '../../../../lib/wallet-context';
 import { QuickStepLayout } from './QuickStepLayout';
+import { describePayBody } from './payCopy';
 import { trustSafetyStrings } from '../../../../lib/strings/trust-safety';
 import { TrustSafetyNotice } from '../../../../components/ui/trust-safety-notice';
 import { PaymentMethodsModal } from '../../../../components/payment-methods-modal';
@@ -369,9 +369,7 @@ export function StepPay({
           <Text style={styles.infoBody}>
             {draft.isForHonor
               ? 'No payment is involved. Someone helps out voluntarily.'
-              : `You pay $${draft.amount || 0} when you hire, and it's released when you approve the work. Bounty takes a ${PLATFORM_FEE_DISPLAY} service fee out of it, so the hunter takes home $${calculateHunterEarnings(
-                  draft.amount
-                ).net.toFixed(2)} — and they see that number before they apply.`}
+              : describePayBody(draft.amount)}
           </Text>
           {!draft.isForHonor && cardGate.cardStepExpected ? (
             <Text style={styles.infoBody}>

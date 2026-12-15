@@ -143,9 +143,22 @@ jest.mock('app/screens/CreateBounty/quick/StepPay', () => ({
   },
 }));
 
-// The post-publish celebration is purely visual and fades itself out.
+// The post-publish celebration is purely visual and fades itself out; the stub
+// lets a test finish it.
 jest.mock('app/screens/CreateBounty/quick/PostCelebration', () => ({
-  PostCelebration: () => null,
+  PostCelebration: (props: any) => {
+    const { TouchableOpacity, Text } = require('react-native');
+    return (
+      <TouchableOpacity accessibilityLabel="stub-celebration-done" onPress={props.onDone}>
+        <Text>celebrating</Text>
+      </TouchableOpacity>
+    );
+  },
+}));
+
+const mockNotifyBountyPublished = jest.fn();
+jest.mock('lib/moments/publishSignal', () => ({
+  notifyBountyPublished: (...a: unknown[]) => mockNotifyBountyPublished(...a),
 }));
 jest.mock('app/screens/CreateBounty/quick/StepPostPublish', () => ({
   StepPostPublish: (props: any) => {
@@ -405,6 +418,42 @@ describe('post-publish detail saves', () => {
       expect(screen.getByText('StepPhotos')).toBeTruthy();
     } finally {
       mockDraft.description = original;
+    }
+  });
+});
+
+// Golden-path experience audit 2026-12-11.
+describe('the moment of publishing', () => {
+  it('lets the moments queue know only once the celebration has finished', async () => {
+    await publishThenReachConfirmation();
+    // Announced at publish, the notification ask slid over the celebration.
+    expect(mockNotifyBountyPublished).not.toHaveBeenCalled();
+    fireEvent.press(screen.getByLabelText('stub-celebration-done'));
+    expect(mockNotifyBountyPublished).toHaveBeenCalledTimes(1);
+    expect(mockNotifyBountyPublished).toHaveBeenCalledWith('poster-1');
+    expect(screen.queryByText('celebrating')).toBeNull();
+  });
+
+  it('still lets it know if the flow is left before the celebration ends', async () => {
+    await publishThenReachConfirmation();
+    screen.unmount();
+    expect(mockNotifyBountyPublished).toHaveBeenCalledTimes(1);
+    expect(mockNotifyBountyPublished).toHaveBeenCalledWith('poster-1');
+  });
+
+  it('publishes a step-1 "when" chip as the schedule it stands for', async () => {
+    const original = { description: mockDraft.description, whenChipId: mockDraft.whenChipId };
+    mockDraft.description = 'One couch from the living room to the curb. This weekend.';
+    mockDraft.whenChipId = 'this_weekend';
+    try {
+      await publishThenReachConfirmation();
+      const published = mockedService.createBounty.mock.calls[0][0] as any;
+      expect(published.scheduleType).toBe('scheduled');
+      // Saturday, or today when the test runs on a Sunday.
+      expect([6, 0]).toContain(new Date(published.startDate).getDay());
+      expect(new Date(published.endDate).getDay()).toBe(0);
+    } finally {
+      Object.assign(mockDraft, original);
     }
   });
 });
