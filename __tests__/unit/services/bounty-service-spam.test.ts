@@ -59,6 +59,7 @@ describe('Bounty Service - Spam Prevention', () => {
     chain.select = jest.fn().mockReturnValue(chain);
     chain.eq = jest.fn().mockReturnValue(chain);
     chain.gte = jest.fn().mockReturnValue(chain);
+    chain.neq = jest.fn().mockReturnValue(chain);
     chain.in = jest.fn().mockReturnValue(chain);
     chain.single = jest.fn().mockResolvedValue(finalResult);
     chain.insert = jest.fn().mockReturnValue(chain);

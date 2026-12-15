@@ -1,7 +1,7 @@
 import { MaterialIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { bountyRequestService } from 'lib/services/bounty-request-service';
-import { bountyService } from 'lib/services/bounty-service';
+import { BOUNTY_DELETE_MONEY_HELD_MESSAGE, bountyService } from 'lib/services/bounty-service';
 import { describeBountyUpdateError } from 'lib/services/bounty-update-error';
 import { cancellationService } from 'lib/services/cancellation-service';
 import { completionService } from 'lib/services/completion-service';
@@ -1930,18 +1930,16 @@ export function MyPostingExpandable({
                           if (!bounty) return;
                           // Do not delete a bounty that still holds escrowed
                           // funds — this path does not refund, so deleting would
-                          // strand the money. Route to cancellation.
+                          // strand the money. Route to cancellation. The server
+                          // refuses it too (55000), which this check only
+                          // answers sooner.
                           if (bountyHoldsUnreleasedEscrow(bounty)) {
-                            Alert.alert(
-                              'Cannot Delete',
-                              'This bounty still holds escrowed funds. Cancel it first to refund your money, then delete it.',
-                              [{ text: 'OK' }]
-                            );
+                            Alert.alert("Can't delete this job", BOUNTY_DELETE_MONEY_HELD_MESSAGE, [{ text: 'OK' }]);
                             return;
                           }
                           Alert.alert(
-                            'Delete Bounty',
-                            'Permanently delete this bounty? This cannot be undone.',
+                            'Delete this bounty?',
+                            "It comes off the app, and anyone who sent an offer is told it was removed. This can't be undone.",
                             [
                               { text: 'Cancel', style: 'cancel' },
                               {
@@ -1950,9 +1948,13 @@ export function MyPostingExpandable({
                                 onPress: async () => {
                                   try {
                                     setIsProcessing(true);
-                                    const success = await bountyService.delete(bounty.id);
-                                    if (!success) throw new Error('Failed to delete bounty');
-                                    showToast({ message: 'Bounty permanently deleted.' });
+                                    const outcome = await bountyService.deleteWithOutcome(bounty.id);
+                                    if (outcome === 'money_held') {
+                                      Alert.alert("Can't delete this job", BOUNTY_DELETE_MONEY_HELD_MESSAGE, [{ text: 'OK' }]);
+                                      return;
+                                    }
+                                    if (outcome !== 'deleted') throw new Error('Failed to delete bounty');
+                                    showToast({ message: 'Bounty deleted.' });
                                     onRefresh?.();
                                   } catch (err) {
                                     console.error('Error deleting bounty:', err);
