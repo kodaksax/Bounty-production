@@ -156,6 +156,50 @@ const ENV_ICONS = {
   preview: './assets/images/icon-preview.png',
 };
 
+// App identity variant: which app this binary installs as. This is separate
+// from APP_ENV, which picks the backend (.env file, Supabase project). A
+// non-production variant gets its own name, deep-link scheme, icon and iOS
+// bundle identifier, so it installs next to the App Store app instead of
+// replacing it.
+//
+// Unset means production. `eas update` and the production build profile never
+// set APP_VARIANT, so their resolved config (and therefore their fingerprint
+// runtime version) is unchanged by this block.
+//
+// android.package is deliberately NOT suffixed: the Google Services plugin
+// fails the build unless google-services.json has a client entry for the
+// package, and that file only lists app.bountyfinder.BOUNTYExpo. Register the
+// suffixed package in Firebase first if an Android side-by-side build is
+// ever needed.
+const APP_VARIANTS = {
+  production: null,
+  staging: {
+    nameSuffix: ' (Staging)',
+    schemeSuffix: '-staging',
+    bundleIdSuffix: '.staging',
+    icon: './assets/images/icon-dev.png',
+  },
+  development: {
+    nameSuffix: ' (Dev)',
+    schemeSuffix: '-dev',
+    bundleIdSuffix: '.dev',
+    icon: './assets/images/icon-dev.png',
+  },
+};
+const APP_VARIANT = process.env.APP_VARIANT || 'production';
+if (!Object.prototype.hasOwnProperty.call(APP_VARIANTS, APP_VARIANT)) {
+  throw new Error(
+    `[FATAL] Unknown APP_VARIANT "${APP_VARIANT}". Use one of: ${Object.keys(APP_VARIANTS).join(', ')}.`
+  );
+}
+if (APP_VARIANT !== 'production' && process.env.EAS_BUILD_PROFILE === 'production') {
+  throw new Error(
+    `[FATAL] APP_VARIANT="${APP_VARIANT}" in a production build would ship a different bundle identifier. ` +
+      'Unset APP_VARIANT for the production profile.'
+  );
+}
+const appVariant = APP_VARIANTS[APP_VARIANT]; // null for production
+
 // R8 keep rules appended to the generated android/app/proguard-rules.pro.
 // Kept in a real .pro file (rather than inline in app.json) so the rules are
 // reviewable and syntax-highlighted; see that file's header for why each block
@@ -168,7 +212,9 @@ const ANDROID_PROGUARD_RULES = fs.readFileSync(
   path.resolve(__dirname, 'lib/config/android-proguard-rules.pro'),
   'utf8'
 );
-const envIcon = ENV_ICONS[APP_ENV]; // undefined for production → app.json default
+// The variant icon wins so a staging build is recognisable whatever backend it
+// points at. Undefined for production → app.json default.
+const envIcon = (appVariant && appVariant.icon) || ENV_ICONS[APP_ENV];
 const GOOGLE_IOS_URL_SCHEME_PREFIX = 'com.googleusercontent.apps.';
 
 /**
@@ -350,16 +396,25 @@ function resolveSupabaseFunctionsUrl(config) {
 module.exports = ({ config }) => {
   // Resolved once so the plugin keys and the runtime flags can't disagree.
   const googleMapsKeys = resolveGoogleMapsKeys();
+  const baseScheme = config.scheme || config.slug || config.name || 'bountyexpo';
   let result = {
     ...config,
+    // "BOUNTY (Staging)" / "BOUNTY (Dev)" on the home screen.
+    ...(appVariant ? { name: `${config.name}${appVariant.nameSuffix}` } : {}),
     // Override icon for dev/preview builds when an env-specific asset exists.
     ...(envIcon ? { icon: envIcon } : {}),
     // Ensure a scheme is always present at runtime so Linking works in
     // Expo Go / dev environments. Allow override via `EXPO_SCHEME` env var
     // or an existing `config.scheme` / `config.slug` / `config.name`.
-    scheme: process.env.EXPO_SCHEME || config.scheme || config.slug || config.name || 'bountyexpo',
+    // Non-production variants get their own scheme so a link meant for one
+    // installed app never opens the other (lib/config/app-scheme.ts reads it).
+    scheme:
+      process.env.EXPO_SCHEME || (appVariant ? `${baseScheme}${appVariant.schemeSuffix}` : baseScheme),
     ios: {
       ...(config.ios || {}),
+      ...(appVariant && config.ios && config.ios.bundleIdentifier
+        ? { bundleIdentifier: `${config.ios.bundleIdentifier}${appVariant.bundleIdSuffix}` }
+        : {}),
       // Force the Apple Pay entitlement to the single source of truth
       // (lib/config/apple-pay.json) regardless of what's hand-edited in
       // app.json, so the native build can never silently diverge from the

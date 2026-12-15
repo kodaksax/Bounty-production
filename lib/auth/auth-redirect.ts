@@ -28,15 +28,22 @@
  */
 
 import { Platform } from 'react-native';
+import { getAppScheme } from '../config/app-scheme';
 
 /** Path segment that handles auth callbacks (app/auth/callback.tsx). */
 export const AUTH_CALLBACK_PATH = '/auth/callback';
 
+/** The running binary's deep-link scheme (see lib/config/app-scheme.ts). */
+const APP_SCHEME = getAppScheme();
+
 /**
- * The app's own deep-link scheme. Matches `expo.scheme` in app.json and is
- * present in Supabase's production redirect allowlist.
+ * The app's own deep-link callback. For the App Store app this is
+ * `bountyexpo-workspace://auth/callback`, which is in Supabase's production
+ * redirect allowlist. Staging/dev variants use their own scheme
+ * (`bountyexpo-workspace-staging://auth/callback`), which must be in that
+ * Supabase project's allowlist instead.
  */
-export const NATIVE_AUTH_CALLBACK_URL = 'bountyexpo-workspace://auth/callback';
+export const NATIVE_AUTH_CALLBACK_URL = `${APP_SCHEME}://auth/callback`;
 
 /** Web callback, once bountyfinder.app serves the app over HTTPS. */
 export const WEB_AUTH_CALLBACK_URL = 'https://bountyfinder.app/auth/callback';
@@ -55,7 +62,9 @@ export const WEB_AUTH_CALLBACK_URL = 'https://bountyfinder.app/auth/callback';
  * `https://bountyfinder.app.evil.com` cannot pass by sharing a prefix.
  */
 const ALLOWED_REDIRECT_ORIGINS: readonly string[] = [
-  'bountyexpo-workspace://auth',
+  // This binary's own scheme only; a staging build does not accept the
+  // production scheme and vice versa.
+  `${APP_SCHEME}://auth`,
   'https://bountyfinder.app',
   // Expo Go / dev-client and local web dev. Harmless in production builds:
   // Supabase's own allowlist still has to accept whatever is requested, and

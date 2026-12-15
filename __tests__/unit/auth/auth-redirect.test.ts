@@ -11,10 +11,16 @@
 
 const ORIGINAL_ENV = process.env.EXPO_PUBLIC_AUTH_REDIRECT_URL;
 
-function loadModule(platformOS: string = 'ios') {
+function loadModule(platformOS: string = 'ios', scheme?: unknown) {
   let mod: typeof import('../../../lib/auth/auth-redirect');
   jest.isolateModules(() => {
     jest.doMock('react-native', () => ({ Platform: { OS: platformOS } }));
+    if (scheme !== undefined) {
+      jest.doMock('expo-constants', () => ({
+        __esModule: true,
+        default: { expoConfig: { scheme } },
+      }));
+    }
     mod = require('../../../lib/auth/auth-redirect');
   });
   // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
@@ -96,5 +102,37 @@ describe('getAuthCallbackUrl', () => {
     delete process.env.EXPO_PUBLIC_AUTH_REDIRECT_URL;
     const mod = loadModule('ios');
     expect(mod.isAllowedAuthRedirect(mod.getAuthCallbackUrl())).toBe(true);
+  });
+});
+
+describe('app variants (APP_VARIANT in app.config.js)', () => {
+  beforeEach(() => {
+    delete process.env.EXPO_PUBLIC_AUTH_REDIRECT_URL;
+  });
+
+  it('keeps the production scheme for the App Store app', () => {
+    const mod = loadModule('ios', 'bountyexpo-workspace');
+    expect(mod.getAuthCallbackUrl()).toBe('bountyexpo-workspace://auth/callback');
+  });
+
+  it('sends a staging build back to the staging app, not the App Store app', () => {
+    const mod = loadModule('ios', 'bountyexpo-workspace-staging');
+    expect(mod.getAuthCallbackUrl()).toBe('bountyexpo-workspace-staging://auth/callback');
+    expect(mod.isAllowedAuthRedirect('bountyexpo-workspace-staging://auth/callback')).toBe(true);
+    // The other installed app's scheme is not this binary's to hand out.
+    expect(mod.isAllowedAuthRedirect('bountyexpo-workspace://auth/callback')).toBe(false);
+  });
+
+  it('takes the first scheme when the manifest lists several', () => {
+    const mod = loadModule('ios', ['bountyexpo-workspace-dev', 'other']);
+    expect(mod.getAuthCallbackUrl()).toBe('bountyexpo-workspace-dev://auth/callback');
+  });
+
+  it.each([
+    ['missing', null],
+    ['not a valid scheme', 'evil.example.com/steal?x='],
+  ])('falls back to the production scheme when the manifest scheme is %s', (_label, scheme) => {
+    const mod = loadModule('ios', scheme);
+    expect(mod.getAuthCallbackUrl()).toBe('bountyexpo-workspace://auth/callback');
   });
 });
