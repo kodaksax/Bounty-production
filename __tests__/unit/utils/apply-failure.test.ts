@@ -1,7 +1,12 @@
 /**
  * HUN-02 / HUN-12: what the offer screens do with a failed send.
  */
-import { APPLICATION_CLOSED_CODE, APPLY_UNCONFIRMED_COPY, classifyApplyFailure } from '../../../lib/utils/apply-failure';
+import {
+  APPLICATION_CLOSED_CODE,
+  APPLY_REFUSED_COPY,
+  APPLY_UNCONFIRMED_COPY,
+  classifyApplyFailure,
+} from '../../../lib/utils/apply-failure';
 
 describe('classifyApplyFailure', () => {
   it('a dropped connection is unconfirmed and can be sent again', () => {
@@ -30,6 +35,13 @@ describe('classifyApplyFailure', () => {
     const f = classifyApplyFailure("You already sent an offer for this job and it wasn't chosen.", APPLICATION_CLOSED_CODE);
     expect(f).toMatchObject({ kind: 'closed', retryable: false });
     expect(f.message).toMatch(/wasn't chosen/);
+  });
+
+  it('a row-level security refusal says the offer was not sent, not "Access Denied"', () => {
+    const byCode = classifyApplyFailure('new row violates row-level security policy for table "bounty_requests"', '42501');
+    expect(byCode).toEqual({ kind: 'refused', ...APPLY_REFUSED_COPY, retryable: false });
+    expect(byCode.title).not.toMatch(/access denied/i);
+    expect(classifyApplyFailure('new row violates row-level security policy for table "bounty_requests"').kind).toBe('refused');
   });
 
   it('a technical refusal is mapped, never shown raw', () => {

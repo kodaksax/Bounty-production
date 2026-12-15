@@ -63,9 +63,6 @@ import { describeTakeHome, offerToldEitherWay } from '../lib/utils/hunter-stage-
 import { releasesToBountyWallet } from '../lib/utils/payment-architecture'
 import { TakeHomeBox, ToldEitherWay } from './hunter/take-home-box'
 
-// Alert defer delay to allow React to process state updates before showing alert
-const ALERT_DEFER_DELAY = 100;
-
 // Breathing room kept between the card and the top of the keyboard.
 const CARD_KEYBOARD_MARGIN = 24;
 /** Text scale (system font size) at which the offer notes scroll with the job. */
@@ -189,10 +186,10 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
   const [currentImageIndex, setCurrentImageIndex] = useState(0)
   const [carouselWidth, setCarouselWidth] = useState(0)
 
-  // Track mounted state to prevent showing alerts after unmount
+  // Track mounted state so a late reload doesn't set state after unmount
   const isMountedRef = useRef(true)
-  // Store timeout IDs for cleanup
-  const alertTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // Where to go once the sheet has finished closing.
+  const routeAfterCloseRef = useRef<string | null>(null)
   // Anchor for bounty_claim_submitted's seconds_from_view_to_submit — this
   // modal only mounts while the user is looking at the detail view, so its
   // own mount time is a direct proxy for "when they started viewing."
@@ -356,14 +353,9 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
     return () => { mounted = false }
   }, [actualAttachments])
 
-  // Cleanup effect: clear timeouts and mark as unmounted
   useEffect(() => {
     return () => {
       isMountedRef.current = false
-      if (alertTimeoutRef.current) {
-        clearTimeout(alertTimeoutRef.current)
-        alertTimeoutRef.current = null
-      }
     }
   }, [])
 
@@ -503,6 +495,11 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
     setVisible(false)
   }
 
+  const handleClosed = () => {
+    onClose()
+    if (routeAfterCloseRef.current) router.push(routeAfterCloseRef.current as never)
+  }
+
   // Check if user has already applied
   useEffect(() => {
     const checkApplicationStatus = async () => {
@@ -532,11 +529,15 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
   const handleApplyForBounty = useSingleFlightCallback(async (confirmed = false) => {
     triggerHaptic('medium') // Medium haptic for apply action
 
-    const claimFailed = (reason: 'validation' | 'network' | 'not_eligible' | 'already_claimed') => {
+    const claimFailed = (
+      reason: 'validation' | 'network' | 'not_eligible' | 'already_claimed',
+      errorCode?: string | null
+    ) => {
       analyticsService.trackEvent('application_failed', {
         role: 'hunter',
         bounty_id: String(bounty.id),
         reason,
+        ...(errorCode ? { error_code: errorCode } : {}),
         is_onboarding_demo: false,
       })
     }
@@ -647,33 +648,11 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
         setRequestStatus((result as any).request?.status ?? 'pending')
         setIsApplying(false)
 
-        if (Platform.OS === 'web') {
-          router.push(`/in-progress/${bounty.id}/hunter`)
-          setTimeout(() => handleClose(), 50)
-        } else {
-          alertTimeoutRef.current = setTimeout(() => {
-            if (!isMountedRef.current) return
-            Alert.alert(
-              OFFER_COPY.sentTitle,
-              getApplicationSafetyMessage({
-                bounty,
-                viewerId: currentUserId,
-                requestStatus: (result as any).request?.status ?? 'pending',
-                submitted: true,
-              }),
-              [
-                {
-                  text: OFFER_COPY.seeOffer,
-                  onPress: () => {
-                    router.push(`/in-progress/${bounty.id}/hunter`)
-                    setTimeout(() => handleClose(), 50)
-                  },
-                },
-                { text: OFFER_COPY.ok },
-              ]
-            )
-          }, ALERT_DEFER_DELAY)
-        }
+        // Close the sheet, then open the offer, which says "Offer sent". An
+        // "Offer sent" alert over the still-open sheet on Android could leave
+        // the helper on a blank screen when they tapped through.
+        routeAfterCloseRef.current = `/in-progress/${bounty.id}/hunter?sent=offer`
+        handleClose()
         return
       }
 
@@ -703,7 +682,8 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
           ? 'network'
           : failure.kind === 'id_required' || /banned|suspended/i.test(text)
             ? 'not_eligible'
-            : 'validation'
+            : 'validation',
+        code
       )
       if (failure.kind === 'id_required') {
         setShowIdRequirementModal(true)
@@ -758,7 +738,7 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
             viewerId: currentUserId,
             requestStatus: offer.status,
           }), [
-            { text: OFFER_COPY.ok, onPress: () => { router.push(`/in-progress/${bounty.id}/hunter`); setTimeout(() => handleClose(), 50) } }
+            { text: OFFER_COPY.ok, onPress: () => { routeAfterCloseRef.current = `/in-progress/${bounty.id}/hunter`; handleClose() } }
           ])
         } else {
           Alert.alert(OFFER_COPY.notFoundTitle, OFFER_COPY.notFoundBody, [
@@ -871,7 +851,7 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
     <AppModal
       visible={visible}
       onRequestClose={handleClose}
-      onClosed={onClose}
+      onClosed={handleClosed}
       variant="dialog"
       origin={origin}
     >
@@ -1216,8 +1196,8 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
           })
           setShowIdRequirementModal(false)
           markTrustContentSurface('bounty_detail')
-          router.push('/verification/onboarding-explainer')
-          setTimeout(() => handleClose(), 50)
+          routeAfterCloseRef.current = '/verification/onboarding-explainer'
+          handleClose()
         }}
       />
       </>

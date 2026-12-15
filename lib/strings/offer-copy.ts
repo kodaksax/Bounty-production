@@ -26,8 +26,6 @@ export const OFFER_COPY = {
   farConfirmBody: (miles: number) =>
     `It's about ${miles.toLocaleString('en-US')} miles from you, and the poster needs someone who can be there. Send your offer only if you can get there.`,
 
-  sentTitle: 'Offer sent',
-  seeOffer: 'See your offer',
   ok: 'OK',
 
   verifyEmailTitle: 'Check your email first',

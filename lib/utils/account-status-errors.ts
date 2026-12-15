@@ -47,7 +47,7 @@ function getErrorMessage(error: unknown): string {
   return String(error);
 }
 
-function isRlsViolation(error: unknown): boolean {
+export function isRlsViolation(error: unknown): boolean {
   const message = getErrorMessage(error).toLowerCase();
   const code = typeof error === 'object' && error ? (error as any).code : undefined;
   return code === '42501' || message.includes('row-level security policy');

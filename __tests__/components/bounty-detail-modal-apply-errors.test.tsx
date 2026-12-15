@@ -16,7 +16,8 @@ jest.mock('../../components/ui/avatar', () => ({
   AvatarImage: () => null,
   AvatarFallback: ({ children }: { children?: React.ReactNode }) => children ?? null,
 }));
-jest.mock('expo-router', () => ({ useRouter: () => ({ push: jest.fn(), back: jest.fn() }) }));
+const mockPush = jest.fn();
+jest.mock('expo-router', () => ({ useRouter: () => ({ push: mockPush, back: jest.fn() }) }));
 jest.mock('../../hooks/useNormalizedProfile', () => ({
   useNormalizedProfile: () => ({ profile: { username: 'Lee' }, loading: false }),
 }));
@@ -65,7 +66,9 @@ import { BountyDetailModal } from '../../components/bountydetailmodal';
 // eslint-disable-next-line import/first
 import { OFFER_COPY } from '../../lib/strings/offer-copy';
 // eslint-disable-next-line import/first
-import { APPLICATION_CLOSED_CODE } from '../../lib/utils/apply-failure';
+import { APPLICATION_CLOSED_CODE, APPLY_REFUSED_COPY } from '../../lib/utils/apply-failure';
+// eslint-disable-next-line import/first
+import { analyticsService } from '../../lib/services/analytics-service';
 
 const alert = Alert.alert as jest.Mock;
 
@@ -132,8 +135,36 @@ it('an offer already turned down is not "sent" and not "may have gone through"',
   await sendOffer(utils);
 
   expect(titles()).not.toContain(OFFER_COPY.networkTitle);
-  expect(titles()).not.toContain(OFFER_COPY.sentTitle);
+  expect(mockPush).not.toHaveBeenCalled();
   expect(titles()).toContain('Offer already sent');
+});
+
+it('a sent offer closes the sheet and opens the offer, with no alert in the way', async () => {
+  mockCreate.mockResolvedValue({ success: true, request: { id: 'r1', status: 'pending' } });
+  const onClose = jest.fn();
+  const utils = render(<BountyDetailModal bounty={job} onClose={onClose} />);
+  await sendOffer(utils);
+
+  expect(onClose).toHaveBeenCalled();
+  expect(mockPush).toHaveBeenCalledWith('/in-progress/job-1/hunter?sent=offer');
+  expect(titles()).toEqual([OFFER_COPY.confirmTitle]);
+});
+
+it('a row-level security refusal gets offer copy and its code on application_failed', async () => {
+  mockCreate.mockResolvedValue({
+    success: false,
+    error: 'new row violates row-level security policy for table "bounty_requests"',
+    code: '42501',
+  });
+  const utils = render(<BountyDetailModal bounty={job} onClose={jest.fn()} />);
+  await sendOffer(utils);
+
+  expect(titles()).toContain(APPLY_REFUSED_COPY.title);
+  expect(titles()).not.toContain('Access Denied');
+  expect(analyticsService.trackEvent).toHaveBeenCalledWith(
+    'application_failed',
+    expect.objectContaining({ reason: 'validation', error_code: '42501' })
+  );
 });
 
 it('an ID requirement opens the ID sheet', async () => {

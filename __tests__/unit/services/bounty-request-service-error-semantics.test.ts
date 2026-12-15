@@ -78,6 +78,25 @@ describe('create: re-apply after a unique-key conflict (HUN-16)', () => {
   })
 })
 
+describe('create: a refused insert keeps its Postgres code', () => {
+  it('a row-level security refusal returns code 42501', async () => {
+    jest.doMock('../../../lib/services/auth-profile-service', () => ({
+      authProfileService: { getCurrentProfile: () => ({ account_status: 'active' }) },
+    }))
+    const { svc } = loadService({
+      from: jest.fn(() =>
+        chain({
+          data: null,
+          error: { code: '42501', message: 'new row violates row-level security policy for table "bounty_requests"' },
+        })
+      ),
+      auth: { getSession: jest.fn() },
+    })
+    const result = await svc.create({ bounty_id: 'b1', hunter_id: 'h1', poster_id: 'p1', status: 'pending', message: null })
+    expect(result).toMatchObject({ success: false, code: '42501' })
+  })
+})
+
 describe('acceptRequest conflict keeps the RPC reason (POS-08)', () => {
   it.each([
     ['bounty_not_open', 'state_conflict'],

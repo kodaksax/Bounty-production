@@ -276,12 +276,16 @@ export default function PublicBountyDetail() {
   const posterId = bounty ? String(bounty.poster_id || bounty.user_id || '') || undefined : undefined;
   const { profile: posterProfile } = useNormalizedProfile(posterId, { enabled: !!posterId && !isOwnBounty });
 
-  const claimFailed = (reason: 'validation' | 'network' | 'not_eligible' | 'already_claimed') => {
+  const claimFailed = (
+    reason: 'validation' | 'network' | 'not_eligible' | 'already_claimed',
+    errorCode?: string | null
+  ) => {
     if (!bounty) return;
     analyticsService.trackEvent('application_failed', {
       role: 'hunter',
       bounty_id: String(bounty.id),
       reason,
+      ...(errorCode ? { error_code: errorCode } : {}),
       is_onboarding_demo: false,
     });
   };
@@ -394,7 +398,8 @@ export default function PublicBountyDetail() {
         ? 'network'
         : failure.kind === 'id_required' || /banned|suspended/i.test(text)
           ? 'not_eligible'
-          : 'validation'
+          : 'validation',
+      code
     );
     if (failure.kind === 'id_required') {
       setShowPitchModal(false);
