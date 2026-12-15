@@ -225,7 +225,9 @@ async function postBountyPayments<T>(path: string, body: Record<string, unknown>
 
 /**
  * Fund a bounty (poster). Creates (or idempotently reuses) a PaymentIntent for
- * the bounty amount and marks the bounty payment_architecture_version = 2.
+ * the bounty amount. The server first claims the bounty for card funding
+ * (payment_architecture_version 2 or 3) and refuses, charging nothing, if the
+ * poster's wallet has already paid for it.
  * The caller must confirm the returned `clientSecret` with Stripe's client SDK
  * (PaymentSheet / confirmPayment) to actually charge the poster's card.
  */
