@@ -12,10 +12,11 @@
 // service-role path instead. Same auth pattern as admin-withdrawals /
 // admin-review-id / admin-verifications-list (JWT `app_metadata.role` check).
 //
-// POST body: { action: 'list' | 'getById' | 'updateStatus' | 'updateRole'
+// POST body: { action: 'list' | 'getById' | 'updateStatus' | 'updateRole' | 'payoutReadiness'
 //              | 'listAccountStatusLog', id?, status?, role?, verificationStatus?, reason? }
 
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import Stripe from 'npm:stripe@14';
 import { requireAdmin } from '../_shared/admin-auth.ts';
 
 const corsHeaders = {
@@ -322,20 +323,28 @@ Deno.serve(async (req: Request) => {
 
     const auth = await applyAccountStatusToAuth(supabase, id, status);
 
-    const { error: logError } = await supabase.from('admin_action_log').insert({
-      admin_user_id: adminUser.id,
-      action_type: 'account_status_change',
-      target_user_id: id,
-      reason: reason.trim(),
-      result: 'success',
-      metadata: {
-        old_status: oldStatus,
-        new_status: status,
-        auth_ban: auth.ban,
-        sessions_revoked: auth.sessionsRevoked,
-        ...(auth.error ? { auth_error: auth.error } : {}),
-      },
-    });
+    // The log row's id goes back to the console, which puts it on the
+    // person's notice (data.noticeRef) so the user page can show whether that
+    // notice was delivered (admin_user_overview, 20261211140000).
+    const { data: logRow, error: logError } = await supabase
+      .from('admin_action_log')
+      .insert({
+        admin_user_id: adminUser.id,
+        action_type: 'account_status_change',
+        target_user_id: id,
+        reason: reason.trim(),
+        result: 'success',
+        metadata: {
+          old_status: oldStatus,
+          new_status: status,
+          auth_ban: auth.ban,
+          sessions_revoked: auth.sessionsRevoked,
+          ...(auth.error ? { auth_error: auth.error } : {}),
+        },
+      })
+      .select('id')
+      .maybeSingle();
+    const actionLogId = (logRow as { id?: string } | null)?.id ?? null;
     if (logError) {
       // Non-blocking: the status change already succeeded. Log loudly so
       // a missing audit row doesn't go unnoticed.
@@ -353,13 +362,75 @@ Deno.serve(async (req: Request) => {
           id: data.id,
           status: data.account_status,
           auth,
+          actionLogId,
         },
         502
       );
     }
 
     console.log('[admin-profiles] account status updated', { targetUserId: id, status, adminUserId: adminUser.id, auth });
-    return jsonResponse({ id: data.id, status: data.account_status, auth });
+    return jsonResponse({ id: data.id, status: data.account_status, auth, actionLogId });
+  }
+
+  // ─── payoutReadiness ────────────────────────────────────────────────────
+  // Whether this person can be paid out, read live from Stripe (the profile's
+  // stripe_connect_* flags are a cache that drifts). Read-only: one
+  // accounts.retrieve, nothing written to Stripe or the database. Returns
+  // { state: 'no_account' } when there is no connected account, and
+  // { state: 'unavailable', error } when Stripe can't be read, so the page
+  // says "couldn't check Stripe" instead of guessing.
+  if (action === 'payoutReadiness') {
+    const { id } = body;
+    if (!id || typeof id !== 'string') {
+      return jsonResponse({ error: 'id is required' }, 400);
+    }
+    const { data: prof, error: profError } = await supabase
+      .from('profiles')
+      .select('stripe_connect_account_id, stripe_connect_payouts_enabled, payouts_enabled')
+      .eq('id', id)
+      .maybeSingle();
+    if (profError) {
+      console.error('[admin-profiles] payoutReadiness: profile read failed', { id, error: profError });
+      return jsonResponse({ error: 'Failed to fetch user' }, 500);
+    }
+    const accountId = (prof as { stripe_connect_account_id?: string | null } | null)?.stripe_connect_account_id ?? null;
+    const cached =
+      (prof as { stripe_connect_payouts_enabled?: boolean | null; payouts_enabled?: boolean | null } | null)
+        ?.stripe_connect_payouts_enabled ??
+      (prof as { payouts_enabled?: boolean | null } | null)?.payouts_enabled ??
+      null;
+    if (!accountId) {
+      return jsonResponse({ state: 'no_account', cachedPayoutsEnabled: cached });
+    }
+    const stripeKey = Deno.env.get('STRIPE_SECRET_KEY');
+    if (!stripeKey) {
+      return jsonResponse({ state: 'unavailable', error: 'Stripe is not configured here', cachedPayoutsEnabled: cached });
+    }
+    try {
+      const stripe = new Stripe(stripeKey, { apiVersion: '2023-10-16', httpClient: Stripe.createFetchHttpClient() });
+      const account = await stripe.accounts.retrieve(accountId);
+      const req = account.requirements;
+      const banks = (account.external_accounts?.data ?? []).length;
+      const ready = account.payouts_enabled === true && (req?.currently_due ?? []).length === 0 && !req?.disabled_reason;
+      return jsonResponse({
+        state: ready ? 'ready' : 'not_ready',
+        accountId: account.id,
+        payoutsEnabled: account.payouts_enabled === true,
+        chargesEnabled: account.charges_enabled === true,
+        detailsSubmitted: account.details_submitted === true,
+        currentlyDue: req?.currently_due ?? [],
+        pastDue: req?.past_due ?? [],
+        pendingVerification: req?.pending_verification ?? [],
+        disabledReason: req?.disabled_reason ?? null,
+        bankAccounts: banks,
+        cachedPayoutsEnabled: cached,
+        checkedAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error('[admin-profiles] payoutReadiness: Stripe read failed', { id, accountId, message });
+      return jsonResponse({ state: 'unavailable', error: message.slice(0, 200), accountId, cachedPayoutsEnabled: cached });
+    }
   }
 
   // ─── updateRole ─────────────────────────────────────────────────────────

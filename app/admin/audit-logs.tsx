@@ -1,6 +1,7 @@
 // app/admin/audit-logs.tsx - Audit Log Viewer Screen
 // Apple Human Interface Guidelines compliant design for transparent audit trail viewing
 import { MaterialIcons } from '@expo/vector-icons';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useAppTheme } from '../../hooks/use-app-theme';
 import type { AppTheme } from '../../lib/themes/types';
 import * as Haptics from 'expo-haptics';
@@ -37,6 +38,15 @@ export default function AuditLogsScreen() {
   const styles = useMemo(() => makeStyles(theme), [theme]);
   const sheet = useAdminSheet();
   const insets = useSafeAreaInsets();
+  const router = useRouter();
+  // ?userId= from the user page's Activity link: entries by or about that
+  // person only (UX-08). Clearing it shows everything again.
+  const params = useLocalSearchParams<{ userId?: string; userName?: string }>();
+  const [userFilter, setUserFilter] = useState<{ id: string; name?: string } | null>(
+    typeof params.userId === 'string' && params.userId
+      ? { id: params.userId, name: typeof params.userName === 'string' ? params.userName : undefined }
+      : null
+  );
   const [logs, setLogs] = useState<AuditLogEntry[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -74,6 +84,7 @@ export default function AuditLogsScreen() {
         category: categoryFilter === 'all' ? undefined : categoryFilter,
         severity: severityFilter === 'all' ? undefined : severityFilter,
         searchQuery: searchQuery.trim() || undefined,
+        userId: userFilter?.id,
       });
 
       if (result.success && result.logs) {
@@ -94,7 +105,7 @@ export default function AuditLogsScreen() {
     } finally {
       setIsLoading(false);
     }
-  }, [categoryFilter, severityFilter, searchQuery]);
+  }, [categoryFilter, severityFilter, searchQuery, userFilter]);
 
   useEffect(() => {
     fetchLogs();
@@ -711,6 +722,30 @@ export default function AuditLogsScreen() {
         }
       />
 
+      {userFilter ? (
+        <View
+          style={[styles.userFilterBanner, { borderColor: withAlpha(theme.primary, 0.35), backgroundColor: withAlpha(theme.primary, 0.08) }]}
+        >
+          <MaterialIcons name="person" size={18} color={theme.primary} />
+          <Text style={{ flex: 1, fontSize: 13, color: theme.text }} numberOfLines={2}>
+            Only activity by or about {userFilter.name ? `@${userFilter.name}` : userFilter.id}
+          </Text>
+          <TouchableOpacity
+            onPress={() => {
+              setUserFilter(null);
+              (router as unknown as { setParams?: (p: Record<string, string | undefined>) => void }).setParams?.({
+                userId: undefined,
+                userName: undefined,
+              });
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Show everyone's activity"
+          >
+            <Text style={{ fontSize: 13, fontWeight: '600', color: theme.primary }}>Show everyone</Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
+
       {/* Stats summary */}
       <StatsSummary />
 
@@ -855,6 +890,16 @@ const makeStyles = (theme: AppTheme) =>
     padding: 10,
     backgroundColor: 'rgba(0,0,0,0.2)',
     borderRadius: 10,
+  },
+  userFilterBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginHorizontal: 16,
+    marginTop: 8,
+    padding: 10,
+    borderRadius: 10,
+    borderWidth: 1,
   },
   filtersSection: {
     paddingHorizontal: 16,

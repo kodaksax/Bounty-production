@@ -286,6 +286,8 @@ export interface AuditLogFilters {
   endDate?: string;
   searchQuery?: string;
   actorId?: string;
+  /** One person: entries they made or that were about them (?userId= from the user page). */
+  userId?: string;
 }
 
 // Enhanced report with priority scoring

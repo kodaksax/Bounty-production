@@ -13,11 +13,12 @@
 // with nothing in it.
 
 const tableData: Record<string, { data: unknown[] | null; error: unknown }> = {};
+const builders: { table: string; builder: Record<string, any> }[] = [];
 
 function chain(table: string) {
   const result = tableData[table] ?? { data: [], error: null };
   const builder: Record<string, unknown> = {};
-  for (const method of ['select', 'eq', 'order', 'limit', 'gte', 'in']) {
+  for (const method of ['select', 'eq', 'order', 'limit', 'gte', 'in', 'or']) {
     builder[method] = jest.fn(() => builder);
   }
   // Terminal: awaiting the builder resolves the query.
@@ -27,7 +28,11 @@ function chain(table: string) {
 
 jest.mock('../../lib/supabase', () => ({
   supabase: {
-    from: jest.fn((table: string) => chain(table)),
+    from: jest.fn((table: string) => {
+      const b = chain(table);
+      builders.push({ table, builder: b });
+      return b;
+    }),
     functions: { invoke: jest.fn() },
   },
   isSupabaseConfigured: true,
@@ -310,5 +315,44 @@ describe('auditLogService.exportAuditLogs', () => {
     // export silently shifts every following column.
     expect(data).toContain('"Account status changed from active to banned: Spam, and ""abuse"""');
     expect(data!.split('\n')).toHaveLength(2);
+  });
+});
+
+describe('?userId from the user page', () => {
+  const U = '11111111-2222-4333-8444-555555555555';
+
+  test('narrows every source in the query (not after the 200-row page)', async () => {
+    builders.length = 0;
+    await auditLogService.getAuditLogs({ userId: U });
+    const orFor = (table: string) =>
+      builders.find((b) => b.table === table)?.builder.or.mock.calls[0]?.[0];
+    expect(orFor('admin_action_log')).toBe(`target_user_id.eq.${U},admin_user_id.eq.${U}`);
+    expect(orFor('admin_warnings')).toBe(`user_id.eq.${U},admin_id.eq.${U}`);
+    expect(orFor('payout_audit_log')).toBe(`user_id.eq.${U}`);
+    expect(orFor('dispute_audit_log')).toBe(`actor_id.eq.${U}`);
+  });
+
+  test('keeps only entries by or about that person', async () => {
+    tableData.admin_action_log = {
+      data: [
+        { id: 'a1', admin_user_id: 'admin-1', action_type: 'account_status_change', target_user_id: U, reason: 'Spam', result: 'success', metadata: {}, created_at: NOW },
+        { id: 'a2', admin_user_id: 'admin-1', action_type: 'account_status_change', target_user_id: 'someone-else', reason: 'Spam', result: 'success', metadata: {}, created_at: NOW },
+      ],
+      error: null,
+    };
+    const res = await auditLogService.getAuditLogs({ userId: U });
+    expect(res.logs?.map((l) => l.targetId)).toEqual([U]);
+  });
+
+  test('NEGATIVE: a value that is not a uuid never reaches the or() filter', async () => {
+    builders.length = 0;
+    await auditLogService.getAuditLogs({ userId: 'x),id.not.is.null' });
+    for (const b of builders) expect(b.builder.or).not.toHaveBeenCalled();
+  });
+
+  test('without userId no source is narrowed', async () => {
+    builders.length = 0;
+    await auditLogService.getAuditLogs({});
+    for (const b of builders) expect(b.builder.or).not.toHaveBeenCalled();
   });
 });

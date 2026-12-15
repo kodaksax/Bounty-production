@@ -1,82 +1,108 @@
-// app/admin/user/[id].tsx - Admin User Detail
+// app/admin/user/[id].tsx — one person's whole history (UX-08).
 //
-// Fixed here:
-//  - "Activity Stats" and "Financial Summary" rendered five hardcoded zeros
-//    for every user, because they were read from `profiles.bounties_posted`,
-//    `.total_spent` etc. — columns that have never existed. They now come from
-//    a real server-side aggregate, and show "—" if that aggregate is
-//    unavailable rather than reintroducing the fake zeros.
-//  - The screen was a dead end: no route to the user's bounties, ledger or
-//    disputes. All three are now links.
-//  - "Send Warning" called sendWarning(), which selected a non-existent
-//    `profiles.is_admin` column and therefore failed on every invocation.
-//    (Fixed in lib/admin/adminDataClient.ts.)
-import { MaterialIcons } from '@expo/vector-icons';
+// Everything comes from one admin-gated read, admin_user_overview()
+// (20261211140000), so a person who only made offers no longer reads
+// 0 / 0 / 0. Five tabs:
+//   As poster   jobs, offers received (oldest waiting), funding, held money
+//   As helper   offers, hires, work sent in, ratings, earnings by release,
+//               withdrawals, payout readiness read live from Stripe
+//   Trust       reports, warnings (with whether each notice arrived), blocks
+//               both ways, admin actions, disputes; Disputes and Activity
+//               links open filtered to this person
+//   Comms       chats and notifications (no message text), delivery
+//               problems, support
+//   Money       read-only; the adjustment shortcut only pre-fills the
+//               existing Payout recovery form
+// Actions: Warn, Suspend, Ban, Restore (each with a reason, each tells the
+// person) and Nudge about one of their open jobs.
+//
+// A section that couldn't be read says "Couldn't check …", never 0.
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { AdminHeader } from '../../../components/admin/AdminHeader';
-import { errorMessage, useAdminSheet, type SheetTargetRow } from '../../../components/admin/ConfirmSheet';
 import { AdminStatusBadge } from '../../../components/admin/AdminStatusBadge';
-import { AdminSupportTickets } from '../../../components/admin/AdminSupportTickets';
 import {
   AdminBadge,
   AdminButton,
   AdminError,
-  AdminLinkRow,
+  AdminFilterChips,
   AdminLoading,
-  AdminPanel,
-  AdminRow,
   AdminScreen,
-  AdminSection,
-  formatDateTime,
-  formatMoney,
+  formatRelative,
   shortId,
 } from '../../../components/admin/AdminUI';
+import { errorMessage, useAdminSheet, type SheetTargetRow } from '../../../components/admin/ConfirmSheet';
+import { useNudgeFlow } from '../../../components/admin/Nudge';
+import { CommsTab } from '../../../components/admin/user-overview/CommsTab';
+import { HelperTab } from '../../../components/admin/user-overview/HelperTab';
+import { MoneyTab } from '../../../components/admin/user-overview/MoneyTab';
+import { CaseNote, CouldntCheck } from '../../../components/admin/user-overview/parts';
+import { PosterTab } from '../../../components/admin/user-overview/PosterTab';
+import { TrustTab } from '../../../components/admin/user-overview/TrustTab';
 import { useAppTheme } from '../../../hooks/use-app-theme';
 import type { ViolationType } from '../../../lib/admin/adminDataClient';
 import { adminDataClient } from '../../../lib/admin/adminDataClient';
-import { identityState } from '../../../lib/admin/identity-state';
+import {
+  defaultTab,
+  ID_STATE_LABEL,
+  USER_TABS,
+  userOverviewClient,
+  type UserTab,
+  type OverviewResult,
+  type Person,
+  type UserOverview,
+} from '../../../lib/admin/userOverviewClient';
 import { ROUTES } from '../../../lib/routes';
-import type { AdminUserSummary } from '../../../lib/types-admin';
 
 const VIOLATION_OPTIONS: { label: string; value: ViolationType }[] = [
   { label: 'Spam', value: 'spam' },
   { label: 'Harassment', value: 'harassment' },
-  { label: 'Inappropriate Content', value: 'inappropriate_content' },
-  { label: 'Fraud / Scam', value: 'fraud' },
-  { label: 'Guideline Violation', value: 'guideline_violation' },
+  { label: 'Inappropriate content', value: 'inappropriate_content' },
+  { label: 'Fraud / scam', value: 'fraud' },
+  { label: 'Guideline violation', value: 'guideline_violation' },
   { label: 'Other', value: 'other' },
 ];
 
 // Every account_status change requires a reason, written to admin_action_log
-// for audit purposes -- see 20260726000000_enforce_account_status.sql.
-const STATUS_CHANGE_REASONS = [
-  'Spam',
-  'Harassment',
-  'Fraud / Scam',
-  'Inappropriate Content',
-  'Guideline Violation',
-  'Other',
-];
+// (20260726000000_enforce_account_status.sql). It is never shown to the person.
+const STATUS_CHANGE_REASONS = ['Spam', 'Harassment', 'Fraud / scam', 'Inappropriate content', 'Guideline violation', 'Other'];
+
+const TAB_LABEL: Record<UserTab, string> = {
+  poster: 'As poster',
+  helper: 'As helper',
+  trust: 'Trust',
+  comms: 'Comms',
+  money: 'Money',
+};
+
+function asTab(raw: unknown): UserTab | null {
+  return USER_TABS.includes(raw as UserTab) ? (raw as UserTab) : null;
+}
+
+const RISK_TONE: Record<string, 'success' | 'warning' | 'error' | 'neutral'> = {
+  normal: 'success',
+  low: 'success',
+  elevated: 'warning',
+  medium: 'warning',
+  highest: 'error',
+  high: 'error',
+};
 
 export default function AdminUserDetailScreen() {
   const router = useRouter();
   const { theme } = useAppTheme();
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const sheet = useAdminSheet();
+  const nudge = useNudgeFlow();
+  const { id, tab: tabParam } = useLocalSearchParams<{ id: string; tab?: string }>();
 
-  const [user, setUser] = useState<AdminUserSummary | null>(null);
-  const [breakdown, setBreakdown] = useState<{
-    posted: number;
-    hunting: number;
-    activeAsPoster: number;
-  } | null>(null);
+  const [result, setResult] = useState<OverviewResult | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [pendingAction, setPendingAction] = useState<string | null>(null);
-  const sheet = useAdminSheet();
+  const [tab, setTabState] = useState<UserTab | null>(asTab(tabParam));
 
-  const loadUser = useCallback(async () => {
+  const load = useCallback(async () => {
     if (!id) {
       setError('No user id was provided.');
       setIsLoading(false);
@@ -85,14 +111,7 @@ export default function AdminUserDetailScreen() {
     setIsLoading(true);
     setError(null);
     try {
-      const data = await adminDataClient.fetchAdminUserById(id);
-      setUser(data);
-      if (data) {
-        adminDataClient
-          .fetchUserBountyBreakdown(id)
-          .then(setBreakdown)
-          .catch(() => setBreakdown(null));
-      }
+      setResult(await userOverviewClient.fetchOverview(id));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load user');
     } finally {
@@ -101,475 +120,290 @@ export default function AdminUserDetailScreen() {
   }, [id]);
 
   useEffect(() => {
-    void loadUser();
-  }, [loadUser]);
+    void load();
+  }, [load]);
 
-  const submitWarning = useCallback(
-    async (violationType: ViolationType, reasonLabel: string) => {
-      if (!user) return;
-      setPendingAction('warn');
-      try {
-        const result = await adminDataClient.sendWarning({
-          userId: user.id,
-          violationType,
-          message: `Your account has received a warning for: ${reasonLabel}. Please review our community guidelines to avoid further action.`,
-        });
-        // "Sent" only when the record AND the notice both landed (COM-01).
-        if (result.notified) {
-          sheet.notify({
-            tone: 'success',
-            title: 'Warning sent',
-            message: `@${user.username} was sent a warning and it was recorded.`,
-          });
-        } else {
-          sheet.notify({
-            tone: 'warning',
-            title: 'Warning recorded, not sent',
-            message: `The warning is on @${user.username}'s record, but they were not notified${result.notifyError ? ` (${result.notifyError})` : ''}. Do not send it again: that would record a second warning.`,
-          });
-        }
-      } catch (err) {
-        sheet.notify({
-          tone: 'error',
-          title: 'Warning not sent',
-          message: errorMessage(err, 'The warning could not be recorded.'),
-        });
-      } finally {
-        setPendingAction(null);
-      }
+  const overview: UserOverview | null = result && result.found ? result : null;
+  const person: Person | null = overview?.person.ok ? overview.person.data : null;
+  const activeTab: UserTab = tab ?? defaultTab(person);
+
+  const setTab = useCallback(
+    (next: UserTab) => {
+      setTabState(next);
+      // Keeps the tab in the URL, so a link or a reload lands on it.
+      (router as unknown as { setParams?: (p: Record<string, string>) => void }).setParams?.({ tab: next });
     },
-    [user, sheet]
+    [router]
   );
 
   /** Who a trust action is about, and the state it ends in. */
   const accountTarget = useCallback(
     (becomes?: { label: string; danger?: boolean }): SheetTargetRow[] => {
-      if (!user) return [];
+      if (!person) return [];
       const rows: SheetTargetRow[] = [
-        { label: 'Account', value: `@${user.username}` },
-        { label: 'Id', value: user.id, mono: true },
-        { label: 'Now', value: user.status },
+        { label: 'Account', value: `@${person.username}` },
+        { label: 'Id', value: person.id, mono: true },
+        { label: 'Now', value: person.accountStatus },
       ];
-      if (becomes) {
-        rows.push({ label: 'Becomes', value: becomes.label, tone: becomes.danger ? 'danger' : 'success' });
-      }
+      if (becomes) rows.push({ label: 'Becomes', value: becomes.label, tone: becomes.danger ? 'danger' : 'success' });
       return rows;
     },
-    [user]
+    [person]
   );
 
-  const handleSendWarning = useCallback(async () => {
-    if (!user) return;
-    // The choice sheet names the account and lists every reason; the old
-    // Android alert showed three and dropped the rest and Cancel (UX-04).
+  const handleWarn = useCallback(async () => {
+    if (!person) return;
     const choice = await sheet.choose<ViolationType>({
-      title: `Warn @${user.username}?`,
-      body: 'Choose the reason. They get a message telling them why.',
+      title: `Warn @${person.username}?`,
+      body: 'Choose the reason. They get a message telling them why, and it goes on their record.',
       target: accountTarget(),
       options: VIOLATION_OPTIONS.map(({ label, value }) => ({ label, value })),
     });
     if (choice == null) return;
     const label = VIOLATION_OPTIONS.find((o) => o.value === choice)?.label ?? choice;
-    void submitWarning(choice, label);
-  }, [user, submitWarning, sheet, accountTarget]);
+    setPendingAction('warn');
+    try {
+      const res = await adminDataClient.sendWarning({
+        userId: person.id,
+        violationType: choice,
+        message: `Your account has received a warning for: ${label}. Please review our community guidelines to avoid further action.`,
+      });
+      // "Sent" only when the record AND the notice both landed (COM-01).
+      sheet.notify(
+        res.notified
+          ? { tone: 'success', title: 'Warning sent', message: `@${person.username} was sent a warning and it was recorded.` }
+          : {
+              tone: 'warning',
+              title: 'Warning recorded, not sent',
+              message: `The warning is on @${person.username}'s record, but they were not notified${res.notifyError ? ` (${res.notifyError})` : ''}. Do not send it again: that would record a second warning.`,
+            }
+      );
+      void load();
+    } catch (err) {
+      sheet.notify({ tone: 'error', title: 'Warning not sent', message: errorMessage(err, 'The warning could not be recorded.') });
+    } finally {
+      setPendingAction(null);
+    }
+  }, [person, sheet, accountTarget, load]);
 
-  const submitStatusChange = useCallback(
-    async (status: AdminUserSummary['status'], reason: string, verb: string) => {
-      if (!user) return;
-      setPendingAction(status);
-      try {
-        const result = await adminDataClient.updateUserStatus(user.id, status, reason);
-        // Only reflect the new status once the server confirmed it -- an
-        // optimistic flip here would leave an operator believing a ban landed
-        // when the Edge Function rejected it.
-        setUser((prev) => (prev ? { ...prev, status } : prev));
-        // Suspend/ban also notify the person; restoring sends nothing. Never
-        // say they were told unless the notice was written (COM-01).
-        const told = status === 'suspended' || status === 'banned';
-        sheet.notify({
-          tone: told && !result.notified ? 'warning' : 'success',
-          title: `Account ${verb.toLowerCase()}`,
-          message:
-            told && !result.notified
-              ? `@${user.username} has been ${verb.toLowerCase()}, but they could not be notified${result.notifyError ? ` (${result.notifyError})` : ''}.`
-              : told
-                ? `@${user.username} has been ${verb.toLowerCase()} and was sent a notice.`
-                : `@${user.username} has been ${verb.toLowerCase()}.`,
-        });
-      } catch (err) {
-        sheet.notify({
-          tone: 'error',
-          title: "Couldn't change the account status",
-          message: errorMessage(err, 'The account status could not be changed.'),
-        });
-      } finally {
-        setPendingAction(null);
-      }
-    },
-    [user, sheet]
-  );
-
-  const promptStatusChange = useCallback(
-    async (status: AdminUserSummary['status'], title: string, body: string, verb: string) => {
-      if (!user) return;
+  const changeStatus = useCallback(
+    async (status: 'active' | 'suspended' | 'banned') => {
+      if (!person) return;
+      const verb = status === 'active' ? 'Restore' : status === 'banned' ? 'Ban' : 'Suspend';
+      const done = status === 'active' ? 'restored' : status === 'banned' ? 'banned' : 'suspended';
       const restricting = status !== 'active';
-      const becomes = { label: verb, danger: restricting };
+      const becomes = { label: done[0].toUpperCase() + done.slice(1), danger: restricting };
       const reason = await sheet.choose<string>({
-        title,
-        body,
+        title: `${verb} @${person.username}?`,
+        body: 'Choose the reason. It goes in the admin log; the person is told their account changed, not your reason.',
         target: accountTarget(becomes),
         options: STATUS_CHANGE_REASONS.map((r) => ({ label: r, value: r })),
       });
       if (reason == null) return;
       const ok = await sheet.confirm({
-        title: `${title}?`,
-        body: restricting
-          ? 'They lose access until an admin restores the account.'
-          : 'They get full access back.',
+        title: `${verb} this account?`,
+        body:
+          status === 'suspended'
+            ? "They can't sign in or use Bounty. Suspensions don't expire: the account stays suspended until an admin restores it. They get a notice."
+            : status === 'banned'
+              ? "They can't sign in or use Bounty. A ban doesn't expire either; only an admin can restore it. They get a notice."
+              : 'They get full access back and a notice saying so.',
         target: [...accountTarget(becomes), { label: 'Reason', value: reason }],
-        confirmLabel: title,
+        confirmLabel: verb,
         destructive: restricting,
         typedPhrase: status === 'banned' ? 'BAN' : undefined,
       });
       if (!ok) return;
-      void submitStatusChange(status, reason, verb);
+      setPendingAction(status);
+      try {
+        const res = await adminDataClient.updateUserStatus(person.id, status, reason);
+        // Never say they were told unless the notice was written (COM-01).
+        sheet.notify({
+          tone: res.notified ? 'success' : 'warning',
+          title: `Account ${done}`,
+          message: res.notified
+            ? `@${person.username} has been ${done} and was sent a notice.`
+            : `@${person.username} has been ${done}, but they could not be notified${res.notifyError ? ` (${res.notifyError})` : ''}.`,
+        });
+        void load();
+      } catch (err) {
+        sheet.notify({ tone: 'error', title: "Couldn't change the account status", message: errorMessage(err, 'The account status could not be changed.') });
+      } finally {
+        setPendingAction(null);
+      }
     },
-    [user, submitStatusChange, sheet, accountTarget]
+    [person, sheet, accountTarget, load]
   );
 
-  if (isLoading) {
+  const handleNudge = useCallback(async () => {
+    if (!person || !overview) return;
+    if (!overview.nudgeableJobs.ok) {
+      sheet.notify({ tone: 'error', title: "Couldn't check their jobs", message: overview.nudgeableJobs.error });
+      return;
+    }
+    const jobs = overview.nudgeableJobs.data;
+    if (jobs.length === 0) {
+      sheet.notify({
+        tone: 'info',
+        title: 'Nothing to nudge them about',
+        message: 'Nudges are about one job, and they have no job that is open or in progress.',
+      });
+      return;
+    }
+    let job = jobs[0];
+    if (jobs.length > 1) {
+      const picked = await sheet.choose<string>({
+        title: `Nudge @${person.username} about which job?`,
+        body: 'Only their open and in-progress jobs are listed.',
+        options: jobs.map((j) => ({
+          value: `${j.bountyId}:${j.role}`,
+          label: j.title,
+          description: `As ${j.role} · ${j.status.replace(/_/g, ' ')}`,
+        })),
+      });
+      if (picked == null) return;
+      job = jobs.find((j) => `${j.bountyId}:${j.role}` === picked) ?? jobs[0];
+    }
+    await nudge({ bountyId: job.bountyId, userId: person.id, role: job.role, note: 'Sent from the user page' });
+  }, [person, overview, sheet, nudge]);
+
+  const header = useMemo(() => <AdminHeader title="Person" subtitle={person?.username} showBack backFallback={ROUTES.ADMIN.USERS} />, [person?.username]);
+
+  if (isLoading && !result) {
     return (
       <AdminScreen>
-        <AdminHeader title="User" showBack backFallback={ROUTES.ADMIN.USERS} />
-        <AdminLoading label="Loading user…" />
+        {header}
+        <AdminLoading label="Loading their history…" />
       </AdminScreen>
     );
   }
 
-  if (error || !user) {
+  if (error || !result || !result.found) {
     return (
       <AdminScreen>
-        <AdminHeader title="User" showBack backFallback={ROUTES.ADMIN.USERS} />
+        {header}
         <AdminError
-          title={error ? "Couldn't load this user" : 'User not found'}
+          title={error ? "Couldn't load this person" : 'Person not found'}
           message={
             error
-              ? 'The account could not be read. This is served by the admin-profiles function, which requires an admin session.'
-              : `No account exists with id ${shortId(id)}.`
+              ? 'Their history could not be read. It is served by admin_user_overview, which needs an admin session.'
+              : result && !result.found && result.authAccount
+                ? `Account ${shortId(id)} can sign in but has no profile.`
+                : `No account exists with id ${shortId(id)}.`
           }
           detail={error}
-          onRetry={error ? loadUser : undefined}
+          onRetry={error ? load : undefined}
         />
       </AdminScreen>
     );
   }
 
+  const ov = result;
   const busy = pendingAction != null;
-  const verified = user.verificationStatus === 'verified' || user.verificationStatus === 'trusted';
-  const stat = (value: number) => (user.statsLoaded ? value.toLocaleString() : '—');
-  const money = (value: number) => (user.statsLoaded ? formatMoney(value) : '—');
+  const risk = ov.risk.ok ? ov.risk.data : null;
 
   return (
     <AdminScreen>
-      <AdminHeader
-        title="User"
-        subtitle={user.username}
-        showBack
-        backFallback={ROUTES.ADMIN.USERS}
-      />
+      {header}
       <ScrollView contentContainerStyle={{ padding: theme.spacing.lg, paddingBottom: 48 }}>
-        <View style={[styles.badgeRow, { marginBottom: theme.spacing.lg }]}>
-          <AdminStatusBadge status={user.status} type="user" />
-          <AdminBadge
-            label={user.verificationStatus ?? 'unverified'}
-            tone={verified ? 'success' : 'warning'}
-            icon={verified ? 'verified' : 'pending'}
-          />
-          <AdminBadge
-            label={identityState(user.stripeIdentityStatus).label}
-            tone={identityState(user.stripeIdentityStatus).tone}
-            icon="badge"
-          />
-          {user.balanceFrozen ? <AdminBadge label="Balance frozen" tone="info" icon="ac-unit" /> : null}
-          {user.deletedAt ? <AdminBadge label="Deleted" tone="error" icon="delete" /> : null}
+        {!person ? (
+          <CouldntCheck source="this person's account details" />
+        ) : (
+          <>
+            <View style={[styles.badgeRow, { marginBottom: theme.spacing.md }]}>
+              <AdminStatusBadge status={person.accountStatus as 'active' | 'suspended' | 'banned'} type="user" />
+              {person.personClass === 'internal' ? <AdminBadge label="Internal" tone="info" icon="science" /> : null}
+              {person.personClass === 'deleted' ? <AdminBadge label="Deleted account" tone="error" icon="delete" /> : null}
+              {person.roles.admin ? <AdminBadge label="Admin" tone="brand" icon="admin-panel-settings" /> : null}
+              <AdminBadge
+                label={ID_STATE_LABEL[person.idCheck.idState]}
+                tone={person.idCheck.idState === 'verified' ? 'success' : person.idCheck.idState === 'rejected' ? 'error' : 'warning'}
+                icon="badge"
+              />
+              {risk ? (
+                risk.radar.ok ? (
+                  risk.radar.charges > 0 || risk.radar.blocked > 0 ? (
+                    <AdminBadge
+                      label={`Radar: ${risk.radar.worstLevel}${risk.radar.blocked ? ` · ${risk.radar.blocked} blocked` : ''}`}
+                      tone={RISK_TONE[risk.radar.worstLevel] ?? 'neutral'}
+                      icon="shield"
+                    />
+                  ) : null
+                ) : (
+                  <AdminBadge label="Couldn't check Radar" tone="warning" icon="shield" />
+                )
+              ) : (
+                <AdminBadge label="Couldn't check risk" tone="warning" icon="shield" />
+              )}
+            </View>
+
+            <Text style={{ fontSize: 24, fontWeight: '700', color: theme.text }}>@{person.username}</Text>
+            {person.displayName && person.displayName !== person.username ? (
+              <Text style={{ fontSize: 15, color: theme.textSecondary, marginTop: 2 }}>{person.displayName}</Text>
+            ) : null}
+            <Text style={{ fontSize: 13, color: theme.textSecondary, marginTop: 4, lineHeight: 19 }}>
+              {[
+                person.email,
+                person.roles.poster && person.roles.helper ? 'Poster and helper' : person.roles.poster ? 'Poster' : person.roles.helper ? 'Helper' : 'Hasn’t posted or made an offer',
+                `Last active ${person.lastSessionAt ? formatRelative(person.lastSessionAt) : 'never'}`,
+                `joined ${person.createdAt ? formatRelative(person.createdAt) : '—'}`,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </Text>
+            <Text style={{ fontSize: 12, color: theme.textSecondary, marginTop: 2 }}>
+              {`Badge: ${person.idCheck.verification} · phone ${person.idCheck.phoneVerified ? 'verified' : 'not verified'} · email ${person.idCheck.emailConfirmed ? 'confirmed' : 'not confirmed'}${risk?.riskLevel ? ` · risk ${risk.riskLevel}${risk.riskScore != null ? ` (${risk.riskScore})` : ''}` : ''}`}
+            </Text>
+
+            {person.restriction.restricted || person.restriction.reason ? (
+              <View style={{ marginTop: theme.spacing.md }}>
+                <CaseNote tone="warning" icon="gpp-maybe">
+                  {`Restricted${person.restriction.reason ? `: ${person.restriction.reason}` : ''}`}
+                </CaseNote>
+              </View>
+            ) : null}
+            {person.accountStatus !== 'active' ? (
+              <View style={{ marginTop: person.restriction.restricted ? 0 : theme.spacing.md }}>
+                <CaseNote tone="error" icon="block">
+                  {`${person.accountStatus === 'banned' ? 'Banned' : 'Suspended'}. This doesn't expire: they stay locked out until an admin restores the account.`}
+                </CaseNote>
+              </View>
+            ) : null}
+
+            <View style={[styles.actions, { marginTop: theme.spacing.md }]}>
+              <AdminButton label="Warn" icon="warning" variant="secondary" loading={pendingAction === 'warn'} disabled={busy} onPress={handleWarn} style={styles.actionButton} />
+              <AdminButton label="Nudge" icon="notifications-active" variant="secondary" disabled={busy} onPress={handleNudge} style={styles.actionButton} />
+              {person.accountStatus === 'active' ? (
+                <AdminButton label="Suspend" icon="pause-circle-filled" variant="warning" loading={pendingAction === 'suspended'} disabled={busy} onPress={() => changeStatus('suspended')} style={styles.actionButton} />
+              ) : null}
+              {person.accountStatus !== 'banned' ? (
+                <AdminButton label="Ban" icon="block" variant="danger" loading={pendingAction === 'banned'} disabled={busy} onPress={() => changeStatus('banned')} style={styles.actionButton} />
+              ) : null}
+              {person.accountStatus !== 'active' ? (
+                <AdminButton label="Restore" icon="restore" variant="primary" loading={pendingAction === 'active'} disabled={busy} onPress={() => changeStatus('active')} style={styles.actionButton} />
+              ) : null}
+            </View>
+          </>
+        )}
+
+        <View style={{ marginTop: theme.spacing.lg, marginHorizontal: -theme.spacing.lg }}>
+          <AdminFilterChips options={USER_TABS} value={activeTab} onChange={setTab} labelFor={(t) => TAB_LABEL[t]} />
         </View>
 
-        <Text style={{ fontSize: 24, fontWeight: '700', color: theme.text }}>{user.username}</Text>
-        {user.displayName && user.displayName !== user.username ? (
-          <Text style={{ fontSize: 15, color: theme.textSecondary, marginTop: 2 }}>
-            {user.displayName}
-          </Text>
-        ) : null}
-        {user.email ? (
-          <Text style={{ fontSize: 14, color: theme.textSecondary, marginTop: 2 }}>{user.email}</Text>
-        ) : null}
-
-        {user.restrictionReason ? (
-          <View
-            style={{
-              marginTop: theme.spacing.lg,
-              padding: theme.spacing.md,
-              borderRadius: theme.radius.md,
-              backgroundColor: theme.surfaceSecondary,
-              borderLeftWidth: 3,
-              borderLeftColor: theme.warning,
-            }}
-          >
-            <Text style={{ fontSize: 12, fontWeight: '700', color: theme.warning }}>RESTRICTED</Text>
-            <Text style={{ fontSize: 14, color: theme.text, marginTop: 4 }}>
-              {user.restrictionReason}
-            </Text>
-          </View>
-        ) : null}
-
-        {/* ── Activity ────────────────────────────────────────────────── */}
-        <AdminSection title="Activity" style={{ marginTop: theme.spacing.xl }}>
-          {!user.statsLoaded ? (
-            <View style={{ marginBottom: theme.spacing.sm }}>
-              <Text style={{ fontSize: 12, color: theme.textSecondary, lineHeight: 18 }}>
-                Activity totals are unavailable for this environment. They are computed by the
-                admin_user_stats database function; if it has not been deployed here, these show as
-                em dashes rather than zeros.
-              </Text>
-            </View>
-          ) : null}
-          <View style={styles.statGrid}>
-            <StatCard icon="post-add" value={stat(user.bountiesPosted)} label="Posted" />
-            <StatCard icon="assignment-turned-in" value={stat(user.bountiesAccepted)} label="Accepted" />
-            <StatCard icon="check-circle" value={stat(user.bountiesCompleted)} label="Completed" />
-          </View>
-        </AdminSection>
-
-        {/* ── Money ───────────────────────────────────────────────────── */}
-        <AdminSection title="Financials">
-          <AdminPanel>
-            <AdminRow label="Current balance" value={formatMoney(user.balance)} icon="account-balance-wallet" />
-            <AdminRow label="On hold" value={formatMoney(user.balanceOnHold)} icon="lock" />
-            <AdminRow label="Total spent" value={money(user.totalSpent)} icon="trending-down" />
-            <AdminRow
-              label="Total earned"
-              value={user.totalEarned == null ? '—' : formatMoney(user.totalEarned)}
-              icon="trending-up"
-            />
-            <AdminRow
-              label="Payouts enabled"
-              value={user.payoutsEnabled == null ? '—' : user.payoutsEnabled ? 'Yes' : 'No'}
-              icon="payments"
-            />
-            <AdminRow
-              label="Stripe account"
-              value={user.stripeConnectAccountId ?? 'Not connected'}
-              icon="link"
-              mono={!!user.stripeConnectAccountId}
-              last
-            />
-          </AdminPanel>
-          {user.totalEarned == null ? (
-            <Text style={{ fontSize: 12, color: theme.textSecondary, lineHeight: 18 }}>
-              {user.statsLoaded
-                ? 'Total earned shows — when there is no released payment to add up, or one has no recorded amount.'
-                : "Couldn't check earnings."}
-            </Text>
-          ) : null}
-        </AdminSection>
-
-        {/* ── Related records — the screen used to have none of these ─── */}
-        <AdminSection title="Related records">
-          <AdminPanel style={{ paddingVertical: 0 }}>
-            <AdminLinkRow
-              icon="work"
-              label="Bounties posted"
-              detail={
-                breakdown
-                  ? `${breakdown.activeAsPoster} currently active`
-                  : 'Bounties this user posted'
-              }
-              count={breakdown?.posted}
-              onPress={() =>
-                router.push(`${ROUTES.ADMIN.BOUNTIES}?posterId=${user.id}` as never)
-              }
-              disabledHint="This user has never posted a bounty"
-            />
-            <AdminLinkRow
-              icon="handyman"
-              label="Bounties hunting"
-              detail="Bounties this user was accepted for"
-              count={breakdown?.hunting}
-              onPress={() =>
-                router.push(`${ROUTES.ADMIN.BOUNTIES}?hunterId=${user.id}` as never)
-              }
-              disabledHint="This user has never been accepted for a bounty"
-            />
-            <AdminLinkRow
-              icon="receipt-long"
-              label="Transactions"
-              detail="Every ledger entry on either side"
-              onPress={() =>
-                router.push(`${ROUTES.ADMIN.TRANSACTIONS}?userId=${user.id}` as never)
-              }
-            />
-            <AdminLinkRow
-              icon="gavel"
-              label="Disputes"
-              detail="Disputes involving this user"
-              onPress={() => router.push(ROUTES.ADMIN.DISPUTES as never)}
-            />
-            <AdminLinkRow
-              icon="history"
-              label="Audit trail"
-              detail="Admin actions taken on this account"
-              onPress={() => router.push(ROUTES.ADMIN.AUDIT_LOGS as never)}
-              last
-            />
-          </AdminPanel>
-        </AdminSection>
-
-        {/* ── Support — PostHog Support tickets opened from the app/site ── */}
-        <AdminSupportTickets userId={user.id} />
-
-        {/* ── Account ─────────────────────────────────────────────────── */}
-        <AdminSection title="Account">
-          <AdminPanel>
-            <AdminRow label="User ID" value={user.id} icon="tag" mono />
-            <AdminRow label="Joined" value={formatDateTime(user.joinDate)} icon="event" />
-            <AdminRow label="Last seen" value={formatDateTime(user.lastSeenAt)} icon="schedule" />
-            <AdminRow label="Status" value={user.status} icon="badge" last />
-          </AdminPanel>
-        </AdminSection>
-
-        {/* ── Moderation ──────────────────────────────────────────────── */}
-        <AdminSection title="Moderation">
-          <View style={styles.actions}>
-            <AdminButton
-              label="Send warning"
-              icon="warning"
-              variant="secondary"
-              loading={pendingAction === 'warn'}
-              disabled={busy && pendingAction !== 'warn'}
-              onPress={handleSendWarning}
-              style={styles.actionButton}
-            />
-            {user.status === 'active' ? (
-              <AdminButton
-                label="Suspend"
-                icon="pause-circle-filled"
-                variant="warning"
-                loading={pendingAction === 'suspended'}
-                disabled={busy && pendingAction !== 'suspended'}
-                onPress={() =>
-                  promptStatusChange(
-                    'suspended',
-                    'Suspend account',
-                    `Choose a reason to suspend @${user.username}. They lose access until restored.`,
-                    'Suspended'
-                  )
-                }
-                style={styles.actionButton}
-              />
-            ) : null}
-            {user.status !== 'banned' ? (
-              <AdminButton
-                label="Ban"
-                icon="block"
-                variant="danger"
-                loading={pendingAction === 'banned'}
-                disabled={busy && pendingAction !== 'banned'}
-                onPress={() =>
-                  promptStatusChange(
-                    'banned',
-                    'Ban account',
-                    `Choose a reason to ban @${user.username}. They lose access until an admin restores the account.`,
-                    'Banned'
-                  )
-                }
-                style={styles.actionButton}
-              />
-            ) : null}
-            {user.status === 'suspended' || user.status === 'banned' ? (
-              <AdminButton
-                label="Restore"
-                icon="restore"
-                variant="primary"
-                loading={pendingAction === 'active'}
-                disabled={busy && pendingAction !== 'active'}
-                onPress={() =>
-                  promptStatusChange(
-                    'active',
-                    'Restore account',
-                    `Choose a reason to restore @${user.username} to full access.`,
-                    'Restored'
-                  )
-                }
-                style={styles.actionButton}
-              />
-            ) : null}
-          </View>
-          <Text
-            style={{
-              fontSize: 12,
-              color: theme.textSecondary,
-              marginTop: theme.spacing.sm,
-              lineHeight: 18,
-            }}
-          >
-            Every status change requires a reason and is recorded in the admin action log. The
-            change is applied by a service-role function that re-verifies your admin role
-            server-side.
-          </Text>
-        </AdminSection>
+        <View style={{ marginTop: theme.spacing.md }}>
+          {activeTab === 'poster' ? <PosterTab overview={ov} userId={ov.person.ok ? ov.person.data.id : String(id)} /> : null}
+          {activeTab === 'helper' ? <HelperTab overview={ov} userId={String(id)} /> : null}
+          {activeTab === 'trust' ? <TrustTab overview={ov} userId={String(id)} userName={person?.username ?? ''} /> : null}
+          {activeTab === 'comms' ? <CommsTab overview={ov} userId={String(id)} /> : null}
+          {activeTab === 'money' ? <MoneyTab overview={ov} userId={String(id)} /> : null}
+        </View>
       </ScrollView>
     </AdminScreen>
   );
 }
 
-function StatCard({
-  icon,
-  value,
-  label,
-}: {
-  icon: keyof typeof MaterialIcons.glyphMap;
-  value: string;
-  label: string;
-}) {
-  const { theme } = useAppTheme();
-  return (
-    <View
-      style={{
-        flex: 1,
-        alignItems: 'center',
-        backgroundColor: theme.surface,
-        borderRadius: theme.radius.lg,
-        borderWidth: 1,
-        borderColor: theme.border,
-        paddingVertical: theme.spacing.lg,
-        gap: 6,
-      }}
-    >
-      <MaterialIcons name={icon} size={26} color={theme.primary} />
-      <Text style={{ fontSize: 20, fontWeight: '700', color: theme.text }}>{value}</Text>
-      <Text style={{ fontSize: 11, color: theme.textSecondary }}>{label}</Text>
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
-  badgeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    flexWrap: 'wrap',
-  },
-  statGrid: {
-    flexDirection: 'row',
-    gap: 12,
-  },
-  actions: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  actionButton: {
-    flexGrow: 1,
-    flexBasis: '46%',
-  },
+  badgeRow: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  actionButton: { flexGrow: 1, flexBasis: '30%' },
 });

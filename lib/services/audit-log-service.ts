@@ -30,6 +30,18 @@ import type { AuditLogEntry, AuditLogFilters } from '../types-admin';
 /** How many rows to pull per source. */
 const PER_SOURCE_LIMIT = 200;
 
+/** A person's id, checked before it goes into a PostgREST or() filter. */
+const USER_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Narrows a source query to one person (?userId= from the user page), in the
+ * query itself, not after the 200-row page: their older entries would
+ * otherwise be missing.
+ */
+function forUser<Q extends { or: (filter: string) => Q }>(query: Q, filter: string | null): Q {
+  return filter ? query.or(filter) : query;
+}
+
 type Severity = AuditLogEntry['severity'];
 
 interface SourceResult {
@@ -70,14 +82,17 @@ type AdminActionLogRow = {
  * log itself can never be edited). It is listed as its own entry and also
  * attached to the entry it corrects, under `notes`.
  */
-async function fetchAdminActionLog(): Promise<SourceResult> {
+async function fetchAdminActionLog(userId?: string): Promise<SourceResult> {
   try {
-    const { data, error } = await supabase
-      .from('admin_action_log')
-      // '*' rather than a column list: target_bounty_id and corrects_action_id
-      // only exist once their migrations are applied, and naming a missing
-      // column would make the whole source unreadable.
-      .select('*')
+    const { data, error } = await forUser(
+      supabase
+        .from('admin_action_log')
+        // '*' rather than a column list: target_bounty_id and corrects_action_id
+        // only exist once their migrations are applied, and naming a missing
+        // column would make the whole source unreadable.
+        .select('*'),
+      userId ? `target_user_id.eq.${userId},admin_user_id.eq.${userId}` : null
+    )
       .order('created_at', { ascending: false })
       .limit(PER_SOURCE_LIMIT);
     if (error) throw error;
@@ -179,11 +194,14 @@ type DisputeAuditRow = {
   created_at: string;
 };
 
-async function fetchDisputeAuditLog(): Promise<SourceResult> {
+async function fetchDisputeAuditLog(userId?: string): Promise<SourceResult> {
   try {
-    const { data, error } = await supabase
-      .from('dispute_audit_log')
-      .select('id, dispute_id, action, actor_id, actor_type, details, created_at')
+    const { data, error } = await forUser(
+      supabase
+        .from('dispute_audit_log')
+        .select('id, dispute_id, action, actor_id, actor_type, details, created_at'),
+      userId ? `actor_id.eq.${userId}` : null
+    )
       .order('created_at', { ascending: false })
       .limit(PER_SOURCE_LIMIT);
     if (error) throw error;
@@ -228,11 +246,14 @@ type AdminWarningRow = {
   created_at: string;
 };
 
-async function fetchAdminWarnings(): Promise<SourceResult> {
+async function fetchAdminWarnings(userId?: string): Promise<SourceResult> {
   try {
-    const { data, error } = await supabase
-      .from('admin_warnings')
-      .select('id, admin_id, user_id, bounty_id, violation_type, message, created_at')
+    const { data, error } = await forUser(
+      supabase
+        .from('admin_warnings')
+        .select('id, admin_id, user_id, bounty_id, violation_type, message, created_at'),
+      userId ? `user_id.eq.${userId},admin_id.eq.${userId}` : null
+    )
       .order('created_at', { ascending: false })
       .limit(PER_SOURCE_LIMIT);
     if (error) throw error;
@@ -270,13 +291,16 @@ type PayoutAuditRow = {
   created_at: string;
 };
 
-async function fetchPayoutAuditLog(): Promise<SourceResult> {
+async function fetchPayoutAuditLog(userId?: string): Promise<SourceResult> {
   try {
-    const { data, error } = await supabase
-      .from('payout_audit_log')
-      .select(
-        'id, user_id, event, payout_method, amount_cents, currency, stripe_payout_id, error_code, error_message, created_at'
-      )
+    const { data, error } = await forUser(
+      supabase
+        .from('payout_audit_log')
+        .select(
+          'id, user_id, event, payout_method, amount_cents, currency, stripe_payout_id, error_code, error_message, created_at'
+        ),
+      userId ? `user_id.eq.${userId}` : null
+    )
       .order('created_at', { ascending: false })
       .limit(PER_SOURCE_LIMIT);
     if (error) throw error;
@@ -316,7 +340,7 @@ async function fetchPayoutAuditLog(): Promise<SourceResult> {
 }
 
 /** Which sources contribute to which category, so a filtered read skips the rest. */
-const SOURCES: { category: AuditLogEntry['category']; fetch: () => Promise<SourceResult> }[] = [
+const SOURCES: { category: AuditLogEntry['category']; fetch: (userId?: string) => Promise<SourceResult> }[] = [
   { category: 'user', fetch: fetchAdminActionLog },
   { category: 'moderation', fetch: fetchDisputeAuditLog },
   { category: 'moderation', fetch: fetchAdminWarnings },
@@ -324,12 +348,14 @@ const SOURCES: { category: AuditLogEntry['category']; fetch: () => Promise<Sourc
 ];
 
 async function loadEntries(
-  category?: AuditLogFilters['category']
+  category?: AuditLogFilters['category'],
+  userId?: string
 ): Promise<{ entries: AuditLogEntry[]; unavailableSources: string[] }> {
   const wanted =
     !category || category === 'all' ? SOURCES : SOURCES.filter((s) => s.category === category);
 
-  const results = await Promise.all(wanted.map((s) => s.fetch()));
+  const scoped = userId && USER_ID_RE.test(userId) ? userId : undefined;
+  const results = await Promise.all(wanted.map((s) => s.fetch(scoped)));
   const entries = results.flatMap((r) => r.entries);
   const unavailableSources = results
     .map((r) => r.unavailable)
@@ -369,6 +395,10 @@ function applyFilters(entries: AuditLogEntry[], filters?: AuditLogFilters): Audi
   }
   if (filters?.actorId) {
     out = out.filter((log) => log.actorId === filters.actorId);
+  }
+  if (filters?.userId) {
+    // Anything this person did or that was done to them.
+    out = out.filter((log) => log.actorId === filters.userId || log.targetId === filters.userId);
   }
 
   return out;
@@ -416,7 +446,7 @@ export const auditLogService = {
     error?: string;
   }> {
     try {
-      const { entries, unavailableSources } = await loadEntries(filters?.category);
+      const { entries, unavailableSources } = await loadEntries(filters?.category, filters?.userId);
       const logs = applyFilters(entries, filters);
       return { success: true, logs, totalCount: logs.length, unavailableSources };
     } catch (error) {
