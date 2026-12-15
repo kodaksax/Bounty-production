@@ -152,7 +152,7 @@ export default function AdminDisputeDetailScreen() {
       }
 
       const [bounty, cancellation] = await Promise.all([
-        bountyService.getById(dispute.bountyId),
+        bountyService.getById(dispute.bountyId, { includeDeleted: true }),
         dispute.cancellationId
           ? cancellationService.getCancellationById(dispute.cancellationId)
           : Promise.resolve(null) as Promise<BountyCancellation | null>,

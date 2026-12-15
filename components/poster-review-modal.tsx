@@ -321,20 +321,24 @@ export function PosterReviewModal({
   const handleRequestRevision = async () => {
     if (!submission || sendingRef.current) return;
     if (!revisionFeedback.trim()) {
-      Alert.alert('Add Feedback', 'Please provide feedback for the revision request.');
+      Alert.alert('Say what still needs doing', `Write a sentence or two so ${helperFirst} knows what to fix.`);
       return;
     }
     sendingRef.current = true;
     try {
       setIsProcessing(true);
       await completionService.requestRevision(submission.id!, revisionFeedback.trim());
-      Alert.alert('Revision Requested', 'The hunter has been notified of your feedback and can resubmit.', [
-        { text: 'OK', onPress: () => { onClose(); onComplete(); } },
-      ]);
+      Alert.alert(
+        `Sent to ${helperFirst}`,
+        isForHonor
+          ? `${helperFirst} will fix it and send the work again.`
+          : `${helperFirst} will fix it and send the work again. Your ${shortAmount} stays with Bounty until you approve.`,
+        [{ text: 'OK', onPress: () => { onClose(); onComplete(); } }]
+      );
     } catch (err) {
       console.error('Error requesting revision:', err);
       // The typed feedback stays in the box, so trying again is one tap.
-      Alert.alert("Couldn't send your feedback", "It wasn't sent to the hunter. Check your connection and try again.");
+      Alert.alert("Couldn't send your message", `It wasn't sent to ${helperFirst}. Check your connection and try again.`);
     } finally {
       sendingRef.current = false;
       setIsProcessing(false);
@@ -633,7 +637,7 @@ export function PosterReviewModal({
             </TouchableOpacity>
             <Text style={s.headerTitle} accessibilityRole="header">
               {showRevisionForm
-                ? 'Request Changes'
+                ? "Something isn't finished"
                 : showRatingForm || startOnRating
                   ? 'Leave a review'
                   : 'Review the work'}
@@ -676,13 +680,20 @@ export function PosterReviewModal({
               style={s.scrollView}
               contentContainerStyle={[s.content, { paddingBottom: insets.bottom + 20 }]}
             >
-              <View style={s.revisionFormContainer}>
-                <MaterialIcons name="feedback" size={64} color={theme.warningText} />
-                <Text style={s.revisionTitle}>Request Changes</Text>
-                <Text style={s.revisionSubtitle}>Explain what needs to be improved or changed.</Text>
+              {/* Same shape as "Is the job finished?" (a title, plain words,
+                  the money truth), not a warning: asking for a fix is normal,
+                  and the poster's first worry here is the money. */}
+              <View style={s.revisionFormContainer} testID="revision-form">
+                <FlowTitle title="What still needs doing?" />
+                <Text style={s.revisionSubtitle}>
+                  {isForHonor
+                    ? `Tell ${helperFirst} what to fix. They'll send the work again when it's done.`
+                    : `Tell ${helperFirst} what to fix. They'll send the work again, and your ${shortAmount} stays with Bounty until you approve.`}
+                </Text>
                 <TextInput
                   style={s.feedbackInput}
-                  placeholder="Describe the changes needed..."
+                  placeholder="Be specific, like which part isn't done"
+                  accessibilityLabel={`What still needs doing, for ${helperFirst}`}
                   placeholderTextColor={theme.textDisabled}
                   value={revisionFeedback}
                   onChangeText={setRevisionFeedback}
@@ -691,19 +702,30 @@ export function PosterReviewModal({
                   maxLength={1000}
                   textAlignVertical="top"
                 />
+                {/* Both buttons share the row: primaryButton alone is
+                    width 100%, which squeezed Cancel to its border. */}
                 <View style={s.buttonRow}>
-                  <TouchableOpacity accessibilityRole="button" style={s.secondaryButton} onPress={() => setShowRevisionForm(false)}>
+                  <TouchableOpacity
+                    accessibilityRole="button"
+                    style={s.secondaryButton}
+                    onPress={() => setShowRevisionForm(false)}
+                    disabled={isProcessing}
+                    testID="revision-cancel"
+                  >
                     <Text style={s.secondaryButtonText}>Cancel</Text>
                   </TouchableOpacity>
                   <TouchableOpacity accessibilityRole="button"
-                    style={[s.primaryButton, isProcessing && s.buttonDisabled]}
+                    style={[s.primaryButton, s.rowButton, isProcessing && s.buttonDisabled]}
                     onPress={handleRequestRevision}
                     disabled={isProcessing}
+                    accessibilityLabel={`Send to ${helperFirst}`}
+                    accessibilityState={{ disabled: isProcessing, busy: isProcessing }}
+                    testID="revision-send"
                   >
                     {isProcessing ? (
                       <ActivityIndicator size="small" color="#fff" />
                     ) : (
-                      <Text style={s.buttonText}>Send Feedback</Text>
+                      <Text style={s.buttonText} numberOfLines={1}>{`Send to ${helperFirst}`}</Text>
                     )}
                   </TouchableOpacity>
                 </View>
@@ -1034,20 +1056,20 @@ function makeStyles(t: AppTheme) {
       fontSize: 15,
       fontWeight: '600',
     },
+    // Laid out like the approve step (focusApprove): left-aligned, same gap.
     revisionFormContainer: {
-      alignItems: 'center',
-      gap: 20,
-      padding: 20,
-    },
-    revisionTitle: {
-      color: t.text,
-      fontSize: 24,
-      fontWeight: '700',
+      gap: 18,
     },
     revisionSubtitle: {
-      color: t.textSecondary,
-      fontSize: 15,
-      textAlign: 'center',
+      color: t.text,
+      fontSize: 17,
+      lineHeight: 25,
+    },
+    // A primaryButton sharing a row: flex instead of its own width: '100%'.
+    rowButton: {
+      flex: 1,
+      width: 'auto',
+      paddingHorizontal: 16,
     },
     feedbackInput: {
       backgroundColor: t.isDark ? withAlpha(t.primary, 0.2) : t.surfaceSecondary,

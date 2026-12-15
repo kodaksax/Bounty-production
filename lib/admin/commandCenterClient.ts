@@ -160,15 +160,16 @@ const FINANCIAL_STATUS_META: Record<
     explanation: 'The bounty is complete and escrow is still held — the release has not been booked.',
   },
   released_unverified: {
-    label: 'Released — verification pending',
+    label: 'Released — not proven',
     tone: 'warning',
     explanation:
-      'Our ledger records the release, but Stripe has never confirmed it. Do not treat this as a settled payment.',
+      'Our wallet ledger has a release, but this job was paid by card and Stripe has not confirmed the transfer to the helper (or reversed it). Do not treat this as a settled payment.',
   },
   released_verified: {
-    label: 'Released — Stripe confirmed',
+    label: 'Released — verified',
     tone: 'success',
-    explanation: 'A signature-verified Stripe event confirms the money moved.',
+    explanation:
+      'The release is proven: a completed wallet release for a wallet-paid job (the in-app credit is the payment), or a transfer Stripe confirmed and has not reversed for a card-paid job.',
   },
   refunded: {
     label: 'Refunded',
@@ -208,10 +209,23 @@ export function escrowHoldReasonLabel(reason: string): string {
  * VERIFICATION PENDING.
  */
 export function isCompletedButUnverified(
-  financial: Pick<AdminBountyFinancialSummary, 'marketplaceStatus' | 'financialStatus' | 'stripeConfirmed'> | null
+  financial: Pick<AdminBountyFinancialSummary, 'marketplaceStatus' | 'financialStatus' | 'releaseVerified'> | null
 ): boolean {
   if (!financial) return false;
-  return financial.marketplaceStatus === 'completed' && !financial.stripeConfirmed;
+  if (financial.marketplaceStatus !== 'completed') return false;
+  // Honor and zero-amount jobs have nothing to release.
+  if (financial.financialStatus === 'not_applicable') return false;
+  return !financial.releaseVerified;
+}
+
+/** Plain words for how a release is proven (FIN-05). */
+export function releaseProofLabel(
+  financial: Pick<AdminBountyFinancialSummary, 'releaseVerified' | 'releaseProof'>
+): string {
+  if (!financial.releaseVerified) return 'No';
+  if (financial.releaseProof === 'stripe_transfer') return 'Yes · Stripe confirmed the transfer to the helper';
+  if (financial.releaseProof === 'wallet_release') return 'Yes · wallet release (credited in the app)';
+  return 'Yes';
 }
 
 const SEVERITY_ORDER: Record<AdminAnomalySeverity, number> = {
@@ -273,6 +287,13 @@ export function mapFinancialSummary(row: any): AdminBountyFinancialSummary | nul
     financialStatus: (row.financial_status ?? 'unfunded') as AdminFinancialStatus,
     // Defaults to false: an absent flag must never read as "Stripe confirmed".
     stripeConfirmed: row.stripe_confirmed === true,
+    // Same rule: an absent flag (older server) never reads as verified.
+    releaseVerified: row.release_verified === true,
+    releaseProof:
+      row.release_proof === 'wallet_release' || row.release_proof === 'stripe_transfer'
+        ? row.release_proof
+        : undefined,
+    helperCashedOut: typeof row.helper_cashed_out === 'boolean' ? row.helper_cashed_out : undefined,
     amount: optionalNumber(row.amount),
     escrowAmount: toNumber(row.escrow_amount),
     releaseAmount: toNumber(row.release_amount),
@@ -430,6 +451,7 @@ export const __commandCenterInternals = {
   financialStatusMeta,
   escrowHoldReasonLabel,
   isCompletedButUnverified,
+  releaseProofLabel,
   isStripeConfirmation,
   normalizeSource,
   compareSeverity,

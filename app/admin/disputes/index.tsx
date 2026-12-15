@@ -47,7 +47,7 @@ export default function AdminDisputesScreen() {
       const disputesWithBounties = await Promise.all(
         allDisputes.map(async (dispute) => {
           try {
-            const bounty = await bountyService.getById(dispute.bountyId);
+            const bounty = await bountyService.getById(dispute.bountyId, { includeDeleted: true });
             return {
               ...dispute,
               bountyTitle: bounty?.title,

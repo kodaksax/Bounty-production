@@ -530,14 +530,15 @@ function BountyAppInner() {
   // state never changed — the operator was stuck (GitHub #807).
   useEffect(() => {
     if (activeScreen === 'admin' && showAdminTab) {
-      router.push(ROUTES.ADMIN.INDEX)
+      // The console opens on the Today inbox (OPS-01); the Dashboard is one tap from there.
+      router.push(ROUTES.ADMIN.TODAY)
       setActiveScreen('bounty')
     }
   }, [activeScreen, showAdminTab, router, setActiveScreen])
 
   const handleNavigate = useCallback((next: string) => {
     if (next === 'admin') {
-      if (showAdminTab) router.push(ROUTES.ADMIN.INDEX)
+      if (showAdminTab) router.push(ROUTES.ADMIN.TODAY)
       return
     }
     setActiveScreen(next)

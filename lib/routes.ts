@@ -44,13 +44,18 @@ export const ROUTES = {
     // Root admin dashboard
     INDEX: '/admin',
 
+    /** Today inbox (admin_needs_attention): what is waiting, grouped Now / Today / This week / Watch. The console opens here. */
+    TODAY: '/admin/today',
+    TODAY_FILTERED: (filter: 'all' | 'liquidity' | 'hired' | 'review' | 'money' | 'checks') =>
+      `/admin/today?filter=${filter}` as const,
+
     // Founder Command Center: marketplace flow, money integrity, live event feed
     COMMAND_CENTER: '/admin/command-center',
     /** Financial integrity queue -- everything anomaly detection found. */
     ANOMALIES: '/admin/anomalies',
     /** Handled app errors grouped by failure, P0 first, with triage. */
     APP_ERRORS: '/admin/errors',
-    /** Stuck demand: open bounties and posters that aren't moving. */
+    /** Old link: now redirects to Today's Liquidity filter. */
     LIQUIDITY_BOARD: '/admin/liquidity-board',
 
     
@@ -89,8 +94,10 @@ export const ROUTES = {
     // Dispute Management
     DISPUTES: '/admin/disputes',
     DISPUTE_DETAIL: (id: string | number) => `/admin/disputes/${id}` as const,
-    /** Stalled bounties: reviews past 72h and every new dispute (trust-spine T6/T22). */
+    /** Old link: now redirects to Today's Review filter. */
     REVIEW_QUEUE: '/admin/review-queue',
+    /** Review Queue items with their actions: contacted, resolve, allow cash out (trust-spine T6/T22). */
+    REVIEW_ACTIONS: '/admin/review-actions',
     
     // Settings section
     SETTINGS: {
