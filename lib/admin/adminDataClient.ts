@@ -358,10 +358,12 @@ export const adminDataClient = {
     let openDisputeId: string | undefined;
     let conversationId: string | undefined;
     try {
+      // The OPEN dispute (OPS-13): the newest one may already be resolved.
       const { data } = await supabase
         .from('bounty_disputes')
         .select('id')
         .eq('bounty_id', bountyId)
+        .not('status', 'in', '(resolved_hunter_wins,resolved_poster_wins,resolved,closed,cancelled)')
         .order('created_at', { ascending: false })
         .limit(1);
       openDisputeId = (data as any[] | null)?.[0]?.id != null ? String((data as any[])[0].id) : undefined;

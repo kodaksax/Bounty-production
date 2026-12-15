@@ -321,3 +321,60 @@ describe('resolveNotificationDeepLink: support_reply', () => {
     expect(supportsActionSheet({ type: 'support_reply' })).toBe(false);
   });
 });
+
+describe('resolveNotificationDeepLink: admin_nudge (operator reminder, OPS-03)', () => {
+  // The outbox data admin_send_nudge wrote on staging on 2026-12-11 (push data
+  // is this object verbatim), with the template swapped per case.
+  const payload = (template: string) => ({
+    type: 'admin_nudge',
+    nudgeId: '4837d56a-9413-46f7-ad8d-b4e62d53487d',
+    bountyId: '23bd6e5d-4403-48f0-b659-81c27f7af2c5',
+    template,
+    skipInApp: true,
+  });
+  const ID = '23bd6e5d-4403-48f0-b659-81c27f7af2c5';
+
+  test.each([
+    ['poster_unopened_offers', `/tabs/bounty-app?tab=messages&initialTab=requests&bountyId=${ID}`],
+    ['poster_no_offers', `/postings/${ID}?openEdit=true`],
+    ['poster_review_waiting', `/postings/${ID}/review-and-verify`],
+    ['helper_silent', `/in-progress/${ID}/hunter`],
+    ['cancel_request', `/bounty/${ID}/cancellation-response`],
+    ['some_future_template', `/bounty/${ID}?source=notification`],
+  ])('%s opens %s', (template, path) => {
+    const data = payload(template);
+    // Push tap: notification-context passes { type: data.type, data }.
+    expect(resolveNotificationDeepLink({ type: data.type, data })).toEqual({ kind: 'route', path });
+    // Bell row: same data, category from the row.
+    expect(resolveNotificationDeepLink({ type: 'admin_nudge', category: 'marketplace', data })).toEqual({ kind: 'route', path });
+  });
+
+  test('every target path is a real expo-router screen', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const fs = require('fs') as typeof import('fs');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const path = require('path') as typeof import('path');
+    const app = path.resolve(__dirname, '../../app');
+    const files: Record<string, string> = {
+      poster_unopened_offers: 'tabs/bounty-app.tsx',
+      poster_no_offers: 'postings/[bountyId]/index.tsx',
+      poster_review_waiting: 'postings/[bountyId]/review-and-verify.tsx',
+      helper_silent: 'in-progress/[bountyId]/hunter/index.tsx',
+      cancel_request: 'bounty/[id]/cancellation-response.tsx',
+    };
+    for (const [template, file] of Object.entries(files)) {
+      const action = resolveNotificationDeepLink({ type: 'admin_nudge', data: payload(template) });
+      expect(action.kind).toBe('route');
+      expect(fs.existsSync(path.join(app, file))).toBe(true);
+    }
+  });
+
+  test('without a bountyId it goes nowhere rather than somewhere wrong', () => {
+    expect(resolveNotificationDeepLink({ type: 'admin_nudge', data: { template: 'helper_silent' } })).toEqual({ kind: 'none' });
+  });
+
+  test('opens its screen directly, never the Accept / Decline sheet', () => {
+    expect(categoryForNotificationType('admin_nudge')).toBe('marketplace');
+    expect(supportsActionSheet({ type: 'admin_nudge', data: payload('poster_unopened_offers') })).toBe(false);
+  });
+});

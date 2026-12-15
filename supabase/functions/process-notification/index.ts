@@ -117,6 +117,10 @@ const TYPE_CATEGORY: Record<string, Category> = {
   application_pending_reminder: 'marketplace', application_expired: 'marketplace',
   application_bounty_closed: 'marketplace', application_closure_digest: 'marketplace',
   offer_not_chosen: 'marketplace',
+  // An operator's reminder about one job (admin_send_nudge). Listed for
+  // clarity: the 'marketplace' fallback already gave it this category, so
+  // live workers treat it the same without a redeploy.
+  admin_nudge: 'marketplace',
   rating_reminder: 'marketplace',
   message: 'messages',
   // A reply from the Bounty team in the app's support chat
