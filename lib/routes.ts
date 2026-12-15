@@ -71,6 +71,8 @@ export const ROUTES = {
     BOUNTY_TIMELINE: (id: string | number) => `/admin/bounty/${id}/timeline` as const,
     
     // Financial & Transactions
+    /** Money: held, releases & payouts, funding, disputes, reconciliation (FIN-12/14/15). ?tab=&class= */
+    MONEY: '/admin/money',
     TRANSACTIONS: '/admin/transactions',
     WITHDRAWAL_RECOVERY: '/admin/withdrawal-recovery',
     BALANCE_RECONCILIATION: '/admin/balance-reconciliation',

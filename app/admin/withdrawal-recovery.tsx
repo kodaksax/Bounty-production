@@ -29,6 +29,15 @@ import { errorMessage, useAdminSheet, type SheetTargetRow } from '../../componen
 import { adminDataClient } from '../../lib/admin/adminDataClient';
 import { supabase } from '../../lib/supabase';
 import { KeyboardAwareScrollView } from '../../components/ui/keyboard-avoiding';
+import { useLocalSearchParams } from 'expo-router';
+import {
+  RECOVERY_ACTION_LABELS,
+  isRecoveryAction,
+  money,
+  previewWithdrawal,
+  resultingBalance,
+  type WithdrawalPreview,
+} from '../../lib/admin/withdrawalPreview';
 import { v4 as uuidv4 } from 'uuid';
 
 interface AdminActionLogEntry {
@@ -95,6 +104,48 @@ export default function AdminWithdrawalRecoveryScreen() {
 
   const [log, setLog] = useState<AdminActionLogEntry[]>([]);
   const sheet = useAdminSheet();
+
+  // FIN-14: Money › Releases & payouts opens this screen with the row's ids,
+  // so nothing is hand-typed. The fields stay editable; the server re-checks
+  // every id and state.
+  const params = useLocalSearchParams<{ action?: string; transactionId?: string; userId?: string }>();
+  const [fromMoney, setFromMoney] = useState<{ action: string; preview: WithdrawalPreview | null } | null>(null);
+  useEffect(() => {
+    const action = params.action;
+    const txId = typeof params.transactionId === 'string' ? params.transactionId : '';
+    if (!isRecoveryAction(action) || (!txId && !params.userId)) return;
+    if (action === 'force_retry') setRetryTransactionId(txId);
+    if (action === 'mark_settled') setSettleTransactionId(txId);
+    if (action === 'reverse_transfer') setReverseTransactionId(txId);
+    if (action === 'adjust') {
+      if (params.userId) setAdjustUserId(String(params.userId));
+      if (txId) setAdjustRelatedTx(txId);
+    }
+    setFromMoney({ action: RECOVERY_ACTION_LABELS[action], preview: null });
+    if (txId) {
+      previewWithdrawal(txId).then((preview) =>
+        setFromMoney({ action: RECOVERY_ACTION_LABELS[action], preview })
+      );
+    }
+  }, [params.action, params.transactionId, params.userId]);
+
+  /** Account, amount, balance now and after: the rows every withdrawal confirm shows. */
+  const withdrawalRows = (
+    preview: WithdrawalPreview,
+    after: number | null,
+    afterLabel = 'Balance after'
+  ): SheetTargetRow[] => {
+    const rows: SheetTargetRow[] = [
+      { label: 'Account', value: preview.who },
+      { label: 'Withdrawal', value: preview.transactionId, mono: true },
+      { label: 'Amount', value: money(preview.amount) },
+      { label: 'Status now', value: preview.status ?? "Couldn't check" },
+      { label: 'Balance now', value: money(preview.balanceNow) },
+      { label: afterLabel, value: money(after), tone: 'warning' },
+    ];
+    if (preview.problem) rows.push({ label: 'Check', value: preview.problem, tone: 'danger' });
+    return rows;
+  };
   const [loadingLog, setLoadingLog] = useState(false);
 
   const loadLog = useCallback(async () => {
@@ -122,11 +173,15 @@ export default function AdminWithdrawalRecoveryScreen() {
       missing('Transaction ID and reason are both required.');
       return;
     }
+    const retryPreview = await previewWithdrawal(retryTransactionId);
     const ok = await sheet.confirm({
-      title: 'Force-retry this withdrawal?',
-      body: 'This bypasses the 3-attempt cap and attempts a real Stripe transfer using the helper’s current balance and payout destination. Only do this after confirming the underlying issue is resolved.',
+      title: `Retry ${money(retryPreview.amount)} to ${retryPreview.who}?`,
+      body: 'This bypasses the 3-attempt cap and attempts a real Stripe transfer using the helper’s current balance and payout destination. Only do this after confirming the underlying issue is resolved. The amount is taken from their balance first and put back if Stripe refuses.',
       target: [
-        { label: 'Withdrawal', value: retryTransactionId.trim(), mono: true },
+        ...withdrawalRows(
+          retryPreview,
+          resultingBalance('force_retry', retryPreview.balanceNow, retryPreview.amount)
+        ),
         { label: 'Reason', value: retryReason.trim() },
         { label: 'Result', value: 'A new Stripe transfer', tone: 'warning' },
       ],
@@ -276,11 +331,15 @@ export default function AdminWithdrawalRecoveryScreen() {
       });
       return;
     }
+    const settlePreview = await previewWithdrawal(settleTransactionId);
     const ok = await sheet.confirm({
-      title: 'Mark as paid outside the app?',
+      title: `Mark ${money(settlePreview.amount)} to ${settlePreview.who} as paid outside the app?`,
       body: 'This permanently marks the withdrawal as paid outside the app (status: manually_paid). It will never be retried or refunded automatically. Only do this after confirming in Stripe that no payout has landed.',
       target: [
-        { label: 'Withdrawal', value: settleTransactionId.trim(), mono: true },
+        ...withdrawalRows(
+          settlePreview,
+          resultingBalance('mark_settled', settlePreview.balanceNow, settlePreview.amount, adjustmentNum)
+        ),
         { label: 'Becomes', value: 'manually_paid', tone: 'danger' },
         {
           label: 'Balance adjustment',
@@ -326,11 +385,17 @@ export default function AdminWithdrawalRecoveryScreen() {
       missing('Transaction ID and reason are both required.');
       return;
     }
+    const reversePreview = await previewWithdrawal(reverseTransactionId);
     const ok = await sheet.confirm({
-      title: 'Reverse the Stripe transfer?',
-      body: 'This pulls the funds back from the helper’s connected-account Stripe balance to the platform, preventing a future automatic payout. Only works on a transaction already marked manually_paid: use "Mark Withdrawal as Externally Settled" first. This is a real Stripe action that cannot be undone from here.',
+      title: `Pull ${money(reversePreview.amount)} back from ${reversePreview.who}’s Stripe balance?`,
+      body: 'This pulls the funds back from the helper’s connected-account Stripe balance to the platform, preventing a future automatic payout. Only works on a transaction already marked manually_paid: use "Mark Withdrawal as Externally Settled" first. This is a real Stripe action that cannot be undone from here. Their in-app balance does not change.',
       target: [
-        { label: 'Withdrawal', value: reverseTransactionId.trim(), mono: true },
+        ...withdrawalRows(
+          reversePreview,
+          resultingBalance('reverse_transfer', reversePreview.balanceNow, reversePreview.amount),
+          'In-app balance after'
+        ),
+        { label: 'Stripe transfer', value: reversePreview.stripeTransferId ?? 'none recorded', mono: true },
         { label: 'Money moves', value: 'Helper’s Stripe balance → platform', tone: 'danger' },
         { label: 'Reason', value: reverseReason.trim() },
       ],
@@ -381,6 +446,24 @@ export default function AdminWithdrawalRecoveryScreen() {
     <View style={styles.container}>
       <AdminHeader title="Withdrawal Recovery" />
       <KeyboardAwareScrollView contentContainerStyle={styles.content}>
+        {fromMoney ? (
+          <AdminCard>
+            <Text style={styles.sectionTitle}>From Money: {fromMoney.action}</Text>
+            <Text style={styles.hint}>
+              {fromMoney.preview
+                ? `${fromMoney.preview.who} · ${money(fromMoney.preview.amount)} · status ${
+                    fromMoney.preview.status ?? "couldn't check"
+                  } · balance now ${money(fromMoney.preview.balanceNow)}${
+                    fromMoney.preview.problem ? ` · ${fromMoney.preview.problem}` : ''
+                  }`
+                : 'Looking up the withdrawal…'}
+            </Text>
+            <Text style={styles.hint}>
+              The ids are filled in below. Add a reason, then confirm: you will see the person,
+              amount and resulting balance before anything runs.
+            </Text>
+          </AdminCard>
+        ) : null}
         <Text style={styles.sectionTitle}>Force-Retry a Failed Withdrawal</Text>
         <AdminCard>
           <Text style={styles.hint}>

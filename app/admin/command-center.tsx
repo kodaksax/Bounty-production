@@ -305,7 +305,7 @@ export default function CommandCenterScreen() {
                   icon="lock"
                   money
                   tone={(n) => (n > 0 ? 'warning' : 'neutral')}
-                  onPress={() => go(ROUTES.ADMIN.ANOMALIES)}
+                  onPress={() => go(`${ROUTES.ADMIN.MONEY}?tab=held`)}
                 />
                 <OverviewTile
                   overview={overview}
