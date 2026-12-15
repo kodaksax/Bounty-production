@@ -790,6 +790,20 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
   const loadBountiesRef = useRef<(opts?: { reset?: boolean }) => Promise<void>>(async () => {});
   // True after the bounties channel errored or timed out, until it rejoins.
   const channelDroppedRef = useRef(false);
+  // Numbers the reset loads. Only the newest may write to the list: a slower
+  // older one (a filter change, or a foreground and a reconnect at once) would
+  // otherwise land last and put back rows for the wrong filter.
+  const loadSeqRef = useRef(0);
+  // Realtime changes by bounty id, kept for as long as a load that started
+  // before them could still land. That load's rows were read before the change,
+  // so it is laid back over them instead of being overwritten.
+  const liveChangesRef = useRef(new Map<string, { at: number; row: Bounty; added: boolean }>());
+  // Bounties this feed saw stop being open. One that opens again comes back.
+  const leftFeedIdsRef = useRef(new Set<string>());
+  // The last load that succeeded reached the end of the list.
+  const allLoadedRef = useRef(false);
+  // The app came back from the background while another tab was showing.
+  const missedForegroundRef = useRef(false);
 
   // The filter carousel is ONE selection group: at most a single chip can read
   // as active at a time. Category, Online, Highest pay and Distance used to be
@@ -867,6 +881,9 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
       }
       const pageOffset = reset ? 0 : offsetRef.current;
       const startedAt = Date.now();
+      if (reset) loadSeqRef.current += 1;
+      const seq = loadSeqRef.current;
+      const superseded = () => seq !== loadSeqRef.current;
       logger.info('feed.bounties.request_started', {
         reset,
         offset: pageOffset,
@@ -904,6 +921,7 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
                 }),
                 API_TIMEOUTS.DEFAULT
               );
+        if (superseded()) return;
         const pageRows = Array.isArray(fetchedBounties) ? fetchedBounties : [];
         // Lifecycle filtering is re-applied to EVERY result set, not just
         // trusted from the query: a bounty completed/removed while this fetch
@@ -911,7 +929,13 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
         // merged straight back into the list. `existing` is filtered too, so a
         // row that became ineligible while it sat in state cannot survive a
         // pagination merge either.
-        const safeBounties = filterOpenFeedBounties(pageRows);
+        const changedDuringLoad = new Map(
+          [...liveChangesRef.current].filter(([, change]) => change.at >= startedAt)
+        );
+        const safeBounties = filterOpenFeedBounties(pageRows).map(b => {
+          const change = changedDuringLoad.get(String(b.id));
+          return change ? { ...b, ...change.row } : b;
+        });
         const mergeUniqueById = (existing: Bounty[], incoming: Bounty[]) => {
           const map = new Map<string, Bounty>();
           filterOpenFeedBounties(existing.concat(incoming)).forEach(b => {
@@ -919,9 +943,17 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
           });
           return Array.from(map.values());
         };
+        let arrivedDuringLoad: Bounty[] = [];
         if (reset) {
-          setLivePinnedIds([]);
-          setBounties(mergeUniqueById([], safeBounties));
+          // Posted after this page was read: not in it, so keep them on top.
+          const pageIds = new Set(pageRows.map(b => String(b.id)));
+          arrivedDuringLoad = [...changedDuringLoad.values()]
+            .filter(change => change.added && !pageIds.has(String(change.row.id)))
+            .sort((a, b) => b.at - a.at)
+            .map(change => change.row);
+          liveChangesRef.current = changedDuringLoad;
+          setLivePinnedIds(arrivedDuringLoad.map(b => String(b.id)));
+          setBounties(mergeUniqueById(arrivedDuringLoad, safeBounties));
         } else {
           setBounties(prev => mergeUniqueById(prev, safeBounties));
         }
@@ -929,8 +961,14 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
         // rows that survived filtering: advancing the offset by the filtered
         // count would re-request rows already consumed, and a page that filters
         // down to fewer than PAGE_SIZE items does not mean the list ended.
-        offsetRef.current = pageOffset + pageRows.length;
+        // Without a radius the page is newest-first, so each row posted since
+        // pushed the loaded ones down by one (see addLiveRow).
+        offsetRef.current =
+          pageOffset +
+          pageRows.length +
+          (distanceFilter === DISTANCE_OFF ? arrivedDuringLoad.length : 0);
         setHasMore(pageRows.length === PAGE_SIZE);
+        allLoadedRef.current = pageRows.length < PAGE_SIZE;
         setLoadError(null);
         logger.info('feed.bounties.request_completed', {
           reset,
@@ -939,6 +977,8 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
           success: true,
         });
       } catch (error) {
+        // A newer load owns the list now, including its error state.
+        if (superseded()) return;
         const message = (error as { message?: string } | null)?.message ?? String(error);
         logger.error('feed.bounties.request_failed', {
           reset,
@@ -969,8 +1009,9 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
         }
       } finally {
         // Guaranteed exit: both loading flags are always cleared so the skeleton
-        // can never persist because of this request.
-        setIsLoadingBounties(false);
+        // can never persist because of this request. A superseded load leaves
+        // the skeleton to the newer one, which always reaches this line.
+        if (!superseded()) setIsLoadingBounties(false);
         setLoadingMore(false);
       }
     },
@@ -1108,7 +1149,32 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
       return { fit: miles > filter ? ('out' as const) : ('in' as const), miles };
     };
 
+    // A realtime payload as a feed row: the public table columns, with the
+    // server-only search and geometry ones dropped.
+    const toFeedRow = (payload: Bounty): Bounty => {
+      const { geom: _geom, search_tsv: _tsv, ...rest } = payload as Bounty & {
+        geom?: unknown;
+        search_tsv?: unknown;
+      };
+      return {
+        ...rest,
+        poster_id: payload.poster_id ?? payload.user_id,
+        user_id: payload.user_id ?? payload.poster_id,
+      };
+    };
+
+    const noteChange = (row: Bounty, added: boolean) => {
+      const id = String(row.id);
+      const earlier = liveChangesRef.current.get(id);
+      liveChangesRef.current.set(id, {
+        at: Date.now(),
+        row: { ...earlier?.row, ...row },
+        added: added || !!earlier?.added,
+      });
+    };
+
     const addLiveRow = (row: Bounty, radiusSearch: boolean) => {
+      noteChange(row, true);
       setBounties(prev => {
         const id = String(row.id);
         if (prev.some(b => String(b.id) === id)) return prev;
@@ -1210,14 +1276,8 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
           // reach it through the UPDATE handler below. This used to wait on
           // getById (a row read, then a profile read) before anything showed.
           if (inserted.id != null && inserted.title) {
-            const { geom: _geom, search_tsv: _tsv, ...rest } = inserted as Bounty & {
-              geom?: unknown;
-              search_tsv?: unknown;
-            };
             const row: Bounty = {
-              ...rest,
-              poster_id: inserted.poster_id ?? inserted.user_id,
-              user_id: inserted.user_id ?? inserted.poster_id,
+              ...toFeedRow(inserted),
               ...(radiusSearch ? { distance_miles: miles } : {}),
             };
             if (filterOpenFeedBounties([row]).length === 0) {
@@ -1273,26 +1333,56 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
         // should drop out of the open-bounties feed rather than linger with a
         // stale status — and must stay out even if an in-flight or cached
         // query returns its old row moments later, hence the registry mark.
-        if (isBountyVisibleInOpenFeed(updated)) {
-          // Reopened (e.g. an acceptance was withdrawn): the backend says it is
-          // eligible again, so lift any earlier local suppression.
-          clearBountyRemovedLocally(updated.id, ['feed']);
-        } else {
+        const id = String(updated.id);
+        if (!isBountyVisibleInOpenFeed(updated)) {
+          leftFeedIdsRef.current.add(id);
+          liveChangesRef.current.delete(id);
           markBountyRemovedLocally(updated.id, ['feed']);
+          setBounties(prev => prev.filter(b => String(b.id) !== id));
+          return;
         }
-        setBounties(prev => {
-          const exists = prev.some(b => String(b.id) === String(updated.id));
-          if (!exists) return prev;
-          if (!isBountyVisibleInOpenFeed(updated)) {
-            return prev.filter(b => String(b.id) !== String(updated.id));
-          }
-          return prev.map(b => (String(b.id) === String(updated.id) ? { ...b, ...updated } : b));
-        });
+        // Reopened (e.g. an acceptance was withdrawn): the backend says it is
+        // eligible again, so lift any earlier local suppression.
+        clearBountyRemovedLocally(updated.id, ['feed']);
+
+        const filter = distanceFilterRef.current;
+        const radiusSearch = filter !== DISTANCE_OFF;
+        const { fit, miles } = radiusFit(updated, filter);
+        const row: Bounty = {
+          ...toFeedRow(updated),
+          ...(radiusSearch && miles != null ? { distance_miles: miles } : {}),
+        };
+        // Through the updater rather than bountiesRef: a row added in this same
+        // tick is in state but not rendered yet, and its edit must still land.
+        noteChange(row, false);
+        setBounties(prev =>
+          prev.some(b => String(b.id) === id)
+            ? prev.map(b => (String(b.id) === id ? { ...b, ...row } : b))
+            : prev
+        );
+        if (bountiesRef.current.some(b => String(b.id) === id)) return;
+        // Open but not on screen. It belongs here if this feed saw it leave, or
+        // if every open bounty is already loaded (so a missing one is new to
+        // the feed). Otherwise it is just further down than has been loaded.
+        // Same test-bounty and radius rules as a new one.
+        const belongs = leftFeedIdsRef.current.has(id) || allLoadedRef.current;
+        if (
+          belongs &&
+          initialLoadStartedRef.current &&
+          fit === 'in' &&
+          updated.title &&
+          (!updated.is_test || includeTestBountiesRef.current)
+        ) {
+          leftFeedIdsRef.current.delete(id);
+          addLiveRow(row, radiusSearch);
+          enrichPoster(row);
+        }
       })
       .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'bounties' }, payload => {
         const deletedId = (payload.old as Partial<Bounty>)?.id;
         if (deletedId == null) return;
         markBountyRemovedLocally(deletedId);  // gone for good, every list
+        liveChangesRef.current.delete(String(deletedId));
         setBounties(prev => prev.filter(b => String(b.id) !== String(deletedId)));
       })
       // Realtime does not replay events missed while the socket was down
@@ -1400,6 +1490,14 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
     if (activeScreen === 'bounty') {
       loadUserApplications();
       loadMyActiveBounties();
+      // The foreground refresh below skips while another tab is showing; make
+      // it up here, once, on the way back.
+      if (missedForegroundRef.current) {
+        missedForegroundRef.current = false;
+        offsetRef.current = 0;
+        setHasMore(true);
+        void loadBountiesRef.current({ reset: true });
+      }
     }
   }, [activeScreen, loadUserApplications, loadMyActiveBounties]);
 
@@ -1417,7 +1515,10 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
   // tab at the moment the foreground resume fires.
   useForegroundRefresh(
     useCallback(() => {
-      if (activeScreen !== 'bounty') return;
+      if (activeScreen !== 'bounty') {
+        missedForegroundRef.current = true;
+        return;
+      }
       logger.info('feed.foreground.refresh_started', { targets: ['bounties', 'applications'] });
       offsetRef.current = 0;
       setHasMore(true);

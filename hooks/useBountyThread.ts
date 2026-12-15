@@ -22,15 +22,14 @@ import type { Bounty } from 'lib/services/database.types';
 import { disputeService } from 'lib/services/dispute-service';
 import * as supabaseMessaging from 'lib/services/supabase-messaging';
 import { fetchPublicPeople, usableName } from 'lib/services/public-names';
-import { supabase } from 'lib/supabase';
 import type { BountyDispute, Conversation } from 'lib/types';
 import type { BountyThreadEvent, BountyThreadRole } from 'lib/utils/bounty-thread-events';
 import { buildBountyThreadEvents } from 'lib/utils/bounty-thread-events';
-import { uniqueRealtimeTopic } from 'lib/utils/realtime-topic';
 import { normalizeReadError } from 'lib/utils/read-error';
 import { isOpenJob, isUntaggedThread, type PairJob } from 'lib/messaging/pair-job-threads';
 import { fetchPairJobs } from 'lib/services/pair-jobs';
 import { JOB_CHAT_COPY } from 'lib/utils/job-chat-copy';
+import { useRealtimeRefresh } from './useRealtimeRefresh';
 
 export interface BountyThreadCounterpart {
   id: string;
@@ -265,21 +264,22 @@ export function useBountyThread({ bountyId, role, viewerId, counterpartId }: Use
   );
 
   // Live turn-taking: the other party's move (apply, hire, submit, review,
-  // pay, cancel) re-derives the thread immediately.
+  // cancel) re-derives the thread immediately. A cancellation request changes
+  // the bounty's status, so it arrives through `bounties`. Don't add
+  // bounty_cancellations or bounty_payments here: they aren't published, and
+  // one unpublished table silences the whole channel.
+  useRealtimeRefresh({
+    topic: `bounty-thread:${bountyId}`,
+    enabled: !!bountyId,
+    watch: [
+      { table: 'bounties', filter: `id=eq.${bountyId}` },
+      { table: 'bounty_requests', filter: `bounty_id=eq.${bountyId}` },
+    ],
+    onChange: load,
+  });
+
   useEffect(() => {
     if (!bountyId) return;
-    let channel: ReturnType<typeof supabase.channel> | null = null;
-    try {
-      channel = supabase
-        .channel(uniqueRealtimeTopic(`bounty-thread:${bountyId}`))
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'bounties', filter: `id=eq.${bountyId}` }, () => load())
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'bounty_requests', filter: `bounty_id=eq.${bountyId}` }, () => load())
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'bounty_cancellations', filter: `bounty_id=eq.${bountyId}` }, () => load())
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'bounty_payments', filter: `bounty_id=eq.${bountyId}` }, () => load())
-        .subscribe();
-    } catch {
-      channel = null; // realtime unavailable — focus reloads still apply
-    }
     let unsubSubmission: (() => void) | undefined;
     try {
       unsubSubmission = completionService.subscribeSubmission(bountyId, next => setSubmission(next));
@@ -288,17 +288,12 @@ export function useBountyThread({ bountyId, role, viewerId, counterpartId }: Use
     }
     return () => {
       try {
-        if (channel) supabase.removeChannel(channel);
-      } catch {
-        /* best-effort */
-      }
-      try {
         unsubSubmission?.();
       } catch {
         /* best-effort */
       }
     };
-  }, [bountyId, load]);
+  }, [bountyId]);
 
   const events: BountyThreadEvent[] = useMemo(() => {
     if (!bounty) return [];

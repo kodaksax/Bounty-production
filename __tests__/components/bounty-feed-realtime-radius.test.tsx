@@ -228,6 +228,9 @@ let bountyService: any;
 let searchBountiesNearby: jest.Mock;
 let supabaseMock: any;
 
+// The feed's page size; a full page means more may follow.
+const PAGE_SIZE = 10;
+
 // About 0.9 mi from BALTIMORE, and about 90 mi away (Philadelphia).
 const NEAR = { approx_latitude: 39.3, approx_longitude: -76.62 };
 const FAR = { approx_latitude: 39.95, approx_longitude: -75.17 };
@@ -543,5 +546,92 @@ describe('BountyFeed realtime INSERT under a radius', () => {
     await waitFor(() =>
       expect(titles(queryAllByTestId)).toEqual(['Loaded nearby', 'Walk my dog'])
     );
+  });
+
+  describe('staying in step with other devices', () => {
+    const emitUpdate = (row: Record<string, unknown>) =>
+      realtimeHandlers
+        .filter(h => h.event === 'UPDATE')
+        .forEach(h => act(() => h.handler({ new: { status: 'open', poster_id: 'someone-else', ...row } })));
+    const rejoin = () => {
+      act(() => subscribeCallbacks.forEach(cb => cb('CHANNEL_ERROR')));
+      act(() => subscribeCallbacks.forEach(cb => cb('SUBSCRIBED')));
+    };
+    /** The next reload stays in flight until the returned function is called. */
+    const holdNextLoad = () => {
+      let resolve!: (rows: any[]) => void;
+      searchBountiesNearby.mockImplementationOnce(() => new Promise(r => (resolve = r)));
+      return async (rows: any[]) => act(async () => resolve(rows));
+    };
+
+    it('keeps a bounty posted while a reload was in flight', async () => {
+      const { queryAllByTestId } = await renderLoaded();
+      const finish = holdNextLoad();
+      rejoin();
+      emitInsert({ id: 'b-mid', title: 'Posted mid-load', work_type: 'online' });
+      // This page was read before the post was committed.
+      await finish([nearbyRow({})]);
+      expect(titles(queryAllByTestId)).toEqual(['Posted mid-load', 'Loaded nearby']);
+    });
+
+    it('keeps an edit that arrived while a reload was in flight', async () => {
+      const { queryAllByTestId } = await renderLoaded();
+      const finish = holdNextLoad();
+      rejoin();
+      emitUpdate({ id: 'n1', title: 'Edited title', work_type: 'in_person', ...NEAR });
+      await finish([nearbyRow({})]);
+      expect(titles(queryAllByTestId)).toEqual(['Edited title']);
+    });
+
+    it('a slow older load cannot replace a newer one', async () => {
+      const { queryAllByTestId } = await renderLoaded();
+      const finishOld = holdNextLoad();
+      rejoin();
+      const finishNew = holdNextLoad();
+      rejoin();
+      await finishNew([nearbyRow({ id: 'new', title: 'From the newer load' })]);
+      await finishOld([nearbyRow({ id: 'old', title: 'From the older load' })]);
+      expect(titles(queryAllByTestId)).toEqual(['From the newer load']);
+    });
+
+    it('drops a claimed bounty and brings it back when it reopens', async () => {
+      const { queryAllByTestId } = await renderLoaded();
+      const row = { id: 'n1', title: 'Loaded nearby', work_type: 'in_person', ...NEAR };
+      emitUpdate({ ...row, status: 'in_progress' });
+      expect(titles(queryAllByTestId)).toEqual([]);
+      emitUpdate(row);
+      expect(titles(queryAllByTestId)).toEqual(['Loaded nearby']);
+      emitUpdate(row); // delivered twice
+      expect(titles(queryAllByTestId)).toEqual(['Loaded nearby']);
+    });
+
+    it('applies an edit that lands in the same tick as the insert', async () => {
+      const { queryAllByTestId } = await renderLoaded();
+      const handler = (event: string) => realtimeHandlers.find(h => h.event === event)!.handler;
+      const row = { id: 'b-fast', title: 'First title', status: 'open', work_type: 'online' };
+      act(() => {
+        handler('INSERT')({ new: row });
+        handler('UPDATE')({ new: { ...row, title: 'Second title' } });
+      });
+      expect(titles(queryAllByTestId)).toEqual(['Second title', 'Loaded nearby']);
+    });
+
+    it('does not reopen into the feed what the filters exclude', async () => {
+      const { queryAllByTestId } = await renderLoaded();
+      emitUpdate({ id: 'far', title: 'Reopened far away', work_type: 'in_person', ...FAR });
+      emitUpdate({ id: 'test', title: 'Reopened test bounty', work_type: 'online', is_test: true });
+      emitUpdate({ id: 'nowhere', title: 'No known point', work_type: 'in_person' });
+      expect(titles(queryAllByTestId)).toEqual(['Loaded nearby']);
+    });
+
+    it('an edit to a bounty further down than loaded does not jump it to the top', async () => {
+      searchBountiesNearby.mockResolvedValue(
+        Array.from({ length: PAGE_SIZE }, (_, i) => nearbyRow({ id: `p${i}`, title: `Row ${i}` }))
+      );
+      const { queryAllByTestId } = renderFeed();
+      await waitFor(() => expect(titles(queryAllByTestId)).toHaveLength(PAGE_SIZE));
+      emitUpdate({ id: 'page-2', title: 'On the next page', work_type: 'online' });
+      expect(titles(queryAllByTestId)).not.toContain('On the next page');
+    });
   });
 });

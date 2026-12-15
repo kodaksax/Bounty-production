@@ -47,6 +47,7 @@ import { ApplicationPitchModal } from '../../../components/application-pitch-mod
 import { IdRequirementModal } from '../../../components/id-requirement-modal';
 import { ZipLocationModal } from '../../../components/zip-location-modal';
 import { useApplyLocationGate } from '../../../hooks/useApplyLocationGate';
+import { useRealtimeRefresh } from '../../../hooks/useRealtimeRefresh';
 import { useRequestExpiryPolicy } from '../../../hooks/useRequestExpiryPolicy';
 import { deriveCoarseVerificationStatus } from '../../../lib/utils/normalize-profile';
 import { formatPostedAgo } from '../../../lib/utils/format-relative-date';
@@ -215,6 +216,17 @@ export default function PublicBountyDetail() {
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [routeBountyId])
   );
+
+  // Someone else may claim it, or the poster edit or cancel it, while it is
+  // being read.
+  useRealtimeRefresh({
+    topic: `bounty-public:${routeBountyId}`,
+    enabled: !!routeBountyId,
+    watch: [{ table: 'bounties', filter: `id=eq.${routeBountyId}` }],
+    onChange: () => {
+      if (routeBountyId) void loadBounty(routeBountyId, true);
+    },
+  });
 
   /**
    * The badge and the explanation below it come from the same resolve, so this
