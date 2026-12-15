@@ -15,9 +15,9 @@ interface BountyVersionFields {
 /**
  * The architecture an existing bounty was actually funded under. Defaults to
  * 1 (legacy) when unset, matching the DB column default — see
- * supabase/functions/bounty-payments/index.ts, which sets this to 2 after a
- * Phase 2 PaymentIntent is created, or 3 for a v3 manual-capture
- * authorization.
+ * supabase/functions/bounty-payments/index.ts, which sets this (through
+ * fn_claim_stripe_funding) to 2, or to 3 for a v3 manual-capture
+ * authorization, before it creates the PaymentIntent.
  */
 export function getBountyPaymentArchitectureVersion(
   bounty: BountyVersionFields | null | undefined

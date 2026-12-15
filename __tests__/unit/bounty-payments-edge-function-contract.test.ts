@@ -4,7 +4,7 @@ import * as path from 'path';
 const bountyPaymentsSource = fs.readFileSync(
   path.join(__dirname, '../../supabase/functions/bounty-payments/index.ts'),
   'utf8'
-);
+).replace(/\r\n/g, '\n');
 
 function extractRoute(source: string, marker: string, nextMarker: string): string {
   const start = source.indexOf(marker);
@@ -60,6 +60,32 @@ describe('bounty-payments edge function request/error contract', () => {
     ]) {
       expect(createRoute).toContain(`code: '${code}'`);
     }
+  });
+
+  // The card was charged, then a version update that always failed was logged
+  // and ignored, and hiring debited the wallet as well (2026-12-14). Database
+  // half: scripts/verify-card-funded-no-wallet-debit-pglite.mjs.
+  it('claims the bounty for card funding before any PaymentIntent, on both rails', () => {
+    const creates = [...createRoute.matchAll(/stripe\.paymentIntents\.create\(/g)].map((m) => m.index!);
+    const claims = [...createRoute.matchAll(/await claimCardFunding\((2|3)\);\n\s+if \((\w+)\) return \2;/g)];
+    expect(creates).toHaveLength(2);
+    expect(claims.map((c) => c[1])).toEqual(['3', '2']);
+    expect(claims[0].index!).toBeLessThan(creates[0]);
+    expect(claims[1].index!).toBeGreaterThan(creates[0]);
+    expect(claims[1].index!).toBeLessThan(creates[1]);
+    // Also before an existing PaymentIntent's client secret is handed back.
+    expect(claims[1].index!).toBeLessThan(createRoute.indexOf('ACTIVE_BP_STATUSES.includes(existing.status)'));
+  });
+
+  it('refuses to charge when the claim errors or is refused', () => {
+    const claim = createRoute.slice(createRoute.indexOf('const claimCardFunding'), createRoute.indexOf('if (useV3) {'));
+    expect(claim).toContain("rpc('fn_claim_stripe_funding'");
+    expect(claim).toMatch(/if \(claimErr\)[\s\S]*code: 'funding_claim_failed'[\s\S]*503/);
+    expect(claim).toMatch(/if \(refusal\)[\s\S]*code: refusal[\s\S]*409/);
+  });
+
+  it('never writes payment_architecture_version directly: only the claim may', () => {
+    expect(bountyPaymentsSource).not.toMatch(/\.update\(\{\s*payment_architecture_version/);
   });
 
   it('threads request ids into Stripe and ledger metadata for create and release', () => {

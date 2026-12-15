@@ -349,7 +349,7 @@ Deno.serve(async (req: Request) => {
       const { data: bounty, error: bountyErr } = (await withDbTimeout(
         supabaseAdmin
           .from('bounties')
-          .select('id, poster_id, user_id, amount, is_for_honor, status')
+          .select('id, poster_id, user_id, amount, is_for_honor, status, payment_architecture_version')
           .eq('id', bountyId)
           .maybeSingle()
       )) as any;
@@ -402,32 +402,83 @@ Deno.serve(async (req: Request) => {
       // authorization is handled as a first-class state (bounty_v3_funding
       // 'expired' + needs_reauthorization) rather than as a lost payment.
       // ───────────────────────────────────────────────────────────────────
-      let useV3 = false;
-      try {
-        const { data: v3Flag, error: v3FlagErr } = (await withDbTimeout(
-          supabaseAdmin.rpc('fn_should_use_v3', { p_user_id: userId })
-        )) as any;
-        if (v3FlagErr) {
-          // Fail closed: an unreadable flag must never silently reroute money.
-          console.error('[bounty-payments] fn_should_use_v3 failed; defaulting to v1/v2', {
+      //
+      // A bounty that already claimed a version keeps it: the rollout flag only
+      // decides for a bounty that has not been claimed yet.
+      const currentVersion = Number(bounty.payment_architecture_version ?? 1);
+      let useV3 = currentVersion === 3;
+      if (currentVersion === 1) {
+        try {
+          const { data: v3Flag, error: v3FlagErr } = (await withDbTimeout(
+            supabaseAdmin.rpc('fn_should_use_v3', { p_user_id: userId })
+          )) as any;
+          if (v3FlagErr) {
+            // Fail closed: an unreadable flag must never silently reroute money.
+            console.error('[bounty-payments] fn_should_use_v3 failed; defaulting to v1/v2', {
+              bountyId,
+              userId,
+              requestId,
+              v3FlagErr,
+            });
+          } else {
+            useV3 = v3Flag === true;
+          }
+        } catch (flagErr) {
+          console.error('[bounty-payments] fn_should_use_v3 threw; defaulting to v1/v2', {
             bountyId,
-            userId,
             requestId,
-            v3FlagErr,
+            flagErr,
           });
-        } else {
-          useV3 = v3Flag === true;
         }
-      } catch (flagErr) {
-        console.error('[bounty-payments] fn_should_use_v3 threw; defaulting to v1/v2', {
-          bountyId,
-          requestId,
-          flagErr,
-        });
       }
+
+      // Claims the bounty for card funding BEFORE any PaymentIntent exists, so
+      // the card and the poster's wallet can never both pay for it (migration
+      // 20261215120000). Fails closed: no claim, no charge.
+      const claimCardFunding = async (version: 2 | 3): Promise<Response | null> => {
+        const { data: refusal, error: claimErr } = (await withDbTimeout(
+          supabaseAdmin.rpc('fn_claim_stripe_funding', {
+            p_bounty_id: bountyId,
+            p_caller: userId,
+            p_version: version,
+          })
+        )) as any;
+        if (claimErr) {
+          console.error('[bounty-payments] could not claim card funding; nothing was charged', {
+            bountyId,
+            requestId,
+            code: claimErr.code,
+            message: claimErr.message,
+          });
+          return reply(
+            {
+              error: 'We could not start this payment. Nothing was charged. Please try again.',
+              code: 'funding_claim_failed',
+              retryable: true,
+            },
+            503
+          );
+        }
+        if (refusal) {
+          console.warn('[bounty-payments] card funding refused', { bountyId, requestId, refusal });
+          return reply(
+            {
+              error:
+                refusal === 'funded_by_wallet'
+                  ? 'This bounty is already paid from your Bounty balance. Your card was not charged.'
+                  : 'This bounty can no longer be paid by card. Nothing was charged.',
+              code: refusal,
+            },
+            409
+          );
+        }
+        return null;
+      };
 
       if (useV3) {
         const v3TransferGroup = `bounty_${bountyId}`;
+        const v3Refused = await claimCardFunding(3);
+        if (v3Refused) return v3Refused;
 
         // Idempotency: reuse a live authorization rather than creating a
         // second hold on the poster's card.
@@ -575,20 +626,6 @@ Deno.serve(async (req: Request) => {
           );
         }
 
-        const { error: v3VerErr } = (await withDbTimeout(
-          supabaseAdmin
-            .from('bounties')
-            .update({ payment_architecture_version: 3 })
-            .eq('id', bountyId)
-        )) as any;
-        if (v3VerErr) {
-          console.error('[bounty-payments] Failed to set payment_architecture_version=3', {
-            bountyId,
-            requestId,
-            v3VerErr,
-          });
-        }
-
         return reply({
           bountyPaymentId: bountyId,
           paymentIntentId: v3PaymentIntent.id,
@@ -598,6 +635,9 @@ Deno.serve(async (req: Request) => {
           architectureVersion: 3,
         });
       }
+
+      const refused = await claimCardFunding(2);
+      if (refused) return refused;
 
       // Idempotency: if an active (non-canceled/failed) payment row already
       // exists for this bounty, return its existing PaymentIntent's
@@ -804,23 +844,6 @@ Deno.serve(async (req: Request) => {
           );
         }
         bountyPaymentId = inserted.id;
-      }
-
-      // Mark the bounty as using the Phase 2 payment architecture. Best-effort:
-      // the payment row is the source of truth; a failure here just means the
-      // version flag lags (the row still drives all Phase 2 logic).
-      const { error: verErr } = (await withDbTimeout(
-        supabaseAdmin
-          .from('bounties')
-          .update({ payment_architecture_version: 2 })
-          .eq('id', bountyId)
-      )) as any;
-      if (verErr) {
-        console.error('[bounty-payments] Failed to set payment_architecture_version=2', {
-          bountyId,
-          requestId,
-          verErr,
-        });
       }
 
       return reply({
