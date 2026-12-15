@@ -69,7 +69,7 @@ export type Bounty = {
   // Stripe Phase 2 (per-bounty escrow via bounty_payments) routing flag — see
   // lib/utils/payment-architecture.ts. Defaults to 1 (legacy wallet) when
   // unset/null; set to 2 server-side by supabase/functions/bounty-payments
-  // once a Phase 2 PaymentIntent is created for this bounty.
+  // just before a Phase 2 PaymentIntent is created for this bounty.
   payment_architecture_version?: number | null;
   // When the poster's wallet is debited into escrow. 'at_post' (the default,
   // and the only value any bounty created before 2026-08-23 has) means

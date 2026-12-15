@@ -133,6 +133,10 @@ async function readConflictingSettlement(
   );
 }
 
+/** apply_escrow refuses a wallet debit for a bounty paid by card (20261215120000). */
+const FUNDED_BY_CARD_MESSAGE =
+  'This bounty is paid by card, so nothing was taken from the Bounty balance.';
+
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
@@ -1014,6 +1018,9 @@ Deno.serve(async (req: Request) => {
           if (escrowErr.code === '23514' || errMsg.toLowerCase().includes('insufficient')) {
             return jsonResponse(errorPayload('Insufficient balance', 'insufficient_balance'), 400);
           }
+          if (errMsg.includes('bounty_funded_by_card')) {
+            return jsonResponse(errorPayload(FUNDED_BY_CARD_MESSAGE, 'bounty_funded_by_card'), 409);
+          }
           console.error('[wallet] apply_escrow RPC error:', escrowErr);
           return jsonResponse(
             errorPayload('Failed to create escrow transaction', 'escrow_create_failed', true),
@@ -1692,6 +1699,9 @@ Deno.serve(async (req: Request) => {
                   errorPayload('Insufficient balance', 'insufficient_balance'),
                   400
                 );
+              }
+              if (errMsg.includes('bounty_funded_by_card')) {
+                return jsonResponse(errorPayload(FUNDED_BY_CARD_MESSAGE, 'bounty_funded_by_card'), 409);
               }
               console.error('[wallet] apply_escrow RPC error during release:', {
                 bountyId,
