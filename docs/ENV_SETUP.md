@@ -34,6 +34,21 @@ npm run start:staging # loads .env.staging (production bundle)
 npm run start:prod    # loads .env.production (production bundle)
 ```
 
+### Staging app on the iOS Simulator (installs next to the App Store app)
+
+`APP_VARIANT=staging` gives the binary its own name ("BOUNTY (Staging)"), icon,
+scheme (`bountyexpo-workspace-staging`) and bundle ID
+(`com.bounty.BOUNTYExpo.staging`). See `APP_VARIANTS` in `app.config.js`.
+
+```bash
+npm run start:staging          # terminal 1: Metro, staging env, production bundle
+npm run ios:staging            # terminal 2: build + install the staging dev client
+npm run prebuild:ios:staging   # only after switching variants: regenerates ios/
+```
+
+`expo run:ios` reuses an existing `ios/` folder, so after running a different
+variant, regenerate it first or the old bundle ID and scheme stay baked in.
+
 `start:staging` and `start:prod` serve a production bundle (`--no-dev --minify`,
 no hot reload or dev menu) with `EXPO_NO_DOTENV=1`. A development bundle always
 reads `.env`, `.env.development`, `.env.local` and `.env.development.local` from

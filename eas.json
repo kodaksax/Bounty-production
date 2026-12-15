@@ -22,6 +22,7 @@
       "channel": "development",
       "env": {
         "APP_ENV": "development",
+        "APP_VARIANT": "development",
         "EXPO_PUBLIC_ENVIRONMENT": "development",
         "EXPO_PUBLIC_API_URL": "http://localhost:3001"
       }
@@ -44,6 +45,30 @@
         "EXPO_PUBLIC_SUPABASE_ANON_KEY": "${STAGING_SUPABASE_ANON_KEY}",
         "EXPO_PUBLIC_STRIPE_PUBLISHABLE_KEY": "${STRIPE_TEST_PUBLISHABLE_KEY}",
         "EXPO_PUBLIC_ENVIRONMENT": "preview",
+        "EXPO_PUBLIC_PAYMENT_ARCHITECTURE_VERSION": "1",
+        "EXPO_PUBLIC_WALLET_BALANCE_SOURCE": "ledger"
+      }
+    },
+    "staging": {
+      "distribution": "store",
+      "autoIncrement": true,
+      "channel": "staging",
+      "environment": "preview",
+      "ios": {
+        "simulator": false,
+        "resourceClass": "large"
+      },
+      "android": {
+        "resourceClass": "large"
+      },
+      "cache": {
+        "key": "expo-55-hermes0141-rn083-v4-stripe2515"
+      },
+      "env": {
+        "APP_ENV": "staging",
+        "APP_VARIANT": "staging",
+        "EXPO_PUBLIC_ENVIRONMENT": "staging",
+        "EXPO_PUBLIC_SUPABASE_URL": "https://gwumwpoomwvkjyibdmpj.supabase.co",
         "EXPO_PUBLIC_PAYMENT_ARCHITECTURE_VERSION": "1",
         "EXPO_PUBLIC_WALLET_BALANCE_SOURCE": "ledger"
       }
@@ -72,6 +97,12 @@
     }
   },
   "submit": {
+    "staging": {
+      "ios": {
+        "appleId": "leewright093@gmail.com",
+        "appleTeamId": "TGTDD8D225"
+      }
+    },
     "preview": {
       "ios": {
         "appleId": "leewright093@gmail.com",
