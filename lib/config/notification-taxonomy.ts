@@ -38,6 +38,9 @@ export const NOTIFICATION_TYPE_CATEGORY: Record<NotificationType, NotificationCa
   message: 'messages',
   // Mirrors process-notification: a reply in the app's support chat.
   support_reply: 'messages',
+  // An admin's answer on a support case (admin_reply_support_case,
+  // 20261211150100). Emailed too, unlike support_reply.
+  support_case_reply: 'messages',
 
   payment: 'payments',
   payout_paid: 'payments',

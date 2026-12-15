@@ -7,6 +7,7 @@
 jest.mock('../../../lib/supabase', () => ({
   supabase: {
     from: jest.fn(),
+    rpc: jest.fn(),
   },
 }));
 
@@ -329,44 +330,53 @@ describe('Report Service', () => {
     });
   });
 
-  describe('Report Status Update', () => {
-    it('should successfully update report status', async () => {
-      const updateChain = createMockQueryChain({ error: null });
-      supabase.from.mockReturnValue(updateChain);
-
-      const result = await reportService.updateReportStatus('report-123', 'resolved');
-
-      expect(result.success).toBe(true);
-      expect(updateChain.update).toHaveBeenCalledWith(
-        expect.objectContaining({
-          status: 'resolved',
-        })
-      );
+  describe('decideReport (admin_decide_report)', () => {
+    beforeEach(() => {
+      supabase.rpc.mockReset();
+      supabase.from.mockClear();
     });
 
-    it('should include resolution notes when provided', async () => {
-      const updateChain = createMockQueryChain({ error: null });
-      supabase.from.mockReturnValue(updateChain);
+    it('sends the decision and note to admin_decide_report, never a direct update', async () => {
+      supabase.rpc.mockResolvedValue({ data: { id: 'report-123', reviewed_at: '2026-12-11T00:00:00Z' }, error: null });
 
-      const result = await reportService.updateReportStatus('report-123', 'resolved', 'User banned');
+      const result = await reportService.decideReport('report-123', 'resolved', '  User banned ');
 
-      expect(result.success).toBe(true);
-      expect(updateChain.update).toHaveBeenCalledWith(
-        expect.objectContaining({
-          status: 'resolved',
-          resolution_notes: 'User banned',
-        })
-      );
+      expect(result).toEqual({ success: true, unchanged: false, reviewedAt: '2026-12-11T00:00:00Z' });
+      expect(supabase.rpc).toHaveBeenCalledWith('admin_decide_report', {
+        p_report_id: 'report-123',
+        p_decision: 'resolved',
+        p_note: 'User banned',
+      });
+      expect(supabase.from).not.toHaveBeenCalledWith('reports');
     });
 
-    it('should handle update errors', async () => {
-      const updateChain = createMockQueryChain({ error: { message: 'Update failed' } });
-      supabase.from.mockReturnValue(updateChain);
-
-      const result = await reportService.updateReportStatus('report-123', 'dismissed');
-
+    it('refuses to resolve or dismiss without a note, before any call', async () => {
+      const result = await reportService.decideReport('report-123', 'dismissed', '   ');
       expect(result.success).toBe(false);
-      expect(result.error).toBe('Update failed');
+      expect(supabase.rpc).not.toHaveBeenCalled();
+    });
+
+    it('allows "reviewed" without a note', async () => {
+      supabase.rpc.mockResolvedValue({ data: { id: 'report-123' }, error: null });
+      const result = await reportService.decideReport('report-123', 'reviewed');
+      expect(result.success).toBe(true);
+      expect(supabase.rpc).toHaveBeenCalledWith('admin_decide_report', {
+        p_report_id: 'report-123',
+        p_decision: 'reviewed',
+        p_note: null,
+      });
+    });
+
+    it('reports a repeat as unchanged', async () => {
+      supabase.rpc.mockResolvedValue({ data: { id: 'report-123', unchanged: true }, error: null });
+      const result = await reportService.decideReport('report-123', 'resolved', 'same');
+      expect(result.unchanged).toBe(true);
+    });
+
+    it('surfaces the server error', async () => {
+      supabase.rpc.mockResolvedValue({ data: null, error: { message: 'admin role required' } });
+      const result = await reportService.decideReport('report-123', 'resolved', 'x');
+      expect(result).toEqual({ success: false, error: 'admin role required' });
     });
   });
 });

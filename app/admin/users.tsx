@@ -11,6 +11,7 @@ import React, { useCallback, useMemo, useState } from 'react';
 import { FlatList, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { AdminHeader } from '../../components/admin/AdminHeader';
 import { AdminStatusBadge } from '../../components/admin/AdminStatusBadge';
+import { SupportInboxLink } from '../../components/admin/SupportInboxLink';
 import {
   AdminBadge,
   AdminEmpty,
@@ -124,6 +125,7 @@ export default function AdminUsersScreen() {
   return (
     <AdminScreen>
       <AdminHeader title="People" showBack backFallback={ROUTES.ADMIN.INDEX} />
+      <SupportInboxLink onPress={() => router.push(ROUTES.ADMIN.SUPPORT.INBOX as never)} />
 
       <AdminSearchBar value={search} onChangeText={setSearch} placeholder="Search username, name, email or id…" />
 

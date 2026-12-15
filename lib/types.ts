@@ -722,7 +722,9 @@ export type NotificationType =
   /** Daily roll-up of warning/info findings. Non-urgent; maps to 'payments' category. */
   | 'reconciliation_digest'
   /** The Bounty team replied in the support chat (support-reply-webhook). data.ticketId opens /support/<ticketId>. The webhook emails the reply itself, so process-notification never does. */
-  | 'support_reply';
+  | 'support_reply'
+  /** An admin answered the person's support case from the console's Support inbox (admin_reply_support_case, 20261211150100). data.supportCaseId; data.bountyId when the case is about a job, which tapping opens. Emailed through the normal fan-out. */
+  | 'support_case_reply';
 
 /**
  * Notification category — the redesigned notification system's top-level

@@ -238,8 +238,11 @@ export const reportService = {
       // effectively self-only for non-admins, so embedding via a join would
       // resolve to null for every row here; use the public_profiles view
       // instead (same pattern as blockingService.getBlockedUsers).
+      // Reporters and the admins who decided (reviewed_by), in one read.
       const reporterIds = Array.from(
-        new Set(reports.map((r: any) => r.reporter_id).filter(Boolean))
+        new Set(
+          reports.flatMap((r: any) => [r.reporter_id, r.reviewed_by]).filter(Boolean)
+        )
       );
 
       if (reporterIds.length > 0) {
@@ -252,6 +255,7 @@ export const reportService = {
           const nameById = new Map(profiles.map((p: any) => [String(p.id), p.username]));
           for (const r of reports as any[]) {
             r.reporter_name = nameById.get(String(r.reporter_id));
+            if (r.reviewed_by) r.reviewer_name = nameById.get(String(r.reviewed_by));
           }
         }
       }
@@ -267,39 +271,38 @@ export const reportService = {
   },
 
   /**
-   * Update report status (admin only)
+   * Decide a report (admin only), through admin_decide_report
+   * (20261211150300). The database records who decided (reviewed_by), when,
+   * the note, and an admin_action_log row. Resolving or dismissing needs a
+   * note; "reviewed" (still looking) doesn't. The old direct UPDATE recorded
+   * no decider and is now refused by the database.
    */
-  async updateReportStatus(
+  async decideReport(
     reportId: string,
-    status: 'reviewed' | 'resolved' | 'dismissed',
-    resolutionNotes?: string
-  ): Promise<{ success: boolean; error?: string }> {
+    decision: 'reviewed' | 'resolved' | 'dismissed',
+    note?: string
+  ): Promise<{ success: boolean; unchanged?: boolean; reviewedAt?: string; error?: string }> {
+    const trimmed = note?.trim() || null;
+    if (decision !== 'reviewed' && !trimmed) {
+      return { success: false, error: 'Say why: a note is required to resolve or dismiss a report.' };
+    }
     try {
-      const updateData: Record<string, any> = { 
-        status,
-        reviewed_at: new Date().toISOString(),
-      };
-      
-      if (resolutionNotes) {
-        updateData.resolution_notes = resolutionNotes;
-      }
-
-      const { error } = await supabase
-        .from('reports')
-        .update(updateData)
-        .eq('id', reportId);
-
+      const { data, error } = await supabase.rpc('admin_decide_report', {
+        p_report_id: reportId,
+        p_decision: decision,
+        p_note: trimmed,
+      });
       if (error) {
-        console.error('Error updating report status:', error);
+        console.error('Error deciding report:', error);
         return { success: false, error: error.message };
       }
-
-      return { success: true };
+      const row = (data ?? {}) as { unchanged?: boolean; reviewed_at?: string };
+      return { success: true, unchanged: row.unchanged === true, reviewedAt: row.reviewed_at };
     } catch (error) {
-      console.error('Error updating report status:', error);
+      console.error('Error deciding report:', error);
       return {
         success: false,
-        error: error instanceof Error ? error.message : 'Failed to update report',
+        error: error instanceof Error ? error.message : 'Failed to decide the report',
       };
     }
   },

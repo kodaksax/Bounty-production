@@ -1,4 +1,8 @@
 // app/admin/blocked-users.tsx - Admin Blocked Users Management
+//
+// Removing a block needs a reason and goes through admin_remove_block
+// (20261211150400), which logs who did it and why (SEC-07). The direct
+// admin DELETE policy is gone.
 import { MaterialIcons } from '@expo/vector-icons';
 import { withAlpha } from '../../components/admin/AdminUI';
 import { useAppTheme } from '../../hooks/use-app-theme';
@@ -16,6 +20,8 @@ import {
 import { AdminCard } from '../../components/admin/AdminCard';
 import { AdminHeader } from '../../components/admin/AdminHeader';
 import { errorMessage, useAdminSheet } from '../../components/admin/ConfirmSheet';
+import { ReasonForm } from '../../components/admin/ReasonForm';
+import { adminDataClient } from '../../lib/admin/adminDataClient';
 import { ROUTES } from '../../lib/routes';
 import { supabase } from '../../lib/supabase';
 
@@ -49,35 +55,46 @@ export default function AdminBlockedUsersScreen() {
   const [totalBlocks, setTotalBlocks] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [namesFailed, setNamesFailed] = useState(false);
+  // The block whose "why?" field is open: `${blocker_id}-${blocked_id}`.
+  const [unblocking, setUnblocking] = useState<string | null>(null);
   const sheet = useAdminSheet();
 
   const fetchBlockedUsers = async () => {
     setIsLoading(true);
     setError(null);
     try {
-      // Bounded, with an exact count: this query previously returned every
-      // block relationship on the platform with no LIMIT, and rendered them
-      // all through a .map() inside a ScrollView.
+      // Bounded, with an exact count. Names come from public_profiles: an
+      // embed of profiles is RLS-scoped to the admin's own row, so it showed
+      // "Unknown User" for everyone else.
       const { data, error: fetchError, count } = await supabase
         .from('blocked_users')
-        .select(
-          `
-          *,
-          blocker:profiles!blocked_users_blocker_id_fkey(id, username, avatar),
-          blocked:profiles!blocked_users_blocked_id_fkey(id, username, avatar)
-        `,
-          { count: 'exact' }
-        )
+        .select('blocker_id, blocked_id, created_at', { count: 'exact' })
         .order('created_at', { ascending: false })
         .limit(BLOCK_LIST_LIMIT);
 
       if (fetchError) {
         setError(fetchError.message);
-      } else {
-        const rows = (data || []) as any[];
-        setBlocks(rows);
-        setTotalBlocks(count ?? rows.length);
+        return;
       }
+      const rows = (data || []) as BlockedUserRelationship[];
+      const ids = Array.from(new Set(rows.flatMap((r) => [r.blocker_id, r.blocked_id])));
+      let names: Map<string, string> | null = new Map();
+      if (ids.length > 0) {
+        const { data: people, error: namesError } = await supabase
+          .from('public_profiles')
+          .select('id, username')
+          .in('id', ids);
+        if (namesError) names = null;
+        else for (const p of (people ?? []) as { id: string; username: string | null }[]) {
+          if (p.username) names.set(String(p.id), p.username);
+        }
+      }
+      const label = (id: string) =>
+        names == null ? undefined : names.get(id) ? { id, username: names.get(id) as string } : undefined;
+      setNamesFailed(names == null);
+      setBlocks(rows.map((r) => ({ ...r, blocker: label(r.blocker_id), blocked: label(r.blocked_id) })));
+      setTotalBlocks(count ?? rows.length);
     } catch (err) {
       console.error('Error fetching blocked users:', err);
       setError('An error occurred while loading blocked users');
@@ -90,45 +107,27 @@ export default function AdminBlockedUsersScreen() {
     fetchBlockedUsers();
   }, []);
 
-  const handleUnblock = async (block: BlockedUserRelationship) => {
-    const blockerName = block.blocker?.username ? `@${block.blocker.username}` : 'Unknown account';
-    const blockedName = block.blocked?.username ? `@${block.blocked.username}` : 'Unknown account';
-    const ok = await sheet.confirm({
-      title: 'Remove this block?',
-      body: `${blockerName} will be able to see and contact ${blockedName} again.`,
-      target: [
-        { label: 'Blocked by', value: blockerName },
-        { label: 'Blocked', value: blockedName },
-        { label: 'Since', value: new Date(block.created_at).toLocaleString() },
-      ],
-      confirmLabel: 'Remove block',
-      destructive: true,
-    });
-    if (!ok) return;
-    try {
-      // blocked_users has no `id` column -- its primary key is the
-      // composite (blocker_id, blocked_id). The count is read back so a
-      // delete that row-level security filtered to nothing is not reported
-      // as a success.
-      const { error: deleteError, count } = await supabase
-        .from('blocked_users')
-        .delete({ count: 'exact' })
-        .eq('blocker_id', block.blocker_id)
-        .eq('blocked_id', block.blocked_id);
+  const nameOf = (person: BlockedUserRelationship['blocker']) =>
+    person?.username ? `@${person.username}` : namesFailed ? "couldn't check name" : 'Deleted or unnamed account';
 
-      if (deleteError) {
-        sheet.notify({ tone: 'error', title: "Couldn't remove the block", message: deleteError.message });
-      } else if (count === 0) {
+  // admin_remove_block: a reason is required and the removal is logged with
+  // the admin's name. Throws on failure so the reason field keeps its text.
+  const handleUnblock = async (block: BlockedUserRelationship, reason: string) => {
+    const blockerName = nameOf(block.blocker);
+    const blockedName = nameOf(block.blocked);
+    try {
+      const { removed } = await adminDataClient.removeBlock(block.blocker_id, block.blocked_id, reason);
+      setUnblocking(null);
+      if (removed) {
         sheet.notify({
-          tone: 'warning',
-          title: 'Nothing was removed',
-          message: 'No block row was deleted. It may already be gone, or this account may not be allowed to delete it.',
+          tone: 'success',
+          title: 'Block removed',
+          message: `${blockerName} no longer blocks ${blockedName}. Recorded in the Audit Log.`,
         });
-        fetchBlockedUsers();
       } else {
-        sheet.notify({ tone: 'success', title: 'Block removed', message: `${blockerName} no longer blocks ${blockedName}.` });
-        fetchBlockedUsers();
+        sheet.notify({ tone: 'info', title: 'Nothing to remove', message: 'That block was already gone.' });
       }
+      fetchBlockedUsers();
     } catch (err) {
       console.error('Error removing block:', err);
       sheet.notify({
@@ -136,6 +135,7 @@ export default function AdminBlockedUsersScreen() {
         title: "Couldn't remove the block",
         message: errorMessage(err, 'An error occurred while removing the block.'),
       });
+      throw err;
     }
   };
 
@@ -187,9 +187,7 @@ export default function AdminBlockedUsersScreen() {
                   <Text style={styles.sectionLabel}>Blocker</Text>
                   <View style={styles.userInfo}>
                     <MaterialIcons name="person" size={20} color={theme.primaryLight} />
-                    <Text style={styles.username}>
-                      {block.blocker?.username || 'Unknown User'}
-                    </Text>
+                    <Text style={styles.username}>{nameOf(block.blocker)}</Text>
                   </View>
                 </View>
 
@@ -203,9 +201,7 @@ export default function AdminBlockedUsersScreen() {
                   <Text style={styles.sectionLabel}>Blocked</Text>
                   <View style={styles.userInfo}>
                     <MaterialIcons name="person" size={20} color={theme.primaryLight} />
-                    <Text style={styles.username}>
-                      {block.blocked?.username || 'Unknown User'}
-                    </Text>
+                    <Text style={styles.username}>{nameOf(block.blocked)}</Text>
                   </View>
                 </View>
 
@@ -218,14 +214,29 @@ export default function AdminBlockedUsersScreen() {
                   </Text>
                 </View>
 
-                {/* Action */}
-                <TouchableOpacity
-                  style={styles.unblockButton}
-                  onPress={() => handleUnblock(block)}
-                >
-                  <MaterialIcons name="check" size={16} color={theme.success} />
-                  <Text style={styles.unblockButtonText}>Remove Block</Text>
-                </TouchableOpacity>
+                {/* Action: a reason is required and logged (SEC-07). */}
+                {unblocking === `${block.blocker_id}-${block.blocked_id}` ? (
+                  <ReasonForm
+                    prompt={`Why remove this block? ${nameOf(block.blocker)} will be able to see and contact ${nameOf(block.blocked)} again.`}
+                    placeholder="e.g. Blocked by mistake, they asked us by email"
+                    submitLabel="Remove block"
+                    busyLabel="Removing…"
+                    icon="link-off"
+                    tone="danger"
+                    onSubmit={(reason) => handleUnblock(block, reason)}
+                    onCancel={() => setUnblocking(null)}
+                  />
+                ) : (
+                  <TouchableOpacity
+                    style={styles.unblockButton}
+                    onPress={() => setUnblocking(`${block.blocker_id}-${block.blocked_id}`)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Remove the block ${nameOf(block.blocker)} placed on ${nameOf(block.blocked)}`}
+                  >
+                    <MaterialIcons name="check" size={16} color={theme.success} />
+                    <Text style={styles.unblockButtonText}>Remove Block</Text>
+                  </TouchableOpacity>
+                )}
               </View>
             </AdminCard>
           ))

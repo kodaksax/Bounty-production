@@ -213,10 +213,24 @@ describe('openRoute', () => {
 
   it('opens the queue for B10 rows', () => {
     const route = (queue: string) => openRoute(mapNeedsAttention([itemRow({ bucket: 'B10', bounty_id: null, queue })]).items[0]);
-    expect(route('reports')).toBe('/admin/reports');
-    expect(route('disputes')).toBe('/admin/disputes');
-    expect(route('id_reviews')).toBe('/admin/verifications');
+    expect(route('moderation')).toBe('/admin/trust-safety?tab=listings');
+    expect(route('reports')).toBe('/admin/trust-safety?tab=reports');
+    expect(route('disputes')).toBe('/admin/trust-safety?tab=disputes');
+    expect(route('id_reviews')).toBe('/admin/trust-safety?tab=id_reviews');
     expect(route('earnings_holds')).toBe('/admin/review-actions');
+    expect(route('support_cases')).toBe('/admin/support/inbox');
+  });
+
+  it('points the support row at the Support inbox, not the stale "no screen yet" copy', () => {
+    const [row] = mapNeedsAttention([
+      itemRow({
+        bucket: 'B10',
+        bounty_id: null,
+        queue: 'support_cases',
+        suggested_action: 'There is no support case screen yet; open the jobs from Bounties.',
+      }),
+    ]).items;
+    expect(row.suggestedAction).toBe('Open the Support inbox: oldest first, take it, reply or resolve.');
   });
 });
 

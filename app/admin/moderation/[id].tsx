@@ -203,7 +203,7 @@ export default function ModerationDetailScreen() {
   if (isLoading) {
     return (
       <AdminScreen>
-        <AdminHeader title="Review listing" backFallback={ROUTES.ADMIN.MODERATION} />
+        <AdminHeader title="Review listing" backFallback={ROUTES.ADMIN.TRUST_SAFETY_TAB('listings')} />
         <AdminLoading label="Loading listing…" />
       </AdminScreen>
     );
@@ -212,7 +212,7 @@ export default function ModerationDetailScreen() {
   if (error || !detail) {
     return (
       <AdminScreen>
-        <AdminHeader title="Review listing" backFallback={ROUTES.ADMIN.MODERATION} />
+        <AdminHeader title="Review listing" backFallback={ROUTES.ADMIN.TRUST_SAFETY_TAB('listings')} />
         <AdminError title="Couldn't load the listing" message={error ?? undefined} onRetry={load} />
       </AdminScreen>
     );
@@ -225,7 +225,7 @@ export default function ModerationDetailScreen() {
       <AdminHeader
         title="Review listing"
         subtitle={bounty.title}
-        backFallback={ROUTES.ADMIN.MODERATION}
+        backFallback={ROUTES.ADMIN.TRUST_SAFETY_TAB('listings')}
       />
       <ScrollView contentContainerStyle={{ padding: theme.spacing.lg, paddingBottom: 64 }}>
         {/* ── State + actions ─────────────────────────────────────────── */}

@@ -729,6 +729,36 @@ export const adminDataClient = {
     });
   },
 
+  // Revoke a warning (SEC-07). Warnings are append-only: they can't be edited
+  // or deleted, only revoked once with a reason, which admin_revoke_warning
+  // (20261211150500) records with the admin's id and writes to the Audit Log.
+  // The person is not sent anything.
+  async revokeWarning(warningId: string, reason: string): Promise<{ alreadyRevoked: boolean }> {
+    const trimmed = reason.trim();
+    if (!trimmed) throw new Error('Say why the warning is revoked');
+    const { data, error } = await supabase.rpc('admin_revoke_warning', {
+      p_warning_id: warningId,
+      p_reason: trimmed,
+    });
+    if (error) throw new Error(error.message);
+    return { alreadyRevoked: (data as { already_revoked?: boolean } | null)?.already_revoked === true };
+  },
+
+  // Remove a block between two people (SEC-07). Needs a reason;
+  // admin_remove_block (20261211150400) logs it. `removed: false` means the
+  // block was already gone and nothing was written.
+  async removeBlock(blockerId: string, blockedId: string, reason: string): Promise<{ removed: boolean }> {
+    const trimmed = reason.trim();
+    if (!trimmed) throw new Error('Say why the block is removed');
+    const { data, error } = await supabase.rpc('admin_remove_block', {
+      p_blocker_id: blockerId,
+      p_blocked_id: blockedId,
+      p_reason: trimmed,
+    });
+    if (error) throw new Error(error.message);
+    return { removed: (data as { removed?: boolean } | null)?.removed === true };
+  },
+
   // Fetch transactions (read-only) with filtering, search and pagination.
   async fetchAdminTransactions(
     filters?: AdminTransactionFilters
