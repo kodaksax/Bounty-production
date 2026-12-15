@@ -18,13 +18,17 @@
  *                 saved. Sending again is safe: bounty_requests is unique per
  *                 (bounty_id, hunter_id) and a repeat resolves to the pending
  *                 row instead of a second offer.
+ *  - refused      The "Hunters can create applications" insert policy said no
+ *                 (42501). Postgres doesn't say which clause, so the copy
+ *                 says the offer wasn't sent and what to try, not "Access
+ *                 Denied".
  *  - rejected     Anything else the server refused, with the mapped copy.
  */
 import { isTransportFailure } from './app-error';
 import { APPLICATION_MESSAGE_INVALID_CODE } from './application-message-rules';
 import { getUserFriendlyError } from './error-messages';
 
-export type ApplyFailureKind = 'closed' | 'id_required' | 'message' | 'unconfirmed' | 'rejected';
+export type ApplyFailureKind = 'closed' | 'id_required' | 'message' | 'unconfirmed' | 'refused' | 'rejected';
 
 export interface ApplyFailure {
   kind: ApplyFailureKind;
@@ -47,6 +51,14 @@ const ID_REQUIRED_COPY = {
   title: 'ID verification required',
   message: 'This poster only takes offers from helpers who have verified their ID.',
 } as const;
+
+export const APPLY_REFUSED_COPY = {
+  title: "Your offer wasn't sent",
+  message:
+    "This job couldn't take your offer. Try again later, or pick another job.",
+} as const;
+
+const RLS_REFUSAL_CODE = '42501';
 
 function messageOf(error: unknown): string {
   if (typeof error === 'string') return error;
@@ -76,6 +88,9 @@ export function classifyApplyFailure(error: unknown, code?: string | null): Appl
   }
   if (/requires id verification/i.test(text)) {
     return { kind: 'id_required', ...ID_REQUIRED_COPY, retryable: false };
+  }
+  if (code === RLS_REFUSAL_CODE || /row-level security/i.test(text)) {
+    return { kind: 'refused', ...APPLY_REFUSED_COPY, retryable: false };
   }
   // getUserFriendlyError keeps user-actionable copy ("no longer accepting
   // applications") and replaces anything technical, so a PostgREST string is

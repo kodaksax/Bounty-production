@@ -616,7 +616,8 @@ export const bountyRequestService = {
   ): Promise<
     | { success: true; request: BountyRequest }
     // `code` is set only for failures a caller should handle specially
-    // (APPLICATION_CLOSED_CODE: an earlier offer was turned down).
+    // (APPLICATION_CLOSED_CODE: an earlier offer was turned down), or to the
+    // server's Postgres code when the insert itself was refused.
     | { success: false; error: string; code?: string }
   > {
     try {
@@ -953,7 +954,11 @@ export const bountyRequestService = {
       // A suspended/banned hunter hits this via the bounty_requests INSERT
       // RLS policy (see 20260726000000_enforce_account_status.sql).
       const accountStatusError = getAccountStatusErrorMessage(err);
-      return { success: false, error: accountStatusError ? accountStatusError.message : errorMessage };
+      if (accountStatusError) return { success: false, error: accountStatusError.message };
+      // The Postgres code (42501 for a row-level security refusal) tells the
+      // caller which refusal this was, and goes on application_failed.
+      const code = (err as { code?: unknown } | null)?.code;
+      return { success: false, error: errorMessage, ...(typeof code === 'string' && code ? { code } : {}) };
     }
   },
 

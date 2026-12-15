@@ -22,8 +22,6 @@ export const OFFER_COPY = {
   confirmSend: 'Send offer',
   cancel: 'Cancel',
 
-  sentTitle: 'Offer sent',
-  seeOffer: 'See your offer',
   ok: 'OK',
 
   verifyEmailTitle: 'Check your email first',
