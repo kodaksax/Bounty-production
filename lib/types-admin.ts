@@ -358,6 +358,9 @@ export const ADMIN_FINANCIAL_STATUSES = [
 ] as const;
 export type AdminFinancialStatus = (typeof ADMIN_FINANCIAL_STATUSES)[number];
 
+/** fn_bounty_release_proof(): what proves a release (FIN-05). */
+export type AdminReleaseProof = 'wallet_release' | 'stripe_transfer';
+
 export interface AdminLedgerEvent {
   id: string;
   eventKey: string;
@@ -392,8 +395,27 @@ export interface AdminBountyFinancialSummary {
   bountyId: string;
   marketplaceStatus: AdminBountyStatus;
   financialStatus: AdminFinancialStatus;
-  /** True only when Stripe itself confirmed it. Never inferred. */
+  /**
+   * True only when Stripe confirmed a release transfer (v2/v3), from the
+   * transfer.created webhook and not reversed. Funding events never count
+   * (FIN-05). Always false for v1 wallet jobs: see releaseVerified.
+   */
   stripeConfirmed: boolean;
+  /**
+   * The release is proven (FIN-05, fn_bounty_release_proof): a completed
+   * wallet release row for a wallet-paid (v1) job, or a confirmed, unreversed
+   * Stripe transfer for a card-paid (v2/v3) job. False when the server is
+   * older than 20261211200000 and does not send it.
+   */
+  releaseVerified: boolean;
+  /** How the release is proven, when it is. */
+  releaseProof?: AdminReleaseProof;
+  /**
+   * v1 only: the helper has a paid payout (stripe_payout_status 'paid')
+   * since this release. Undefined when not tracked (no v1 release, or card-paid
+   * jobs, whose payouts happen on the helper's own Stripe account).
+   */
+  helperCashedOut?: boolean;
   amount?: Money;
   escrowAmount: Money;
   releaseAmount: Money;

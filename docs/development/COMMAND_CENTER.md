@@ -26,19 +26,26 @@ So every screen here carries two statuses:
 A bounty can be **COMPLETED + FINANCIAL VERIFICATION PENDING**, and the console
 says so in those words rather than showing a green tick.
 
-`stripe_confirmed` is true only when a **signature-verified Stripe webhook**
-landed against the bounty, or a Stripe object id (`stripe_charge_id` /
-`stripe_transfer_id`) is stored on its `bounty_payments` row. Our own
-`wallet_transactions` row saying `completed` does **not** count — that is the
-platform asserting money moved, not Stripe confirming it.
+### When a release counts as verified (FIN-05, 20261211200000)
 
-### Expect a large verified-GMV gap under v1
+One rule, `fn_bounty_release_proof(bounty_id)`, used by the view, the anomaly
+check, `admin_overview`, `admin_marketplace_overview` and the completion funnel:
 
-Under the v1 wallet architecture (which is what 111 of 115 production bounties
-use) a *release* is an internal wallet move between two balances. No Stripe
-object exists for it; the Stripe leg happens later, at withdrawal. So verified
-GMV is legitimately far below completed GMV today. The Command Center states
-this on the screen rather than hiding the number or quietly inflating it.
+| Architecture | Proof (`release_proof`) | Not proof |
+|---|---|---|
+| v1 wallet | `wallet_release`: a completed `wallet_transactions` `release` row. The in-app credit is the settlement; there is no Stripe object to wait for. | — |
+| v2 `bounty_payments` | `stripe_transfer`: `status = 'released'` with a `stripe_transfer_id`. Only the `transfer.created` webhook (not reversed) sets `released`; `transfer.reversed` moves it to `failed`. | `release_pending` with a transfer id (the API said 200, Stripe hasn't confirmed) |
+| v3 `bounty_v3_funding` | `stripe_transfer`: `state = 'released'` with a transfer id (same webhook rule) | `capturing` |
+
+Funding events (`payment_intent.succeeded`, `charge.succeeded`, ...) are never
+release proof. `stripe_confirmed` now means only "Stripe confirmed a release
+transfer", so it is always false for v1 jobs; read `release_verified`.
+
+"Helper cashed out" is separate (`helper_cashed_out`, v1 only): a withdrawal
+with `stripe_payout_status = 'paid'` created after the release.
+
+The platform webhook endpoint must subscribe to `transfer.created`,
+`transfer.reversed` and `transfer.updated` for v2/v3 proof to arrive.
 
 ---
 
@@ -129,7 +136,8 @@ in production.)
 | Anomaly | Severity | Rule |
 |---|---|---|
 | `completed_without_financial_record` | critical | completed, paid, no escrow/release/payment row |
-| `completed_without_stripe_confirmation` | high | released in our ledger, Stripe never confirmed |
+| `completed_release_unproven` | high | completed, but no proven release: no completed wallet release (v1) and no transfer Stripe confirmed and hasn't reversed (v2/v3). Replaced `completed_without_stripe_confirmation` in 20261211200000 (FIN-05), which demanded a Stripe event for v1 releases that can never have one. |
+| `release_transfer_reversed` | critical | a v2 payment is `failed` with a transfer id, or a v3 funding row has `last_error_code = 'transfer_reversed'`: Stripe pulled the helper's money back |
 | `financial_record_without_bounty` | critical | ledger or payment row points at a missing bounty |
 | `release_without_transfer` | critical | **v2 only** — see note below |
 | `payout_success_without_stripe_confirmation` | critical / medium | withdrawal `completed`, no payout id, no payout webhook. Aged down past 90 days so the known legacy backlog does not drown out a fresh one. |
