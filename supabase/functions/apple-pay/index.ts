@@ -6,6 +6,7 @@
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import Stripe from 'npm:stripe@14'
+import { checkMoneyInAllowed } from '../_shared/account-gate.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -109,6 +110,23 @@ Deno.serve(async (req: Request) => {
   const { data: { user }, error: authError } = await supabase.auth.getUser(token)
   if (authError || !user) {
     return jsonResponse({ error: 'Unauthorized' }, 401)
+  }
+
+  // Both routes here move money in, so a suspended or banned account is
+  // refused before Stripe is called. Service role skips RLS, so the status is
+  // read here; fails closed when it cannot be read. See _shared/account-gate.ts.
+  const gate = await checkMoneyInAllowed(async (id) => {
+    const { data, error } = await supabase
+      .from('profiles')
+      .select('account_status')
+      .eq('id', id)
+      .maybeSingle()
+    if (error) throw error
+    return (data as { account_status?: string | null } | null)?.account_status ?? null
+  }, user.id)
+  if (!gate.ok) {
+    console.warn('[apple-pay] money-in refused for account status', { userId: user.id, code: gate.code })
+    return jsonResponse({ error: gate.error, code: gate.code, retryable: gate.retryable }, gate.status)
   }
 
   try {

@@ -46,8 +46,19 @@ appr AS (
          (SELECT min(cs.reviewed_at) FROM public.completion_submissions cs WHERE cs.bounty_id = b.id AND cs.status = 'approved') AS cs_ts,
          (SELECT min(e.occurred_at) FROM public.bounty_events e WHERE e.bounty_id = b.id AND e.event_type = 'completion.approved' AND e.source <> 'inferred') AS ev_ts,
          b.completed_at AT TIME ZONE 'UTC' AS done_ts,
-         (b.id IN (SELECT w.bounty_id FROM public.wallet_transactions w WHERE w.type::text = 'release' AND w.status::text = 'completed')
-          OR b.id IN (SELECT bp.bounty_id FROM public.bounty_payments bp WHERE bp.stripe_transfer_id IS NOT NULL)) AS paid,
+         -- FIN-05 (20261211200000): v2 rows that took money decide by a confirmed
+         -- transfer (status released); v3 by state released; else a v1 release row.
+         CASE WHEN b.id IN (SELECT bp.bounty_id FROM public.bounty_payments bp
+                             WHERE bp.status NOT IN ('pending_payment', 'canceled', 'failed')
+                                OR bp.stripe_charge_id IS NOT NULL OR bp.stripe_transfer_id IS NOT NULL)
+                THEN b.id IN (SELECT bp.bounty_id FROM public.bounty_payments bp
+                               WHERE bp.status = 'released' AND bp.stripe_transfer_id IS NOT NULL)
+              WHEN b.id IN (SELECT f.bounty_id FROM public.bounty_v3_funding f)
+                THEN b.id IN (SELECT f.bounty_id FROM public.bounty_v3_funding f
+                               WHERE f.state = 'released' AND f.stripe_transfer_id IS NOT NULL)
+              ELSE b.id IN (SELECT w.bounty_id FROM public.wallet_transactions w
+                             WHERE w.type::text = 'release' AND w.status::text = 'completed')
+         END AS paid,
          (b.is_for_honor IS TRUE OR COALESCE(b.amount, 0) = 0) AS honor
     FROM b
 ),
@@ -104,11 +115,11 @@ expected AS (
                AND COALESCE(fs.completed_at AT TIME ZONE 'UTC', b.updated_at) >= p.f
                AND COALESCE(fs.completed_at AT TIME ZONE 'UTC', b.updated_at) < p.t GROUP BY b.k
   UNION ALL SELECT 'gmv_stripe_confirmed', b.k, sum(fs.amount) FROM public.admin_bounty_financial_state fs JOIN b ON b.id = fs.bounty_id, params p
-             WHERE fs.marketplace_status = 'completed' AND NOT fs.is_for_honor AND fs.stripe_confirmed
+             WHERE fs.marketplace_status = 'completed' AND NOT fs.is_for_honor AND fs.release_verified
                AND COALESCE(fs.completed_at AT TIME ZONE 'UTC', b.updated_at) >= p.f
                AND COALESCE(fs.completed_at AT TIME ZONE 'UTC', b.updated_at) < p.t GROUP BY b.k
   UNION ALL SELECT 'unconfirmed_completions', b.k, count(*) FROM public.admin_bounty_financial_state fs JOIN b ON b.id = fs.bounty_id
-             WHERE fs.marketplace_status = 'completed' AND NOT fs.is_for_honor AND NOT fs.stripe_confirmed GROUP BY b.k
+             WHERE fs.marketplace_status = 'completed' AND NOT fs.is_for_honor AND NOT fs.release_verified GROUP BY b.k
   UNION ALL SELECT CASE WHEN fe.event_type = 'bounty.posted' THEN 'new_posters' ELSE 'new_helpers' END,
                    CASE WHEN pr.id IS NULL THEN 'unknown' WHEN pr.is_internal IS TRUE THEN 'internal' ELSE 'external' END,
                    count(*)

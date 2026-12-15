@@ -8,11 +8,15 @@
 import {
   applyWhenChip,
   findWhenChip,
+  publishScheduleFromChip,
+  scheduleForWhenChip,
   selectedWhenChip,
   WHEN_CHIPS,
   type WhenChipId,
 } from '../../../app/screens/CreateBounty/quick/whenChips';
 import { validateTaskDetail } from '../../../app/screens/CreateBounty/quick/taskDetails';
+import { getDraftCompleteness } from '../../../lib/utils/bounty-completeness';
+import { isBountyDeadlinePassed, schedulePresetToDates } from '../../../lib/utils/schedule-utils';
 
 const chip = (id: WhenChipId) => findWhenChip(id)!;
 
@@ -112,5 +116,101 @@ describe('WHEN_CHIPS', () => {
       'Any day this week',
       "I'll say a time",
     ]);
+  });
+});
+
+// Golden-path experience audit 2026-12-11: a poster who tapped "This weekend"
+// was published with no schedule, tagged "Limited details" in the feed, and
+// told so on the screen after Post Bounty.
+describe('scheduleForWhenChip', () => {
+  // Local times: Wednesday 16 December 2026, 3 pm.
+  const wednesday = new Date(2026, 11, 16, 15, 0, 0);
+  const local = (iso: string | undefined) => {
+    const d = new Date(iso!);
+    return [d.getFullYear(), d.getMonth() + 1, d.getDate(), d.getHours(), d.getMinutes()];
+  };
+
+  it('Today and Tomorrow are the same day windows StepWhen writes', () => {
+    const today = scheduleForWhenChip('today', wednesday)!;
+    expect(today.scheduleType).toBe('scheduled');
+    expect(local(today.startDate)).toEqual([2026, 12, 16, 9, 0]);
+    expect(local(today.endDate)).toEqual([2026, 12, 16, 23, 59]);
+    const tomorrow = scheduleForWhenChip('tomorrow', wednesday)!;
+    expect(local(tomorrow.startDate)).toEqual([2026, 12, 17, 9, 0]);
+    expect(local(tomorrow.endDate)).toEqual([2026, 12, 17, 23, 59]);
+  });
+
+  // Review decision (PR #1127, F5): a tapped Today/Tomorrow chip publishes
+  // exactly what StepWhen's Today/Tomorrow write, deadline included. So a
+  // chip post leaves the feed when its day ends, like a StepWhen post does.
+  // That's on purpose: the poster said when. The "has reached its end time"
+  // notice wording is a separate, server-side fix that covers both paths.
+  it('Today and Tomorrow equal StepWhen exactly (schedulePresetToDates), so both expire the same way', () => {
+    for (const id of ['today', 'tomorrow'] as const) {
+      expect(scheduleForWhenChip(id, wednesday)).toEqual({
+        scheduleType: 'scheduled',
+        ...schedulePresetToDates(id, wednesday),
+      });
+    }
+    const today = scheduleForWhenChip('today', wednesday)!;
+    const beforeMidnight = new Date(2026, 11, 16, 23, 0, 0).getTime();
+    const afterMidnight = new Date(2026, 11, 17, 0, 1, 0).getTime();
+    const passed = (now: number) => {
+      const spy = jest.spyOn(Date, 'now').mockReturnValue(now);
+      try {
+        return isBountyDeadlinePassed({ status: 'open', end_date: today.endDate });
+      } finally {
+        spy.mockRestore();
+      }
+    };
+    expect(passed(beforeMidnight)).toBe(false);
+    expect(passed(afterMidnight)).toBe(true);
+  });
+
+  it('This weekend is the coming Saturday morning to Sunday night', () => {
+    const weekend = scheduleForWhenChip('this_weekend', wednesday)!;
+    expect(weekend.scheduleType).toBe('scheduled');
+    expect(local(weekend.startDate)).toEqual([2026, 12, 19, 9, 0]);
+    expect(local(weekend.endDate)).toEqual([2026, 12, 20, 23, 59]);
+  });
+
+  it('on a Saturday, this weekend starts today; on a Sunday it is just today', () => {
+    const saturday = scheduleForWhenChip('this_weekend', new Date(2026, 11, 19, 10, 0, 0))!;
+    expect(local(saturday.startDate)).toEqual([2026, 12, 19, 9, 0]);
+    expect(local(saturday.endDate)).toEqual([2026, 12, 20, 23, 59]);
+    const sunday = scheduleForWhenChip('this_weekend', new Date(2026, 11, 20, 10, 0, 0))!;
+    expect(local(sunday.startDate)).toEqual([2026, 12, 20, 9, 0]);
+    expect(local(sunday.endDate)).toEqual([2026, 12, 20, 23, 59]);
+  });
+
+  it('Any day this week is flexible, never an invented deadline', () => {
+    expect(scheduleForWhenChip('this_week', wednesday)).toEqual({ scheduleType: 'flexible' });
+  });
+
+  it("I'll say a time, or no chip, is no schedule", () => {
+    expect(scheduleForWhenChip('say_time', wednesday)).toBeNull();
+    expect(scheduleForWhenChip(null, wednesday)).toBeNull();
+  });
+});
+
+describe('publishScheduleFromChip', () => {
+  const now = new Date(2026, 11, 16, 15, 0, 0);
+  const detail = 'One couch from the living room to the curb. This weekend.';
+
+  it('publishes the chip as a schedule, so the bounty is no longer missing its timing', () => {
+    const draft = { title: 'Move my couch', description: detail, whenChipId: 'this_weekend', workType: 'online' as const };
+    expect(getDraftCompleteness(draft).missing).toEqual(['timing']);
+    const published = { ...draft, ...publishScheduleFromChip(draft, now) };
+    expect(published.scheduleType).toBe('scheduled');
+    expect(getDraftCompleteness(published).missing).toEqual([]);
+  });
+
+  it('leaves a schedule the poster set another way alone', () => {
+    expect(publishScheduleFromChip({ description: detail, whenChipId: 'this_weekend', scheduleType: 'asap' }, now)).toEqual({});
+  });
+
+  it("adds nothing once the poster has edited the chip's words out", () => {
+    const edited = 'One couch from the living room to the curb, Saturday after lunch.';
+    expect(publishScheduleFromChip({ description: edited, whenChipId: 'this_weekend' }, now)).toEqual({});
   });
 });

@@ -164,3 +164,38 @@ describe('reflectRefundIntoBountyPayment', () => {
     expect(body).toContain('throw updErr');
   });
 });
+
+// FIN-05: a release is verified only by a confirmed, unreversed transfer.
+describe('transfer.* release proof (FIN-05)', () => {
+  function caseBody(name: string): string {
+    const start = webhooksSource.indexOf(`case '${name}': {`);
+    expect(start).toBeGreaterThan(-1);
+    const next = webhooksSource.indexOf("\n      case '", start + 10);
+    return webhooksSource.slice(start, next);
+  }
+
+  test('a partly reversed transfer counts as reversed', () => {
+    const body = extractFunctionBody(webhooksSource, 'transferWasReversed');
+    expect(body).toContain('transfer.reversed === true');
+    expect(body).toContain('amount_reversed');
+  });
+
+  test('transfer.created never confirms a v2 or v3 release that Stripe shows reversed', () => {
+    const body = caseBody('transfer.created');
+    expect(body.match(/if \(transferWasReversed\(transfer\)\)/g)?.length).toBe(2);
+    expect(body).not.toContain('transfer.reversed === true');
+  });
+
+  test('transfer.reversed and transfer.updated share the v3 reversal helper', () => {
+    expect(caseBody('transfer.reversed')).toContain('await markV3ReleaseReversed(supabase, transfer)');
+    expect(caseBody('transfer.updated')).toContain('await markV3ReleaseReversed(supabase, transfer)');
+  });
+
+  test('transfer.updated acts only on a reversal and never touches withdrawal transfers', () => {
+    const body = caseBody('transfer.updated');
+    expect(body).toContain('if (!transferWasReversed(transfer)) break;');
+    expect(body).toContain("reconcilePhase2Transfer(supabase, transfer, 'reversed')");
+    // handleTransferSetback refunds balances; it must run once, from transfer.reversed.
+    expect(body).not.toMatch(/handleTransferSetback\(/);
+  });
+});

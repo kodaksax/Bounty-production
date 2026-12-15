@@ -980,7 +980,11 @@ function describePosterStage(input) {
         step: JOB_STEP.finished,
         stage: stepLine(JOB_STEP.finished),
         now: honor ? `Done. ${Helper} finished the job.` : `Done. Released to ${helper}.`,
-        means: honor ? "It was for honor, so no money moved. Your job is finished." : `${Helper} received your ${amount} in Bounty. Your job is finished.`,
+        means: honor ? "It was for honor, so no money moved. Your job is finished." : (
+          // Not "received your $60": the review sheet just said they receive
+          // the reward less the service fee.
+          `${Helper} has been paid through Bounty. Your job is finished.`
+        ),
         money: honor ? null : { kind: "released", text: `Released to ${helper}${when ? ` ${when}` : ""}. No fees for you.` },
         after: null,
         primary: canRate ? action("send_rating", "Send rating", "primary") : action("back_to_jobs", "Back to My Jobs", "quiet"),

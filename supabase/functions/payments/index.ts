@@ -22,6 +22,7 @@ import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supa
 // @ts-ignore: Allow runtime URL import for Deno/edge function.
 import Stripe from 'npm:stripe@14';
 import { ensureSolePaymentMethodDefault } from '../_shared/sole-payment-method-default.ts';
+import { checkMoneyInAllowed, isPaymentsMoneyInRoute } from '../_shared/account-gate.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -353,6 +354,32 @@ Deno.serve(async (req: Request) => {
   }
   const userId = user.id;
   const userEmail = sanitizeText(user.email ?? '');
+
+  // A suspended or banned account must not start a charge or save a way to
+  // pay. This function runs as the service role, so RLS and
+  // assert_account_active() never see these requests; read the status here.
+  // Fails closed (503) when the status cannot be read. See account-gate.ts.
+  if (isPaymentsMoneyInRoute(req.method, subPath)) {
+    const gate = await checkMoneyInAllowed(async (id) => {
+      const { data, error } = (await withDbTimeout(
+        supabaseAdmin.from('profiles').select('account_status').eq('id', id).maybeSingle()
+      )) as any;
+      if (error) throw error;
+      return data?.account_status ?? null;
+    }, userId);
+    if (!gate.ok) {
+      console.warn('[payments edge fn] money-in refused for account status', {
+        requestId,
+        userId,
+        subPath,
+        code: gate.code,
+      });
+      return reply(
+        { error: gate.error, code: gate.code, retryable: gate.retryable },
+        gate.status
+      );
+    }
+  }
 
   try {
     // POST /payments/create-payment-intent

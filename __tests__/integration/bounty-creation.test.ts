@@ -67,7 +67,7 @@ describe('Bounty Creation Integration Tests', () => {
     // Setup default mock responses for rate limiting checks
     const mockCount = jest.fn().mockResolvedValue({ count: 0, error: null });
     const mockGte = jest.fn().mockReturnValue({ count: mockCount });
-    const mockEq = jest.fn().mockReturnValue({ gte: mockGte });
+    const mockEq = jest.fn().mockReturnValue({ gte: mockGte, neq: jest.fn().mockReturnValue({ gte: mockGte }) });
     const mockSelect = jest.fn().mockReturnValue({ eq: mockEq });
     
     mockSupabase.from.mockReturnValue({
@@ -80,13 +80,13 @@ describe('Bounty Creation Integration Tests', () => {
       // Setup mock for rate limit check
       const mockCountResult = { count: 0, error: null };
       const mockGte = jest.fn().mockResolvedValue(mockCountResult);
-      const mockEq = jest.fn().mockReturnValue({ gte: mockGte });
+      const mockEq = jest.fn().mockReturnValue({ gte: mockGte, neq: jest.fn().mockReturnValue({ gte: mockGte }) });
       const mockSelectCount = jest.fn().mockReturnValue({ eq: mockEq });
       
       // Setup mock for duplicate check
       const mockDupCheck = jest.fn().mockResolvedValue({ data: [], error: null });
       const mockGte2 = jest.fn().mockReturnValue(mockDupCheck);
-      const mockEq2 = jest.fn().mockReturnValue({ gte: mockGte2 });
+      const mockEq2 = jest.fn().mockReturnValue({ gte: mockGte2, neq: jest.fn().mockReturnValue({ gte: mockGte2 }) });
       const mockSelectDup = jest.fn().mockReturnValue({ eq: mockEq2 });
 
       // Setup mock for insert - chain is: from().insert().select().single()
@@ -157,7 +157,7 @@ describe('Bounty Creation Integration Tests', () => {
       // Mock rate limit exceeded (10 bounties already posted today)
       const mockCountResult = { count: 10, error: null };
       const mockGte = jest.fn().mockResolvedValue(mockCountResult);
-      const mockEq = jest.fn().mockReturnValue({ gte: mockGte });
+      const mockEq = jest.fn().mockReturnValue({ gte: mockGte, neq: jest.fn().mockReturnValue({ gte: mockGte }) });
       const mockSelectCount = jest.fn().mockReturnValue({ eq: mockEq });
       
       mockSupabase.from.mockReturnValue({
@@ -189,8 +189,8 @@ describe('Bounty Creation Integration Tests', () => {
       const mockDupResult = { data: [], error: null };
       const mockGte1 = jest.fn().mockResolvedValue(mockCountResult);
       const mockGte2 = jest.fn().mockResolvedValue(mockDupResult);
-      const mockEq1 = jest.fn().mockReturnValue({ gte: mockGte1 });
-      const mockEq2 = jest.fn().mockReturnValue({ gte: mockGte2 });
+      const mockEq1 = jest.fn().mockReturnValue({ gte: mockGte1, neq: jest.fn().mockReturnValue({ gte: mockGte1 }) });
+      const mockEq2 = jest.fn().mockReturnValue({ gte: mockGte2, neq: jest.fn().mockReturnValue({ gte: mockGte2 }) });
       const mockSelectCount = jest.fn().mockReturnValue({ eq: mockEq1 });
       const mockSelectDup = jest.fn().mockReturnValue({ eq: mockEq2 });
 
@@ -254,7 +254,7 @@ describe('Bounty Creation Integration Tests', () => {
       // false-positive throw.
       const mockCountResult = { count: 0, error: null };
       const mockGte = jest.fn().mockResolvedValue(mockCountResult);
-      const mockEq = jest.fn().mockReturnValue({ gte: mockGte });
+      const mockEq = jest.fn().mockReturnValue({ gte: mockGte, neq: jest.fn().mockReturnValue({ gte: mockGte }) });
       const mockSelectCount = jest.fn().mockReturnValue({ eq: mockEq });
 
       const mockInsertResult = {
