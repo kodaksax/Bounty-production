@@ -100,7 +100,13 @@ const allPropsFor = (name: string) =>
 // precisely so tests can exercise the poll without fake timers.
 const FAST = { settlePollAttempts: 2, settlePollDelayMs: 1, pendingPollDelayMs: 1 };
 
-/** Opens the gate and returns a probe for the still-pending promise. */
+/**
+ * Opens the gate and returns a probe for the still-pending promise.
+ *
+ * The promise settles a tick before React renders the closed gate, so after
+ * waiting for the probe, read `gate` inside waitFor. Read directly, it could
+ * still show the stage before on a busy machine (#1156).
+ */
 function openGate(result: { current: any }, requirement: unknown, context = {}) {
   mockGetRequirement.mockResolvedValueOnce(requirement);
   const probe = { settled: false, resolved: undefined as boolean | undefined };
@@ -240,7 +246,7 @@ describe('useAcceptFunding', () => {
         const { result } = renderHook(() => useAcceptFunding(FAST));
         const probe = openGate(result, NEEDS_TOPUP);
         await waitFor(() => expect(probe.resolved).toBe(false));
-        expect(result.current.gate.active).toBe(false);
+        await waitFor(() => expect(result.current.gate.active).toBe(false));
         expect(mockAlert.mock.calls[0][0]).toBe('Your payment is still confirming');
       });
 
@@ -332,7 +338,7 @@ describe('useAcceptFunding', () => {
       });
 
       await waitFor(() => expect(probe.resolved).toBe(true));
-      expect(result.current.gate.active).toBe(false);
+      await waitFor(() => expect(result.current.gate.active).toBe(false));
       // One read to open, one to settle — the typed/reported amount was never
       // used to decide.
       expect(mockGetRequirement).toHaveBeenCalledTimes(2);
@@ -403,7 +409,7 @@ describe('useAcceptFunding', () => {
       await waitFor(() => expect(probe.resolved).toBe(false));
       // Open + first settle read + FAST.settlePollAttempts polls, then stop.
       expect(mockGetRequirement).toHaveBeenCalledTimes(2 + FAST.settlePollAttempts);
-      expect(result.current.gate.stage).toBe('idle');
+      await waitFor(() => expect(result.current.gate.stage).toBe('idle'));
       expect(result.current.gate.remainderAfterDeposit).toBe(false);
       expect(mockAlert).toHaveBeenCalledTimes(1);
       const [title, message] = mockAlert.mock.calls[0];
@@ -432,8 +438,8 @@ describe('useAcceptFunding', () => {
       mockGetRequirement.mockResolvedValue(NEEDS_TOPUP);
       const retryProbe = openGate(result, NEEDS_TOPUP);
       await waitFor(() => expect(retryProbe.resolved).toBe(false));
-      expect(result.current.gate.active).toBe(false);
-      expect(result.current.gate.stage).toBe('idle');
+      await waitFor(() => expect(result.current.gate.active).toBe(false));
+      await waitFor(() => expect(result.current.gate.stage).toBe('idle'));
       expect(mockAlert).toHaveBeenCalledTimes(2);
       // The second hire attempt never got a sheet: still blocked at payment.
       expect(allPropsFor('accept_blocked_by_payment').map(p => p.trigger)).toEqual([

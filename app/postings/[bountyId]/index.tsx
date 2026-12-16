@@ -23,7 +23,7 @@
  */
 import { MaterialIcons } from '@expo/vector-icons';
 import { saveStructuredBountyEdit } from '../../../lib/services/bounty-requirements-service';
-import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useMemo, useState } from 'react';
 import { Alert, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -66,6 +66,7 @@ import { useAcceptFunding } from '../../../hooks/useAcceptFunding';
 import { useAcceptRequest } from '../../../hooks/useAcceptRequest';
 import { formatExactAddress, useBountyExactLocation } from '../../../hooks/useBountyExactLocation';
 import { useBountyLifecycle } from '../../../hooks/useBountyLifecycle';
+import { useRefreshOnFocus } from '../../../hooks/useRefreshOnFocus';
 import { useShownPerson } from '../../../hooks/useShownPerson';
 import { useClosedOffers, useHireTime, useJobConversation, usePendingApplicants } from '../../../hooks/useJobWorkspaceData';
 import { useHireBanner } from '../../../hooks/useHireBanner';
@@ -393,21 +394,8 @@ export default function BountyDashboard() {
   }, [reloadAll]);
 
   // Coming back from a chat, the dispute screen or support: re-read quietly so
-  // the page doesn't keep showing the state it had when the poster left. The
-  // first focus is the initial load. Read through a ref so a new `refresh`
-  // identity (auth restoring) doesn't count as a focus.
-  const hasFocusedOnceRef = React.useRef(false);
-  const reloadRef = React.useRef(reloadAll);
-  reloadRef.current = reloadAll;
-  useFocusEffect(
-    useCallback(() => {
-      if (!hasFocusedOnceRef.current) {
-        hasFocusedOnceRef.current = true;
-        return;
-      }
-      void reloadRef.current();
-    }, [])
-  );
+  // the page doesn't keep showing the state it had when the poster left.
+  useRefreshOnFocus(reloadAll);
 
   const goBack = useCallback(() => {
     if (router.canGoBack()) router.back();
