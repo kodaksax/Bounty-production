@@ -113,6 +113,17 @@ function openGate(result: { current: any }, requirement: unknown, context = {}) 
   return probe;
 }
 
+/**
+ * The gate answers its caller first and closes on the next render. A check
+ * made the moment the answer arrives can still see the old stage, so wait for
+ * the closing itself.
+ */
+const gateToClose = (result: { current: any }) =>
+  waitFor(() => {
+    expect(result.current.gate.stage).toBe('idle');
+    expect(result.current.gate.active).toBe(false);
+  });
+
 describe('useAcceptFunding', () => {
   beforeEach(() => {
     mockGetRequirement.mockReset();
@@ -240,7 +251,7 @@ describe('useAcceptFunding', () => {
         const { result } = renderHook(() => useAcceptFunding(FAST));
         const probe = openGate(result, NEEDS_TOPUP);
         await waitFor(() => expect(probe.resolved).toBe(false));
-        expect(result.current.gate.active).toBe(false);
+        await gateToClose(result);
         expect(mockAlert.mock.calls[0][0]).toBe('Your payment is still confirming');
       });
 
@@ -332,7 +343,7 @@ describe('useAcceptFunding', () => {
       });
 
       await waitFor(() => expect(probe.resolved).toBe(true));
-      expect(result.current.gate.active).toBe(false);
+      await gateToClose(result);
       // One read to open, one to settle — the typed/reported amount was never
       // used to decide.
       expect(mockGetRequirement).toHaveBeenCalledTimes(2);
@@ -403,7 +414,7 @@ describe('useAcceptFunding', () => {
       await waitFor(() => expect(probe.resolved).toBe(false));
       // Open + first settle read + FAST.settlePollAttempts polls, then stop.
       expect(mockGetRequirement).toHaveBeenCalledTimes(2 + FAST.settlePollAttempts);
-      expect(result.current.gate.stage).toBe('idle');
+      await gateToClose(result);
       expect(result.current.gate.remainderAfterDeposit).toBe(false);
       expect(mockAlert).toHaveBeenCalledTimes(1);
       const [title, message] = mockAlert.mock.calls[0];
@@ -432,8 +443,7 @@ describe('useAcceptFunding', () => {
       mockGetRequirement.mockResolvedValue(NEEDS_TOPUP);
       const retryProbe = openGate(result, NEEDS_TOPUP);
       await waitFor(() => expect(retryProbe.resolved).toBe(false));
-      expect(result.current.gate.active).toBe(false);
-      expect(result.current.gate.stage).toBe('idle');
+      await gateToClose(result);
       expect(mockAlert).toHaveBeenCalledTimes(2);
       // The second hire attempt never got a sheet: still blocked at payment.
       expect(allPropsFor('accept_blocked_by_payment').map(p => p.trigger)).toEqual([
