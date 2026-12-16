@@ -1,0 +1,135 @@
+// Contact details written into free text, including the disguised forms people
+// use to slip past a plain email/phone check:
+//
+//   name@gmail . com        name at gmail dot com        name (at) yahoo (dot) com
+//   four four three 9 two 9 17 25   (number words mixed with digits)
+//   "message me on g mail"  (a webmail account named as the place to talk)
+//
+// Seen in production on 2026-12-15: a poster sent "<handle>@gmail . com" to
+// seven applicants and then a phone number written as words and digits. The
+// app's chat warning (lib/utils/off-platform-risk.ts) only matched contiguous
+// emails and digit runs, so none of it was flagged on either side.
+//
+// Pure and dependency-free: the app imports it from lib/utils/off-platform-risk
+// and the moderation-sweep edge function imports it to raise founder alerts.
+// It never decides anything by itself; callers use it to warn or to alert.
+
+export type ContactDetailKind = 'email' | 'phone' | 'webmail';
+
+/** Bounty's own support contacts. Mirrors lib/constants/support.ts (a unit test keeps them equal). */
+export const OFFICIAL_SUPPORT_EMAIL = 'support@bountyfinder.app';
+export const OFFICIAL_SUPPORT_PHONE_DIGITS = '19493700909';
+
+// Webmail providers. Only names that are not ordinary English words, so
+// "send it to me" or "live in Irvine" can never read as an email account.
+const WEBMAIL = String.raw`(?:g\s?mail|google\s?mail|yahoo|ymail|hotmail|icloud|aol|proton\s?mail|gmx|zoho)`;
+// After an "@" a wider set is unambiguous.
+const AT_WEBMAIL = String.raw`(?:${WEBMAIL}|outlook|proton|msn)`;
+const COMMON_TLD = String.raw`(?:com|net|org|edu|gov|io|co|us|me|info|biz|app|uk|ca)`;
+
+// local part, then "@" or a spelled "at", then a domain word, then "." or a
+// spelled "dot", then a TLD. Spaces are allowed around every separator.
+const SPACED_EMAIL = new RegExp(
+  String.raw`[a-z0-9][a-z0-9._%+-]{1,63}\s*(?:@|\(\s*at\s*\)|\[\s*at\s*\]|\{\s*at\s*\}|\s+at\s+)\s*([a-z0-9][a-z0-9-]{1,62})\s*(?:\.|\(\s*dot\s*\)|\[\s*dot\s*\]|\{\s*dot\s*\}|\s+dot\s+)\s*${COMMON_TLD}\b`,
+  'gi',
+);
+// "name@gmail" with the domain ending left off.
+const BARE_WEBMAIL_EMAIL = new RegExp(String.raw`[a-z0-9][a-z0-9._%+-]{1,63}\s*@\s*${AT_WEBMAIL}\b`, 'i');
+const WEBMAIL_DOMAIN = new RegExp(String.raw`^${WEBMAIL}$`);
+// "add @gmail.com to my profile name": the address with its handle left to the reader.
+const HANDLELESS_WEBMAIL = new RegExp(String.raw`(?:^|[\s(\[{"'])@\s*${AT_WEBMAIL}\s*(?:\.|\bdot\b)\s*com\b`, 'i');
+// A webmail account named as the place to continue the conversation.
+const WEBMAIL_AS_CHANNEL = new RegExp(
+  String.raw`\b(?:message|messaged|messaging|email|emailed|emailing|e-mail|mail|mailed|text|texted|contact|contacted|reach|reached|hit|write|wrote|dm|dmed|send|sent|talk|chat|find|add)\b[^.!?\n]{0,30}\b(?:on|at|via|through|thru|to|in|over)\s+(?:my\s+)?${WEBMAIL}\b(?!\s*(?:account|password|app|settings|inbox|calendar|drive|login|sign[\s-]?in)\b)` +
+  String.raw`|\bmy\s+${WEBMAIL}\s+(?:is|address|handle|id)\b`,
+  'i',
+);
+
+const NUMBER_WORDS: Record<string, string> = {
+  zero: '0', oh: '0', one: '1', two: '2', three: '3', four: '4', for: '4', five: '5',
+  six: '6', seven: '7', eight: '8', ate: '8', nine: '9',
+};
+// "for" and "ate" are common homophones in disguised numbers but also ordinary
+// words, so they only count inside a run that already has other digits.
+const WEAK_NUMBER_WORDS = new Set(['for', 'ate', 'oh']);
+const SEPARATOR = /^[\s\-–—.,()/+*_|:]+$/;
+
+function stripOfficial(text: string): string {
+  const supportEmail = OFFICIAL_SUPPORT_EMAIL.replace(/[.]/g, '\\.');
+  return text
+    .replace(new RegExp(supportEmail, 'gi'), ' ')
+    .replace(/\+?1?[\s(.-]*949[\s).-]*370[\s.-]*0909/g, ' ');
+}
+
+/** Phone numbers written with any mix of digits and number words, split by spaces or punctuation. */
+function hasPhone(text: string): boolean {
+  // Split "4four3" into "4 four 3" so mixed tokens are seen.
+  const spaced = text.replace(/(\d)([a-z])/gi, '$1 $2').replace(/([a-z])(\d)/gi, '$1 $2');
+  const tokens = spaced.split(/([a-z]+|\d+)/i);
+  let digits = '';
+  let words = 0;
+  let strongWords = 0;
+  const flush = (): boolean => {
+    const found = digits.length >= 10 && digits.length <= 15 &&
+      !(words > 0 && strongWords === 0) && // a run of only "for"/"ate"/"oh" is ordinary text
+      digits !== OFFICIAL_SUPPORT_PHONE_DIGITS && digits !== OFFICIAL_SUPPORT_PHONE_DIGITS.slice(1);
+    digits = '';
+    words = 0;
+    strongWords = 0;
+    return found;
+  };
+  for (const token of tokens) {
+    if (token === '') continue;
+    if (/^\d+$/.test(token)) {
+      digits += token;
+      continue;
+    }
+    const lower = token.toLowerCase();
+    if (/^[a-z]+$/.test(lower)) {
+      const digit = NUMBER_WORDS[lower];
+      if (digit !== undefined && (!WEAK_NUMBER_WORDS.has(lower) || digits.length > 0)) {
+        digits += digit;
+        words += 1;
+        if (!WEAK_NUMBER_WORDS.has(lower)) strongWords += 1;
+        continue;
+      }
+      if (flush()) return true;
+      continue;
+    }
+    if (SEPARATOR.test(token)) continue;
+    if (flush()) return true;
+  }
+  return flush();
+}
+
+function isDateLike(text: string): boolean {
+  return /^\s*\d{4}-\d{2}-\d{2}\s*$/.test(text);
+}
+
+/**
+ * The kinds of contact details found in `text`, plain or disguised. Bounty's own
+ * support email and phone are ignored. Returns an empty array when none.
+ */
+export function findContactDetails(text: string): ContactDetailKind[] {
+  if (!text) return [];
+  const normalized = stripOfficial(text.normalize('NFKC').replace(/[’‘]/g, "'").toLowerCase())
+    // Links are judged elsewhere; their path digits are not phone numbers.
+    .replace(/\b(?:https?:\/\/|www\.)[^\s<>]+/g, ' ');
+  const kinds = new Set<ContactDetailKind>();
+
+  for (const match of normalized.matchAll(SPACED_EMAIL)) {
+    const whole = match[0];
+    const domain = (match[1] ?? '').replace(/\s+/g, '');
+    // A plain " at " needs more proof than "@": either a webmail domain or a
+    // spelled "dot". Otherwise "I'll be at home. Me and my wife…" would match.
+    const plainAt = !whole.includes('@') && !/[([{]\s*at/.test(whole);
+    const spelledDot = /\bdot\b|[([{]\s*dot/.test(whole);
+    if (plainAt && !spelledDot && !WEBMAIL_DOMAIN.test(domain)) continue;
+    kinds.add('email');
+  }
+  if (BARE_WEBMAIL_EMAIL.test(normalized) || HANDLELESS_WEBMAIL.test(normalized)) kinds.add('email');
+  if (WEBMAIL_AS_CHANNEL.test(normalized)) kinds.add('webmail');
+  if (!isDateLike(normalized) && hasPhone(normalized)) kinds.add('phone');
+
+  return [...kinds];
+}
