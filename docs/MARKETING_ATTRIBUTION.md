@@ -66,6 +66,33 @@ App Store, Android to Play with the referrer, anything else to `PUBLIC_MARKETING
 calls its `claim_marketing_attribution`. Calling it is what silenced attribution from 2026-09-09
 to 2026-10-21.
 
+## Weekly numbers
+
+[analytics/poster-by-source.sql](analytics/poster-by-source.sql) is the one query for "where do
+posters come from". It shows the observed source and the self-reported source in separate columns,
+with the funnel for each pair. The reading rules are at the top of the file.
+
+## Silent breakage alert
+
+The app never shows an attribution failure, so a broken writer is invisible unless something counts
+the rows. The ops-alert check `attribution-writes-daily` does: it fires when a finished UTC day had
+at least one external signup and none of that day's signups has a `marketing_attribution` row. It
+looks at the last finished day and moves to the next one at 06:00 UTC. It appears in Admin > Command
+Center and pages the `admin_recipients` list like every other ops alert.
+
+```sql
+-- what the check sees, day by day (read-only; run as the owner in the SQL editor)
+select c.* from generate_series(current_date - 30, current_date - 1, interval '1 day') d
+cross join lateral fn_attribution_write_check(d::date) c
+where c.signups > 0 order by c.day desc;
+```
+
+- A row counts for the day the person signed up, whenever it was written, so an old bad day can look
+  healthy later if those people open the app again.
+- Website guest checkout creates an account with no row until the person signs in. A day with only
+  guest-checkout signups fires, and the alert says so.
+- It comes from `20261215150000_attribution_write_alert.sql`. Nothing runs until that is applied.
+
 ## Checking it works
 
 ```sql
