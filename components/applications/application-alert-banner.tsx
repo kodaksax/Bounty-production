@@ -10,6 +10,7 @@
  * providers/application-alerts-provider.tsx.
  */
 import { MaterialIcons } from '@expo/vector-icons';
+import { BlurView } from 'expo-blur';
 import { Image as ExpoImage } from 'expo-image';
 import { useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -24,6 +25,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SPACING } from '../../lib/constants/accessibility';
 import { useAccessibleAnimation } from '../../hooks/use-accessible-animation';
 import {
   alertContent,
@@ -36,9 +38,14 @@ import { distance, duration, easeIn, easeOut } from '../../lib/motion';
 import { runNavigationPress } from '../../lib/navigation/navigation-guard';
 import { capture as posthogCapture } from '../../lib/posthog';
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext';
-import type { AppTheme } from '../../lib/themes/types';
 import { getValidAvatarUrl } from '../../lib/utils/avatar-utils';
 import { useApplicationAlerts } from '../../lib/applications/application-alerts-context';
+import {
+  CARD_ACCENT,
+  CARD_ACCENT_TEXT,
+  makeCardPalette,
+  type CardPalette,
+} from '../my-bounty-card-palette';
 import { ChangeFade } from '../ui/live-motion';
 
 /** Long enough to read two lines and reach the button. */
@@ -66,11 +73,17 @@ export function ApplicationAlertBanner() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { theme } = useAppThemeContext();
-  const s = useMemo(() => makeStyles(theme), [theme]);
+  // Dressed like the "my bounties" card it often sits over on Home.
+  const palette = useMemo(() => makeCardPalette(theme), [theme]);
+  const s = useMemo(() => makeStyles(palette, theme.primary), [palette, theme.primary]);
   const { prefersReducedMotion } = useAccessibleAnimation();
 
   // What is drawn. Lags `alert` so the banner keeps its words while leaving.
   const [shown, setShown] = useState<ApplicationAlert | null>(null);
+  // Tracked here rather than through Pressable's style function: NativeWind's
+  // css-interop wraps Pressable and drops a function `style`, which threw away
+  // the whole row layout and left everything stacked against the left edge.
+  const [pressed, setPressed] = useState(false);
   const progress = useRef(new Animated.Value(0)).current;
   const dragY = useRef(new Animated.Value(0)).current;
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -212,123 +225,158 @@ export function ApplicationAlertBanner() {
         ]}
         testID="application-alert"
       >
-        <Pressable
-          onPress={open}
-          // Never leaves from under a finger that is already down.
-          onPressIn={stopTimer}
-          onPressOut={() => {
-            if (ready) startTimer();
-          }}
-          style={({ pressed }) => [s.main, pressed && s.pressed]}
-          accessibilityRole="button"
-          accessibilityLabel={`${spoken(content)} ${content.action}`}
-          testID="application-alert-open"
-        >
-          <View style={s.avatar}>
-            {avatar ? (
-              <ExpoImage source={{ uri: avatar }} style={StyleSheet.absoluteFill} contentFit="cover" />
-            ) : initial ? (
-              <Text style={s.initial} maxFontSizeMultiplier={1.2}>
-                {initial}
-              </Text>
-            ) : (
-              <MaterialIcons name="people" size={22} color={theme.onPrimary} />
-            )}
+        <View style={s.glass}>
+          <BlurView
+            pointerEvents="none"
+            intensity={40}
+            tint={palette.blurTint}
+            style={StyleSheet.absoluteFill}
+          />
+          {/* Pressable carries no layout of its own (see `pressed` above): these
+              Views do the row, the padding and the spacing. */}
+          <View style={s.mainWrap}>
+            <Pressable
+              onPress={open}
+              // Never leaves from under a finger that is already down.
+              onPressIn={() => {
+                setPressed(true);
+                stopTimer();
+              }}
+              onPressOut={() => {
+                setPressed(false);
+                if (ready) startTimer();
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={`${spoken(content)} ${content.action}`}
+              testID="application-alert-open"
+            >
+              <View style={pressed ? [s.main, s.pressed] : s.main}>
+                <View style={s.avatar}>
+                  {avatar ? (
+                    <ExpoImage
+                      source={{ uri: avatar }}
+                      style={StyleSheet.absoluteFill}
+                      contentFit="cover"
+                    />
+                  ) : initial ? (
+                    <Text style={s.initial} maxFontSizeMultiplier={1.2}>
+                      {initial}
+                    </Text>
+                  ) : (
+                    <MaterialIcons name="people" size={22} color={theme.onPrimary} />
+                  )}
+                </View>
+                {/* More people joining the same banner fades the words over, not the card. */}
+                <ChangeFade value={`${content.title}|${content.body}`} style={s.words}>
+                  <Text style={s.title} numberOfLines={1} maxFontSizeMultiplier={1.3}>
+                    {content.title}
+                  </Text>
+                  <Text style={s.body} numberOfLines={2} maxFontSizeMultiplier={1.3}>
+                    {content.body}
+                  </Text>
+                  {content.detail ? (
+                    <Text style={s.detail} numberOfLines={1} maxFontSizeMultiplier={1.3}>
+                      {content.detail}
+                    </Text>
+                  ) : null}
+                </ChangeFade>
+                <View style={s.action}>
+                  <Text style={s.actionText} numberOfLines={1} maxFontSizeMultiplier={1.2}>
+                    {content.action}
+                  </Text>
+                </View>
+              </View>
+            </Pressable>
           </View>
-          {/* More people joining the same banner fades the words over, not the card. */}
-          <ChangeFade value={`${content.title}|${content.body}`} style={s.words}>
-            <Text style={s.title} maxFontSizeMultiplier={1.4}>
-              {content.title}
-            </Text>
-            <Text style={s.body} numberOfLines={3} maxFontSizeMultiplier={1.4}>
-              {content.body}
-            </Text>
-            {content.detail ? (
-              <Text style={s.detail} numberOfLines={1} maxFontSizeMultiplier={1.4}>
-                {content.detail}
-              </Text>
-            ) : null}
-          </ChangeFade>
-          <View style={s.action}>
-            <Text style={s.actionText} maxFontSizeMultiplier={1.2}>
-              {content.action}
-            </Text>
+          <View style={s.closeWrap}>
+            <Pressable
+              onPress={() => {
+                if (ready) dismissAlert();
+              }}
+              hitSlop={{ right: 12 }}
+              accessibilityRole="button"
+              accessibilityLabel="Dismiss"
+              testID="application-alert-dismiss"
+            >
+              <View style={s.close}>
+                <MaterialIcons name="close" size={18} color={palette.muted} />
+              </View>
+            </Pressable>
           </View>
-        </Pressable>
-        <Pressable
-          onPress={() => {
-            if (ready) dismissAlert();
-          }}
-          style={s.close}
-          hitSlop={{ right: 12 }}
-          accessibilityRole="button"
-          accessibilityLabel="Dismiss"
-          testID="application-alert-dismiss"
-        >
-          <MaterialIcons name="close" size={18} color={theme.textSecondary} />
-        </Pressable>
+        </View>
       </Animated.View>
     </View>
   );
 }
 
-function makeStyles(t: AppTheme) {
+function makeStyles(p: CardPalette, brand: string) {
+  // Type and color follow the "my bounties" card (components/my-bounty-progress-banner.tsx):
+  // 17/700 headline, 13/500 muted subtitle, the bright green pill, frosted glass.
   return StyleSheet.create({
     host: {
       position: 'absolute',
-      left: 12,
-      right: 12,
+      // Same inset as the "my bounties" card, so the two line up.
+      left: SPACING.SCREEN_HORIZONTAL,
+      right: SPACING.SCREEN_HORIZONTAL,
       alignItems: 'center',
       // Under the toast host (1000): a failure the poster just caused comes first.
       zIndex: 990,
       elevation: 990,
     },
+    // Carries the shadow; the glass inside clips the blur to the corners.
     card: {
       width: '100%',
       maxWidth: 520,
+      borderRadius: 24,
+      shadowColor: '#000',
+      shadowOpacity: 0.18,
+      shadowRadius: 16,
+      shadowOffset: { width: 0, height: 6 },
+    },
+    glass: {
       flexDirection: 'row',
       alignItems: 'center',
-      backgroundColor: t.surface,
-      borderRadius: 20,
+      borderRadius: 24,
+      overflow: 'hidden',
+      backgroundColor: p.bg,
       borderWidth: 1,
-      borderColor: t.borderSubtle,
-      ...t.shadows.lg,
+      borderColor: p.border,
     },
+    mainWrap: { flex: 1 },
+    closeWrap: { alignSelf: 'stretch' },
     main: {
-      flex: 1,
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 10,
-      paddingVertical: 12,
-      paddingLeft: 12,
+      gap: 12,
+      paddingVertical: 14,
+      paddingLeft: 16,
     },
-    pressed: { opacity: 0.7 },
+    pressed: { opacity: 0.85 },
     avatar: {
       width: 40,
       height: 40,
       borderRadius: 20,
-      backgroundColor: t.primary,
+      backgroundColor: brand,
       alignItems: 'center',
       justifyContent: 'center',
       overflow: 'hidden',
     },
-    initial: { color: t.onPrimary, fontSize: 17, fontWeight: '800' },
-    words: { flex: 1, gap: 1 },
-    title: { color: t.successText, fontSize: 13, fontWeight: '800' },
-    body: { color: t.text, fontSize: 14, lineHeight: 19, fontWeight: '600' },
-    detail: { color: t.textSecondary, fontSize: 13, lineHeight: 18 },
+    initial: { color: '#ffffff', fontSize: 17, fontWeight: '700' },
+    words: { flex: 1, minWidth: 0 },
+    title: { color: p.text, fontSize: 17, fontWeight: '700' },
+    body: { color: p.muted, fontSize: 13, lineHeight: 18, fontWeight: '500', marginTop: 2 },
+    detail: { color: p.text, fontSize: 13, lineHeight: 18, fontWeight: '600', marginTop: 1 },
     action: {
-      minHeight: 36,
       justifyContent: 'center',
-      paddingHorizontal: 12,
-      borderRadius: 18,
-      backgroundColor: t.primary,
+      paddingHorizontal: 14,
+      paddingVertical: 6,
+      borderRadius: 999,
+      backgroundColor: CARD_ACCENT,
     },
-    actionText: { color: t.onPrimary, fontSize: 14, fontWeight: '800' },
+    actionText: { color: CARD_ACCENT_TEXT, fontSize: 15, fontWeight: '800' },
     close: {
-      width: 34,
+      width: 40,
       minHeight: 44,
-      alignSelf: 'stretch',
       alignItems: 'center',
       justifyContent: 'center',
     },

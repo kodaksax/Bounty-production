@@ -23,11 +23,16 @@ import type { Bounty } from '../lib/services/database.types';
 import { SIZING, SPACING } from '../lib/constants/accessibility';
 import { storage } from '../lib/storage';
 import { useAppThemeContext } from '../lib/themes/AppThemeContext';
-import type { AppTheme } from '../lib/themes/types';
 import { useAccessibleAnimation } from '../hooks/use-accessible-animation';
 import { useApplicationAlerts } from '../lib/applications/application-alerts-context';
 import { ChangeFade, LiveCard, liveCue, type LiveCue } from './ui/live-motion';
 import { useTabPager } from './ui/tab-pager';
+import {
+  CARD_ACCENT as ACCENT,
+  CARD_ACCENT_TEXT as ACCENT_TEXT,
+  makeCardPalette as makePalette,
+  type CardPalette,
+} from './my-bounty-card-palette';
 
 // Where the viewer's own bounty sits in its lifecycle, as the poster sees it.
 // 'review' is not a bounty status: it's an in_progress bounty whose latest
@@ -52,52 +57,6 @@ const STAGES: {
   },
   { key: 'review', label: 'Needs review', headline: 'Ready for your review', icon: 'fact-check' },
 ];
-
-// The reward pill keeps its own bright green in both modes.
-const ACCENT = '#4ADE80';
-const ACCENT_TEXT = '#052E16';
-
-// Card colors. Frosted glass in both modes: the blur softens whatever feed
-// content is behind, and `bg` is a fairly opaque tint on top of it so text
-// stays easy to read however busy that content is. (On Android, where
-// expo-blur doesn't blur by default, the tint alone is the background.)
-type CardPalette = {
-  bg: string;
-  blurTint: 'dark' | 'light';
-  border: string;
-  text: string;
-  muted: string;
-  track: string;
-  /** Faint marks: grab handle, upcoming stage dots, inactive page dots. */
-  subtle: string;
-  /** Active page dot, tab icon. */
-  strong: string;
-};
-
-function makePalette(theme: AppTheme): CardPalette {
-  if (theme.isDark) {
-    return {
-      bg: 'rgba(16,20,19,0.72)',
-      blurTint: 'dark',
-      border: 'rgba(255,255,255,0.12)',
-      text: '#ffffff',
-      muted: 'rgba(255,255,255,0.6)',
-      track: 'rgba(255,255,255,0.14)',
-      subtle: 'rgba(255,255,255,0.3)',
-      strong: '#ffffff',
-    };
-  }
-  return {
-    bg: 'rgba(255,255,255,0.72)',
-    blurTint: 'light',
-    border: 'rgba(0,0,0,0.08)',
-    text: theme.text,
-    muted: theme.textSecondary,
-    track: 'rgba(0,0,0,0.08)',
-    subtle: 'rgba(0,0,0,0.2)',
-    strong: theme.text,
-  };
-}
 
 function useCardStyles() {
   const { theme } = useAppThemeContext();
@@ -534,7 +493,7 @@ export function MyBountyProgressBanner({
               {headline}
             </Text>
             {fresh > 0 ? (
-              <View style={[styles.newPill, { backgroundColor: theme.primary }]}>
+              <View style={styles.newPill}>
                 <Text style={styles.newPillText} testID="progress-new-applicants">
                   {`${fresh} new`}
                 </Text>
@@ -802,8 +761,14 @@ function makeStyles(p: CardPalette) {
 
     headlineRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
     headlineShrink: { flexShrink: 1 },
-    newPill: { borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2 },
-    newPillText: { color: '#ffffff', fontSize: 12, fontWeight: '800' },
+    // The reward pill's bright green: legible on the frosted card in both modes.
+    newPill: {
+      backgroundColor: ACCENT,
+      borderRadius: 999,
+      paddingHorizontal: 10,
+      paddingVertical: 3,
+    },
+    newPillText: { color: ACCENT_TEXT, fontSize: 13, fontWeight: '800' },
     // Laid over the card, so it takes the card's own inset and corners.
     accent: {
       left: SPACING.SCREEN_HORIZONTAL,
