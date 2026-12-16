@@ -9,7 +9,7 @@
 //   GET  /web-account/thread?conversation_id=  messages + cards built from live state
 //   POST /web-account/message        { conversation_id, text }     rate-limited
 //   POST /web-account/accept         { request_id }   -> accept-bounty-request
-//   POST /web-account/approve-release { bounty_id }   approve, then release
+//   POST /web-account/approve-release { bounty_id }   release, then approve
 //   POST /web-account/finish         { bounty_id }    mark completed once release is confirmed
 //   POST /web-account/payout-link    { bounty_id }    -> connect/create-account-link
 //
@@ -24,9 +24,10 @@
 // 2 or 3 -> bounty-payments/release), so every check those endpoints make
 // (poster ownership, payout readiness, Stripe idempotency, double-release
 // guards) applies unchanged. What it adds is the link the release endpoints
-// lack: it releases only after an approved submission exists, and it records
-// the approval first, so "approved, not yet released" is a real, retryable
-// state rather than a lost one.
+// lack: it releases only when there is submitted work to approve, and it marks
+// that work approved once the payment was sent, in the order the app uses.
+// Until #1182 it approved first, so a payment that failed left the hunter told
+// "approved, payment is on its way" and the review reminders switched off.
 //
 // Threads and messages are read and written with the caller's token, so
 // messages RLS (participants only, via my_conversation_ids()) decides who can
@@ -50,16 +51,14 @@ import {
   EVENT_TYPES,
   type EventType,
   hunterNetCents,
-  interpretPaymentsRelease,
-  interpretWalletRelease,
   isUuid,
+  paymentWasSent,
   type PayoutStage,
   payoutCard,
   payoutStageV1,
   payoutStageV2,
   payoutStageV3,
   releaseMayStart,
-  releaseRoute,
   type Role,
   submittedCard,
   validateMessageText,
@@ -68,6 +67,16 @@ import {
 // The app's own My jobs and job-thread rules, bundled (scripts/build-web-app-rules.mjs).
 import { assembleWebMyJobs, describeWebThread } from '../_shared/generated/app-rules.js'
 import { PlatformFeeSettingError, readPlatformFeeSetting } from '../_shared/platform-fee.ts'
+import {
+  approvalComesFirst,
+  interpretPaymentsRelease,
+  interpretWalletRelease,
+  payThenApprove,
+  recordApproval,
+  recordWalletPayoutCard,
+  type ReleaseOutcome,
+  releaseRoute,
+} from '../_shared/web-release.ts'
 
 const DEFAULT_ALLOWED_ORIGINS = ['https://www.bountyfinder.net', 'https://bountyfinder.net']
 const ACTIVE_DISPUTE_STATUSES = ['open', 'under_review', 'stripe_dispute']
@@ -380,6 +389,28 @@ Deno.serve(async (req: Request) => {
     }).catch(() => null)
     if (!resp) return { status: 502, body: { error: 'We couldn’t reach Bounty. Please try again.', code: 'upstream_unreachable' } }
     return { status: resp.status, body: await resp.json().catch(() => null) }
+  }
+
+  // The poster is ready to pay and the hunter can't receive it yet. Once a day
+  // per bounty: the poster can press the button as often as they like.
+  async function askForPayoutSetup(b: any, approved: boolean) {
+    const { data: recent } = await admin
+      .from('notifications_outbox')
+      .select('id')
+      .eq('bounty_id', b.id)
+      .eq('data->>type', 'payout_setup_required')
+      .gte('created_at', new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString())
+      .limit(1)
+    if (recent?.length) return
+    const title = String(b.title ?? 'a bounty').slice(0, 80)
+    await notify(
+      b.accepted_by,
+      'Set up payouts to receive your payment',
+      approved
+        ? `Your work on "${title}" was approved. Set up payouts and the payment will be sent to you.`
+        : `The poster is ready to pay you for "${title}". Set up payouts so they can send it.`,
+      { type: 'payout_setup_required', bounty_id: b.id, ctaUrl: bountyPageUrl(b.id), ctaLabel: 'Set up payouts' }
+    )
   }
 
   // Everything a card or a stage needs about one bounty and one hunter.
@@ -1016,8 +1047,9 @@ Deno.serve(async (req: Request) => {
     }
 
     // ── POST /approve-release ────────────────────────────────────────────
-    // Idempotent: approve (pending -> approved) if not already, then release.
-    // Safe to repeat at any point; each release endpoint is idempotent itself.
+    // Pays, then marks the work approved. payThenApprove says why in that
+    // order, and what v3 does instead. Safe to repeat at any point: a step that
+    // already happened is skipped, and each release endpoint is idempotent.
     if (req.method === 'POST' && subPath === '/approve-release') {
       const body = await req.json().catch(() => ({}))
       const b = await loadBounty(body?.bounty_id)
@@ -1036,34 +1068,11 @@ Deno.serve(async (req: Request) => {
         return reply({ error: 'There’s no submitted work to approve yet.', code: 'no_submission' }, 409)
       }
 
-      // 1. Approve, with the poster's own token (the same write the app makes).
-      if (sub.status === 'pending') {
-        const { data: approval, error } = await asUser
-          .from('completion_submissions')
-          .update({ status: 'approved', reviewed_at: new Date().toISOString() })
-          .eq('id', sub.id)
-          .eq('status', 'pending')
-          .select('id')
-          .maybeSingle()
-        if (error) {
-          console.error('[web-account] approve failed', { bountyId: b.id, error })
-          return reply({ error: 'We couldn’t save your approval. Nothing was released. Please try again.', code: 'approve_failed' }, 500)
-        }
-        if (!approval) {
-          const { data: current, error: reloadError } = await admin
-            .from('completion_submissions')
-            .select('status')
-            .eq('id', sub.id)
-            .maybeSingle()
-          if (reloadError) {
-            console.error('[web-account] approval reload failed', { bountyId: b.id, error: reloadError })
-            return reply({ error: 'We couldn’t verify your approval. Nothing was released. Please try again.', code: 'approve_failed' }, 500)
-          }
-          if (current?.status !== 'approved') {
-            return reply({ error: 'This submission is no longer awaiting approval. Nothing was released.', code: 'approval_conflict' }, 409)
-          }
-        }
-      }
+      const approve = (from: string[]) => recordApproval({ asUser, admin }, sub.id, from, 'web-account')
+      const approvalRefused = (why: 'conflict' | 'failed') =>
+        why === 'conflict'
+          ? reply({ error: 'This submission is no longer awaiting approval. Nothing was released.', code: 'approval_conflict' }, 409)
+          : reply({ error: 'We couldn’t save your approval. Nothing was released. Please try again.', code: 'approve_failed' }, 500)
 
       const completeBounty = async () => {
         // trg_bounties_a_paid_completion_guard allows this only once a release
@@ -1079,66 +1088,77 @@ Deno.serve(async (req: Request) => {
       }
 
       if (b.is_for_honor) {
+        const wrote = sub.status === 'approved' ? 'approved' : await approve(['pending'])
+        if (wrote !== 'approved') return approvalRefused(wrote)
         await completeBounty()
         return reply({ state: 'approved_done' })
-      }
-
-      // 2. Release, unless it already happened or is under way.
-      if (!releaseMayStart(state.payoutStage)) {
-        if (state.payoutStage === 'paid' || state.payoutStage === 'balance_credited') await completeBounty()
-        return reply({ state: state.payoutStage === 'sending' ? 'approved_sending' : 'approved_done', payout_stage: state.payoutStage })
       }
 
       const route = releaseRoute(b.payment_architecture_version)
       if (!route) {
         return reply({ error: 'This bounty can’t be paid out from the website. Please contact support.', code: 'unsupported_payment' }, 409)
       }
-      const res = route === 'wallet'
-        ? await callFunction('wallet/release', { bountyId: b.id, idempotencyKey: `web_release_${sub.id}` })
-        : await callFunction('bounty-payments/release', { bountyId: b.id })
-      const outcome = route === 'wallet'
-        ? interpretWalletRelease(res.status, res.body)
-        : interpretPaymentsRelease(res.status, res.body)
+      const alreadySent = paymentWasSent(state.payoutStage)
+      if (!alreadySent && !releaseMayStart(state.payoutStage)) {
+        return reply({ error: 'There’s no payment held for this bounty, so nothing was sent. Please contact support.', code: 'nothing_to_release' }, 409)
+      }
 
-      if (!outcome.ok) {
+      const approvalFirst = approvalComesFirst(b.payment_architecture_version)
+      const result = await payThenApprove<ReleaseOutcome>({
+        approvalFirst,
+        approved: sub.status === 'approved',
+        wasSent: (outcome) => outcome.ok,
+        // Once the money went out, the work is approved whatever was asked for
+        // in another tab a moment ago.
+        approve: () => approve(approvalFirst ? ['pending'] : ['pending', 'revision_requested']),
+        release: alreadySent
+          ? null
+          : async () => {
+              if (route === 'bounty-payments') {
+                const res = await callFunction('bounty-payments/release', { bountyId: b.id })
+                return interpretPaymentsRelease(res.status, res.body)
+              }
+              const res = await callFunction('wallet/release', { bountyId: b.id, idempotencyKey: `web_release_${sub.id}` })
+              const outcome = interpretWalletRelease(res.status, res.body)
+              if (outcome.ok) {
+                await recordWalletPayoutCard(
+                  admin,
+                  { bountyId: b.id, hunterId: b.accepted_by, posterId: userId, transactionId: outcome.transactionId },
+                  'web-account'
+                )
+              }
+              return outcome
+            },
+      })
+
+      if (result.step === 'approval_refused') return approvalRefused(result.why)
+      if (result.step === 'not_released') {
+        const outcome = result.release as Extract<ReleaseOutcome, { ok: false }>
         console.warn('[web-account] release refused', { bountyId: b.id, code: outcome.code })
         if (outcome.waitingOnHunter) {
-          await notify(
-            b.accepted_by,
-            'Set up payouts to receive your payment',
-            `Your work on "${String(b.title ?? 'a bounty').slice(0, 80)}" was approved. Set up payouts and the payment will be sent to you.`,
-            { type: 'payout_setup_required', bounty_id: b.id, ctaUrl: bountyPageUrl(b.id), ctaLabel: 'Set up payouts' }
-          )
-          return reply({ state: 'approved_waiting_on_hunter', message: outcome.message })
+          await askForPayoutSetup(b, result.approved)
+          if (result.approved) return reply({ state: 'approved_waiting_on_hunter', message: outcome.message })
+          return reply({ error: `${outcome.message} Approve the work again once they’re ready.`, code: outcome.code, state: 'in_review' }, 409)
         }
-        return reply({ error: outcome.message, code: outcome.code, state: 'approved_not_released' }, outcome.httpStatus)
+        return reply(
+          { error: outcome.message, code: outcome.code, state: result.approved ? 'approved_not_released' : 'in_review' },
+          outcome.httpStatus
+        )
       }
 
-      // 3. v1 has no trigger-written payout card (the v1 ledger is left as
-      //    is), so record it here, pointing at the release ledger row.
-      if (route === 'wallet') {
-        let txId = outcome.transactionId
-        if (!txId) {
-          const { data } = await admin.from('wallet_transactions').select('id')
-            .eq('bounty_id', b.id).eq('type', 'release').eq('status', 'completed')
-            .order('created_at', { ascending: false }).limit(1).maybeSingle()
-          txId = (data as any)?.id ?? null
-        }
-        if (txId) {
-          const { error } = await admin.rpc('fn_upsert_thread_event', {
-            p_bounty_id: b.id,
-            p_hunter_id: b.accepted_by,
-            p_event_type: 'payout',
-            p_ref_id: txId,
-            p_sender_id: userId,
-            p_fallback_text: 'Released the payment.',
-          })
-          if (error) console.warn('[web-account] v1 payout card not recorded', { bountyId: b.id, code: error.code })
-        }
+      const stage = result.release?.ok ? result.release.state : state.payoutStage
+      if (result.step === 'not_recorded') {
+        return reply(
+          {
+            error: 'The payment was sent, but we couldn’t mark the work approved. Press approve again to finish. Nothing will be paid twice.',
+            code: 'approval_not_recorded',
+            payout_stage: stage,
+          },
+          500
+        )
       }
-
-      if (outcome.state === 'paid' || outcome.state === 'balance_credited') await completeBounty()
-      return reply({ state: outcome.state === 'sending' ? 'approved_sending' : 'approved_done', payout_stage: outcome.state })
+      if (stage === 'paid' || stage === 'balance_credited') await completeBounty()
+      return reply({ state: stage === 'sending' ? 'approved_sending' : 'approved_done', payout_stage: stage })
     }
 
     // ── POST /finish ─────────────────────────────────────────────────────
