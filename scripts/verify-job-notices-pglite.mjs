@@ -77,7 +77,8 @@ await db.exec(`
   CREATE TABLE public.release_reviews (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), bounty_id uuid UNIQUE, rail text DEFAULT 'v1', poster_id uuid, hunter_id uuid, status text DEFAULT 'release_pending',
     released_at timestamptz, updated_at timestamptz DEFAULT now());
   CREATE TABLE public.support_cases (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), bounty_id uuid, kind text, status text DEFAULT 'open');
-  CREATE TABLE public.notifications_outbox (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), recipients jsonb, title text, body text, data jsonb, bounty_id text, created_at timestamptz DEFAULT clock_timestamp());
+  -- seq is this harness's own: PGlite's clock ticks in milliseconds, so two notices can share a created_at.
+  CREATE TABLE public.notifications_outbox (seq bigserial, id uuid PRIMARY KEY DEFAULT gen_random_uuid(), recipients jsonb, title text, body text, data jsonb, bounty_id text, created_at timestamptz DEFAULT clock_timestamp());
   CREATE TABLE public.completion_review_policy (id boolean PRIMARY KEY DEFAULT true, window_hours int DEFAULT 72, first_reminder_hours int DEFAULT 24, second_reminder_hours int DEFAULT 48,
     rollout_at timestamptz DEFAULT now() - interval '90 days');
   INSERT INTO public.completion_review_policy (id) VALUES (true);
@@ -148,7 +149,7 @@ const refund = (jobId) => db.query(`INSERT INTO public.wallet_transactions (user
 /** Every notice about one job, oldest first, as [who, title, body, data]. */
 const names = { [POSTER]: 'poster', [HELPER]: 'helper', [READY]: 'helper', [NAMELESS]: 'poster' };
 async function heard(jobId, who) {
-  const all = (await rows(`SELECT * FROM public.notifications_outbox WHERE bounty_id = $1 ORDER BY created_at, title`, [jobId])).map((r) => ({
+  const all = (await rows(`SELECT * FROM public.notifications_outbox WHERE bounty_id = $1 ORDER BY seq`, [jobId])).map((r) => ({
     who: names[r.recipients[0]] ?? r.recipients[0], title: r.title, body: r.body, data: r.data }));
   return who ? all.filter((x) => x.who === who) : all;
 }
