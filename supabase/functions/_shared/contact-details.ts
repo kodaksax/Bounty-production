@@ -54,10 +54,12 @@ const NUMBER_WORDS: Record<string, string> = {
 const WEAK_NUMBER_WORDS = new Set(['for', 'ate', 'oh']);
 const SEPARATOR = /^[\s\-–—.,()/+*_|:]+$/;
 
+// `text` is already lower-cased, so a plain split removes the support address
+// without building a regular expression from a string.
 function stripOfficial(text: string): string {
-  const supportEmail = OFFICIAL_SUPPORT_EMAIL.replace(/[.]/g, '\\.');
   return text
-    .replace(new RegExp(supportEmail, 'gi'), ' ')
+    .split(OFFICIAL_SUPPORT_EMAIL)
+    .join(' ')
     .replace(/\+?1?[\s(.-]*949[\s).-]*370[\s.-]*0909/g, ' ');
 }
 

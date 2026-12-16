@@ -109,6 +109,8 @@ Deno.serve(async (req: Request) => {
       chatContact = await raiseChatContactAlerts(chatContactClient(supabaseAdmin));
       if ('error' in chatContact && chatContact.error) {
         console.error('[moderation-sweep] chat contact scan failed (non-fatal)', chatContact.error);
+        // The detail stays in the function log; the response only says it failed.
+        chatContact = { ...chatContact, error: 'failed (see function logs)' };
       }
     }
 
