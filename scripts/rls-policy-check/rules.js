@@ -25,6 +25,10 @@
  *       dangerous_grant:<table>:<role>:<priv>  TRUNCATE/TRIGGER/REFERENCES to
  *                                        anon/authenticated (TRUNCATE bypasses RLS)
  *
+ * Elevated functions (manifest.client_functions) work the other way round: the
+ * manifest lists every one the app's roles may call, and any other that is open
+ * is reported. See openFunctions().
+ *
  * File storage (manifest.storage) is checked separately, see analyzeStorage().
  * The policies there live in another schema and were made in the dashboard, so
  * until 2026-12 this check could not see that every chat photo, dispute file
@@ -208,10 +212,14 @@ function policyKey(p) {
  *   column_grants: [{ table_name, column_name, grantee, privilege_type }]
  *              column-level grants only (pg_attribute.attacl), not table-wide ones
  *   columns:   [{ table_name, column_name }]
- *   functions: [{ signature, grantees: string[] }]  (EXECUTE grantees)
+ *   functions: [{ signature, grantees: string[], elevated, checks_caller }]
+ *              grantees of EXECUTE; elevated: SECURITY DEFINER, not a trigger
+ *              function, not from an extension
  *   storage:   { buckets: [{ id, public }], policies: [same shape as above] }
  * @param {object} manifest  supabase/security/rls-manifest.json
- * @returns {{ errors: string[], warnings: string[], findings: string[] }}
+ * @returns {{ errors: string[], warnings: string[], findings: string[], openFunctions: string[] }}
+ *   openFunctions is kept apart from errors so the caller can decide how loud to
+ *   be: see check-rls-policies.js.
  */
 function analyze(snapshot, manifest) {
   const errors = [];
@@ -386,7 +394,60 @@ function analyze(snapshot, manifest) {
   errors.push(...storage.errors);
   warnings.push(...storage.warnings);
 
-  return { errors, warnings, findings: uniqueFindings };
+  return { errors, warnings, findings: uniqueFindings, openFunctions: openFunctions(snapshot.functions, manifest.client_functions) };
 }
 
-module.exports = { analyze, analyzeStorage, isSelfOnly, norm, normRoles, policyKey };
+/**
+ * Elevated functions the app's roles can call that the manifest doesn't list.
+ *
+ * Postgres lets everyone run a new function, and Supabase grants it to the
+ * app's roles on top, so every one that a migration forgets to close is an open
+ * door that skips row security (#1218). Listing the closed ones can't catch the
+ * next one. This lists the open ones instead.
+ *
+ * One that never looks at who is calling also needs a written reason, because
+ * row security will not stop it either.
+ */
+function openFunctions(functions, allowed) {
+  if (!allowed) return [];
+  const problems = [];
+  const reasons = allowed.no_caller_check || {};
+  for (const f of functions || []) {
+    if (!f.elevated) continue;
+    const open = CLIENT_ROLES.filter((role) => f.grantees.includes(role));
+    const unlisted = open.filter((role) => !(allowed[role] || []).includes(f.signature));
+    if (unlisted.length > 0) problems.push(`${f.signature} can be called by ${unlisted.join(' and ')} and is not listed`);
+    else if (open.length > 0 && !f.checks_caller && !reasons[f.signature]) {
+      problems.push(`${f.signature} is open to clients and never checks who is calling`);
+    }
+  }
+  return problems.sort();
+}
+
+/**
+ * What to print for a result, and which of it fails the run.
+ *
+ * Staging is where a pull request's migration is judged, so an unlisted open
+ * function fails there. On production it warns: one that only exists there
+ * should be looked at, not block an unrelated deploy.
+ *
+ * This repository is public and so are its CI logs. For production they never
+ * name a function that is open and shouldn't be.
+ */
+function report(result, { production = false, publicLog = false } = {}) {
+  const errors = [...result.errors];
+  const warnings = [...result.warnings];
+  const open = result.openFunctions || [];
+  if (!production) errors.push(...open.map((f) => `elevated function ${f}`));
+  else if (!publicLog) warnings.push(...open.map((f) => `elevated function ${f}`));
+  else if (open.length > 0) {
+    warnings.push(`${open.length} elevated function(s) open to clients and not in manifest.client_functions (not named in public logs: run this locally)`);
+  }
+  const hide = (line) =>
+    production && publicLog && /^function .+ is executable by /.test(line)
+      ? 'a server-only function is open to clients (not named in public logs: run this locally)'
+      : line;
+  return { errors: errors.map(hide), warnings };
+}
+
+module.exports = { analyze, analyzeStorage, isSelfOnly, norm, normRoles, openFunctions, policyKey, report };
