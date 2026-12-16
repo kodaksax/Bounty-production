@@ -9,6 +9,7 @@ import * as React from 'react'
 import { useMemo } from 'react'
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native'
 import type { MyJob } from '../../lib/my-jobs/types'
+import { useApplicationAlerts } from '../../lib/applications/application-alerts-context'
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext'
 import { FOCUS, type PosterPalette } from '../../lib/themes/poster-palette'
 import { JobThumb } from './job-bits'
@@ -34,13 +35,32 @@ export function otherJobsAttention(others: MyJob[]): { text: string; needsYou: b
   return { text: `${needing.length} need you`, needsYou: true }
 }
 
+/**
+ * People the poster hasn't looked at yet, on jobs other than the one showing.
+ * The My jobs badge counts them, so this says where they are even when
+ * something more urgent has the page.
+ */
+export function newApplicantsLine(others: MyJob[], newByBounty: ReadonlyMap<string, number>): string | null {
+  const jobs = others.filter((j) => j.side === 'posted' && (newByBounty.get(j.bountyId) ?? 0) > 0)
+  if (jobs.length === 0) return null
+  const people = jobs.reduce((sum, j) => sum + (newByBounty.get(j.bountyId) ?? 0), 0)
+  const who = `${people} new ${people === 1 ? 'applicant' : 'applicants'}`
+  return jobs.length === 1 ? `${who} on “${jobs[0].title}”` : `${who} on ${jobs.length} jobs`
+}
+
 export function OtherJobsBar({ others, waitingOffers, onSwitch }: OtherJobsBarProps) {
   const { theme } = useAppThemeContext()
   const p = theme.poster
   const s = useMemo(() => makeStyles(p), [p])
 
   const count = others.length
-  const attention = count > 0 ? otherJobsAttention(others) : { text: 'Waiting for an answer', needsYou: false }
+  const { newByBounty } = useApplicationAlerts()
+  const news = newApplicantsLine(others, newByBounty)
+  const attention = news
+    ? { text: news, needsYou: true }
+    : count > 0
+      ? otherJobsAttention(others)
+      : { text: 'Waiting for an answer', needsYou: false }
   // F.end: "2 other jobs · nothing needs you", with no second line.
   const heading =
     count > 0

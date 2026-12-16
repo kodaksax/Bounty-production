@@ -21,7 +21,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAppThemeContext } from "../../lib/themes/AppThemeContext";
 import type { AppTheme } from "../../lib/themes/types";
-import type { ScreenKey } from "./bottom-nav";
+import { myJobsTabLabel, type ScreenKey } from "./bottom-nav";
 import { withAlpha } from '../../lib/utils';
 
 /**
@@ -55,6 +55,8 @@ interface FloatingTabBarProps {
   showAdmin?: boolean;
   onBountyTabRepress?: () => void;
   unreadMessageCount?: number;
+  /** Applicants the poster hasn't looked at yet; shares the My jobs badge with unread messages. */
+  newApplicantCount?: number;
   /** A saved, unfinished post exists — dots the Post tab while it isn't the
    * active tab, so a poster who wandered off mid-post has a way back. */
   postDraftPending?: boolean;
@@ -148,6 +150,7 @@ export function FloatingTabBar({
   showAdmin = false,
   onBountyTabRepress,
   unreadMessageCount = 0,
+  newApplicantCount = 0,
   postDraftPending = false,
 }: FloatingTabBarProps) {
   const { theme } = useAppThemeContext();
@@ -164,10 +167,7 @@ export function FloatingTabBar({
         key: "messages",
         icon: "work",
         title: "My jobs",
-        label:
-          unreadMessageCount > 0
-            ? `My jobs, ${unreadMessageCount} unread message${unreadMessageCount === 1 ? "" : "s"}`
-            : "My jobs",
+        label: myJobsTabLabel(unreadMessageCount, newApplicantCount),
       },
       { key: "wallet", icon: "account-balance-wallet", title: "Wallet", label: "View wallet and transactions" },
       // Bounty's crosshair. Green only while Home is the current tab.
@@ -182,7 +182,7 @@ export function FloatingTabBar({
         ? { key: "admin", icon: "admin-panel-settings", title: "Admin", label: "Admin panel" }
         : { key: "profile", icon: "person", title: "Profile", label: "View and edit profile" },
     ],
-    [showAdmin, unreadMessageCount, postDraftPending]
+    [showAdmin, unreadMessageCount, newApplicantCount, postDraftPending]
   );
 
   const [moreOpen, setMoreOpen] = useState(false);
@@ -245,6 +245,7 @@ export function FloatingTabBar({
     [activeScreen, onNavigate, onBountyTabRepress, triggerHaptic]
   );
 
+  const myJobsBadge = unreadMessageCount + newApplicantCount;
   const isKnownTab = tabs.some(t => t.key === activeKey);
 
   return (
@@ -304,10 +305,10 @@ export function FloatingTabBar({
                     size={ICON_SIZE}
                     color={active ? s.activeIcon.color : s.label.color}
                   />
-                  {tab.key === "messages" && unreadMessageCount > 0 && (
-                    <View style={s.badge}>
+                  {tab.key === "messages" && myJobsBadge > 0 && (
+                    <View style={s.badge} testID="my-jobs-badge">
                       <Text style={s.badgeText} maxFontSizeMultiplier={1}>
-                        {unreadMessageCount > 99 ? "99+" : unreadMessageCount}
+                        {myJobsBadge > 99 ? "99+" : myJobsBadge}
                       </Text>
                     </View>
                   )}

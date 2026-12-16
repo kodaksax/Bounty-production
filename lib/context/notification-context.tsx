@@ -11,6 +11,7 @@ import {
     useState,
 } from 'react';
 import { AppState, AppStateStatus } from 'react-native';
+import { markAnnounced, requestApplicationCheck } from '../applications/application-alert-store';
 import { capture as posthogCapture } from '../posthog';
 import { categoryForNotificationType } from '../config/notification-taxonomy';
 import { getNotificationBountyId, resolveNotificationDeepLink } from '../services/notification-deep-links';
@@ -132,6 +133,10 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
       const data = response.notification.request.content.data || {};
       const type = data.type || 'update';
       const action = resolveNotificationDeepLink({ type, data });
+      // They are on their way to it; a banner would say it again.
+      if ((type === 'application' || type === 'acceptance') && data.requestId) {
+        markAnnounced([String(data.requestId)]);
+      }
 
       // `surface` distinguishes a live tap (foreground/background) from the
       // app being launched by a notification, matching the `surface` values
@@ -275,6 +280,9 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
         // Refresh notifications list
         fetchNotifications();
         refreshUnreadCount();
+        // The system banner is held back for these (notification-service), so
+        // make sure the in-app one runs even if Realtime is down.
+        if (type === 'application' || type === 'acceptance') requestApplicationCheck();
       },
       // On notification tapped
       handleNotificationTap

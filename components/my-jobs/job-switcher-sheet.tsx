@@ -13,6 +13,7 @@ import { StyleSheet, Text, TouchableOpacity, View } from 'react-native'
 import type { ManageAction } from '../../lib/my-jobs/manage-actions'
 import { getJobManageActions } from '../../lib/my-jobs/manage-actions'
 import type { MyJob } from '../../lib/my-jobs/types'
+import { useApplicationAlerts } from '../../lib/applications/application-alerts-context'
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext'
 import { FOCUS } from '../../lib/themes/poster-palette'
 import type { AppTheme } from '../../lib/themes/types'
@@ -49,6 +50,7 @@ export function JobSwitcherSheet({
 }: JobSwitcherSheetProps) {
   const { theme } = useAppThemeContext()
   const s = useMemo(() => makeStyles(theme), [theme])
+  const { newByBounty } = useApplicationAlerts()
   const [menuKey, setMenuKey] = useState<string | null>(null)
   const [finishedOpen, setFinishedOpen] = useState(false)
 
@@ -61,6 +63,7 @@ export function JobSwitcherSheet({
     const showing = job.key === showingKey
     const actions = getJobManageActions(job)
     const menuOpen = menuKey === job.key
+    const newPeople = job.side === 'posted' ? newByBounty.get(job.bountyId) ?? 0 : 0
     return (
       <View key={job.key} style={[s.row, showing && s.rowShowing]} testID={`switcher-row-${job.key}`}>
         <View style={s.rowMain}>
@@ -70,16 +73,23 @@ export function JobSwitcherSheet({
             onLongPress={actions.length > 0 ? () => setMenuKey(job.key) : undefined}
             accessibilityRole="button"
             accessibilityState={{ selected: showing }}
-            accessibilityLabel={`${job.title}. ${job.status.text}${job.needsYou ? '. Needs you' : ''}${showing ? '. Showing' : ''}`}
+            accessibilityLabel={`${job.title}. ${job.status.text}${newPeople > 0 ? `, ${newPeople} new` : ''}${job.needsYou ? '. Needs you' : ''}${showing ? '. Showing' : ''}`}
           >
             <JobThumb coverUri={job.coverUri} icon={job.icon} size={50} />
             <View style={{ flex: 1 }}>
               <Text style={s.rowTitle} numberOfLines={2}>
                 {job.title}
               </Text>
-              <Text style={s.rowStatus} numberOfLines={1}>
-                {job.status.text}
-              </Text>
+              <View style={s.statusRow}>
+                <Text style={s.rowStatus} numberOfLines={1}>
+                  {job.status.text}
+                </Text>
+                {newPeople > 0 ? (
+                  <View style={s.newPill}>
+                    <Text style={s.newPillText}>{`${newPeople} new`}</Text>
+                  </View>
+                ) : null}
+              </View>
               {job.needsYou ? <NeedsYouMarker compact /> : null}
             </View>
             {showing ? (
@@ -183,7 +193,10 @@ function makeStyles(t: AppTheme) {
     rowMain: { flexDirection: 'row', alignItems: 'center' },
     rowTap: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 10, paddingHorizontal: 14, minHeight: FOCUS.selrowMin },
     rowTitle: { color: t.poster.ink, fontSize: 17, fontWeight: '700', lineHeight: 22 },
-    rowStatus: { color: t.poster.ink2, fontSize: 15, marginTop: 3 },
+    statusRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 3 },
+    rowStatus: { flexShrink: 1, color: t.poster.ink2, fontSize: 15 },
+    newPill: { borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2, backgroundColor: t.primary },
+    newPillText: { color: t.onPrimary, fontSize: 12, fontWeight: '800' },
     showing: { flexDirection: 'row', alignItems: 'center', gap: 2 },
     showingText: { color: t.poster.gt, fontSize: 14, fontWeight: '800' },
     more: { width: 44, minHeight: 44, alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center' },

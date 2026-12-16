@@ -24,6 +24,9 @@ import { SIZING, SPACING } from '../lib/constants/accessibility';
 import { storage } from '../lib/storage';
 import { useAppThemeContext } from '../lib/themes/AppThemeContext';
 import type { AppTheme } from '../lib/themes/types';
+import { useAccessibleAnimation } from '../hooks/use-accessible-animation';
+import { useApplicationAlerts } from '../lib/applications/application-alerts-context';
+import { ChangeFade, LiveCard, liveCue, type LiveCue } from './ui/live-motion';
 import { useTabPager } from './ui/tab-pager';
 
 // Where the viewer's own bounty sits in its lifecycle, as the poster sees it.
@@ -190,6 +193,7 @@ export function MyBountyProgressCarousel({
   topInset = 0,
 }: CarouselProps) {
   const { palette, styles } = useCardStyles();
+  const { applicantsByBounty, newByBounty } = useApplicationAlerts();
   // Off the top of the display, not just the container: the cards start
   // `topInset` below it.
   const offscreenExtra = OFFSCREEN_EXTRA + topInset;
@@ -426,6 +430,8 @@ export function MyBountyProgressCarousel({
                     <MyBountyProgressBanner
                       bounty={item.bounty}
                       stage={item.stage}
+                      applicants={applicantsByBounty.get(String(item.bounty.id)) ?? 0}
+                      newApplicants={newByBounty.get(String(item.bounty.id)) ?? 0}
                       position={items.length > 1 ? { index: i, total: items.length } : undefined}
                       onPress={() => onPressItem(item.bounty)}
                       onHide={stash}
@@ -444,6 +450,10 @@ export function MyBountyProgressCarousel({
 type Props = {
   bounty: Pick<Bounty, 'id' | 'title' | 'amount' | 'is_for_honor'>;
   stage: BountyProgressStage;
+  /** People waiting for an answer, while the bounty is open. */
+  applicants?: number;
+  /** Of those, the ones the poster hasn't looked at yet. */
+  newApplicants?: number;
   /** Set when shown in a carousel of several, for the screen-reader label. */
   position?: { index: number; total: number };
   onPress: () => void;
@@ -451,7 +461,23 @@ type Props = {
   onHide?: () => void;
 };
 
-export function MyBountyProgressBanner({ bounty, stage, position, onPress, onHide }: Props) {
+/** The card's main line. Applicants are the news on an open bounty. */
+export function progressHeadline(stage: BountyProgressStage, applicants: number): string {
+  if (stage === 'open' && applicants > 0) {
+    return applicants === 1 ? '1 person wants to help' : `${applicants} people want to help`;
+  }
+  return STAGES.find(st => st.key === stage)?.headline ?? STAGES[0].headline;
+}
+
+export function MyBountyProgressBanner({
+  bounty,
+  stage,
+  applicants = 0,
+  newApplicants = 0,
+  position,
+  onPress,
+  onHide,
+}: Props) {
   // The progress line follows the app theme's brand color.
   const { theme, palette, styles } = useCardStyles();
   const index = Math.max(
@@ -461,8 +487,21 @@ export function MyBountyProgressBanner({ bounty, stage, position, onPress, onHid
   const current = STAGES[index];
   const fillPct = (index / (STAGES.length - 1)) * 100;
   const reward = bounty.is_for_honor ? 'For honor' : `$${Number(bounty.amount || 0)}`;
+  const headline = progressHeadline(stage, applicants);
+  const fresh = stage === 'open' ? newApplicants : 0;
+  const { prefersReducedMotion } = useAccessibleAnimation();
+
+  // Someone applied while the card was up: the board's live accent, once.
+  const [cue, setCue] = useState<LiveCue | undefined>(undefined);
+  const countRef = useRef(newApplicants);
+  useEffect(() => {
+    const grew = newApplicants > countRef.current;
+    countRef.current = newApplicants;
+    if (grew) setCue(liveCue('updated'));
+  }, [newApplicants]);
 
   return (
+    <LiveCard cue={cue} reduceMotion={prefersReducedMotion} accentStyle={styles.accent}>
     <TouchableOpacity
       style={styles.card}
       activeOpacity={0.85}
@@ -471,8 +510,8 @@ export function MyBountyProgressBanner({ bounty, stage, position, onPress, onHid
       accessibilityLabel={`${
         position ? `Bounty ${position.index + 1} of ${position.total}. ` : ''
       }Your bounty ${bounty.title}: ${current.label}, step ${index + 1} of ${STAGES.length}. ${
-        current.headline
-      }.`}
+        headline
+      }${fresh > 0 ? `, ${fresh} new` : ''}.`}
       accessibilityHint={
         position
           ? 'Opens the bounty. Swipe left or right for your other bounties.'
@@ -490,9 +529,18 @@ export function MyBountyProgressBanner({ bounty, stage, position, onPress, onHid
       <BlurView pointerEvents="none" intensity={40} tint={palette.blurTint} style={StyleSheet.absoluteFill} />
       <View style={styles.headerRow}>
         <View style={styles.headerText}>
-          <Text style={styles.headline} numberOfLines={1}>
-            {current.headline}
-          </Text>
+          <ChangeFade value={`${headline}|${fresh}`} style={styles.headlineRow}>
+            <Text style={[styles.headline, styles.headlineShrink]} numberOfLines={1}>
+              {headline}
+            </Text>
+            {fresh > 0 ? (
+              <View style={[styles.newPill, { backgroundColor: theme.primary }]}>
+                <Text style={styles.newPillText} testID="progress-new-applicants">
+                  {`${fresh} new`}
+                </Text>
+              </View>
+            ) : null}
+          </ChangeFade>
           <Text style={styles.subtitle} numberOfLines={1}>
             {bounty.title}
           </Text>
@@ -554,6 +602,7 @@ export function MyBountyProgressBanner({ bounty, stage, position, onPress, onHid
       {/* Grab handle: says "this can be swiped away" the way a sheet's does. */}
       {onHide && <View style={styles.grabber} />}
     </TouchableOpacity>
+    </LiveCard>
   );
 }
 
@@ -749,6 +798,17 @@ function makeStyles(p: CardPalette) {
     pageDotActive: {
       width: 14,
       backgroundColor: p.strong,
+    },
+
+    headlineRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    headlineShrink: { flexShrink: 1 },
+    newPill: { borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2 },
+    newPillText: { color: '#ffffff', fontSize: 12, fontWeight: '800' },
+    // Laid over the card, so it takes the card's own inset and corners.
+    accent: {
+      left: SPACING.SCREEN_HORIZONTAL,
+      right: SPACING.SCREEN_HORIZONTAL,
+      borderRadius: 24,
     },
 
     card: {

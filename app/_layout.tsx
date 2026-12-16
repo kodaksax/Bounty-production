@@ -1,6 +1,7 @@
 // First, so the duplicate-navigation guard is on the shared router before any
 // screen can navigate (lib/navigation/navigation-guard.ts).
 import '../lib/navigation/install-navigation-guard';
+import { ApplicationAlertBanner } from '../components/applications/application-alert-banner';
 import { AppToastHost } from '../components/ui/app-toast';
 import { AppVersionGate } from '../components/app-version/app-version-gate';
 import { LaunchRouteReporter } from '../components/launch/launch-route-reporter';
@@ -40,6 +41,7 @@ import { AppThemeProvider, useAppThemeContext } from '../lib/themes/AppThemeCont
 import { applyGlobalFont } from '../lib/themes/applyGlobalFont';
 import { WalletProvider } from '../lib/wallet-context';
 import { AppRuntimeProvider } from '../providers/app-runtime-provider';
+import { ApplicationAlertsProvider } from '../providers/application-alerts-provider';
 import AuthProvider from '../providers/auth-provider';
 import { NetworkProvider } from '../providers/network-provider';
 import { RuntimeReporters } from '../providers/runtime-reporters';
@@ -236,6 +238,7 @@ const LayoutContent = () => {
                     <NotificationProvider>
                       <WebSocketProvider>
                         <RuntimeReporters />
+                        <ApplicationAlertsProvider>
                           <ProfileImageViewerProvider>
                             <View style={styles.inner}>
                               <Stack screenOptions={rootScreenOptions} screenLayout={rootScreenLayout}>
@@ -243,9 +246,11 @@ const LayoutContent = () => {
                                 <Stack.Screen name="tabs" options={tabsScreenOptions} />
                                 <Stack.Screen name="onboarding" options={handOverOptions} />
                               </Stack>
+                              <ApplicationAlertBanner />
                               <AppToastHost />
                             </View>
                           </ProfileImageViewerProvider>
+                        </ApplicationAlertsProvider>
                       </WebSocketProvider>
                     </NotificationProvider>
                   </WalletProvider>
