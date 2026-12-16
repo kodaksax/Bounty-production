@@ -136,13 +136,6 @@ export const NotificationsCenterScreen: React.FC<NotificationsCenterScreenProps>
                   />
                 );
               })}
-              <SettingsRow
-                icon="sms"
-                label="SMS"
-                description="Coming soon"
-                disabled
-                right={<Switch {...switchProps(false, () => {}, 'SMS notifications (coming soon)', true)} />}
-              />
             </SettingsSection>
           ))}
         </ScrollView>
