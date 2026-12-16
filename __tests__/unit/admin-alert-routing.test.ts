@@ -45,7 +45,7 @@ describe('moderation alerts are delivered like a page', () => {
 describe('one email per alert', () => {
   test('process-notification skips its fan-out when fn_notify_admins already emailed', () => {
     expect(processNotification).toMatch(/const emailDispatched = outboxData\.emailDispatched === true/);
-    expect(processNotification).toMatch(/if \(!emailFallback && !emailDispatched && emailRecipients\.length > 0\)/);
+    expect(processNotification).toMatch(/if \(!emailFallback && !messageEmail && !emailDispatched && emailRecipients\.length > 0\)/);
   });
 
   test('direct email attempts are reconciled before confirmed failures are retried', () => {

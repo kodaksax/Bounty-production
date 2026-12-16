@@ -1,24 +1,28 @@
 import { isTargetingOutbox, processTargetingOutbox } from '../../supabase/functions/process-notification/targeting-delivery'
 import { extractInvalidTokens } from '../../supabase/functions/process-notification/push-receipts'
 
-function fixture() {
+/** The same devices for every helper, as push_tokens rows. */
+const devices = (hunters: string[], ...tokens: string[]) =>
+  hunters.flatMap(profile_id => tokens.map(token => ({ profile_id, token })))
+
+function fixture(hunters: string[] = ['hunter-a', 'hunter-b']) {
   const row = { id: 'outbox', title: 'Nearby', body: 'New work', data: {
     type: 'bounty_nearby', targeting_version: 1, bountyId: 'bounty', stage: 1,
   } }
   const states = new Map<string, { state: string; claim?: string }>()
-  for (const hunter of ['hunter-a', 'hunter-b']) {
+  for (const hunter of hunters) {
     for (const channel of ['push', 'in_app', 'email']) states.set(`${hunter}:${channel}`, { state: 'pending' })
   }
   const tables: Record<string, any> = {
     bounties: { id: 'bounty', status: 'open', is_test: false, poster_id: 'poster' },
-    profiles: ['hunter-a', 'hunter-b'].map(id => ({
+    profiles: hunters.map(id => ({
       id, account_status: 'active', deleted_at: null, quiet_hours_start: null, quiet_hours_end: null,
     })),
-    notification_channel_preferences: ['hunter-a', 'hunter-b'].map(user_id => ({ user_id, channel: 'email', enabled: false })),
+    notification_channel_preferences: hunters.map(user_id => ({ user_id, channel: 'email', enabled: false })),
     bounty_requests: [],
     bounty_requirements: [],
     hunter_capabilities: [],
-    push_tokens: [{ token: 'ExpoPushToken[one]' }],
+    push_tokens: devices(hunters, 'ExpoPushToken[one]'),
   }
   const insert = jest.fn(async () => ({ error: null }))
   const prune = jest.fn()
@@ -31,8 +35,11 @@ function fixture() {
   let allowed = true
   let quiet = false
   let qualificationMatchingEnabled = false
+  const reads: string[] = []
+  let now = 0
   const admin = {
     from(table: string) {
+      reads.push(table)
       const query: any = {
         select: () => query, eq: () => query, in: () => query,
         maybeSingle: async () => ({ data: tables[table], error: errors[table] ?? null }),
@@ -82,7 +89,7 @@ function fixture() {
   } as Response))
   let claim = 0
   const run = () => processTargetingOutbox({
-    admin, row, recipients: ['hunter-a', 'hunter-b', 'hunter-a'],
+    admin, row, recipients: [...hunters, hunters[0]], now: () => now,
     supabaseUrl: 'https://example.invalid', serviceRoleKey: 'test-only',
     fetcher, newClaimId: () => String(++claim), isValidToken: token => typeof token === 'string',
     isQuiet: () => quiet,
@@ -93,7 +100,8 @@ function fixture() {
   const finish = (attemptId: string) => admin.rpc('fn_finish_bounty_targeting_outbox', {
     p_outbox_id: row.id, p_attempt_id: attemptId,
   })
-  return { run, states, tables, errors, fetcher, insert, admin, prune, events,
+  return { run, states, tables, errors, fetcher, insert, admin, prune, events, reads,
+    setNow: (value: number) => { now = value },
     attemptIds, finish, getFinishCount: () => finishCount, getOutboxStatus: () => outboxStatus,
     setAllowed: (value: boolean) => { allowed = value },
     setQuiet: (value: boolean) => { quiet = value },
@@ -199,7 +207,7 @@ describe('new bounty-nearby durable delivery claims', () => {
 
   it('never retries acknowledged recipients when another device ticket was rejected', async () => {
     const f = fixture()
-    f.tables.push_tokens = [{ token: 'ExpoPushToken[one]' }, { token: 'ExpoPushToken[two]' }]
+    f.tables.push_tokens = devices(['hunter-a', 'hunter-b'], 'ExpoPushToken[one]', 'ExpoPushToken[two]')
     f.fetcher.mockResolvedValue({
       ok: true,
       json: async () => ({ data: [{ status: 'ok', id: 'accepted-device' }, { status: 'error' }] }),
@@ -363,7 +371,7 @@ describe('new bounty-nearby durable delivery claims', () => {
 
   it('prunes only permanently invalid tokens using the existing ticket classifier', async () => {
     const f = fixture()
-    f.tables.push_tokens = [{ token: 'ExpoPushToken[dead]' }, { token: 'ExpoPushToken[healthy]' }]
+    f.tables.push_tokens = devices(['hunter-a', 'hunter-b'], 'ExpoPushToken[dead]', 'ExpoPushToken[healthy]')
     f.fetcher.mockResolvedValue({
       ok: true,
       json: async () => ({ data: [
@@ -386,5 +394,70 @@ describe('new bounty-nearby durable delivery claims', () => {
     const count = f.events.length
     await f.run()
     expect(f.events).toHaveLength(count)
+  })
+
+  // #1194: told one after another, a list of thirty outlived the worker.
+  describe('a job with many helpers nearby', () => {
+    const thirty = Array.from({ length: 30 }, (_, i) => `helper-${String(i).padStart(2, '0')}`)
+    const stateOf = (f: ReturnType<typeof fixture>, channel: string) =>
+      thirty.map(id => f.states.get(`${id}:${channel}`)?.state)
+    const sent = { ok: true, json: async () => ({ data: [{ status: 'ok', id: 'ticket' }] }) } as Response
+
+    it('tells several at once, each exactly once, and reads their devices together', async () => {
+      const f = fixture(thirty)
+      let inHand = 0
+      let most = 0
+      (f.fetcher as any).mockImplementation(async () => {
+        most = Math.max(most, ++inHand)
+        await new Promise(resolve => setTimeout(resolve, 2))
+        inHand--
+        return sent
+      })
+      expect(await f.run()).toEqual({ ok: true, acceptedPushRecipients: 30 })
+      expect(f.fetcher).toHaveBeenCalledTimes(30)
+      expect(f.insert).toHaveBeenCalledTimes(30)
+      expect(most).toBeGreaterThan(1)
+      expect(most).toBeLessThanOrEqual(6)
+      expect(f.reads.filter(table => table === 'push_tokens')).toHaveLength(1)
+    })
+
+    it('runs out of time without cutting anyone off, and the next pass tells only the rest', async () => {
+      const f = fixture(thirty)
+      f.fetcher.mockImplementation(async () => {
+        if (f.fetcher.mock.calls.length === 10) f.setNow(100_000)
+        return sent
+      })
+      expect((await f.run()).ok).toBe(false)
+      const first = f.fetcher.mock.calls.length
+      expect(first).toBeGreaterThanOrEqual(10)
+      expect(first).toBeLessThan(30)
+      // Nobody is left half told, and it didn't use up one of the row's attempts.
+      expect(new Set(stateOf(f, 'push'))).toEqual(new Set(['accepted', 'pending']))
+      expect(f.getFinishCount()).toBe(0)
+      expect(f.getOutboxStatus()).toBe('pending')
+
+      f.fetcher.mockImplementation(async () => sent)
+      expect((await f.run()).ok).toBe(true)
+      expect(f.fetcher).toHaveBeenCalledTimes(30)
+      expect(f.insert).toHaveBeenCalledTimes(30)
+      expect(new Set(stateOf(f, 'push'))).toEqual(new Set(['accepted']))
+    })
+
+    it('a failure for one person lets those in hand finish before the pass stops', async () => {
+      const f = fixture(thirty)
+      const rpc = (f.admin.rpc as any).getMockImplementation()!;
+      (f.admin.rpc as any).mockImplementation(async (name: string, args: any) =>
+        name === 'fn_claim_bounty_targeting_delivery' && args.p_hunter_id === 'helper-03' && args.p_channel === 'push'
+          ? { data: null, error: { message: 'connection lost' } }
+          : rpc(name, args))
+      await expect(f.run()).rejects.toThrow('Targeting channel claim failed')
+      const states = [...f.states.values()].map(entry => entry.state)
+      expect(states).not.toContain('processing')
+      expect(states).toContain('pending')
+
+      (f.admin.rpc as any).mockImplementation(rpc)
+      expect((await f.run()).ok).toBe(true)
+      expect(f.fetcher).toHaveBeenCalledTimes(30)
+    })
   })
 })

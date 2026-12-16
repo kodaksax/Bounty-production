@@ -28,6 +28,14 @@ import {
   type LegacyNotificationPreferences,
 } from './email-fallback.ts'
 import {
+  countUnread,
+  isNotDueYet,
+  isWaitingMessageEmail,
+  queueMessageEmail,
+  quietMinutesLeft,
+  sendWaitingMessageEmail,
+} from './message-email.ts'
+import {
   groupKey,
   groupVerdict,
   parseReceipts,
@@ -368,7 +376,8 @@ function sanitizeUuid(value: unknown): string {
 // not deliver, learned ~15 minutes later). Both claim the same
 // notification_email_fallbacks key, so one application is emailed once.
 // ---------------------------------------------------------------------------
-type FallbackResult = 'sent' | 'already_emailed' | 'opted_out' | 'no_provider' | 'failed' | 'no_bounty'
+// 'queued': a message's email is on the clock (message-email.ts).
+type FallbackResult = 'sent' | 'already_emailed' | 'opted_out' | 'no_provider' | 'failed' | 'no_bounty' | 'queued'
 
 interface FallbackContext {
   bountyId: string | null
@@ -416,6 +425,30 @@ async function loadLegacyOptOut(admin: SupabaseClient, notificationType: string,
     console.error('[process-notification] legacy preference lookup failed (continuing with defaults)', e)
   }
   return optedOut
+}
+
+/**
+ * Asks send-notification-email for one email. It answers 200 with per-send
+ * counts, so a 200 alone is not delivery.
+ */
+async function requestEmail(
+  env: { supabaseUrl: string; serviceRoleKey: string },
+  payload: { userId: string; category: Category; type: string; title: string; body: string; data: Record<string, unknown> }
+): Promise<{ result: 'sent' | 'no_provider' | 'failed'; error: string | null }> {
+  const { userId, ...email } = payload
+  try {
+    const resp = await fetch(`${env.supabaseUrl}/functions/v1/send-notification-email`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${env.serviceRoleKey}` },
+      body: JSON.stringify({ userIds: [userId], ...email }),
+    })
+    const json = (await resp.json().catch(() => null)) as { sent?: number; providerConfigured?: boolean; error?: string } | null
+    if (resp.ok && json && typeof json.sent === 'number' && json.sent > 0) return { result: 'sent', error: null }
+    if (json && json.providerConfigured === false) return { result: 'no_provider', error: null }
+    return { result: 'failed', error: truncateMessage(json?.error ?? `http_${resp.status}`) }
+  } catch (e) {
+    return { result: 'failed', error: truncateMessage(e) }
+  }
 }
 
 /**
@@ -488,47 +521,29 @@ async function sendFallbackEmail(
     data: outboxData,
     replyHandled: replyTo !== null,
   })
-  let result: FallbackResult = 'failed'
-  let emailError: string | null = null
-  try {
-    const resp = await fetch(`${env.supabaseUrl}/functions/v1/send-notification-email`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${env.serviceRoleKey}` },
-      body: JSON.stringify({
-        userIds: [userId],
-        category,
-        type: notificationType,
-        title: emailTitle,
-        body: emailBody,
-        data: {
-          ...emailDataWithoutAppLinks(outboxData),
-          ...(posterFallback
-            ? {
-                ctaUrl: webManageLink(WEB_MANAGE_BASE, {
-                  bountyId,
-                  requestId: linkRequestId,
-                  view: linkRequestId ? 'applicant' : 'bounty',
-                  campaign: 'applicant_review',
-                }),
-                ctaLabel: applicantCount === 1 ? 'Review applicant' : `Review ${applicantCount} applicants`,
-                helpUrl: webManageLink(WEB_MANAGE_BASE, { bountyId, view: 'help', campaign: 'applicant_review' }),
-                ...(replyTo ? { replyTo } : {}),
-              }
-            : {}),
-        },
-      }),
-    })
-    const json = (await resp.json().catch(() => null)) as { sent?: number; providerConfigured?: boolean; error?: string } | null
-    if (resp.ok && json && typeof json.sent === 'number' && json.sent > 0) {
-      result = 'sent'
-    } else if (json && json.providerConfigured === false) {
-      result = 'no_provider'
-    } else {
-      emailError = truncateMessage(json?.error ?? `http_${resp.status}`)
-    }
-  } catch (e) {
-    emailError = truncateMessage(e)
-  }
+  const { result, error: emailError } = await requestEmail(env, {
+    userId,
+    category,
+    type: notificationType,
+    title: emailTitle,
+    body: emailBody,
+    data: {
+      ...emailDataWithoutAppLinks(outboxData),
+      ...(posterFallback
+        ? {
+            ctaUrl: webManageLink(WEB_MANAGE_BASE, {
+              bountyId,
+              requestId: linkRequestId,
+              view: linkRequestId ? 'applicant' : 'bounty',
+              campaign: 'applicant_review',
+            }),
+            ctaLabel: applicantCount === 1 ? 'Review applicant' : `Review ${applicantCount} applicants`,
+            helpUrl: webManageLink(WEB_MANAGE_BASE, { bountyId, view: 'help', campaign: 'applicant_review' }),
+            ...(replyTo ? { replyTo } : {}),
+          }
+        : {}),
+    },
+  })
 
   if (result !== 'sent') {
     // Release the claim so a later notification for the same
@@ -678,9 +693,12 @@ async function checkPushReceipts(
   }
 
   const posthogEvents: Array<{ event: string; distinct_id: string; properties?: Record<string, unknown> }> = []
-  const outboxCache = new Map<string, { data: Record<string, unknown>; ctx: FallbackContext } | null>()
+  const outboxCache = new Map<
+    string,
+    { data: Record<string, unknown>; ctx: FallbackContext; row: { title?: string; body?: string; bounty_id?: string | null } } | null
+  >()
   const emailPrefCache = new Map<string, Map<string, boolean>>()
-  const summary = { groupsFailed: 0, emailsSent: 0, alreadyEmailed: 0, optedOut: 0, notSent: 0 }
+  const summary = { groupsFailed: 0, emailsSent: 0, emailsQueued: 0, alreadyEmailed: 0, optedOut: 0, notSent: 0 }
 
   for (const seed of touched.values()) {
     const { data: groupData } = await admin
@@ -702,11 +720,11 @@ async function checkPushReceipts(
 
     let cached = outboxCache.get(outboxId)
     if (cached === undefined) {
-      const { data: outboxRow } = await admin.from('notifications_outbox').select('data').eq('id', outboxId).maybeSingle()
+      const { data: outboxRow } = await admin.from('notifications_outbox').select('title, body, bounty_id, data').eq('id', outboxId).maybeSingle()
       if (outboxRow) {
         const raw = (outboxRow as { data?: unknown }).data
         const data = normalizeDataKeys(raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {})
-        cached = { data, ctx: await loadFallbackContext(admin, notificationType, data) }
+        cached = { data, ctx: await loadFallbackContext(admin, notificationType, data), row: outboxRow as { title?: string; body?: string; bounty_id?: string | null } }
       } else {
         cached = null
       }
@@ -715,7 +733,7 @@ async function checkPushReceipts(
 
     let fallbackResult: FallbackResult | 'no_outbox' = 'no_outbox'
     let deliveryError: Record<string, unknown> | null = null
-    if (cached && isEmailFallbackType(notificationType)) {
+    if (cached && (isEmailFallbackType(notificationType) || notificationType === 'message')) {
       const category = categoryForType(notificationType)
 
       let emailPrefs = emailPrefCache.get(category)
@@ -742,6 +760,10 @@ async function checkPushReceipts(
       const legacy = await loadLegacyOptOut(admin, notificationType, [userId])
       if (!isChannelEnabled(emailPrefs, userId, 'email', category) || legacy.has(userId)) {
         fallbackResult = 'opted_out'
+      } else if (notificationType === 'message') {
+        fallbackResult = await queueMessageEmail(admin, {
+          row: cached.row, data: cached.data, userId, pushReason: RECEIPT_FAILURE_REASON, quietMinutesLeft: 0, now: new Date(),
+        })
       } else {
         const sent = await sendFallbackEmail(
           admin,
@@ -803,6 +825,9 @@ async function checkPushReceipts(
           provider_error_message: message,
         },
       })
+    } else if (fallbackResult === 'queued') {
+      // Reported when the waiting email is sent or turns out not to be needed.
+      summary.emailsQueued++
     } else if (fallbackResult === 'already_emailed') {
       summary.alreadyEmailed++
     } else if (!(transient && retriedGroups.has(groupKey(outboxId, userId)))) {
@@ -836,6 +861,75 @@ async function checkPushReceipts(
     chunkFailures,
     ...summary,
   }
+}
+
+/** Sends (or drops, or puts back) one waiting message email. The row is claimed. */
+async function deliverWaitingMessageEmail(
+  admin: SupabaseClient,
+  env: { supabaseUrl: string; serviceRoleKey: string },
+  // deno-lint-ignore no-explicit-any
+  row: any,
+  data: Record<string, unknown>,
+  userId: string
+): Promise<Record<string, unknown>> {
+  const finish = (values: Record<string, unknown>) =>
+    admin.from('notifications_outbox').update(values).eq('id', row.id).eq('status', 'processing')
+
+  // They may have switched message emails off while it waited.
+  const { data: pref } = await admin
+    .from('notification_channel_preferences')
+    .select('enabled')
+    .eq('user_id', userId).eq('category', 'messages').eq('channel', 'email')
+    .maybeSingle()
+  const outcome = (pref as { enabled?: boolean } | null)?.enabled === false
+    ? { result: 'opted_out' as const }
+    : await sendWaitingMessageEmail(admin, {
+        row, data, userId, now: new Date(),
+        send: ({ title, body }) => requestEmail(env, {
+          userId, category: 'messages', type: 'message', title, body, data: emailDataWithoutAppLinks(data),
+        }),
+      })
+
+  if (outcome.result === 'later') {
+    await finish({ status: 'pending', scheduled_at: outcome.at, data: { ...data, notBefore: outcome.at } })
+    return { ok: true, email: 'later' }
+  }
+  const attempts = (row.attempts || 0) + 1
+  const properties = {
+    notification_type: 'message',
+    category: 'messages',
+    bounty_id: data.bountyId ?? null,
+    push_failure_reason: data.pushReason ?? null,
+  }
+  if (outcome.result === 'failed' || outcome.result === 'no_provider') {
+    // The drain retries a failed row up to five times. No provider is a
+    // setting, not an outage, so that one is recorded and left.
+    const retry = outcome.result === 'failed' && attempts < 5
+    await finish({
+      status: outcome.result === 'failed' ? 'failed' : 'sent',
+      attempts,
+      last_error: outcome.error,
+      delivery_errors: [{ user_id: userId, channel: 'email', reason: `message_email_${outcome.result}`, code: null, message: outcome.error }],
+    })
+    if (!retry) {
+      schedulePostHogCapture([{
+        event: 'notification_failed',
+        distinct_id: userId,
+        properties: { ...properties, reason: `message_email_${outcome.result}`, provider_error_message: outcome.error },
+      }])
+    }
+    return { ok: outcome.result !== 'failed', email: outcome.result }
+  }
+  await finish({ status: 'sent', attempts })
+  if (outcome.result === 'sent' || outcome.result === 'read') {
+    const via = outcome.result === 'sent' ? 'email' : 'in_app'
+    schedulePostHogCapture([{
+      event: 'notification_sent',
+      distinct_id: userId,
+      properties: { ...properties, channel: via, notification_delivered_via: via },
+    }])
+  }
+  return { ok: true, email: outcome.result }
 }
 
 Deno.serve(async (req: Request) => {
@@ -922,6 +1016,10 @@ Deno.serve(async (req: Request) => {
     }
 
     const recipients = normalizeRecipients(rows.recipients)
+    // Not due: left pending for the drain, which sends it when it is.
+    if (isNotDueYet((rows.data ?? {}) as Record<string, unknown>, new Date())) {
+      return jsonResponse({ message: 'Not due yet' })
+    }
     targetingOutbox = isTargetingOutbox(rows)
     if (targetingOutbox) {
       const events: { event: string; distinct_id: string; properties: Record<string, unknown> }[] = []
@@ -950,6 +1048,13 @@ Deno.serve(async (req: Request) => {
     }
     if (!claimed) return jsonResponse({ message: 'Already claimed or not ready' })
 
+    // Another message may have joined this row between reading it and claiming
+    // it (enqueue_bundled_notification merges into a pending row). It is ours
+    // now, so nothing more can; say the newest.
+    const { data: latest } = await supabaseAdmin
+      .from('notifications_outbox').select('title, body, data, count').eq('id', id).maybeSingle()
+    if (latest) Object.assign(rows, latest)
+
     if (recipients.length === 0) {
       // Mark as sent to avoid reprocessing
       await supabaseAdmin.from('notifications_outbox').update({ status: 'sent' }).eq('id', id).eq('status', 'processing')
@@ -970,6 +1075,21 @@ Deno.serve(async (req: Request) => {
     // this outbox row exists purely to trigger push/email fan-out without
     // creating a duplicate bell entry.
     const skipInApp = outboxData.skipInApp === true
+
+    // An email that waited for a chat to be read (message-email.ts).
+    if (isWaitingMessageEmail(outboxData)) {
+      return jsonResponse(await deliverWaitingMessageEmail(supabaseAdmin, { supabaseUrl, serviceRoleKey }, rows, outboxData, recipients[0]))
+    }
+    // Already read: the chat was open, here or on the website, or this row
+    // waited out a burst the person has since caught up with. A push about it
+    // now would be the same news twice.
+    const conversationId = typeof outboxData.conversationId === 'string' ? outboxData.conversationId : null
+    const messageEmail = notificationType === 'message'
+    if (messageEmail && conversationId && recipients.length === 1
+      && (await countUnread(supabaseAdmin, conversationId, recipients[0])) === 0) {
+      await supabaseAdmin.from('notifications_outbox').update({ status: 'sent' }).eq('id', id).eq('status', 'processing')
+      return jsonResponse({ ok: true, message: 'Already read' })
+    }
 
     // Load channel preferences + quiet-hours settings for all recipients in
     // two batched queries. Missing rows default to "allow" / "no quiet hours".
@@ -1118,14 +1238,15 @@ Deno.serve(async (req: Request) => {
     // application_closure_digest), get email ONLY as a fallback for a push
     // that could not reach the recipient (see the fallback step below),
     // capped at one email per application / per digest. Every other type
-    // keeps the blanket fan-out.
+    // keeps the blanket fan-out. A chat message has its own rule: one email
+    // for everything unread, only when the push didn't reach them.
     const emailFallback = isEmailFallbackType(notificationType)
     // Admin alerts at critical/high are emailed by public.fn_notify_admins
     // itself, so the email never waits on this worker; don't send a second.
     const emailDispatched = outboxData.emailDispatched === true
 
     // Fire email fan-out (best-effort, does not block push delivery below).
-    if (!emailFallback && !emailDispatched && emailRecipients.length > 0) {
+    if (!emailFallback && !messageEmail && !emailDispatched && emailRecipients.length > 0) {
       try {
         const emailResp = await fetch(`${supabaseUrl}/functions/v1/send-notification-email`, {
           method: 'POST',
@@ -1319,7 +1440,7 @@ Deno.serve(async (req: Request) => {
               if (!isError) {
                 markOutcome(owner, { status: 'sent' })
                 const ticketId = (ticket as { id?: unknown } | null)?.id
-                if (emailFallback && typeof ticketId === 'string' && ticketId && chunkTokens[index]) {
+                if ((emailFallback || messageEmail) && typeof ticketId === 'string' && ticketId && chunkTokens[index]) {
                   receiptRows.push({ ticket_id: ticketId, outbox_id: id, user_id: owner, notification_type: notificationType, token: chunkTokens[index] })
                 }
                 return
@@ -1407,6 +1528,31 @@ Deno.serve(async (req: Request) => {
       }
     }
 
+    // ── Messages ──────────────────────────────────────────────────────────
+    // Quiet hours hold the push back; without this the message would never be
+    // announced at all. Its email waits until they end.
+    if (messageEmail) {
+      for (const userId of recipients) {
+        const outcome = pushOutcome.get(userId)
+        if (outcome?.status === 'sent') continue
+        if (!emailRecipients.includes(userId)) {
+          fallbackResult.set(userId, 'opted_out')
+          continue
+        }
+        const quiet = quietHoursByUser.get(userId)
+        const queued = await queueMessageEmail(supabaseAdmin, {
+          row: rows,
+          data: outboxData,
+          userId,
+          pushReason: outcome?.status === 'failed' ? outcome.reason : quietHoursBlocked.has(userId) ? 'quiet_hours' : 'push_disabled',
+          quietMinutesLeft: quiet ? quietMinutesLeft(quiet.start, quiet.end, quiet.tz, new Date()) : 0,
+          now: new Date(),
+        })
+        fallbackResult.set(userId, queued)
+        if (queued === 'failed') deliveryErrors.push({ user_id: userId, channel: 'email', reason: 'message_email_not_queued', code: null, message: null })
+      }
+    }
+
     // ── Delivery events ───────────────────────────────────────────────────
     // One outcome per recipient: notification_sent (with
     // notification_delivered_via = push | email | in_app) or
@@ -1436,6 +1582,8 @@ Deno.serve(async (req: Request) => {
             provider_error_message: outcome?.status === 'failed' ? outcome.message : null,
           },
         })
+      } else if (fallback === 'queued') {
+        // Reported once the waiting email is sent, or turns out not to be needed.
       } else if (outcome?.status === 'failed') {
         posthogEvents.push({
           event: 'notification_failed',
@@ -1447,7 +1595,7 @@ Deno.serve(async (req: Request) => {
             // so a push_send_error is nameable instead of opaque.
             provider_error_code: outcome.code,
             provider_error_message: outcome.message,
-            email_fallback: emailFallback ? (fallback ?? 'not_attempted') : 'not_applicable',
+            email_fallback: emailFallback || messageEmail ? (fallback ?? 'not_attempted') : 'not_applicable',
           },
         })
       } else if (inAppInserted && inAppRecipients.includes(userId)) {

@@ -4,9 +4,27 @@ import { evaluateHunterQualification } from '../../../lib/matching/hunter-qualif
 // A claim is NEVER stolen: interrupted provider calls become unknown, not resent.
 // Provider acceptance is not device delivery. Exactly-once delivery is impossible
 // when a provider response/DB acknowledgement is lost.
+//
+// People are handled a few at a time (#1194). One after another, each with three
+// channels and two provider calls, a list of thirty outlived the worker and the
+// first people near a new job never heard about it. The order within one person
+// stays in-app, push, email, and every channel still has its own claim, so a
+// second worker on the same row (the drain re-posts it every minute while it is
+// pending) shares the work instead of repeating it.
 type Channel = 'push' | 'in_app' | 'email'
 type State = 'accepted' | 'suppressed' | 'failed' | 'unknown'
 type Admin = { from: (table: string) => any; rpc: (name: string, args: any) => any }
+
+/** People handled at once. */
+const PEOPLE_AT_ONCE = 6
+/**
+ * Stop starting new people after this long, well inside the platform's limit,
+ * so nobody is cut off between being claimed and being told. The row stays
+ * pending and the drain carries on with whoever is left.
+ */
+const STOP_AFTER_MS = 100_000
+/** PostgREST returns at most 1000 rows per read; one person can have several devices. */
+const TOKEN_LOOKUP_SIZE = 200
 
 function isDefiniteTransactionRollback(error: unknown): boolean {
   return error !== null && typeof error === 'object'
@@ -30,6 +48,7 @@ export async function processTargetingOutbox(options: {
   isQuiet: (start: number | null, end: number | null, timezone: string | null) => boolean
   invalidTokens: (tokens: string[], response: unknown) => string[]
   qualificationMatchingEnabled?: boolean
+  now?: () => number
   emitEvent?: (event: { event: string; distinct_id: string; properties: Record<string, unknown> }) => void
 }): Promise<{ ok: boolean; acceptedPushRecipients: number }> {
   const { admin, row, fetcher } = options
@@ -106,7 +125,25 @@ export async function processTargetingOutbox(options: {
   let acceptedPushRecipients = 0
   const attemptId = options.attemptId ?? options.newClaimId()
 
-  for (const hunterId of recipients) {
+  const tokensByHunter = new Map<string, string[]>()
+  let tokensRead = true
+  try {
+    for (let i = 0; i < recipients.length; i += TOKEN_LOOKUP_SIZE) {
+      const { data, error } = await admin.from('push_tokens').select('profile_id, token')
+        .in('profile_id', recipients.slice(i, i + TOKEN_LOOKUP_SIZE)).eq('enabled', true)
+      if (error) throw error
+      for (const row of data ?? []) {
+        const token = typeof row.token === 'string' ? row.token.trim() : ''
+        if (!options.isValidToken(token)) continue
+        const held = tokensByHunter.get(row.profile_id) ?? []
+        if (!held.includes(token) && held.length < 100) tokensByHunter.set(row.profile_id, [...held, token])
+      }
+    }
+  } catch {
+    tokensRead = false
+  }
+
+  const tell = async (hunterId: string): Promise<void> => {
     const qualification = qualificationResults.get(hunterId)
     const profile = profileMap.get(hunterId)
     const candidateEligible = Boolean(eligibleBounty && profile && profile.account_status === 'active'
@@ -171,21 +208,12 @@ export async function processTargetingOutbox(options: {
               : 'In-app insert outcome unknown'
           }
         } else if (channel === 'push') {
-          let tokens: string[] = []
-          try {
-            const { data, error } = await admin.from('push_tokens').select('token')
-              .eq('profile_id', hunterId).eq('enabled', true)
-            if (error) {
-              state = 'failed'
-              reason = 'Push token lookup failed before sending'
-            } else {
-              tokens = [...new Set<string>((data ?? []).map((t: any) =>
-                typeof t.token === 'string' ? t.token.trim() : '').filter(options.isValidToken))].slice(0, 100)
-              if (tokens.length === 0) reason = 'No deliverable push token'
-            }
-          } catch {
+          const tokens = tokensByHunter.get(hunterId) ?? []
+          if (!tokensRead) {
             state = 'failed'
             reason = 'Push token lookup failed before sending'
+          } else if (tokens.length === 0) {
+            reason = 'No deliverable push token'
           }
           if (tokens.length > 0) {
             try {
@@ -271,6 +299,26 @@ export async function processTargetingOutbox(options: {
       }
     }
   }
+
+  const now = options.now ?? Date.now
+  const stopAt = now() + STOP_AFTER_MS
+  let next = 0
+  let firstError: unknown = null
+  const takeTurns = async () => {
+    while (next < recipients.length && !firstError && now() < stopAt) {
+      try {
+        await tell(recipients[next++])
+      } catch (error) {
+        // Others in hand finish their person; nobody new is started.
+        firstError ??= error
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(PEOPLE_AT_ONCE, recipients.length) }, takeTurns))
+  if (firstError) throw firstError
+  // Out of time with people left: not finished, and not an attempt used up.
+  if (next < recipients.length) return { ok: false, acceptedPushRecipients }
+
   const { data: finished, error: finishError } = await admin.rpc('fn_finish_bounty_targeting_outbox', {
     p_outbox_id: row.id, p_attempt_id: attemptId,
   })

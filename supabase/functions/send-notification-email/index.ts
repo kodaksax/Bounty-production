@@ -35,6 +35,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { emailBountyCta } from '../_shared/web-links.ts'
 import { secretMatches } from '../_shared/secret-compare.ts'
+import { eachOf, fetchWhenAllowed } from '../_shared/rate-limited-send.ts'
 import { V2_TEMPLATES, buildNoticeSend, buildTeamAlertSend, getTheAppBlock, isDesignV2Enabled } from '../_shared/email-design-v2.ts'
 
 const corsHeaders = {
@@ -170,7 +171,7 @@ async function providerError(label: string, resp: Response): Promise<false> {
 }
 
 async function sendViaResend(apiKey: string, toEmail: string, content: EmailContent, fromEmail: string, replyTo: string = replyToEmail): Promise<boolean> {
-  const resp = await fetch('https://api.resend.com/emails', {
+  const resp = await fetchWhenAllowed('https://api.resend.com/emails', {
     method: 'POST',
     headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -315,13 +316,13 @@ function buildTeamTemplateSend(kind: 'admin' | 'support', title: string, body: s
 // 'rejected' means Resend refused the request outright (400/403/404/422:
 // template missing or unpublished, bad variables), so nothing was sent and the
 // caller may safely send the inline layout instead. 409 (idempotency conflict)
-// and 429/5xx are 'failed': the email may already exist or the retry belongs
-// to the outbox, so no fallback is sent.
+// and 5xx are 'failed': the email may already exist or the retry belongs to the
+// outbox, so no fallback is sent. 429 is asked again first (fetchWhenAllowed).
 type TemplateResult = 'sent' | 'rejected' | 'failed'
 const REJECTED_STATUSES = new Set([400, 403, 404, 422])
 
 async function sendTemplateViaResend(apiKey: string, toEmail: string, tpl: TemplateSend, replyTo: string = replyToEmail): Promise<TemplateResult> {
-  const resp = await fetch('https://api.resend.com/emails', {
+  const resp = await fetchWhenAllowed('https://api.resend.com/emails', {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${apiKey}`,
@@ -446,7 +447,7 @@ Deno.serve(async (req: Request) => {
   let sent = 0
   let failed = 0
   let skipped = 0
-  await Promise.all(targetIds.map(async (userId) => {
+  await eachOf(targetIds, 4, async (userId) => {
     try {
       const { data: userResp, error } = await supabaseAdmin.auth.admin.getUserById(userId)
       const email = userResp?.user?.email
@@ -490,7 +491,7 @@ Deno.serve(async (req: Request) => {
       console.error('[send-notification-email] send failed for user', userId, e)
       failed++
     }
-  }))
+  })
 
   if (skipped > 0) {
     console.warn(
