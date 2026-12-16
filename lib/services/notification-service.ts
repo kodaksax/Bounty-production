@@ -7,6 +7,7 @@ import { LOG_KEYS, shouldLog } from 'lib/utils/log-throttle';
 import { capture as posthogCapture } from 'lib/posthog';
 import { Platform } from 'react-native';
 import { inAppBannerCovers } from '../applications/application-alert-store';
+import { isForOpenChat } from '../messaging/open-chats';
 import { supabase } from '../supabase';
 import type { Notification } from '../types';
 import { safeCleanup } from '../utils/lifecycle';
@@ -97,13 +98,16 @@ try {
       handleNotification: async (notification: any) => {
         // The app's own banner says this one; a system banner on top would be
         // the same news twice. It still goes to the notification list.
-        const quiet = inAppBannerCovers(notification?.request?.content?.data);
+        const data = notification?.request?.content?.data;
+        // They are looking at this chat: the message is already in front of them.
+        const reading = isForOpenChat(data);
+        const quiet = reading || inAppBannerCovers(data);
         return {
           shouldShowAlert: !quiet,
           shouldPlaySound: !quiet,
           shouldSetBadge: true,
           shouldShowBanner: !quiet,
-          shouldShowList: true,
+          shouldShowList: !reading,
         };
       },
     });

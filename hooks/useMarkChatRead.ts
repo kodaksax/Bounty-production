@@ -10,10 +10,13 @@
  * It only counts as reading when the person could have seen it: the screen is
  * the focused one and the app is in front. The database takes it from there —
  * it stamps the time and clears the chat's notices from the bell
- * (20261216180000_reading_a_chat_clears_it.sql).
+ * (20261216180000_reading_a_chat_clears_it.sql). On the phone, the chat's
+ * pushes are taken out of the notification list, and a message in a chat on
+ * screen shows no banner over it (lib/messaging/open-chats.ts).
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
+import { dismissChatPushes, showChats } from '../lib/messaging/open-chats';
 import { markAsRead } from '../lib/services/supabase-messaging';
 import type { Message } from '../lib/types';
 import { safeCleanup } from '../lib/utils/lifecycle';
@@ -66,6 +69,15 @@ export function useMarkChatRead({
     () => (userId ? newestFromOthers(messages, userId, conversationId) : {}),
     [messages, userId, conversationId]
   );
+  const chats = useMemo(
+    () => [...new Set([conversationId, ...messages.map(m => m.conversationId ?? conversationId)])].sort().join(','),
+    [messages, conversationId]
+  );
+
+  useEffect(() => {
+    if (focused && inFront) return showChats(chats.split(','));
+  }, [chats, focused, inFront]);
+
   // chat → the newest message already marked, so re-renders write nothing.
   const marked = useRef<Record<string, string>>({});
 
@@ -74,6 +86,7 @@ export function useMarkChatRead({
     for (const [chat, messageId] of Object.entries(newest)) {
       if (marked.current[chat] === messageId) continue;
       marked.current[chat] = messageId;
+      void dismissChatPushes(chat);
       markAsRead(chat, userId).catch(() => {
         // Not saved: the next message, or coming back, tries again.
         if (marked.current[chat] === messageId) delete marked.current[chat];
