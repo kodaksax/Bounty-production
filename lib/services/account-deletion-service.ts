@@ -22,6 +22,7 @@ import {
   HAS_SIGNED_IN_BEFORE_KEY,
   ONBOARDING_COMPLETED_KEY_PREFIX,
 } from '../storage/onboarding';
+import { WORK_DRAFT_KEY_PREFIX } from '../storage/work-draft';
 import { supabase } from '../supabase';
 
 /**
@@ -99,6 +100,7 @@ async function clearLocalUserData(userId: string): Promise<void> {
       key.includes('BE:userProfile:') ||
       key.includes('profileData:') ||
       key.includes('profileSkills:') ||
+      key.startsWith(WORK_DRAFT_KEY_PREFIX) ||
       key.startsWith(ONBOARDING_COMPLETED_KEY_PREFIX) ||
       key.startsWith(`${onboardingDraftKeyFor(null)}:`)
     );

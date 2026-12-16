@@ -16,6 +16,7 @@ import {
 } from 'react';
 import { AppState, AppStateStatus } from 'react-native';
 import { clearBountyDraftForUser } from '../app/hooks/useBountyDraft';
+import { clearWorkDraftsForUser } from '../lib/storage/work-draft';
 import {
     clearAllSessionData,
     incrementStartupTimeoutCount,
@@ -826,6 +827,7 @@ export default function AuthProvider({ children }: PropsWithChildren) {
               // leaks.
               void Promise.all([
                 clearBountyDraftForUser(prevUser),
+                clearWorkDraftsForUser(prevUser),
                 cachedDataService.clearAll(),
               ]).catch(e => {
                 reportError(e, '[AuthProvider] Data cleanup on user switch failed (non-critical)');
@@ -941,6 +943,7 @@ export default function AuthProvider({ children }: PropsWithChildren) {
               if (prevUser && prevUser !== incomingUserId) {
                 void Promise.all([
                   clearBountyDraftForUser(prevUser),
+                  clearWorkDraftsForUser(prevUser),
                   cachedDataService.clearAll(),
                 ]).catch(e => {
                   reportError(
@@ -973,6 +976,7 @@ export default function AuthProvider({ children }: PropsWithChildren) {
             // Clear user-specific persisted data to prevent data leaks between users
             void Promise.all([
               clearBountyDraftForUser(outgoingUserId ?? undefined),
+              clearWorkDraftsForUser(outgoingUserId),
               cachedDataService.clearAll(),
               // Unsent offline posts, messages and notification actions too.
               offlineQueueService.clearAll(),

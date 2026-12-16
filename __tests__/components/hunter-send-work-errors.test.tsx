@@ -131,9 +131,10 @@ describe('proof that never uploaded (HUN-04)', () => {
 
     await act(async () => press(lastAlert(), 'Remove it'));
     expect(screen.getByText('Photos (1)')).toBeTruthy();
+    // With a photo attached there is nothing left to ask.
+    const asked = alerts().length;
     await act(async () => fireEvent.press(screen.getByTestId('send-work')));
-    expect(lastAlert().title).toBe('Confirm Submission');
-    await act(async () => press(lastAlert(), 'Submit'));
+    expect(alerts()).toHaveLength(asked);
     expect(mockSubmit).toHaveBeenCalledWith(
       expect.objectContaining({ proof_items: [expect.objectContaining({ id: 'ok' })] })
     );
@@ -146,7 +147,7 @@ describe('a refused send (HUN-09)', () => {
     await renderScreen();
     fireEvent.changeText(screen.getByLabelText('Note for Lee'), 'All done');
     await act(async () => fireEvent.press(screen.getByTestId('send-work')));
-    await act(async () => press(lastAlert(), 'Submit Anyway'));
+    await act(async () => press(lastAlert(), 'Send without photos'));
 
     expect(lastAlert().title).toBe('This job was cancelled');
     expect(lastAlert().message).toBe("Your work wasn't sent because the job was cancelled.");
@@ -169,8 +170,8 @@ describe('double confirm (HUN-21)', () => {
     await act(async () => fireEvent.press(screen.getByTestId('send-work')));
     const confirm = lastAlert();
     await act(async () => {
-      void press(confirm, 'Submit Anyway');
-      void press(confirm, 'Submit Anyway');
+      void press(confirm, 'Send without photos');
+      void press(confirm, 'Send without photos');
     });
     expect(mockSubmit).toHaveBeenCalledTimes(1);
     await act(async () => finish({ id: 's1', status: 'pending' }));
