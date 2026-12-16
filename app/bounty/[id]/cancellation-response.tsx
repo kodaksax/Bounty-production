@@ -23,11 +23,13 @@ import { bountyPaymentsService } from 'lib/services/bounty-payments-service';
 import { bountyService } from 'lib/services/bounty-service';
 import { reportError } from 'lib/services/monitoring';
 import { useAuthContext } from 'hooks/use-auth-context';
+import { useSafeBack } from 'hooks/useSafeBack';
 import { useSingleFlight } from 'hooks/useSingleFlight';
 import { useWallet } from 'lib/wallet-context';
 import { isPhase2Bounty, isStripeNativeBounty, isV3Bounty } from 'lib/utils/payment-architecture';
 import { normalizeError, type AppError } from 'lib/utils/app-error';
 import { presentError } from 'lib/utils/present-error';
+import { cancellationReasonText } from 'lib/utils/shared-job-copy';
 import type { BountyCancellation } from 'lib/types';
 import type { Bounty } from 'lib/services/database.types';
 import { SUPPORT_EMAIL, SUPPORT_RESPONSE_TIMES, EMAIL_SUBJECTS, createSupportTel } from 'lib/constants/support';
@@ -74,6 +76,10 @@ function CancellationResponseScreen() {
   const { session } = useAuthContext();
   const userId = session?.user?.id;
   const { refundEscrow } = useWallet();
+  // The push about a request opens this screen with nothing under it, where a
+  // bare router.back() does nothing. This route sends each person to their own
+  // page for the job.
+  const goBack = useSafeBack({ pathname: '/bounty/[id]', params: { id } });
   
   const [bounty, setBounty] = useState<Bounty | null>(null);
   const [cancellation, setCancellation] = useState<BountyCancellation | null>(null);
@@ -128,7 +134,7 @@ function CancellationResponseScreen() {
         refundPending
           ? 'Cancellation accepted. The bounty has been cancelled and your refund is on its way to your card.'
           : 'Cancellation accepted. The bounty has been cancelled.',
-        [{ text: 'OK', onPress: () => router.back() }]
+        [{ text: 'OK', onPress: goBack }]
       );
       return;
     }
@@ -147,7 +153,7 @@ function CancellationResponseScreen() {
       Alert.alert(
         'Cancellation accepted',
         `${outcome.refund === 'issued' ? `${refundText} ` : ''}The job still shows as active and should update shortly. If it doesn't, contact support.`,
-        [{ text: 'OK', onPress: () => router.back() }]
+        [{ text: 'OK', onPress: goBack }]
       );
       return;
     }
@@ -351,7 +357,7 @@ function CancellationResponseScreen() {
                   outcome.bountyReverted
                     ? 'Cancellation rejected. The bounty will continue.'
                     : "Cancellation rejected. The job still shows the cancellation request and should update shortly. If it doesn't, contact support.",
-                  [{ text: 'OK', onPress: () => router.back() }]
+                  [{ text: 'OK', onPress: goBack }]
                 );
               } else if (outcome.notPending) {
                 showToast({ tone: 'info', message: 'This request was already answered.' });
@@ -409,7 +415,7 @@ function CancellationResponseScreen() {
                 Alert.alert(
                   'Bounty reopened',
                   `It's open to other hunters again, and your $${bounty.amount.toFixed(2)} is still held for the next one.`,
-                  [{ text: 'OK', onPress: () => router.back() }]
+                  [{ text: 'OK', onPress: goBack }]
                 );
               } else if (outcome.notPending) {
                 showToast({ tone: 'info', message: 'This request was already answered.' });
@@ -473,7 +479,7 @@ function CancellationResponseScreen() {
           title="We couldn't load this cancellation request"
           onRetry={() => void loadData()}
           secondaryActionLabel="Go back"
-          onSecondaryAction={() => router.back()}
+          onSecondaryAction={goBack}
         />
       </View>
     );
@@ -498,7 +504,7 @@ function CancellationResponseScreen() {
             <Text className="font-semibold ml-2" style={{ color: theme.onPrimary }}>Contact support</Text>
           </TouchableOpacity>
           <TouchableOpacity accessibilityRole="button"
-            onPress={() => router.back()}
+            onPress={goBack}
             className="px-6 py-3 rounded-lg mt-3"
           >
             <Text className="font-medium text-center" style={{ color: theme.textSecondary }}>Go back</Text>
@@ -557,7 +563,7 @@ function CancellationResponseScreen() {
             </TouchableOpacity>
           )}
           <TouchableOpacity accessibilityRole="button"
-            onPress={() => router.back()}
+            onPress={goBack}
             className="px-6 py-3 rounded-lg mt-3"
           >
             <Text className="font-medium text-center" style={{ color: theme.textSecondary }}>Go back</Text>
@@ -581,8 +587,8 @@ function CancellationResponseScreen() {
       <KeyboardAwareScrollView className="flex-1">
         {/* Header */}
         <View className="px-4 py-6 pt-12" style={{ backgroundColor: theme.surface }}>
-          <TouchableOpacity accessibilityRole="button"
-            onPress={() => router.back()}
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel="Go back"
+            onPress={goBack}
             className="mb-4"
           >
             <ArrowLeft size={24} color={theme.text} />
@@ -622,7 +628,7 @@ function CancellationResponseScreen() {
             
             <Text className="text-sm mb-1" style={{ color: theme.textSecondary }}>Reason</Text>
             <Text className="text-base mb-3" style={{ color: theme.text }}>
-              {cancellation.reason}
+              {cancellationReasonText(cancellation.reason) ?? 'None given'}
             </Text>
             
             <Text className="text-sm mb-1" style={{ color: theme.textSecondary }}>Proposed Refund</Text>
@@ -728,7 +734,7 @@ function CancellationResponseScreen() {
           </View>
           
           <TouchableOpacity accessibilityRole="button"
-            onPress={() => router.back()}
+            onPress={goBack}
             disabled={submitting}
             className="mt-4 py-4"
           >

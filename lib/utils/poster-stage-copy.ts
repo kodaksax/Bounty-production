@@ -26,7 +26,7 @@ import { describeIdLine } from './id-check-copy';
 import { DEFAULT_REQUEST_EXPIRY_HOURS, formatExpiryWindow } from './request-expiry';
 import { getReviewDeadline, reviewDeadlineSentence } from './review-deadline';
 import type { StageAction, StageMoney, StageViewModel, ThreadCardCopy, ThreadCardInput } from './stage-copy-types';
-import { SHARED_THREAD_CARD } from './shared-job-copy';
+import { SHARED_THREAD_CARD, cancellationReasonText } from './shared-job-copy';
 import { MIN_RATING_SAMPLE } from './trust-summary';
 
 export type PosterActionKey =
@@ -315,7 +315,7 @@ export function describePosterStage(input: PosterStageInput): PosterStageView {
         : null;
     const full = refund !== null && Number(bounty.amount) > 0 && refund >= Number(bounty.amount);
     const refundText = refund === null ? null : full ? `all ${amount}` : formatJobAmount(refund);
-    const reason = input.cancellation.reason?.trim();
+    const reason = cancellationReasonText(input.cancellation.reason);
     const offer = refundText
       ? `${Helper} offers to return ${refundText} to your Bounty balance. If you accept, the job ends.`
       : 'If you accept, the job ends.';

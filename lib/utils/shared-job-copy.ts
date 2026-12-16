@@ -9,8 +9,17 @@
  *   helper  lib/utils/hunter-stage-copy.ts  (HUNTER_THREAD_COPY, hunterThreadCard)
  * and lib/utils/thread-card-copy.ts picks between them.
  *
- * Constants only (no imports), so both side modules can read it.
+ * No imports, so both side modules can read it.
  */
+
+/**
+ * Why someone asked to cancel, as they wrote it. The stored text starts with
+ * a tag for Bounty's own counting ("[category:changed_mind] My car broke
+ * down"), which the other person was shown.
+ */
+export function cancellationReasonText(reason: string | null | undefined): string | null {
+  return reason?.replace(/^\s*\[category:[a-z_]*\]\s*/i, '').trim() || null;
+}
 
 export const SHARED_THREAD_CARD = {
   postedLabel: 'Job posted',
