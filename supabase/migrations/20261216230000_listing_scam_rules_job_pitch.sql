@@ -5,7 +5,7 @@
 -- moderation signal at all ("personal clerk urgently, no training required,
 -- send me a message for more details", $800; "REMOTE WORK OPPORTUNITY ...
 -- check out my portfolio for details"; "GENERAL LABOR HELP NEEDED ... check
--- out my portfolio for details", marked online). In the last 30 days 30 of
+-- out my portfolio for details", marked online). In the last 30 days 31 of
 -- the 56 applications from real hunters went to these listings, and none of
 -- them can ever end in a paid job.
 --
