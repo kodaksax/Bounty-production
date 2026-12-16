@@ -114,6 +114,7 @@ import {
 import { jobStage } from '../../../lib/utils/job-stage';
 import { JOB_STEP } from '../../../lib/utils/job-steps';
 import { formatPublicLocation } from '../../../lib/utils/public-location';
+import { describeJobWhen } from '../../../lib/utils/job-when';
 import { jobStory } from '../../../lib/utils/job-story-copy';
 import { markBountyRemovedLocally } from '../../../lib/utils/bounty-visibility';
 import { shareBounty } from '../../../lib/utils/share-utils';
@@ -171,6 +172,7 @@ export default function BountyDashboard() {
   // Poster sees their own exact address; bounty.location is only the public label.
   const { exact: exactLocation } = useBountyExactLocation(bounty?.id, role === 'poster', bounty?.updated_at);
   const locationText = formatExactAddress(exactLocation) || (bounty ? formatPublicLocation(bounty) : null);
+  const jobWhen = describeJobWhen(bounty);
 
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
@@ -1273,7 +1275,7 @@ export default function BountyDashboard() {
         description={bounty.description ?? ''}
         rows={[
           locationText ? { icon: 'place' as IconName, text: locationText } : null,
-          bounty.timeline ? { icon: 'schedule' as IconName, text: bounty.timeline } : null,
+          jobWhen ? { icon: 'schedule' as IconName, text: jobWhen } : null,
           bounty.skills_required ? { icon: 'build' as IconName, text: bounty.skills_required } : null,
           formatCategoryLabel((bounty as any).category) ? { icon: 'local-offer' as IconName, text: formatCategoryLabel((bounty as any).category) as string } : null,
           bounty.work_type ? { icon: (bounty.work_type === 'online' ? 'computer' : 'person-pin') as IconName, text: bounty.work_type === 'online' ? 'Online' : 'In person' } : null,
