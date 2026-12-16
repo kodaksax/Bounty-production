@@ -225,6 +225,26 @@ async function fetchConversationSummaries(): Promise<ConversationSummaries | nul
   return { lastMessageMap, unreadCountMap, personMessageMap };
 }
 
+/**
+ * What each conversation is about, in one read (#1201). Best effort: without
+ * them the list still shows who wrote and what they said.
+ */
+async function fetchJobTitles(bountyIds: (string | null | undefined)[]): Promise<Map<string, string>> {
+  const titles = new Map<string, string>();
+  const ids = Array.from(new Set(bountyIds.filter((id): id is string => !!id)));
+  if (ids.length === 0) return titles;
+  try {
+    const { data, error } = await supabase.from('bounties').select('id, title').in('id', ids);
+    if (error) throw error;
+    for (const row of (data ?? []) as { id: string; title: string | null }[]) {
+      if (row.title?.trim()) titles.set(String(row.id), row.title.trim());
+    }
+  } catch (error) {
+    console.warn('Could not load job titles for conversations:', error);
+  }
+  return titles;
+}
+
 /** Pre-migration path: two requests per conversation. */
 async function fetchConversationSummariesPerConversation(
   conversations: { id: string }[],
@@ -371,6 +391,8 @@ export async function fetchConversations(
     // Create a map for quick profile lookups
     const profileMap = new Map(profiles?.map(p => [p.id, p]) || []);
 
+    const jobTitles = await fetchJobTitles(conversations.map(conv => conv.bounty_id));
+
     // Last message + unread count for every conversation in one round trip
     // (get_conversation_summaries, migration 20260916120000). The per
     // conversation queries below are the pre-migration path and stay as a
@@ -408,6 +430,7 @@ export async function fetchConversations(
       return {
         id: conv.id,
         bountyId: conv.bounty_id,
+        jobTitle: jobTitles.get(String(conv.bounty_id)) ?? null,
         isGroup: conv.is_group,
         name,
         avatar,

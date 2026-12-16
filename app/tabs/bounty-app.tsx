@@ -29,7 +29,9 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler'
 import { useAuthContext } from '../../hooks/use-auth-context'
 import { useTabBackToFeed } from '../../hooks/useTabBackToFeed'
 import { useConversations } from '../../hooks/useConversations'
+import { useJobsWaitingCount } from '../../hooks/useJobsWaitingCount'
 import { useApplicationAlerts } from '../../lib/applications/application-alerts-context'
+import { useNotifications } from '../../lib/context/notification-context'
 import { useBountyDraftInProgress } from '../hooks/useBountyDraft'
 import { useAdmin } from '../../lib/admin-context'
 import { ROUTES } from '../../lib/routes'
@@ -453,6 +455,9 @@ function BountyAppInner() {
   const { totalUnreadCount: unreadMessageCount } = useConversations()
   // People who applied and haven't been looked at: same badge, same tab.
   const { newCount: newApplicantCount } = useApplicationAlerts()
+  // Work to check, a cancellation to answer, a change to make: same badge.
+  const { unreadCount: unreadNotificationCount } = useNotifications()
+  const jobsWaitingCount = useJobsWaitingCount(currentUserId, `${activeScreen}:${unreadNotificationCount}`)
   // Same per-user draft the composer autosaves to — drives the Post tab's
   // "unfinished post" dot (the composer itself offers the resume).
   const postDraftPending = useBountyDraftInProgress(currentUserId)
@@ -809,7 +814,7 @@ function BountyAppInner() {
         )}
 
         {showBottomNav && (
-          <MainTabBar activeScreen={barScreen} onNavigate={handleNavigate} showAdmin={showAdminTab} onBountyTabRepress={handleBountyTabRepress} unreadMessageCount={unreadMessageCount} newApplicantCount={newApplicantCount} postDraftPending={postDraftPending} />
+          <MainTabBar activeScreen={barScreen} onNavigate={handleNavigate} showAdmin={showAdminTab} onBountyTabRepress={handleBountyTabRepress} unreadMessageCount={unreadMessageCount} newApplicantCount={newApplicantCount} jobsWaitingCount={jobsWaitingCount} postDraftPending={postDraftPending} />
         )}
 
         {/* Moments Queue host — global, so a contextual activation prompt

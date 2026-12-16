@@ -167,6 +167,18 @@ describe('conversation list', () => {
     expect(queryByText('No messages yet')).toBeNull();
   });
 
+  it('says which job each chat is about, on screen and read aloud (#1201)', () => {
+    mockConversations = [
+      conv({ id: 'a1', with: 'alice', lastMessage: 'On my way', updatedAt: '2026-09-20T00:00:00Z', bountyId: 'b1', jobTitle: 'Fix the garden fence' }),
+      conv({ id: 'b1', with: 'bob', lastMessage: 'hi', updatedAt: '2026-09-01T00:00:00Z' }),
+    ];
+    const view = render(<MessengerScreen activeScreen="messages" onNavigate={jest.fn()} />);
+    expect(view.getByText('Fix the garden fence')).toBeTruthy();
+    expect(view.getAllByTestId('conversation-about')).toHaveLength(1);
+    expect(view.getByLabelText('alice. About Fix the garden fence. On my way')).toBeTruthy();
+    expect(view.getByLabelText('bob. hi')).toBeTruthy();
+  });
+
   it('marks unread rows in their accessibility label', () => {
     mockConversations = [
       conv({ id: 'u', with: 'unready', lastMessage: 'ping', unread: 2, updatedAt: '2026-09-02T00:00:00Z' }),
