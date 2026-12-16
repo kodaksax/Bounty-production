@@ -13,6 +13,7 @@ import { ConnectionStatus } from 'components/connection-status'
 import { TabOnScreenContext, TabPagerContext } from 'components/ui/tab-pager'
 import type { TabPager } from 'components/ui/tab-pager'
 import { MomentSheet } from '../../components/moments/MomentSheet'
+import { PendingJobLinkOpener } from '../../components/pending-job-link-opener'
 import { ResumeComposerSheet } from '../../components/resume-composer-sheet'
 import { useResumeComposerPrompt } from '../hooks/useResumeComposerPrompt'
 import { MomentsProvider } from '../../providers/moments-provider'
@@ -816,6 +817,8 @@ function BountyAppInner() {
             (verify identity, set up payouts, enable notifications, etc.)
             can surface over any tab, not just right after onboarding. */}
         <MomentSheet />
+        {/* The shared job someone opened before they had signed in or up. */}
+        <PendingJobLinkOpener />
         <ResumeComposerSheet
           draftTitle={resumePrompt.draftTitle}
           onContinue={continueToComposer}

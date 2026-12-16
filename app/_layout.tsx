@@ -62,6 +62,7 @@ import {
   trackScreenView,
   trackShellRouteView,
 } from '../lib/analytics/screen-tracking';
+import { openDeepLink } from '../lib/navigation/deferred-deep-link';
 import { initGlobalErrorHandlers } from '../lib/error-handling';
 import posthog from '../lib/posthog';
 import { safeCleanup } from '../lib/utils/lifecycle';
@@ -530,8 +531,12 @@ const BranchDeepLinkGate = () => {
             if (typeof rawPath !== 'string') return;
             const path = `/${rawPath.replace(/^\/+/, '')}`;
             if (!/^\/(bounty|profile)\/[A-Za-z0-9_-]+$/.test(path)) return;
-            markPendingNavigationSource('deep_link');
-            router.push(path as never);
+            // On a cold start the root gate is still deciding where to land, and
+            // its replace would throw this screen away. This waits for it.
+            openDeepLink(path, (target) => {
+              markPendingNavigationSource('deep_link');
+              router.push(target as never);
+            });
           },
         });
       })

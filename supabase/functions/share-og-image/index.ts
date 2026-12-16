@@ -22,6 +22,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { Resvg, initWasm } from 'npm:@resvg/resvg-wasm@2.6.2';
 import { escapeHtml } from '../_shared/og-html.ts';
+import { loadSharedBounty } from '../_shared/shared-bounty.ts';
 import { encodeSolidColorPng } from '../_shared/simple-png.ts';
 
 const WIDTH = 1200;
@@ -233,11 +234,11 @@ Deno.serve(async (req: Request) => {
     const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey, { auth: { persistSession: false } });
 
     if (type === 'bounty') {
-      const { data: bounty } = await supabaseAdmin
-        .from('bounties')
-        .select('title, amount, is_for_honor, category, location, username, attachments_json')
-        .eq('id', id)
-        .maybeSingle();
+      const bounty = await loadSharedBounty<any>(
+        supabaseAdmin,
+        id,
+        'title, amount, is_for_honor, category, location, username, attachments_json'
+      );
 
       if (!bounty) {
         const png = await svgToPng(buildFallbackSvg('bounty'));

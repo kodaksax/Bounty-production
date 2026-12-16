@@ -11,6 +11,7 @@ import {
     View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { SignedOutJob } from '../../../components/signed-out-job';
 import { ScreenLoader } from '../../../components/ui/screen-loader';
 import { useAuthContext } from '../../../hooks/use-auth-context';
 import { useAuthProfile } from '../../../hooks/useAuthProfile';
@@ -70,8 +71,9 @@ export default function PublicBountyDetail() {
   const goBack = useSafeBack();
   const { theme } = useAppThemeContext();
   const s = useMemo(() => makeStyles(theme), [theme]);
-  const { session, isEmailVerified, isLoading: isAuthLoading } = useAuthContext();
+  const { session, isEmailVerified, isLoading: isAuthLoading, isAuthStale } = useAuthContext();
   const currentUserId = session?.user?.id ?? null;
+  const signedOut = !isAuthLoading && !currentUserId && !isAuthStale;
   const { profile: authProfile } = useAuthProfile();
 
   const [bounty, setBounty] = useState<Bounty | null>(null);
@@ -119,8 +121,12 @@ export default function PublicBountyDetail() {
       setIsLoading(false);
       return;
     }
+    // Signed out, the read is refused: SignedOutJob is shown instead.
+    if (isAuthLoading || signedOut) return;
     loadBounty(routeBountyId);
-  }, [routeBountyId]);
+    // loadBounty is recreated each render; who is asking is what matters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [routeBountyId, currentUserId, isAuthLoading, signedOut]);
 
   /**
    * @param silent Re-read without swapping the screen for the full-page
@@ -312,7 +318,8 @@ export default function PublicBountyDetail() {
   };
 
   const handleApply = async () => {
-    if (!bounty) return;
+    // Signed out, this page is SignedOutJob and has no offer button.
+    if (!bounty || !currentUserId) return;
 
     analyticsService.trackEvent('application_started', {
       role: 'hunter',
@@ -366,12 +373,6 @@ export default function PublicBountyDetail() {
       );
       return;
     }
-    if (!currentUserId) {
-      claimFailed('not_eligible');
-      Alert.alert('Sign In Required', 'You must be signed in to apply for bounties.');
-      return;
-    }
-
     // Bounty-level trust requirement system (lib/utils/trust-tier.ts). The
     // real gate is server-side (a BEFORE INSERT trigger on bounty_requests —
     // see supabase/migrations/20260915053615_bounty_trust_tier.sql); this
@@ -513,6 +514,8 @@ export default function PublicBountyDetail() {
       setIsApplying(false);
     }
   };
+
+  if (signedOut && routeBountyId) return <SignedOutJob bountyId={routeBountyId} />;
 
   // Wait for the session too: on a cold open it restores after the job loads,
   // and deciding before it would show a party the public page.
