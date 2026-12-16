@@ -21,6 +21,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useMediaLink } from '../hooks/useMediaLink';
 import { useStatusBarStyle } from '../lib/system-bars';
 import { WebView } from 'react-native-webview';
 import type { Attachment } from '../lib/types';
@@ -61,11 +62,14 @@ export function AttachmentViewerModal({
   const [videoError, setVideoError] = useState<string | null>(null);
   const hasAttachment = Boolean(attachment);
   const mimeType = attachment?.mime || attachment?.mimeType || '';
-  let uri = attachment?.remoteUri || attachment?.uri || '';
+  let storedUri = attachment?.remoteUri || attachment?.uri || '';
   
-  if (uri && /^\/\//.test(uri)) {
-    uri = `https:${uri}`;
+  if (storedUri && /^\/\//.test(storedUri)) {
+    storedUri = `https:${storedUri}`;
   }
+  // Private files need a fresh link; anything else comes straight back.
+  const link = useMediaLink(visible ? storedUri : null);
+  const uri = link.uri ?? '';
   
   const displayName = attachment?.name || 'Attachment';
 
@@ -304,6 +308,14 @@ export function AttachmentViewerModal({
       );
     }
 
+    if (link.loading) {
+      return (
+        <View style={styles.errorContainer}>
+          <ActivityIndicator size="large" color="white" accessibilityLabel="Opening the file" />
+        </View>
+      );
+    }
+
     if (!isUriValid) {
       return (
         <View style={styles.errorContainer}>
@@ -338,6 +350,7 @@ export function AttachmentViewerModal({
               style={styles.image}
               resizeMode="contain"
               onError={(error) => {
+                if (link.retry()) return;
                 console.error('[AttachmentViewer] Image load error:', error);
               }}
             />
