@@ -33,6 +33,7 @@ import type { AppTheme } from '../../lib/themes/types';
 import { formatCurrency, formatCurrencyCents } from '../../lib/utils';
 import { describeOnTheWay, titleFromDescription } from '../../lib/wallet/helper-wallet';
 import { useWallet, type WalletTransactionRecord } from '../../lib/wallet-context';
+import { useTabInnerBack } from '../../hooks/useTabInnerBack';
 import {
   EMPTY_BALANCE_SPLIT,
   WALLET_COPY,
@@ -271,6 +272,11 @@ export function WalletScreen({ onBack }: WalletScreenProps = {}) {
     },
     [s, theme]
   );
+
+  // Android back does what each one's own arrow does.
+  useTabInnerBack('wallet', () => setShowWithdraw(false), showWithdraw)
+  useTabInnerBack('wallet', () => setShowAddMoney(false), showAddMoney)
+  useTabInnerBack('wallet', () => setShowTransactionHistory(false), showTransactionHistory)
 
   if (showWithdraw) {
     return (
