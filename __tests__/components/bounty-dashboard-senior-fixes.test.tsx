@@ -119,6 +119,14 @@ jest.mock('../../lib/services/bounty-request-service', () => ({
   bountyRequestService: { getAll: jest.fn().mockResolvedValue([]) },
 }));
 jest.mock('../../components/edit-posting-modal', () => ({ EditPostingModal: () => null }));
+const mockRewardStatus = jest.fn();
+const mockSetReward = jest.fn();
+jest.mock('../../lib/services/bounty-reward-service', () => ({
+  bountyRewardService: {
+    getStatus: (...a: unknown[]) => mockRewardStatus(...a),
+    setReward: (...a: unknown[]) => mockSetReward(...a),
+  },
+}));
 // Stands in for the real modal (covered in poster-review-modal-start-on-rating
 // .test.tsx); here only whether it opens, and how, matters.
 jest.mock('../../components/poster-review-modal', () => {
@@ -284,6 +292,99 @@ describe('Fix 1: Contact support', () => {
       params: { entry: 'job_poster', bountyId: 'b1', bountyTitle: 'Remove old furniture from my garage' },
     });
     expect(JSON.stringify(mockPush.mock.calls)).not.toContain('need-help-screen');
+  });
+});
+
+describe('#1244: a changed reward', () => {
+  const rewardRow = () => within(screen.getByTestId('reward-row'));
+  /** Opens the sheet, raises by $5 and saves. */
+  const raise = async () => {
+    fireEvent.press(screen.getByTestId('reward-row-change'));
+    await waitFor(() => expect(screen.getByTestId('reward-input').props.value).toBe('60'));
+    fireEvent.press(screen.getByTestId('reward-plus'));
+    await act(async () => fireEvent.press(screen.getByTestId('reward-save')));
+  };
+
+  beforeEach(() => {
+    mockBounty = { ...OPEN_AT_ACCEPT, updated_at: '2026-12-16T10:00:00Z' };
+    mockRewardStatus.mockResolvedValue({
+      amount: 60, minimumAmount: 5, maximumAmount: 10000, pendingOffers: 0, lockedReason: null, canRaise: true, canLower: true,
+    });
+    mockSetReward.mockResolvedValue({ amount: 65, previousAmount: 60, changed: true });
+    // The page's own read is still out: what it shows meanwhile is the point.
+    mockRefresh.mockReturnValue(new Promise(() => {}));
+  });
+
+  it('is on the page the moment the page says so', async () => {
+    render(<BountyDashboard />);
+    expect(rewardRow().getByText('$60')).toBeTruthy();
+    await raise();
+    expect(screen.getByText(/^Reward changed to \$65\./)).toBeTruthy();
+    expect(rewardRow().getByText('$65')).toBeTruthy();
+    expect(screen.queryByText('$60')).toBeNull();
+  });
+
+  it("gives way to the page's own read, whatever that says", async () => {
+    const view = render(<BountyDashboard />);
+    await raise();
+    // Changed again from another phone before this page re-read.
+    mockBounty = { ...mockBounty, amount: 70, updated_at: '2026-12-16T10:05:00Z' };
+    view.rerender(<BountyDashboard />);
+    expect(rewardRow().getByText('$70')).toBeTruthy();
+  });
+});
+
+describe('#1241: a receipt for a finished job', () => {
+  const mockShare = jest.fn();
+  const paid = (amount: number) => [
+    { kind: 'paid_in', at: '2026-12-12T18:00:00Z', actor: 'you', amount, revision: null, isEstimate: false },
+    { kind: 'paid', at: '2026-12-14T18:00:00Z', actor: null, amount: null, revision: null, isEstimate: false },
+  ];
+
+  beforeEach(() => {
+    // The shared react-native mock has no Share.
+    jest.requireMock('react-native').Share = { share: mockShare };
+    mockShare.mockReset().mockResolvedValue({ action: 'sharedAction' });
+    mockBounty = { ...OPEN_AT_ACCEPT, status: 'completed', accepted_by: 'hunter-1', completed_at: '2026-12-14T18:00:00Z' };
+    mockOtherParty = { id: 'hunter-1', name: 'Ana R.', avatar: null };
+    mockHasRated.mockResolvedValue(true);
+  });
+
+  it('says what was paid and shares it', async () => {
+    mockStoryRows = paid(60);
+    render(<BountyDashboard />);
+    await waitFor(() => expect(screen.getByText('You paid $60 on December 12')).toBeTruthy());
+    await act(async () => fireEvent.press(screen.getByTestId('job-receipt-share')));
+    expect(mockShare).toHaveBeenCalledWith({
+      title: 'Receipt: Remove old furniture from my garage',
+      message: expect.stringContaining('Released to Ana: December 14, 2026'),
+    });
+  });
+
+  it('the finished page does not wait for it', async () => {
+    mockStoryStatus = 'loading';
+    render(<BountyDashboard />);
+    await waitFor(() => expect(screen.getByText('Done. Released to Ana.')).toBeTruthy());
+    expect(screen.queryByTestId('job-receipt')).toBeNull();
+  });
+
+  it('a for-honor job has none, and does not ask for one', async () => {
+    mockBounty = { ...mockBounty, is_for_honor: true, amount: 0 };
+    mockStoryRows = paid(60);
+    render(<BountyDashboard />);
+    await waitFor(() => expect(screen.getByText('Done. Ana finished the job.')).toBeTruthy());
+    expect(screen.queryByTestId('job-receipt')).toBeNull();
+  });
+
+  it('is not offered when the record and the job disagree, or the record could not be read', async () => {
+    mockStoryRows = paid(45);
+    const view = render(<BountyDashboard />);
+    await waitFor(() => expect(screen.getByText('Done. Released to Ana.')).toBeTruthy());
+    expect(screen.queryByTestId('job-receipt')).toBeNull();
+    mockStoryRows = [];
+    mockStoryStatus = 'failed';
+    view.rerender(<BountyDashboard />);
+    expect(screen.queryByTestId('job-receipt')).toBeNull();
   });
 });
 
