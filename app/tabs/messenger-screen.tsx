@@ -53,6 +53,7 @@ import {
   type ConversationRow,
 } from "../../lib/utils/conversation-rows"
 import { ChatDetailScreen } from "./chat-detail-screen"
+import { bountyAppTabPath } from "../../lib/navigation/bounty-app-tab"
 import { runNavigationPress } from "../../lib/navigation/navigation-guard"
 
 const { width } = Dimensions.get("window")
@@ -312,11 +313,15 @@ export function MessengerScreen({
     return (
       <EmptyState
         icon="chat-bubble-outline"
-        title="No Messages Yet"
-        description="When you apply to or post a bounty, your conversations will appear here."
+        title="No messages yet"
+        description="You'll talk here with people who offer to help you, and with people you offer to help."
+        actionLabel="Find work nearby"
+        onAction={() => router.replace(bountyAppTabPath('bounty') as never)}
+        secondaryActionLabel="Post a job"
+        onSecondaryAction={() => router.replace(bountyAppTabPath('postings') as never)}
       />
     )
-  }, [loading, error, handleRefresh])
+  }, [loading, error, handleRefresh, router])
 
   if (showChat && activeConversation) {
     const conversation = conversations.find(c => c.id === activeConversation)

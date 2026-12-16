@@ -12,14 +12,18 @@ import type { PosterPalette } from '../../lib/themes/poster-palette'
 import { ConsequenceList, EmptyHero, NoteBox } from '../poster/blocks'
 import { PosterButton } from '../poster/poster-button'
 
-/** E.0 — nothing posted and no work: explain the space, truthfully about payment. */
+/**
+ * E.0 — nothing posted and no work: explain the space, truthfully about payment.
+ * Both ways in: most new accounts come to earn, and this tab told them only how
+ * to post (#1198).
+ */
 export function MyJobsEmptyState({ onPostJob, onFindWork }: { onPostJob: () => void; onFindWork: () => void }) {
   return (
     <View style={{ gap: 20 }} testID="my-jobs-empty">
       <EmptyHero
         icon="add-task"
-        title="Nothing posted yet"
-        body="Your first job will appear here, with one clear next step at a time."
+        title="No jobs yet"
+        body="Jobs you post and jobs you do both appear here, with one clear next step at a time."
       />
       <ConsequenceList
         label="HOW IT WORKS"
@@ -32,7 +36,7 @@ export function MyJobsEmptyState({ onPostJob, onFindWork }: { onPostJob: () => v
       <View style={{ gap: 4 }}>
         <PosterButton icon="add" label="Post your first job" onPress={onPostJob} testID="my-jobs-post-first" />
         {/* DESIGN-GAP: not in the poster handoff; an account that only does work starts here too. */}
-
+        <PosterButton kind="text" label="Or find work nearby" onPress={onFindWork} testID="my-jobs-find-work" />
       </View>
     </View>
   )

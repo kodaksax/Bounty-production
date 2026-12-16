@@ -15,7 +15,15 @@ export interface ZipLocationModalProps {
   onCancel: () => void;
   /** The ZIP is saved. `geocoded` = its point was found and saved too. */
   onSaved: (result: { geocoded: boolean }) => void;
+  /** Why it is asked for: applying to a job, or hearing about new ones nearby. */
+  reason?: 'apply' | 'alerts';
 }
+
+const REASONS = {
+  apply:
+    'This job is in person. Posters choose people nearby, so we show them roughly how far away you are. Only the distance is shown, never your ZIP.',
+  alerts: "We'll let you know when someone near you posts a job. Nobody else sees your ZIP.",
+};
 
 /**
  * Asked before a hunter with no saved location applies to in-person work
@@ -28,7 +36,7 @@ export interface ZipLocationModalProps {
  * the application goes through without a distance. Cancel backs out of
  * applying.
  */
-export function ZipLocationModal({ visible, userId, onCancel, onSaved }: ZipLocationModalProps) {
+export function ZipLocationModal({ visible, userId, onCancel, onSaved, reason = 'apply' }: ZipLocationModalProps) {
   const { theme } = useAppThemeContext();
   const styles = React.useMemo(() => makeStyles(theme), [theme]);
   const [zip, setZip] = React.useState('');
@@ -74,10 +82,7 @@ export function ZipLocationModal({ visible, userId, onCancel, onSaved }: ZipLoca
           <MaterialIcons name="place" size={32} color={theme.primary} />
         </View>
         <Text style={styles.title}>{"What's your ZIP code?"}</Text>
-        <Text style={styles.body}>
-          This job is in person. Posters choose people nearby, so we show them roughly how far away you
-          are. Only the distance is shown, never your ZIP.
-        </Text>
+        <Text style={styles.body}>{REASONS[reason]}</Text>
         <TextInput
           value={zip}
           onChangeText={text => {

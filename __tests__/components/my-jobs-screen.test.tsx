@@ -459,6 +459,16 @@ describe('My Jobs — empty, error and links', () => {
     expect(setActiveScreen).toHaveBeenCalledWith('postings');
   });
 
+  it('someone who came to earn is shown the way to work, not only how to post (#1198)', async () => {
+    mockGetByUserId.mockResolvedValue([]);
+    mockBatch.mockResolvedValue([]);
+    const { setActiveScreen } = await renderMyJobs();
+    fireEvent.press(await screen.findByTestId('my-jobs-find-work'));
+    expect(setActiveScreen).toHaveBeenCalledWith('bounty');
+    expect(screen.getByText('Get something done, or find work nearby.')).toBeTruthy();
+    expect(screen.queryByText('Nothing posted yet')).toBeNull();
+  });
+
   it("couldn't load: says nothing changed, and Try again reloads", async () => {
     mockGetByUserId.mockRejectedValue(new Error('offline'));
     await renderMyJobs();
