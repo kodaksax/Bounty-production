@@ -6,6 +6,7 @@ import {
   type ApplicationViewSurface,
 } from 'lib/analytics/application-view'
 import { consumeFirstApplicationViewOnSurface, markApplicationViewed } from 'lib/analytics/sessionFlags'
+import { markApplicationSeen } from 'lib/applications/application-alert-store'
 import { analyticsService } from 'lib/services/analytics-service'
 import type { BountyRequestWithDetails } from 'lib/services/bounty-request-service'
 import { useIsScreenFocused } from './useRouteFocus'
@@ -61,6 +62,7 @@ export function useApplicationListViews<T>({
   const report = useCallback(
     (request: BountyRequestWithDetails) => {
       const applicationId = String(request.id)
+      markApplicationSeen(applicationId)
       if (!consumeFirstApplicationViewOnSurface(applicationId, surface)) return
       const props = buildApplicationEventProps(request)
       const firstView = markApplicationViewed(applicationId)

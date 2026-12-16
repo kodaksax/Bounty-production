@@ -118,6 +118,18 @@ it normally. While a detail sheet is open, boards keep every card where it is,
 because the sheet belongs to its card (`hooks/useOpenBountyDetail.ts`). Search
 results re-run the search, so they follow its sort at once.
 
+**News for the person using the app.** Someone applied to their bounty, or they
+were chosen. `components/applications/application-alert-banner.tsx` drops in from
+the top over 24px (`duration.arrive`), stays 8s, and leaves in `duration.exit`;
+Reduce Motion keeps the fade and drops the slide. It floats: nothing below it
+moves, and touches beside it go through. More people applying while it is up
+change its words (`ChangeFade`) instead of stacking a second banner. The
+bounty's card on Home plays the `updated` accent once and says how many people
+want to help. It holds its place for 0.8s after
+timing out, so a tap already on its way opens the applicant and not whatever is
+underneath. The banner is the only part that leaves by itself; the My jobs
+badge and the card's "new" marker stay until that person has been on screen.
+
 **Switches.** Spread `switchColors(theme)` (lib/themes/switch-colors.ts) onto
 every React Native `<Switch>`.
 

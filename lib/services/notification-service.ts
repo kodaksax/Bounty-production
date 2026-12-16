@@ -6,6 +6,7 @@ import { DEFERRED_PUSH_REGISTRATION_KEY } from 'lib/constants';
 import { LOG_KEYS, shouldLog } from 'lib/utils/log-throttle';
 import { capture as posthogCapture } from 'lib/posthog';
 import { Platform } from 'react-native';
+import { inAppBannerCovers } from '../applications/application-alert-store';
 import { supabase } from '../supabase';
 import type { Notification } from '../types';
 import { safeCleanup } from '../utils/lifecycle';
@@ -93,13 +94,18 @@ async function fetchWithApiFallback(path: string, init?: RequestInit): Promise<R
 try {
   if (Notifications && typeof Notifications.setNotificationHandler === 'function') {
     Notifications.setNotificationHandler({
-      handleNotification: async () => ({
-        shouldShowAlert: true,
-        shouldPlaySound: true,
-        shouldSetBadge: true,
-        shouldShowBanner: true,
-        shouldShowList: true,
-      }),
+      handleNotification: async (notification: any) => {
+        // The app's own banner says this one; a system banner on top would be
+        // the same news twice. It still goes to the notification list.
+        const quiet = inAppBannerCovers(notification?.request?.content?.data);
+        return {
+          shouldShowAlert: !quiet,
+          shouldPlaySound: !quiet,
+          shouldSetBadge: true,
+          shouldShowBanner: !quiet,
+          shouldShowList: true,
+        };
+      },
     });
   }
 } catch (_e) {
