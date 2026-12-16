@@ -267,7 +267,7 @@ export function ResetPasswordScreen() {
                 {fieldError && (
                   <View className="flex-row items-center mt-2">
                     <MaterialIcons name="error-outline" size={14} color={theme.errorText} />
-                    <Text className="text-red-400 text-xs ml-1">{fieldError}</Text>
+                    <Text className="text-sm ml-1" style={{ color: theme.errorText }}>{fieldError}</Text>
                   </View>
                 )}
               </View>
