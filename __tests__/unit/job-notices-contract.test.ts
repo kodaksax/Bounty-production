@@ -24,7 +24,8 @@ function acceptedTypes(): string[] {
     .sort()
     .map((f) => fs.readFileSync(path.join(dir, f), 'utf8'))
     .flatMap((sql) => sql.match(/notifications_type_check\s+CHECK\s*\(\s*\(?type[\s\S]*?\);/g) ?? []);
-  return Array.from((lists.at(-1) ?? '').matchAll(/'([a-z_]+)'/g), (m) => m[1]);
+  const newest: string = lists[lists.length - 1] ?? '';
+  return Array.from(newest.matchAll(/'([a-z_]+)'/g), (m: RegExpMatchArray) => m[1]);
 }
 
 const BOUNTY = '11111111-1111-4111-8111-111111111111';
