@@ -66,6 +66,7 @@ import { useAcceptFunding } from '../../../hooks/useAcceptFunding';
 import { useAcceptRequest } from '../../../hooks/useAcceptRequest';
 import { formatExactAddress, useBountyExactLocation } from '../../../hooks/useBountyExactLocation';
 import { useBountyLifecycle } from '../../../hooks/useBountyLifecycle';
+import { useShownPerson } from '../../../hooks/useShownPerson';
 import { useClosedOffers, useHireTime, useJobConversation, usePendingApplicants } from '../../../hooks/useJobWorkspaceData';
 import { useHireBanner } from '../../../hooks/useHireBanner';
 import { useJobStory } from '../../../hooks/useJobStory';
@@ -178,7 +179,6 @@ export default function BountyDashboard() {
   const [toast, setToast] = useState<string | null>(posted === '1' || posted === 'true' ? 'Your job is posted.' : null);
   const [helpOpen, setHelpOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
-  const [personIndex, setPersonIndex] = useState<number | null>(null);
   const [stars, setStars] = useState(0);
   const [alreadyRated, setAlreadyRated] = useState(false);
   // The review sheet already asked for a rating this visit (after paying, or
@@ -216,6 +216,16 @@ export default function BountyDashboard() {
     bounty?.id != null ? String(bounty.id) : null,
     isPoster && bounty?.status === 'open' && applicationCount > 0
   );
+  // The lifecycle read is live, so its count moves when someone applies or
+  // withdraws. The first count is the list's own first load.
+  const countedRef = React.useRef<number | null>(null);
+  React.useEffect(() => {
+    if (isLoading) return;
+    const before = countedRef.current;
+    countedRef.current = applicationCount;
+    if (before !== null && before > 0 && before !== applicationCount) reloadApplicants();
+  }, [isLoading, applicationCount, reloadApplicants]);
+  const [personIndex, setPersonIndex] = useShownPerson(applicants);
   const hire = useHireTime(isPoster && helperId && bounty ? String(bounty.id) : null, helperId);
   const hireAt = hire.at;
   const conversation = useJobConversation({
@@ -269,7 +279,7 @@ export default function BountyDashboard() {
     personHandledRef.current = true;
     const at = applicants.findIndex((r) => String(r.id) === String(personParam));
     if (at >= 0) setPersonIndex(at);
-  }, [personParam, applicants, unresolvedDeposit]);
+  }, [personParam, applicants, unresolvedDeposit, setPersonIndex]);
   // The same application_viewed / application_dismissed the job thread reports.
   const { markEngaged } = useApplicationDecisionVisit({
     request: shownPerson,
@@ -472,7 +482,7 @@ export default function BountyDashboard() {
         await reloadAll();
       }
     },
-    [bounty, busyAction, handleAcceptRequest, reloadAll, markEngaged, checkUnresolvedDeposit, hireBanner]
+    [bounty, busyAction, handleAcceptRequest, reloadAll, markEngaged, checkUnresolvedDeposit, hireBanner, setPersonIndex]
   );
 
   const passApplicant = useCallback(
@@ -497,7 +507,7 @@ export default function BountyDashboard() {
         },
       ]);
     },
-    [handleRejectRequest, applicants.length, reloadAll, markEngaged]
+    [handleRejectRequest, applicants.length, reloadAll, markEngaged, setPersonIndex]
   );
 
   // ── Review and rating (PosterReviewModal) ────────────────────────────────
@@ -841,6 +851,7 @@ export default function BountyDashboard() {
       handleLeaveReview,
       router,
       disputeId,
+      setPersonIndex,
     ]
   );
 
