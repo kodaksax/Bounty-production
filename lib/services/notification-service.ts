@@ -715,7 +715,8 @@ export class NotificationService {
   }
 
   /**
-   * Get unread notification count
+   * How many notifications are unread, counting what the list shows: an
+   * archived row is out of the list, so it can't be opened to clear it.
    */
   async getUnreadCount(): Promise<number> {
     try {
@@ -734,7 +735,8 @@ export class NotificationService {
             .from('notifications')
             .select('*', { count: 'exact', head: true })
             .eq('user_id', userId)
-            .eq('read', false);
+            .eq('read', false)
+            .eq('archived', false);
 
           if (!sbErr && typeof count === 'number') {
             this.unreadCount = count;
@@ -1134,19 +1136,20 @@ export class NotificationService {
   }
 
   /**
-   * Sync the OS app-icon badge number with the true unread count.
-   * Call after marking notifications as read or when the app comes to the foreground.
+   * Reads the unread count and puts the same number on the app icon, so the
+   * two can't disagree. Returns the count.
    */
-  async syncBadgeCount(): Promise<void> {
+  async syncBadgeCount(): Promise<number> {
+    const count = await this.getUnreadCount();
     try {
       this.ensureNotificationsModule();
-      if (!Notifications || typeof Notifications.setBadgeCountAsync !== 'function') return;
-
-      const count = await this.getUnreadCount();
-      await Notifications.setBadgeCountAsync(count);
+      if (Notifications && typeof Notifications.setBadgeCountAsync === 'function') {
+        await Notifications.setBadgeCountAsync(count);
+      }
     } catch {
-      // Non-fatal: badge sync is best-effort
+      // Non-fatal: the app icon is best-effort
     }
+    return count;
   }
 
   /**

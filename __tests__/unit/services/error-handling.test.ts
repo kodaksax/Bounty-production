@@ -66,7 +66,7 @@ describe('Error Handling Improvements', () => {
       supabase.from.mockReturnValue({
         select: jest.fn(() => ({
           eq: jest.fn(() => ({
-            eq: jest.fn().mockResolvedValue({ count: 5, error: null }),
+            eq: jest.fn(() => ({ eq: jest.fn().mockResolvedValue({ count: 5, error: null }) })),
           })),
         })),
       });
@@ -86,7 +86,7 @@ describe('Error Handling Improvements', () => {
       supabase.from.mockReturnValue({
         select: jest.fn(() => ({
           eq: jest.fn(() => ({
-            eq: jest.fn().mockResolvedValue({ count: null, error: new Error('DB error') }),
+            eq: jest.fn(() => ({ eq: jest.fn().mockResolvedValue({ count: null, error: new Error('DB error') }) })),
           })),
         })),
       });
@@ -114,7 +114,7 @@ describe('Error Handling Improvements', () => {
       supabase.from.mockReturnValue({
         select: jest.fn(() => ({
           eq: jest.fn(() => ({
-            eq: jest.fn().mockResolvedValue({ count: null, error: new Error('DB error') }),
+            eq: jest.fn(() => ({ eq: jest.fn().mockResolvedValue({ count: null, error: new Error('DB error') }) })),
           })),
         })),
       });
