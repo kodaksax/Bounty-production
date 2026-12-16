@@ -4,7 +4,7 @@
 
 import { MaterialIcons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { PROFILE_FALLBACK, useSafeBack } from '../../hooks/useSafeBack';
+import { PROFILE_FALLBACK } from '../../hooks/useSafeBack';
 import { useCallback, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -20,8 +20,6 @@ import { withAlpha } from '../../lib/utils';
 
 export default function VerificationVerifiedScreen() {
   const router = useRouter();
-  // Also a push-notification landing screen — see useSafeBack.
-  const goBack = useSafeBack(PROFILE_FALLBACK);
   const insets = useSafeAreaInsets();
   const { session } = useAuthContext();
   const { theme } = useAppThemeContext();
@@ -68,7 +66,9 @@ export default function VerificationVerifiedScreen() {
 
         <TouchableOpacity
           style={styles.primaryButton}
-          onPress={goBack}
+          // Not back: under this screen are the explainer and launch steps,
+          // which would offer to start a verification that is already done.
+          onPress={() => router.replace(PROFILE_FALLBACK)}
           accessibilityRole="button"
           accessibilityLabel="Done"
         >

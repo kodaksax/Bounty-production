@@ -5,6 +5,8 @@
  *   submitted, and Stripe's "processing" webhook often lands after the first
  *   poll. requires_input with no rejection reason is "nothing to review yet".
  * - A sheet the user closed submitted nothing: stay on launch, no rejection.
+ * - Someone already verified is never offered a fresh start: Done goes to the
+ *   profile, and the start screens send them to the verified screen.
  */
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 
@@ -47,9 +49,16 @@ jest.mock('../../components/ui/branding-logo', () => ({ BrandingLogo: () => null
 jest.mock('../../components/onboarding/OnboardingProgressDots', () => ({
   OnboardingProgressDots: () => null,
 }));
+jest.mock('../../components/ui/trust-indicators', () => ({ TrustIndicators: () => null }));
+jest.mock('../../lib/analytics/trust-content', () => ({
+  consumeTrustContentSurface: jest.fn(),
+  trackTrustContentViewed: jest.fn(),
+}));
 
 import VerificationLaunchScreen from '../../app/verification/launch';
+import VerificationOnboardingExplainerScreen from '../../app/verification/onboarding-explainer';
 import VerificationPendingScreen from '../../app/verification/pending';
+import VerificationVerifiedScreen from '../../app/verification/verified';
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -159,5 +168,80 @@ describe('launch screen', () => {
     expect(mockPresent).toHaveBeenCalledTimes(1);
     expect(screen.queryByText(/com\.stripe/)).toBeNull();
     expect(mockReplace).not.toHaveBeenCalled();
+  });
+});
+
+describe('already verified', () => {
+  const statusOrSession = (status: string) => (name: string) =>
+    Promise.resolve(
+      name === 'identity-status'
+        ? { data: { status }, error: null }
+        : { data: { sessionId: 'vs_1', ephemeralKeySecret: 'ek_1' }, error: null }
+    );
+
+  beforeEach(() => {
+    require('react-native').Image = Object.assign(() => null, {
+      resolveAssetSource: jest.fn(() => ({ uri: 'logo', width: 1, height: 1, scale: 1 })),
+    });
+  });
+
+  it('Done goes to the profile, not back to the start of the flow', async () => {
+    mockInvoke.mockImplementation(statusOrSession('verified'));
+
+    const screen = render(<VerificationVerifiedScreen />);
+    fireEvent.press(screen.getByLabelText('Done'));
+
+    // PROFILE_FALLBACK is mocked to '/'.
+    expect(mockReplace).toHaveBeenCalledWith('/');
+  });
+
+  it.each([
+    ['explainer', VerificationOnboardingExplainerScreen],
+    ['launch', VerificationLaunchScreen],
+  ])('the %s screen sends a verified user to the verified screen', async (_name, Screen) => {
+    mockInvoke.mockImplementation(statusOrSession('verified'));
+
+    render(<Screen />);
+
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/verification/verified'));
+  });
+
+  it('the start screens stay put for someone not yet verified', async () => {
+    mockInvoke.mockImplementation(statusOrSession('unstarted'));
+
+    render(<VerificationOnboardingExplainerScreen />);
+    render(<VerificationLaunchScreen />);
+
+    await waitFor(() => expect(mockInvoke).toHaveBeenCalledTimes(2));
+    expect(mockReplace).not.toHaveBeenCalled();
+  });
+
+  it('a 409 from identity-create-session goes to the verified screen, not an error', async () => {
+    const conflict = {
+      name: 'FunctionsHttpError',
+      message: 'Edge Function returned a non-2xx status code',
+      context: {
+        status: 409,
+        json: () => Promise.resolve({ error: 'Identity is already verified' }),
+      },
+    };
+    mockInvoke.mockImplementation((name: string) =>
+      Promise.resolve(
+        name === 'identity-status'
+          ? { data: { status: 'requires_input' }, error: null }
+          : { data: null, error: conflict }
+      )
+    );
+
+    const screen = render(<VerificationLaunchScreen />);
+    fireEvent.press(screen.getByLabelText('Start verification'));
+
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/verification/verified'));
+    expect(mockPresent).not.toHaveBeenCalled();
+    expect(mockTrackEvent).not.toHaveBeenCalledWith(
+      'identity_onboarding_outcome',
+      expect.objectContaining({ outcome: 'verify_error' })
+    );
+    expect(screen.queryByText('Try again')).toBeNull();
   });
 });
