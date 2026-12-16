@@ -83,6 +83,9 @@ export interface MyJobsScreenProps {
   isActive?: boolean
 }
 
+/** iOS drops a modal presented while another is still sliding away. */
+const SHEET_SLIDE_MS = 350
+
 type OpenSheet = { kind: 'switcher' } | { kind: 'offers'; from?: 'switcher' } | { kind: 'applicants'; bountyId: string } | null
 
 const CONTENT_GAP = 10
@@ -213,22 +216,45 @@ export function MyJobsScreen({ initialTab, linkBountyId, setActiveScreen, isActi
     }
   }, [jobs.length, offers.length, others.length])
 
+  // The list stays open while jobs are tidied up (#1148): each action asks its
+  // question over it, and the row goes when the answer is in. Only the two that
+  // are a page of their own close it.
+  const backToListRef = useRef(false)
   const runManageAction = React.useCallback(
     (action: ManageAction, job: MyJob) => {
-      // Close any sheet first so an edit modal or dialog never stacks on it.
-      const sheetWasOpen = sheet !== null
-      setSheet(null)
       // The add-only sheet lives on the job page (#1049); ?openEdit opens it there.
       if (action.key === 'add_details') {
+        setSheet(null)
         router.push({ pathname: '/postings/[bountyId]', params: { bountyId: job.bountyId, openEdit: 'true' } } as never)
         return
       }
-      // iOS drops a modal presented while another is still sliding away.
-      if (sheetWasOpen && action.key === 'take_down') setTimeout(() => manage.runJobAction(action, job), 350)
-      else manage.runJobAction(action, job)
+      if (action.key === 'edit' && !action.disabledReason && sheet?.kind === 'switcher') {
+        setSheet(null)
+        backToListRef.current = true
+        setTimeout(() => manage.runJobAction(action, job), SHEET_SLIDE_MS)
+        return
+      }
+      manage.runJobAction(action, job)
     },
     [manage, sheet, router]
   )
+
+  // Saved or cancelled, an edit started from the list returns to it.
+  const editing = !!manage.edit.bounty
+  const wasEditingRef = useRef(false)
+  useEffect(() => {
+    const finished = wasEditingRef.current && !editing
+    wasEditingRef.current = editing
+    if (!finished || !backToListRef.current) return
+    backToListRef.current = false
+    const timer = setTimeout(() => setSheet((open) => open ?? { kind: 'switcher' }), SHEET_SLIDE_MS)
+    return () => clearTimeout(timer)
+  }, [editing])
+
+  // The last job was cleared away: the page behind says what to do next.
+  useEffect(() => {
+    if (!loading && jobs.length === 0) setSheet((open) => (open?.kind === 'switcher' ? null : open))
+  }, [loading, jobs.length])
 
   const openOfferJob = React.useCallback(
     (offer: MyOffer) => {
@@ -416,6 +442,7 @@ export function MyJobsScreen({ initialTab, linkBountyId, setActiveScreen, isActi
         onOpenOffers={() => setSheet({ kind: 'offers', from: 'switcher' })}
         onPostJob={postJob}
         onManageAction={runManageAction}
+        overlay={sheet?.kind === 'switcher' ? manage.confirmDialog : null}
       />
       <YourOffersSheet
         visible={sheet?.kind === 'offers'}
@@ -428,7 +455,7 @@ export function MyJobsScreen({ initialTab, linkBountyId, setActiveScreen, isActi
         onFindWork={findWork}
         overlay={sheet?.kind === 'offers' ? manage.confirmDialog : null}
       />
-      {sheet?.kind === 'offers' ? null : manage.confirmDialog}
+      {sheet?.kind === 'offers' || sheet?.kind === 'switcher' ? null : manage.confirmDialog}
       <ApplicantsSheet
         visible={sheet?.kind === 'applicants' && isActive}
         jobTitle={applicantsJob?.title ?? ''}
