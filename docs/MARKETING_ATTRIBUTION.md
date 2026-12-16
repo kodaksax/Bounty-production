@@ -80,3 +80,27 @@ select count(*) profiles,
 from profiles p left join marketing_attribution a on a.user_id = p.id
 where not coalesce(p.is_internal, false) and p.created_at > '<release time>';
 ```
+
+## Self-reported source
+
+iPhone installs from App Store search carry no referrer, so the app also asks "How did you hear
+about Bounty?" The answer is what the person said, not what was observed. It is stored on its own
+and must always be labelled self-reported in a report. Never merge it into `marketing_attribution`.
+
+| Where | What |
+| --- | --- |
+| `acquisition_self_reports` | One row per user: `source`, `surface`, `answered_at`. The first answer stands. |
+| PostHog person property `self_reported_source` | The stored value, set once, after the row is saved. |
+| `lib/onboarding/acquisition-question.ts` | Options, when to ask, the save. |
+
+It is asked right after role select (`surface = 'onboarding'`). A poster who gave no answer there is
+asked once more after posting (`surface = 'first_post'`). Each surface shows at most once per
+account on a device. A failed save is logged and dropped, never retried.
+
+```sql
+-- self-reported source of real accounts, by role
+select p.primary_role, s.source as self_reported_source, count(*)
+from acquisition_self_reports s join profiles p on p.id = s.user_id
+where not coalesce(p.is_internal, false)
+group by 1, 2 order by 3 desc;
+```
