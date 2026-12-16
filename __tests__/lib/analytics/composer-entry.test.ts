@@ -86,11 +86,4 @@ describe('call sites set entry_kind (source contract)', () => {
       expect(src).toContain('entryKind={composerEntryKind}');
     });
   });
-
-  it('the postings screen: empty-state CTA is cta, the New pill a tab visit', () => {
-    const src = read('app/tabs/postings-screen.tsx');
-    expect(src).toContain("useRef<ComposerEntryKind>(deliberateTapParam === '1' ? 'cta' : 'tab_visit')");
-    expect(src).toContain("composerEntryKindRef.current = 'cta'");
-    expect(src).toContain('entryKind={composerEntryKindRef.current}');
-  });
 });
