@@ -6,7 +6,7 @@
 -- send me a message for more details", $800; "REMOTE WORK OPPORTUNITY ...
 -- check out my portfolio for details"; "GENERAL LABOR HELP NEEDED ... check
 -- out my portfolio for details", marked online). In the last 30 days 30 of
--- the 52 applications from real hunters went to these listings, and none of
+-- the 56 applications from real hunters went to these listings, and none of
 -- them can ever end in a paid job.
 --
 -- Change: moderation_scan_content only.
