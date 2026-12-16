@@ -9,7 +9,6 @@
 import { MaterialIcons } from '@expo/vector-icons';
 import { presentIdentityVerificationSheet } from '@stripe/stripe-identity-react-native';
 import { useRouter } from 'expo-router';
-import { useRedirectIfVerified } from '../../hooks/use-redirect-if-verified';
 import { PROFILE_FALLBACK, useSafeBack } from '../../hooks/useSafeBack';
 import { useCallback, useMemo, useState } from 'react';
 import { Image, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
@@ -23,7 +22,6 @@ import { reportError } from '../../lib/services/sentry-service';
 import { supabase } from '../../lib/supabase';
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext';
 import type { AppTheme } from '../../lib/themes/types';
-import { unwrapFunctionsError } from '../../lib/utils/app-error';
 import { getNetworkErrorMessage } from '../../lib/utils/network-connectivity';
 import { withAlpha } from '../../lib/utils';
 
@@ -40,7 +38,6 @@ export default function VerificationLaunchScreen() {
   const { session } = useAuthContext();
   const { theme } = useAppThemeContext();
   const styles = useMemo(() => makeStyles(theme), [theme]);
-  useRedirectIfVerified();
 
   const [starting, setStarting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -56,9 +53,8 @@ export default function VerificationLaunchScreen() {
     const { data, error } = await supabase.functions.invoke('identity-create-session', {
       headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
     });
-    if (error && ((await unwrapFunctionsError(error)) as { status?: number })?.status === 409) {
-      throw Object.assign(new Error('Identity is already verified'), { code: 'already_verified' });
-    }
+    // 409: the profile is already verified, so there is no session to start.
+    if ((error as { context?: { status?: number } } | null)?.context?.status === 409) return null;
     if (error || !data?.sessionId || !data?.ephemeralKeySecret) {
       throw new Error(error?.message ?? 'Failed to start verification');
     }
@@ -78,7 +74,12 @@ export default function VerificationLaunchScreen() {
     // flow that dies inside present() is visible as a start with no submission.
     void analyticsService.trackEvent('identity_onboarding_started', { source: IDENTITY_SOURCE });
     try {
-      const result = await presentIdentityVerificationSheet(await optionsProvider());
+      const options = await optionsProvider();
+      if (!options) {
+        router.replace('/verification/verified');
+        return;
+      }
+      const result = await presentIdentityVerificationSheet(options);
       // The sheet's own result says whether anything was submitted. It is not
       // the verification outcome -- Stripe's webhook is, via identity-status
       // on pending.tsx -- but a sheet the user closed, or one that failed
@@ -101,11 +102,6 @@ export default function VerificationLaunchScreen() {
       void analyticsService.trackEvent('identity_submitted', { source: IDENTITY_SOURCE });
       router.replace('/verification/pending');
     } catch (err) {
-      // Not a failure to start: the verification is already done.
-      if ((err as { code?: string })?.code === 'already_verified') {
-        router.replace('/verification/verified');
-        return;
-      }
       // A JS-reachable failure (session/ephemeral-key fetch, or a sheet error
       // surfaced to JS). A hard native crash never reaches here -- the start/
       // submitted gap is what exposes that case. Report both so neither is silent.

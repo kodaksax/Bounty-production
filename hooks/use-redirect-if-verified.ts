@@ -5,8 +5,8 @@ import { useAuthContext } from './use-auth-context';
 
 /**
  * Sends someone who is already verified to the verified screen instead of
- * letting them start again: identity-create-session refuses a verified user
- * with a 409, which the start screens would otherwise show as an error.
+ * offering them a fresh start. Reads identity-status rather than the cached
+ * auth profile, which is not refreshed when verification completes.
  */
 export function useRedirectIfVerified() {
   const { replace } = useRouter();

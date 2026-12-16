@@ -6,7 +6,7 @@
  *   poll. requires_input with no rejection reason is "nothing to review yet".
  * - A sheet the user closed submitted nothing: stay on launch, no rejection.
  * - Someone already verified is never offered a fresh start: Done goes to the
- *   profile, and the start screens send them to the verified screen.
+ *   profile, and the explainer and a 409 send them to the verified screen.
  */
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 
@@ -195,24 +195,20 @@ describe('already verified', () => {
     expect(mockReplace).toHaveBeenCalledWith('/');
   });
 
-  it.each([
-    ['explainer', VerificationOnboardingExplainerScreen],
-    ['launch', VerificationLaunchScreen],
-  ])('the %s screen sends a verified user to the verified screen', async (_name, Screen) => {
+  it('the explainer sends a verified user to the verified screen', async () => {
     mockInvoke.mockImplementation(statusOrSession('verified'));
 
-    render(<Screen />);
+    render(<VerificationOnboardingExplainerScreen />);
 
     await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/verification/verified'));
   });
 
-  it('the start screens stay put for someone not yet verified', async () => {
+  it('the explainer stays put for someone not yet verified', async () => {
     mockInvoke.mockImplementation(statusOrSession('unstarted'));
 
     render(<VerificationOnboardingExplainerScreen />);
-    render(<VerificationLaunchScreen />);
 
-    await waitFor(() => expect(mockInvoke).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(mockInvoke).toHaveBeenCalled());
     expect(mockReplace).not.toHaveBeenCalled();
   });
 
@@ -220,18 +216,9 @@ describe('already verified', () => {
     const conflict = {
       name: 'FunctionsHttpError',
       message: 'Edge Function returned a non-2xx status code',
-      context: {
-        status: 409,
-        json: () => Promise.resolve({ error: 'Identity is already verified' }),
-      },
+      context: { status: 409 },
     };
-    mockInvoke.mockImplementation((name: string) =>
-      Promise.resolve(
-        name === 'identity-status'
-          ? { data: { status: 'requires_input' }, error: null }
-          : { data: null, error: conflict }
-      )
-    );
+    mockInvoke.mockResolvedValue({ data: null, error: conflict });
 
     const screen = render(<VerificationLaunchScreen />);
     fireEvent.press(screen.getByLabelText('Start verification'));
