@@ -593,3 +593,19 @@ describe('H — how long the poster has to check the work (E2E-17)', () => {
     }
   });
 });
+
+describe('a cancelled job: post it again', () => {
+  it('offers "Repost this bounty" in the same style as "Post a new bounty"', () => {
+    const v = describePosterStage(
+      input({ bounty: { status: 'cancelled', amount: 60, is_for_honor: false, accepted_by: null, created_at: '2026-11-16T08:00:00Z', funding_mode: 'at_accept' }, lifecycle: lifecycle('cancelled') })
+    );
+    expect(v.stageKey).toBe('closed');
+    expect(v.primary).toEqual({ key: 'repost', label: 'Post a new bounty', kind: 'primary' });
+    expect(v.secondary).toEqual([{ key: 'repost_this', label: 'Repost this bounty', kind: 'primary' }]);
+  });
+
+  it('a hired job past its deadline keeps Message, with no repost', () => {
+    const v = describePosterStage(input({ bounty: HIRED as any, lifecycle: lifecycle('deadline_passed'), helperName: 'Ana' }));
+    expect(v.secondary).toEqual([]);
+  });
+});
