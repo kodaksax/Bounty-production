@@ -90,6 +90,64 @@ describe('local off-platform risk detection', () => {
     expect(detectOffPlatformRisk(text)).toBeNull();
   });
 
+  describe('contact details written around the digit filter', () => {
+    it.each([
+      // Number words mixed with digits, the shape seen in an LA chat on Dec 15.
+      'four two four 5 five 5 01 99 \n\nMessage me',
+      'four two four five five five zero one nine nine',
+      'Four-Two-Four 555 oh one nine nine',
+      'call 4two4 five5five 0199',
+      '+1 four two four 555 0199',
+      'my number is (four two four) 555-0199',
+      'four, two, four, five, five, five, zero, one, nine, nine',
+    ])('flags a phone number written with number words: %s', text => {
+      expect(detectOffPlatformRisk(text)).toBe('contact');
+    });
+
+    it.each([
+      'worker99@gmail. Com \n\nWill be expecting your text',
+      'worker99@gmail . com',
+      'worker99 @ gmail dot com',
+      'worker99 at gmail dot com',
+      'worker99(at)yahoo(dot)com',
+      'worker99@outlook [dot] com',
+    ])('flags an email address split up to dodge the filter: %s', text => {
+      expect(detectOffPlatformRisk(text)).toBe('contact');
+    });
+
+    it.each([
+      'I see, then why have you not messaged me on g mail',
+      'Message me on Gmail',
+      'text me on signal',
+      'Hit me up on IG',
+      'reach out to me via Instagram',
+    ])('flags asks to continue on another app: %s', text => {
+      expect(detectOffPlatformRisk(text)).toBe('contact');
+    });
+
+    it.each([
+      'I need two or three people for one day',
+      'Bring two 2x4 boards, three 8 foot planks and one 5 gallon bucket',
+      'One room, two closets, three windows',
+      'Can you come at one or two?',
+      'Job takes five to six hours, $120 total',
+      'Meet at the park on Fifth',
+      'We usually shop at target.com', // no mail host, no @
+      'Did you get the email I sent through Bounty support?',
+      'Call us at nine four nine 370 0909', // Bounty support's own number
+      'Don’t message me on Gmail, keep it here.',
+    ])('leaves ordinary text alone: %s', text => {
+      expect(detectOffPlatformRisk(text)).toBeNull();
+    });
+
+    it('stays fast on long word-and-number text', () => {
+      const long = 'one two three four '.repeat(250) + 'at gmail '.repeat(250);
+      const started = Date.now();
+      detectOffPlatformRisk(long);
+      expect(Date.now() - started).toBeLessThan(500);
+    });
+  });
+
   it('does not allow a support address to hide a different contact', () => {
     expect(detectOffPlatformRisk(`Contact ${SUPPORT_EMAIL} or worker@example.com`)).toBe('contact');
     expect(detectOffPlatformRisk(`Contact ${SUPPORT_EMAIL}. Pay me through Venmo`)).toBe('payment');

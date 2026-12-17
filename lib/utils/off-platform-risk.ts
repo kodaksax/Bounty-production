@@ -8,10 +8,76 @@ const supportedWallet = /\b(?:apple|google)\s*pay\b/i;
 const paymentIntent = /\b(?:pay|paid|payment|send|transfer|accept|deposit|charge|settle|refund|tip|use|using)\b/i;
 const contactMove = /\b(?:(?:text|call|email|e-mail|whatsapp|telegram|dm)\s+(?:me|us)|(?:message|contact|reach)\s+(?:me|us)\s+(?:on|at|via|outside)|(?:move|take|continue|switch)\b.{0,45}\b(?:off[- ]?(?:platform|app)|outside\s+(?:bounty|the\s+app)|whatsapp|telegram|signal|email|sms|text(?:ing)?)|(?:let'?s|can\s+we)\s+(?:talk|chat)\s+(?:on|via)\s+(?:whatsapp|telegram|signal|email)|(?:my|your)\s+(?:phone\s+number|email\s+address)|(?:send|share|give)\b.{0,25}\b(?:phone\s+number|email|contact\s+details))\b/i;
 
+// Naming another channel ("why have you not messaged me on g mail").
+const offAppChannel = /\b(?:message|messaged|messaging|text|texted|texting|email|emailed|emailing|reach|contact|hit\s+me\s+up)\b.{0,20}\b(?:on|via|through|in|at)\s+(?:g\s*mail|e-?mail|whatsapp|telegram|signal|instagram|insta|ig|snapchat|snap|facebook|fb|messenger|kik|google\s+chat|hangouts)\b/i;
+// An address written around the filter: "name@gmail . com", "name at gmail dot com".
+const obfuscatedEmail = /[a-z0-9._%+-]+\s*(?:@|\(at\)|\[at\]|\bat\b)\s*[a-z0-9-]+(?:\s*(?:\.|\(dot\)|\[dot\]|\bdot\b)\s*[a-z0-9-]+)*\s*(?:\.|\(dot\)|\[dot\]|\bdot\b)\s*(?:com|net|org|edu|co|me|us|io)\b/g;
+const knownMailHost = /(?:gmail|g\s*mail|yahoo|hotmail|outlook|icloud|aol|proton(?:mail)?|live|msn)/;
+
+const NUMBER_WORDS: Record<string, string> = {
+  zero: '0', oh: '0', one: '1', two: '2', three: '3', four: '4',
+  five: '5', six: '6', seven: '7', eight: '8', nine: '9',
+};
+
+/**
+ * Finds phone-length runs written partly or wholly in number words
+ * ("four two four 5 five ..."). Pure digit runs are left to the digit rule.
+ * Returns the clause with each such run replaced, and whether any run was
+ * someone other than Bounty support.
+ */
+function replaceSpelledNumbers(clause: string, supportDigits: string): { text: string; found: boolean } {
+  const tokens = clause.match(/[a-z]+|\d+|[^a-z\d]+/g) ?? [];
+  let out = '';
+  let run = '';
+  let digits = '';
+  let hasWord = false;
+  let found = false;
+  const flush = () => {
+    if (hasWord && digits.length >= 10 && digits.length <= 15) {
+      const support = digits === supportDigits || digits === supportDigits.slice(1);
+      if (!support) found = true;
+      out += support ? ' official-support ' : ' ';
+    } else {
+      out += run;
+    }
+    run = '';
+    digits = '';
+    hasWord = false;
+  };
+  for (const token of tokens) {
+    if (/^\d+$/.test(token)) {
+      digits += token;
+      run += token;
+    } else if (Object.prototype.hasOwnProperty.call(NUMBER_WORDS, token)) {
+      digits += NUMBER_WORDS[token];
+      hasWord = true;
+      run += token;
+    } else if (run && /^[\s().,/+-]{1,4}$/.test(token)) {
+      run += token;
+    } else {
+      flush();
+      out += token;
+    }
+  }
+  flush();
+  return { text: out, found };
+}
+
+/** Rewrites "name @ gmail dot com" and similar into a plain address so the email rule sees it. */
+function canonicalizeObfuscatedEmails(text: string): string {
+  return text.replace(obfuscatedEmail, match => {
+    if (!match.includes('@') && !knownMailHost.test(match)) return match;
+    return match
+      .replace(/\s*(?:\(at\)|\[at\]|\bat\b|@)\s*/, '@')
+      .replace(/\s*(?:\(dot\)|\[dot\]|\bdot\b|\.)\s*/g, '.')
+      .replace(/\s+/g, '');
+  });
+}
+
 function withoutNegatedInstructions(text: string): string {
   // Remove only safety instructions, not unrelated negations like "don't worry".
   return text
-    .replace(/\b(?:don'?t|do\s+not|never|shouldn'?t|should\s+not|won'?t|will\s+not|cannot|can'?t|avoid|stop)\s+(?:(?:ever|please|just)\s+)?(?:(?:want|need|agree)\s+to\s+)?(?:pay|paying|send|sending|share|sharing|give|giving|move|moving|take|taking|use|using|accept|accepting|text|texting|call|calling|email|emailing|contact|contacting|settle|settling|transfer|transferring|communicate|communicating)\b[^,;.!?\n]*/gi, '')
+    .replace(/\b(?:don'?t|do\s+not|never|shouldn'?t|should\s+not|won'?t|will\s+not|cannot|can'?t|avoid|stop)\s+(?:(?:ever|please|just)\s+)?(?:(?:want|need|agree)\s+to\s+)?(?:pay|paying|send|sending|share|sharing|give|giving|move|moving|take|taking|use|using|accept|accepting|text|texting|call|calling|email|emailing|contact|contacting|settle|settling|transfer|transferring|communicate|communicating|message|messaging)\b[^,;.!?\n]*/gi, '')
     .replace(/\bno\s+(?:off[- ]platform|external|outside)\s+payments?\b/gi, '');
 }
 
@@ -72,10 +138,11 @@ export function detectOffPlatformRisk(plaintext: string): OffPlatformRisk | null
   if (isEncryptedEnvelope(plaintext)) return null;
   const normalized = normalize(plaintext);
   if (safetyNotices.has(normalized.trim())) return null;
-  const scanTexts = [normalized];
+  const scanTexts = [canonicalizeObfuscatedEmails(normalized)];
   if (plaintext.trimStart().startsWith('{')) {
-    scanTexts.push(normalize(plaintext.replace(/([a-z0-9])([A-Z])/g, '$1 $2')));
+    scanTexts.push(canonicalizeObfuscatedEmails(normalize(plaintext.replace(/([a-z0-9])([A-Z])/g, '$1 $2'))));
   }
+  const supportDigits = SUPPORT_PHONE.replace(/\D/g, '');
   const clauses = scanTexts.flatMap(text =>
     text.split(/(?:[.!?]\s+|[;\n]+|,\s+(?:or|and)\s+|\bbut\b|\bhowever\b)/)
   );
@@ -97,9 +164,11 @@ export function detectOffPlatformRisk(plaintext: string): OffPlatformRisk | null
       if (email !== SUPPORT_EMAIL.toLowerCase()) contact = true;
       return email === SUPPORT_EMAIL.toLowerCase() ? ' official-support ' : ' ';
     });
+    const spelled = replaceSpelledNumbers(clause, supportDigits);
+    if (spelled.found) contact = true;
+    clause = spelled.text;
     clause = clause.replace(/(?:\+?\d[\d(). -]{7,}\d)/g, phone => {
       const digits = phone.replace(/\D/g, '');
-      const supportDigits = SUPPORT_PHONE.replace(/\D/g, '');
       if (digits.length >= 10 && digits.length <= 15 &&
           digits !== supportDigits && digits !== supportDigits.slice(1) &&
           !/^\d{4}-\d{2}-\d{2}$/.test(phone)) contact = true;
@@ -126,7 +195,7 @@ export function detectOffPlatformRisk(plaintext: string): OffPlatformRisk | null
         /\b(?:pay|send)\b.{0,25}\b(?:fee|deposit)\b.{0,30}\b(?:get|receive|start|secure)\b.{0,15}\b(?:job|work|bounty)\b/.test(clause)) {
       return 'payment';
     }
-    if (contactMove.test(clause) ||
+    if (contactMove.test(clause) || offAppChannel.test(clause) ||
         /\b(?:talk|chat|message|communicate|communication|conversation|agreement)\b.{0,45}\b(?:outside\s+(?:bounty|the\s+app)|off[- ]?(?:platform|app))\b/.test(clause)) contact = true;
   }
   return contact ? 'contact' : null;
