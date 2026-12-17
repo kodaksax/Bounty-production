@@ -416,7 +416,7 @@ describe('StepTask template example as draft text (composer-template-details)', 
     expect(field.props.value).toBe('');
     expect(field.props.placeholder).toBe(WALK_EXAMPLE);
     expect(queryByText(EXAMPLE_LABEL)).toBeNull();
-    fireEvent.changeText(field, 'Sunday 8am');
+    fireEvent.changeText(field, 'Sun 8am');
     expect(nextDisabled(getByLabelText)).toBe(true);
   });
 });
@@ -516,7 +516,7 @@ describe('StepTask template tap advances to step 2 (2026-12-07)', () => {
     fireEvent.press(getByLabelText('Walk my dog, suggested $20'));
     await waitFor(() => expect(focused).toEqual([DETAIL_LABEL]));
     expect(onTemplateAdvance).not.toHaveBeenCalled();
-    expect(getByText('17 more letters')).toBeTruthy();
+    expect(getByText('7 more letters')).toBeTruthy();
   });
 
   it('with the flag off, a template tap stays on step 1 (nothing to advance with)', async () => {
