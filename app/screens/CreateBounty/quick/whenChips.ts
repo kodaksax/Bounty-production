@@ -117,6 +117,39 @@ export function applyWhenChip(chip: WhenChip, input: WhenChipInput): string | nu
   return `${base.replace(/[\s,;:]+$/, '')}${clauseForm(chip.phrase)}`;
 }
 
+/**
+ * The details a time chip writes from the title alone, into empty details:
+ * "Take trash out, today.", or "Today." with no title yet. null for a chip
+ * that writes nothing, or no chip.
+ */
+export function chipWrittenDetail(chipId: string | null | undefined, title: string): string | null {
+  const chip = findWhenChip(chipId);
+  if (!chip?.phrase) return null;
+  return applyWhenChip(chip, { title, detail: '' });
+}
+
+/**
+ * The details to write when the title changes, or null to leave them alone.
+ *
+ * A poster who taps a time chip before writing a title gets details that are
+ * only "Today." (2026-12-16: one typed her job into the title box after
+ * "Any day this week" and never touched the details). While the details are
+ * still exactly what the chip wrote from the old title, they follow the new
+ * one: "Today." becomes "Take trash out, today." as the title is typed. Once
+ * the poster edits the details, they are theirs and stay as written.
+ */
+export function detailFollowingTitle(input: {
+  chipId: string | null | undefined;
+  detail: string;
+  previousTitle: string;
+  nextTitle: string;
+}): string | null {
+  const before = chipWrittenDetail(input.chipId, input.previousTitle);
+  if (before === null || input.detail !== before) return null;
+  const after = chipWrittenDetail(input.chipId, input.nextTitle);
+  return after !== null && after !== input.detail ? after : null;
+}
+
 /** The structured timing a chip stands for, in the fields StepWhen writes. */
 export interface WhenChipSchedule {
   scheduleType: 'scheduled' | 'flexible';

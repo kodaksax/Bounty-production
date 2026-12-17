@@ -107,8 +107,29 @@ describe('a time chip tapped before the title', () => {
 
     fireEvent.changeText(getByLabelText('What do you need done?'), 'Take my trash to the curb');
 
-    expect(getByLabelText(DETAIL_LABEL).props.value).toBe('Any day this week.');
+    expect(getByLabelText(DETAIL_LABEL).props.value).toBe('Take my trash to the curb, any day this week.');
     expect(nextDisabled(getByLabelText)).toBe(false);
+  });
+
+  it('"Today" first, then a typed title: the details follow the title and Next turns on', () => {
+    const { getByLabelText, getByTestId } = renderStep();
+    fireEvent.press(getByTestId('step-task-when-today'));
+    expect(getByLabelText(DETAIL_LABEL).props.value).toBe('Today.');
+    expect(nextDisabled(getByLabelText)).toBe(true);
+
+    fireEvent.changeText(getByLabelText('What do you need done?'), 'Take my trash out');
+
+    expect(getByLabelText(DETAIL_LABEL).props.value).toBe('Take my trash out, today.');
+    expect(latestDraft.whenChipId).toBe('today');
+    expect(nextDisabled(getByLabelText)).toBe(false);
+  });
+
+  it('details the poster edited after the chip stay as written when the title changes', () => {
+    const { getByLabelText, getByTestId } = renderStep();
+    fireEvent.press(getByTestId('step-task-when-today'));
+    fireEvent.changeText(getByLabelText(DETAIL_LABEL), 'Today. Two bags by the door');
+    fireEvent.changeText(getByLabelText('What do you need done?'), 'Take my trash out');
+    expect(getByLabelText(DETAIL_LABEL).props.value).toBe('Today. Two bags by the door');
   });
 });
 

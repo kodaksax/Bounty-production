@@ -32,7 +32,7 @@ import { SuggestionPlaceholder } from './SuggestionPlaceholder';
 import { withAlpha } from '../../../../lib/utils';
 import { findTaskTemplateByTitle, TASK_TEMPLATES, type TaskTemplate } from './taskTemplates';
 import { detailNeedsMinLength, isOwnTemplateExample, isTemplateExample, validateTaskDetail } from './taskDetails';
-import { applyWhenChip, selectedWhenChip, WHEN_CHIPS, type WhenChip } from './whenChips';
+import { applyWhenChip, detailFollowingTitle, selectedWhenChip, WHEN_CHIPS, type WhenChip } from './whenChips';
 import {
   MAX_TITLE_LENGTH as MAX_LENGTH,
   MIN_DETAIL_LENGTH,
@@ -206,7 +206,16 @@ export function StepTask({ draft, onUpdate, onNext, onTemplateAdvance, onFieldFo
 
   const handleChange = (value: string) => {
     telemetry?.titleFirstTyped(step, draft);
-    onUpdate({ title: value });
+    // A time chip tapped before the title wrote only "Today." into the
+    // details; while they still read as the chip wrote them, they follow the
+    // title (quick/whenChips.ts detailFollowingTitle).
+    const followed = detailFollowingTitle({
+      chipId: draft.whenChipId,
+      detail: draft.description || '',
+      previousTitle: draft.title || '',
+      nextTitle: value,
+    });
+    onUpdate(followed === null ? { title: value } : { title: value, description: followed });
   };
 
   const handleDetailChange = (value: string) => {
