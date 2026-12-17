@@ -3,6 +3,7 @@ import { act, fireEvent, render } from '@testing-library/react-native';
 import * as RN from 'react-native';
 import type { Message } from '../../lib/types';
 import { trustSafetyStrings } from '../../lib/strings/trust-safety';
+import { clearAllMessageDrafts } from '../../hooks/useMessageDraft';
 
 const mockSend = jest.fn();
 const mockPick = jest.fn();
@@ -76,6 +77,9 @@ beforeAll(() => {
 beforeEach(() => {
   jest.useFakeTimers();
   jest.clearAllMocks();
+  // Each test opens the same chat as the same user; start every one with an
+  // empty composer rather than the draft the previous test left behind.
+  clearAllMessageDrafts();
   global.requestAnimationFrame = jest.fn(callback => { callback(0); return 0; });
   mockMessages = [original];
   mockSend.mockResolvedValue(true);
