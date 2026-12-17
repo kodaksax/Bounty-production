@@ -2,9 +2,10 @@
  * The "When do you need it?" chips under step 1's details field.
  *
  * A returning poster typed "Take trash to dump" (18 letters) and never got
- * Next to turn on: the details need 20 (MIN_DETAIL_LENGTH). The chips let a
- * short request reach it with a real answer to "when?", written as a
- * sentence the poster can still edit. Nothing here pads text to reach 20:
+ * Next to turn on: the details then needed 20 (MIN_DETAIL_LENGTH, 10 since
+ * 2026-12-17). The chips let a short request reach it with a real answer to
+ * "when?", written as a sentence the poster can still edit. Nothing here pads
+ * text to reach the minimum:
  * every word written is the title the poster typed or the time they chose.
  *
  * Pure, so the sentence rules can be tested without the screen.

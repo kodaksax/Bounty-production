@@ -21,7 +21,7 @@ import { isBountyDeadlinePassed, schedulePresetToDates } from '../../../lib/util
 const chip = (id: WhenChipId) => findWhenChip(id)!;
 
 describe('applyWhenChip', () => {
-  it('turns a short typed title plus "Tomorrow" into details that pass the 20-letter gate', () => {
+  it('turns a short typed title plus "Tomorrow" into details that pass the letter gate', () => {
     const title = 'Take trash to dump';
     expect(validateTaskDetail({ title, description: '' })).not.toBeNull();
     const description = applyWhenChip(chip('tomorrow'), { title, detail: '' });
@@ -91,9 +91,9 @@ describe('applyWhenChip', () => {
     expect(applyWhenChip(chip('say_time'), { title: 'Trash', detail: 'abc' })).toBeNull();
   });
 
-  it('never pads short details to 20: a 3-letter answer plus a time still fails', () => {
-    const description = applyWhenChip(chip('today'), { title: 'Take trash to dump', detail: 'abc' });
-    expect(description).toBe('abc, today.');
+  it('never pads short details to the minimum: a 1-letter answer plus a time still fails', () => {
+    const description = applyWhenChip(chip('today'), { title: 'Take trash to dump', detail: 'a' });
+    expect(description).toBe('a, today.');
     expect(validateTaskDetail({ title: 'Take trash to dump', description: description ?? undefined })).not.toBeNull();
   });
 });

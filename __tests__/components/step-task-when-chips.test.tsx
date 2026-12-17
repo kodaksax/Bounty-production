@@ -132,13 +132,13 @@ describe('"When do you need it?" chips', () => {
     expect(focused).toEqual([DETAIL_LABEL]);
   });
 
-  it('a 3-letter answer still blocks Next, with or without a time', () => {
-    const { getByLabelText, getByTestId } = renderStep({ initial: { title: TITLE, description: 'abc' } });
+  it('a 1-letter answer still blocks Next, with or without a time', () => {
+    const { getByLabelText, getByTestId } = renderStep({ initial: { title: TITLE, description: 'a' } });
     expect(nextDisabled(getByLabelText)).toBe(true);
     fireEvent.press(getByTestId('step-task-when-today'));
-    expect(getByLabelText(DETAIL_LABEL).props.value).toBe('abc, today.');
+    expect(getByLabelText(DETAIL_LABEL).props.value).toBe('a, today.');
     expect(nextDisabled(getByLabelText)).toBe(true);
-    expect(getByTestId('step-task-hint')).toHaveTextContent('9 more letters');
+    expect(getByTestId('step-task-hint')).toHaveTextContent('1 more letter');
   });
 
   it('reports the chip and the details length, never the text', () => {

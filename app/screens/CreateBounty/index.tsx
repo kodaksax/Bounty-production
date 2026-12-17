@@ -8,6 +8,7 @@ import { StepPhotos } from 'app/screens/CreateBounty/quick/StepPhotos';
 import type { DetailTarget } from 'app/screens/CreateBounty/quick/StepPostPublish';
 import { StepPostPublish } from 'app/screens/CreateBounty/quick/StepPostPublish';
 import { StepTask } from 'app/screens/CreateBounty/quick/StepTask';
+import { MIN_DETAIL_LENGTH } from 'app/screens/CreateBounty/quick/stepTaskCopy';
 import { StepWhen } from 'app/screens/CreateBounty/quick/StepWhen';
 import { StepWhere } from 'app/screens/CreateBounty/quick/StepWhere';
 import { publishScheduleFromChip } from 'app/screens/CreateBounty/quick/whenChips';
@@ -591,7 +592,7 @@ export function CreateBountyFlow({
       // Step 1 required these details (SBA-03); don't let this screen strip
       // them from the live bounty. Older bounties without them stay editable.
       if (!validateDescription(postedDraft?.description) && validateDescription(pendingDraft.description)) {
-        setDetailValidationError('Keep at least 20 characters about what needs doing, and when.');
+        setDetailValidationError(`Keep at least ${MIN_DETAIL_LENGTH} characters about what needs doing, and when.`);
         return;
       }
     }

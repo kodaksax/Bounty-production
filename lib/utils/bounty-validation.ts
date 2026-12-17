@@ -5,8 +5,17 @@
  */
 import { trustSafetyStrings } from '../strings/trust-safety';
 
-/** Minimum number of characters required for a bounty description. */
-const MIN_DESCRIPTION_LENGTH = 20;
+/**
+ * Minimum number of characters required for a bounty description.
+ *
+ * 10 since 2026-12-17 (was 20). A poster on a tablet wrote 18 letters of real
+ * details ("Take trash to dump") and could not get past step 1. The server's
+ * in-person rule (20261019230000_posting_quality_rules, behind
+ * posting_policy_config.require_in_person_description, off in production)
+ * still says 20: lower it to 10 before switching it on, or it will refuse
+ * posts the composer lets through.
+ */
+const MIN_DESCRIPTION_LENGTH = 10;
 
 /** Minimum escrow amount in cents ($1.00) */
 export const MIN_ESCROW_CENTS = 100;

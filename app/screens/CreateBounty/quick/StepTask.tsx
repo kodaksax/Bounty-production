@@ -119,9 +119,10 @@ interface StepTaskProps {
  * in, with an Edit that comes back here with the details selected.
  *
  * Under its own template title the untouched example passes Next; any edit
- * passes too, even under 20 characters. An example left under a typed or
+ * passes too, even under the minimum. An example left under a typed or
  * different template title does not (it describes another job), and a typed
- * title keeps the 20-character minimum (quick/taskDetails.ts).
+ * title keeps the 10-character minimum (MIN_DETAIL_LENGTH; 20 until
+ * 2026-12-17; quick/taskDetails.ts).
  *
  * Until 2026-12-07 the tap stayed here and waited for the poster to change
  * the example (SBA-03, 2.1.4 on 10-26; #1065). Template posters reaching
@@ -130,7 +131,7 @@ interface StepTaskProps {
  * Under the details, "When do you need it?" chips (Today, Tomorrow, ...)
  * write the chosen time into the details as an editable sentence ("Take
  * trash to dump, tomorrow."), so a short request in the poster's own words
- * can reach the 20 letters with a real answer (quick/whenChips.ts).
+ * can reach the minimum with a real answer (quick/whenChips.ts).
  *
  * Unlike the later steps this doesn't use QuickStepLayout: at rest the CTA
  * lives in the card next to the fields. While a field is focused it moves to

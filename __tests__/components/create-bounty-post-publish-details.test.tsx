@@ -402,7 +402,7 @@ describe('post-publish detail saves', () => {
 
   // SBA-03: step 1 now requires "What exactly, and when?". The optional
   // details screen must not strip it from the live bounty afterwards.
-  it('refuses to shorten step-1 details below 20 characters', async () => {
+  it('refuses to shorten step-1 details below 10 characters', async () => {
     const original = mockDraft.description;
     mockDraft.description = 'One 30-minute walk for a friendly lab, Saturday morning';
     try {
@@ -414,7 +414,7 @@ describe('post-publish detail saves', () => {
       });
 
       expect(mockedService.updateBountyDetails).not.toHaveBeenCalled();
-      expect(screen.getByText('Keep at least 20 characters about what needs doing, and when.')).toBeTruthy();
+      expect(screen.getByText('Keep at least 10 characters about what needs doing, and when.')).toBeTruthy();
       expect(screen.getByText('StepPhotos')).toBeTruthy();
     } finally {
       mockDraft.description = original;
