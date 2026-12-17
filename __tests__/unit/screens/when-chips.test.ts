@@ -91,6 +91,13 @@ describe('applyWhenChip', () => {
     expect(applyWhenChip(chip('say_time'), { title: 'Trash', detail: 'abc' })).toBeNull();
   });
 
+  it('"Any day this week" with no title yet writes 18 letters, enough for step 1 (2026-12-16 report)', () => {
+    const description = applyWhenChip(chip('this_week'), { title: '', detail: '' });
+    expect(description).toBe('Any day this week.');
+    expect(description?.length).toBe(18);
+    expect(validateTaskDetail({ title: 'Take my trash to the curb', description: description ?? undefined })).toBeNull();
+  });
+
   it('never pads short details to the minimum: a 1-letter answer plus a time still fails', () => {
     const description = applyWhenChip(chip('today'), { title: 'Take trash to dump', detail: 'a' });
     expect(description).toBe('a, today.');

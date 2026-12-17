@@ -95,6 +95,23 @@ afterEach(() => {
   jest.useRealTimers();
 });
 
+// 2026-12-16: a poster tapped "Any day this week" before writing a title, which
+// wrote "Any day this week." (18 letters) as the details, then typed her job
+// into the title box. The details stayed at 18, so Next stayed off under the
+// old 20-letter floor however much she typed. 10 letters lets it through.
+describe('a time chip tapped before the title', () => {
+  it('"Any day this week" first, then a typed title: Next turns on', () => {
+    const { getByLabelText, getByTestId } = renderStep();
+    fireEvent.press(getByTestId('step-task-when-this_week'));
+    expect(getByLabelText(DETAIL_LABEL).props.value).toBe('Any day this week.');
+
+    fireEvent.changeText(getByLabelText('What do you need done?'), 'Take my trash to the curb');
+
+    expect(getByLabelText(DETAIL_LABEL).props.value).toBe('Any day this week.');
+    expect(nextDisabled(getByLabelText)).toBe(false);
+  });
+});
+
 describe('"When do you need it?" chips', () => {
   it('"Take trash to dump" + Tomorrow turns Next on, with the caret at the end of the sentence', () => {
     const { getByLabelText, getByTestId, focused, selections } = renderStep({ initial: { title: TITLE } });
