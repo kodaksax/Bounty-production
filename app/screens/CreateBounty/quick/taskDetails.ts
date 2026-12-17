@@ -1,6 +1,7 @@
 import type { BountyDraft } from 'app/hooks/useBountyDraft';
-import { validateDescription } from '../../../../lib/utils/bounty-validation';
+import { countQueryWords } from '../../../../lib/utils/search-post-fallback';
 import { findTaskTemplateByTitle, TASK_TEMPLATES } from './taskTemplates';
+import { chipWrittenDetail, findWhenChip } from './whenChips';
 
 /**
  * Where the step-1 details ("What exactly, and when?") came from.
@@ -15,9 +16,18 @@ import { findTaskTemplateByTitle, TASK_TEMPLATES } from './taskTemplates';
  */
 export type DetailsSource = 'typed' | 'template_example' | 'template_edited';
 
-type DetailDraft = Pick<BountyDraft, 'title' | 'description' | 'detailExampleId'>;
+type DetailDraft = Pick<BountyDraft, 'title' | 'description' | 'detailExampleId' | 'whenChipId'>;
 
 export const UNEDITED_EXAMPLE_ERROR = 'Change the example to your task';
+
+/**
+ * Words step 1 needs across the title and the details together (plan
+ * 2026-12-17, option B). Replaced a 20-letter count on the details box alone:
+ * posters typed their job into the title and never got past it.
+ */
+export const MIN_OWN_WORDS = 3;
+
+export const FEW_WORDS_ERROR = 'Add a few words about what you need';
 
 /**
  * Whether the details are, after trimming, exactly the example of the
@@ -43,38 +53,55 @@ export function detailsSourceFor(draft: Partial<DetailDraft>): DetailsSource {
   return draft.detailExampleId ? 'template_edited' : 'typed';
 }
 
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 /**
- * Whether the details minimum (MIN_DETAIL_LENGTH) applies. It does not once the poster has
- * edited a template's example under a template title: any edit counts as
- * theirs. A typed title keeps the minimum, even over edited example text.
+ * The details without what a time chip wrote: nothing when they are still
+ * exactly the chip's sentence from the title ("Take trash out, today."),
+ * otherwise the poster's text with the chip's phrase taken out. A time chip
+ * answers "when", not "what", so its words don't count.
  */
-export function detailNeedsMinLength(draft: Partial<DetailDraft>): boolean {
-  return !(draft.detailExampleId && findTaskTemplateByTitle(draft.title));
+function detailOwnText(draft: Partial<DetailDraft>): string {
+  const detail = draft.description || '';
+  const chip = findWhenChip(draft.whenChipId);
+  if (!chip?.phrase) return detail;
+  if (detail === chipWrittenDetail(draft.whenChipId, draft.title || '')) return '';
+  return detail.replace(new RegExp(escapeRegExp(chip.phrase), 'gi'), ' ');
+}
+
+/** Words the poster wrote across the title and the details. */
+export function ownWordCount(draft: Partial<DetailDraft>): number {
+  return countQueryWords(draft.title) + countQueryWords(detailOwnText(draft));
+}
+
+/** How many more words step 1 needs; 0 once it has enough. */
+export function wordsMissing(draft: Partial<DetailDraft>): number {
+  return Math.max(0, MIN_OWN_WORDS - ownWordCount(draft));
 }
 
 /**
- * The step-1 gate on the details, shared by StepTask's Next button (and its
+ * The step-1 content gate, shared by StepTask's Next button (and its
  * template-tap advance), post_step_abandoned's incomplete_fields and
- * resumeStepForDraft.
+ * resumeStepForDraft. Reported as the 'description' field.
  *
- * Every template example is over 20 characters, so the server rule below
- * accepts an unedited one too.
+ * Passes once the title and the details together hold MIN_OWN_WORDS words
+ * the poster wrote. The details may be empty: a title like "Fix my bike
+ * chain" is enough, and the hint asks for details without requiring them.
+ * A template's example under another template's or a typed title still
+ * blocks: it describes a different job.
  *
- * Contact details are checked separately (validateContactInfo).
+ * Spam and scams are not this gate's job. The server's moderation scan
+ * (moderation_scan_content) scores every new post and holds suspect ones for
+ * review; the contact-detail check runs separately (validateContactInfo).
  *
  * Server: trg_bounties_enforce_posting_quality refuses in-person bounties
  * with under 20 characters of description when
  * posting_policy_config.require_in_person_description is true. It is off in
- * production. Turning it on would refuse the short edited examples this
- * allows, and typed details of 10 to 19 characters (the composer asks for 10
- * since 2026-12-17), after the poster has already chosen a location and a
- * price.
+ * production and must stay off, or be rewritten to this rule, since this
+ * gate allows posts with no description at all.
  */
 export function validateTaskDetail(draft: Partial<DetailDraft>): string | null {
   const detail = draft.description || '';
-  if (!detail.trim()) return validateDescription(detail);
-  if (isOwnTemplateExample(draft)) return null;
-  if (isTemplateExample(detail)) return UNEDITED_EXAMPLE_ERROR;
-  if (!detailNeedsMinLength(draft)) return null;
-  return validateDescription(detail);
+  if (isTemplateExample(detail) && !isOwnTemplateExample(draft)) return UNEDITED_EXAMPLE_ERROR;
+  return wordsMissing(draft) > 0 ? FEW_WORDS_ERROR : null;
 }

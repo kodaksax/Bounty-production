@@ -22,12 +22,15 @@ import { isBountyDeadlinePassed, schedulePresetToDates } from '../../../lib/util
 const chip = (id: WhenChipId) => findWhenChip(id)!;
 
 describe('applyWhenChip', () => {
-  it('turns a short typed title plus "Tomorrow" into details that pass the letter gate', () => {
+  it('turns a typed title plus "Tomorrow" into a sentence; the time does not count toward the 3 words', () => {
     const title = 'Take trash to dump';
-    expect(validateTaskDetail({ title, description: '' })).not.toBeNull();
+    expect(validateTaskDetail({ title, description: '' })).toBeNull();
     const description = applyWhenChip(chip('tomorrow'), { title, detail: '' });
     expect(description).toBe('Take trash to dump, tomorrow.');
-    expect(validateTaskDetail({ title, description: description ?? undefined })).toBeNull();
+    expect(validateTaskDetail({ title, description: description ?? undefined, whenChipId: 'tomorrow' })).toBeNull();
+    // Two words of title plus a chip is still two words.
+    const short = applyWhenChip(chip('tomorrow'), { title: 'Trash run', detail: '' });
+    expect(validateTaskDetail({ title: 'Trash run', description: short ?? undefined, whenChipId: 'tomorrow' })).not.toBeNull();
   });
 
   it('with no title yet writes only the chosen time', () => {
@@ -126,10 +129,10 @@ describe('applyWhenChip', () => {
     ).toBe('Today.');
   });
 
-  it('never pads short details to the minimum: a 1-letter answer plus a time still fails', () => {
-    const description = applyWhenChip(chip('today'), { title: 'Take trash to dump', detail: 'a' });
+  it("never pads short details: a chip's words don't make up the 3", () => {
+    const description = applyWhenChip(chip('today'), { title: 'Trash', detail: 'a' });
     expect(description).toBe('a, today.');
-    expect(validateTaskDetail({ title: 'Take trash to dump', description: description ?? undefined })).not.toBeNull();
+    expect(validateTaskDetail({ title: 'Trash', description: description ?? undefined, whenChipId: 'today' })).not.toBeNull();
   });
 });
 

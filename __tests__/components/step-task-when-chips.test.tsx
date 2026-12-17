@@ -134,9 +134,10 @@ describe('a time chip tapped before the title', () => {
 });
 
 describe('"When do you need it?" chips', () => {
-  it('"Take trash to dump" + Tomorrow turns Next on, with the caret at the end of the sentence', () => {
+  it('"Take trash to dump" + Tomorrow writes the sentence, with the caret at the end of it', () => {
     const { getByLabelText, getByTestId, focused, selections } = renderStep({ initial: { title: TITLE } });
-    expect(nextDisabled(getByLabelText)).toBe(true);
+    // Four words of title: Next is already on; the chip answers "when".
+    expect(nextDisabled(getByLabelText)).toBe(false);
 
     fireEvent.press(getByTestId('step-task-when-tomorrow'));
     act(() => {
@@ -170,13 +171,13 @@ describe('"When do you need it?" chips', () => {
     expect(focused).toEqual([DETAIL_LABEL]);
   });
 
-  it('a 1-letter answer still blocks Next, with or without a time', () => {
-    const { getByLabelText, getByTestId } = renderStep({ initial: { title: TITLE, description: 'a' } });
+  it("a chip's words don't make up the 3: two words plus a time still block Next", () => {
+    const { getByLabelText, getByTestId } = renderStep({ initial: { title: 'Trash', description: 'a' } });
     expect(nextDisabled(getByLabelText)).toBe(true);
     fireEvent.press(getByTestId('step-task-when-today'));
     expect(getByLabelText(DETAIL_LABEL).props.value).toBe('a, today.');
     expect(nextDisabled(getByLabelText)).toBe(true);
-    expect(getByTestId('step-task-hint')).toHaveTextContent('1 more letter');
+    expect(getByTestId('step-task-hint')).toHaveTextContent('1 more word');
   });
 
   it('reports the chip and the details length, never the text', () => {

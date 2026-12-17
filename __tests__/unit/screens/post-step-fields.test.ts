@@ -77,7 +77,7 @@ describe('resumeStepForDraft', () => {
   const pinned = { latitude: 40.7, longitude: -74 };
 
   it('stays on Task while the task is unfinished', () => {
-    expect(resumeStepForDraft(draft({ description: 'too short' }))).toBe(1);
+    expect(resumeStepForDraft(draft({ title: 'Walk dog', description: '' }))).toBe(1);
     expect(resumeStepForDraft(draft({ title: '' }))).toBe(1);
   });
 
@@ -106,10 +106,10 @@ describe('resumeStepForDraft', () => {
     expect(incompleteFieldsForStep('Task', retitled)).toEqual(['description']);
   });
 
-  it('moves past Task once the example was edited, even to under 10 letters', () => {
+  it('moves past Task once the example was edited, even to a few words', () => {
     const edited = draft({ ...pinned, description: 'Sun 8am', detailExampleId: 'walk_dog' });
     expect(resumeStepForDraft(edited)).toBe(3);
-    // A typed title keeps the minimum.
-    expect(resumeStepForDraft({ ...edited, title: 'Walk my two beagles' })).toBe(1);
+    // Fewer than 3 words across title and details stays on Task.
+    expect(resumeStepForDraft({ ...edited, title: 'Beagles walk', description: '' })).toBe(1);
   });
 });
