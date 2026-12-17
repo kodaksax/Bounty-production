@@ -12,8 +12,9 @@
  * tested against __tests__/fixtures/application-contact-cases.json, so change
  * the two together.
  *
- * This applies only to the offer message. Chat after hiring is not blocked
- * (it keeps the advisory warning in off-platform-risk.ts).
+ * This applies to the offer message. Chat has its own rule built on
+ * findContactInfo (chat-contact-rules.ts, migration 20261216120000): phone
+ * numbers and emails are refused until a hired job's money is held.
  *
  * Nothing here strips or rewrites what the hunter typed: it reports what has
  * to be removed, and the hunter removes it.

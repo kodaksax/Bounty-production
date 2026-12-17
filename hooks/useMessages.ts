@@ -5,6 +5,7 @@ import { messageService } from '../lib/services/message-service';
 import { reportError } from '../lib/services/monitoring';
 import * as supabaseMessaging from '../lib/services/supabase-messaging';
 import { showToast } from '../lib/toast';
+import { ChatContactBlockedError } from '../lib/utils/chat-contact-rules';
 import type { Message } from '../lib/types';
 import { getAccountStatusCopyByMessage } from '../lib/utils/account-status-errors';
 import { normalizeError, type AppError } from '../lib/utils/app-error';
@@ -64,6 +65,8 @@ function withUnsentMessages(
 /** What to tell the sender when a message didn't go. */
 function sendErrorMessage(err: unknown): string {
   const raw = err instanceof Error ? err.message : '';
+  // The chat contact rule (20261216120000): already written for the user.
+  if (err instanceof ChatContactBlockedError) return raw;
   // Suspended/banned copy is already written for the user.
   if (getAccountStatusCopyByMessage(raw)) return raw;
   return normalizeError(err, {

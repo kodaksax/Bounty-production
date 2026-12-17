@@ -16,6 +16,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { RealtimeChannel } from '@supabase/supabase-js';
 import { supabase } from '../supabase';
+import { ChatContactBlockedError, isChatContactRefusal, kindsFromRefusal } from '../utils/chat-contact-rules';
 import type { Conversation, Message } from '../types';
 import { getAccountStatusErrorMessage } from '../utils/account-status-errors';
 import { uniqueRealtimeTopic } from '../utils/realtime-topic';
@@ -621,6 +622,12 @@ export async function sendMessage(
       }
     }
 
+    if (!inserted && isChatContactRefusal(lastError)) {
+      // The chat contact rule (20261216120000), not a failure: say why, and
+      // let the composer keep the draft.
+      throw new ChatContactBlockedError(kindsFromRefusal(lastError));
+    }
+
     if (!inserted) {
       // All attempts failed; log and throw the last error
       try {
@@ -659,6 +666,8 @@ export async function sendMessage(
 
     return message;
   } catch (error) {
+    // A rule refusal, not a fault: no error log, no retry.
+    if (error instanceof ChatContactBlockedError) throw error;
     console.error('Error sending message:', error);
     try {
       logClientError('Error sending message', { err: error, conversationId, senderId });
