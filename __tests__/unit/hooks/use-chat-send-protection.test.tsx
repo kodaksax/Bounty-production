@@ -53,7 +53,7 @@ describe('chat pre-send confirmation', () => {
   });
 
   it('cancels stale confirmations when the conversation changes or unmounts', async () => {
-    const { result, rerender, unmount } = renderHook(({ id }) => useChatSendProtection(id),
+    const { result, rerender, unmount } = renderHook(({ id }: { id: string }) => useChatSendProtection(id),
       { initialProps: { id: 'a' } });
     const decision = result.current('Text me');
     rerender({ id: 'b' });
@@ -126,7 +126,7 @@ describe('chat pre-send confirmation', () => {
     it('drops the send if the screen changes while the server is asked', async () => {
       let resolveAllowed!: (v: boolean) => void;
       allowed.mockReturnValue(new Promise<boolean>(r => { resolveAllowed = r; }));
-      const { result, rerender } = renderHook(({ id }) => useChatSendProtection(id),
+      const { result, rerender } = renderHook(({ id }: { id: string }) => useChatSendProtection(id),
         { initialProps: { id: 'a' } });
       const decision = result.current('sam@gmail.com');
       expect(await result.current('hello')).toBe(false); // second tap while asking
