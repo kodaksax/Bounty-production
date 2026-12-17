@@ -622,9 +622,9 @@ export function describePosterStage(input: PosterStageInput): PosterStageView {
         money: hired ? held : null,
         after: lifecycle.nextStep || null,
         primary: hired ? action('message', `Message ${helper}`, 'quiet', 'chat-bubble-outline') : action('repost', 'Post a new bounty', 'primary'),
-        // Same look as "Post a new bounty": puts this job's details back in
-        // the composer so it can go up again for other hunters.
-        secondary: hired ? [] : [action('repost_this', 'Repost this bounty', 'primary')],
+        // Same size as "Post a new bounty" in a second colour, after an "or":
+        // puts this job's details back in the composer so it can go up again.
+        secondary: hired ? [] : [{ ...action('repost_this', 'Repost this bounty', 'accent'), orBefore: true }],
         show: NO_BLOCKS,
       };
     }
