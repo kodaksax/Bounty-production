@@ -148,6 +148,7 @@ describe('StepTask template tap (SBA-03)', () => {
       'Help me move in, suggested $90',
       'Design an artwork, suggested $100',
       'Assemble my furniture, suggested $40',
+      'Take my trash to the dump, suggested $30',
     ]);
   });
 });
