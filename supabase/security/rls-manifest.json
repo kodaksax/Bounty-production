@@ -669,6 +669,7 @@
     { "signature": "fn_claim_stripe_funding(uuid,uuid,integer)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "fn_account_deletion_blockers(uuid)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "fn_bounty_has_card_payment(uuid)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "fn_money_held_on_closed_jobs(interval)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "apply_release_tx(uuid,uuid,numeric)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "apply_refund_tx(uuid,uuid,numeric)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "apply_refund(uuid,numeric,text,text,text,jsonb)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
