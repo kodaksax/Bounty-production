@@ -26,6 +26,8 @@ interface BottomNavProps {
   showAdmin?: boolean;
   onBountyTabRepress?: () => void; // Called when bounty tab is pressed while already active
   unreadMessageCount?: number; // Total unread message count badge for the chat icon
+  /** Applicants the poster hasn't looked at yet; shares the My jobs badge with unread messages. */
+  newApplicantCount?: number;
   /** A saved, unfinished post exists — shows a dot on the Post tab while it isn't the active tab. */
   postDraftPending?: boolean;
 }
@@ -38,7 +40,16 @@ const CENTER_ICON_SIZE = 32;     // Larger center GPS icon for emphasis
 // the largest accessibility sizes is the other way these buttons collide.
 const NAV_LABEL_MAX_FONT_SCALE = 1.2;
 
-export function BottomNav({ activeScreen, onNavigate, showAdmin = false, onBountyTabRepress, unreadMessageCount = 0, postDraftPending = false }: BottomNavProps) {
+/** What the My jobs tab's badge counts, in words. */
+export function myJobsTabLabel(unreadMessages: number, newApplicants: number): string {
+  const parts = ["My jobs"];
+  if (newApplicants > 0) parts.push(`${newApplicants} new applicant${newApplicants === 1 ? "" : "s"}`);
+  if (unreadMessages > 0) parts.push(`${unreadMessages} unread message${unreadMessages === 1 ? "" : "s"}`);
+  return parts.join(", ");
+}
+
+export function BottomNav({ activeScreen, onNavigate, showAdmin = false, onBountyTabRepress, unreadMessageCount = 0, newApplicantCount = 0, postDraftPending = false }: BottomNavProps) {
+  const myJobsBadge = unreadMessageCount + newApplicantCount;
   const centerButtonScale = useRef(new Animated.Value(1)).current;
   const centerButtonRotation = useRef(new Animated.Value(0)).current;
   const { triggerHaptic } = useHapticFeedback();
@@ -122,11 +133,7 @@ export function BottomNav({ activeScreen, onNavigate, showAdmin = false, onBount
             style={styles.navButton}
             accessible={true}
             accessibilityRole="button"
-            accessibilityLabel={
-              unreadMessageCount > 0
-                ? `My jobs, ${unreadMessageCount} unread message${unreadMessageCount === 1 ? '' : 's'}`
-                : 'My jobs'
-            }
+            accessibilityLabel={myJobsTabLabel(unreadMessageCount, newApplicantCount)}
             accessibilityState={{ selected: activeScreen === "messages" }}
           >
             <View style={styles.iconWrapper}>
@@ -135,10 +142,10 @@ export function BottomNav({ activeScreen, onNavigate, showAdmin = false, onBount
                 color={activeScreen === "messages" ? theme.text : theme.textSecondary}
                 size={NAV_ICON_SIZE}
               />
-              {unreadMessageCount > 0 && (
+              {myJobsBadge > 0 && (
                 <View style={styles.badge}>
                   <Text style={styles.badgeText}>
-                    {unreadMessageCount > 99 ? "99+" : unreadMessageCount}
+                    {myJobsBadge > 99 ? "99+" : myJobsBadge}
                   </Text>
                 </View>
               )}

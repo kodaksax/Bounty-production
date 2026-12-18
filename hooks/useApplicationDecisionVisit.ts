@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef } from 'react'
 import { AppState } from 'react-native'
 import { buildApplicationEventProps } from 'lib/analytics/application-view'
 import { markApplicationViewed } from 'lib/analytics/sessionFlags'
+import { markApplicationSeen } from 'lib/applications/application-alert-store'
 import { analyticsService } from 'lib/services/analytics-service'
 import type { BountyRequestWithDetails } from 'lib/services/bounty-request-service'
 import { useIsScreenFocused } from './useRouteFocus'
@@ -65,6 +66,7 @@ export function useApplicationDecisionVisit({
     const current = requestRef.current
     if (!current || !enabledRef.current || !focusedRef.current || !appActiveRef.current || engagedRef.current || visitRef.current) return
     visitRef.current = { request: current, startedAt: Date.now() }
+    markApplicationSeen(String(current.id))
     const firstView = markApplicationViewed(String(current.id))
     void analyticsService
       .trackEvent('application_viewed', {
