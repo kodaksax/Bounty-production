@@ -1,6 +1,6 @@
 /* scripts/verify-chat-contact-block-pglite.mjs
  *
- * Runs 20261216120000_chat_contact_block_before_escrow.sql (and its rollback)
+ * Runs 20261218130000_chat_contact_block_before_escrow.sql (and its rollback)
  * on in-process PostgreSQL (PGlite), with the real contact detector
  * (fn_application_contact_info_kinds, 20261207190000) and the real
  * money-held predicate (fn_bounty_funding_held, 20261002180000) from git.
@@ -16,11 +16,11 @@ const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const req = createRequire(process.env.PGLITE_DIR ? path.join(process.env.PGLITE_DIR, 'noop.js') : import.meta.url);
 const { PGlite } = await import(pathToFileURL(req.resolve('@electric-sql/pglite')).href);
 
-const NAME = '20261216120000_chat_contact_block_before_escrow';
+const NAME = '20261218130000_chat_contact_block_before_escrow';
 const MIGRATION = fs.readFileSync(`${REPO}/supabase/migrations/${NAME}.sql`, 'utf8');
 const ROLLBACK = fs.readFileSync(`${REPO}/supabase/rollbacks/production/${NAME}.down.sql`, 'utf8');
 // Follow-up: no sender is exempt (is_internal marks QA/test accounts, not staff).
-const FIX = '20261216130000_chat_contact_block_no_sender_exemptions';
+const FIX = '20261218130100_chat_contact_block_no_sender_exemptions';
 const FIX_SQL = fs.readFileSync(`${REPO}/supabase/migrations/${FIX}.sql`, 'utf8');
 const FIX_ROLLBACK = fs.readFileSync(`${REPO}/supabase/rollbacks/production/${FIX}.down.sql`, 'utf8');
 function extract(file, fn) {
@@ -30,8 +30,8 @@ function extract(file, fn) {
   if (!m) throw new Error(`${fn} not found in ${file}`);
   return m[0];
 }
-// The newest definition: spelled-out phone runs (20261218120000) on top of the review fixes.
-const DETECTOR = extract('20261218120000_contact_scan_spelled_phone_runs.sql', 'fn_application_contact_info_kinds');
+// The newest definition: spelled-out phone runs (20261218130200) on top of the review fixes.
+const DETECTOR = extract('20261218130200_contact_scan_spelled_phone_runs.sql', 'fn_application_contact_info_kinds');
 const FUNDING_HELD = extract('20261002180000_bounty_funding_status_read_model.sql', 'fn_bounty_funding_held');
 
 const db = await PGlite.create();

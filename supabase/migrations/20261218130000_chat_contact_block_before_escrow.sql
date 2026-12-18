@@ -1,6 +1,6 @@
 -- Migration: no phone numbers or email addresses in chat until money is held
 -- Date: 2026-12-16
--- Rollback: supabase/rollbacks/production/20261216120000_chat_contact_block_before_escrow.down.sql
+-- Rollback: supabase/rollbacks/production/20261218130000_chat_contact_block_before_escrow.down.sql
 --
 -- WHY
 --   Until now the chat only warned ("Edit / Send anyway", #887). People used
@@ -183,7 +183,7 @@ END;
 $$;
 
 COMMENT ON FUNCTION public.fn_messages_contact_before_escrow() IS
-  'BEFORE INSERT/UPDATE OF text on messages: refuses phone numbers and email addresses unless fn_chat_contact_allowed. See 20261216120000.';
+  'BEFORE INSERT/UPDATE OF text on messages: refuses phone numbers and email addresses unless fn_chat_contact_allowed. See 20261218130000.';
 
 REVOKE ALL ON FUNCTION public.fn_messages_contact_before_escrow() FROM PUBLIC, anon, authenticated;
 

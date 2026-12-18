@@ -36,7 +36,7 @@ const FIX = '20261207190000_offer_rules_review_fixes';
 const FOLLOWUP = fs.readFileSync(`${REPO}/supabase/migrations/${FIX}.sql`, 'utf8');
 const FOLLOWUP_ROLLBACK = fs.readFileSync(`${REPO}/supabase/rollbacks/production/${FIX}.down.sql`, 'utf8');
 // Spelled-out phone runs ("four one zero 5 five 5 01 99"), Dec 18.
-const SPELLED = '20261218120000_contact_scan_spelled_phone_runs';
+const SPELLED = '20261218130200_contact_scan_spelled_phone_runs';
 const SPELLED_SQL = fs.readFileSync(`${REPO}/supabase/migrations/${SPELLED}.sql`, 'utf8');
 const SPELLED_ROLLBACK = fs.readFileSync(`${REPO}/supabase/rollbacks/production/${SPELLED}.down.sql`, 'utf8');
 const LA_SHAPE = 'Nine seven nine 2 seven 1 73 13 \n\nMessage me';

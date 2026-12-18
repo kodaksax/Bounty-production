@@ -13,7 +13,7 @@
  * the two together.
  *
  * This applies to the offer message. Chat has its own rule built on
- * findContactInfo (chat-contact-rules.ts, migration 20261216120000): phone
+ * findContactInfo (chat-contact-rules.ts, migration 20261218130000): phone
  * numbers and emails are refused until a hired job's money is held.
  *
  * Nothing here strips or rewrites what the hunter typed: it reports what has

@@ -1,13 +1,13 @@
 -- Migration: catch phone numbers spelled out in words, split any way
 -- Date: 2026-12-18
--- Rollback: supabase/rollbacks/production/20261218120000_contact_scan_spelled_phone_runs.down.sql
+-- Rollback: supabase/rollbacks/production/20261218130200_contact_scan_spelled_phone_runs.down.sql
 --
 -- WHY
 --   On Dec 15, 16 and 17 a poster sent helpers a phone number as four number
 --   words mixed with six digits, grouped 1,1,1,1,1,1,2,2. The live chat alert
 --   (moderation-sweep, #1257) caught it, but fn_application_contact_info_kinds
 --   did not: it only accepts the usual digit groupings (3,3,4 and similar) or
---   all single digits. The chat block in 20261216120000 reuses this detector,
+--   all single digits. The chat block in 20261218130000 reuses this detector,
 --   so it would have let the message through.
 --
 -- WHAT
@@ -90,7 +90,7 @@ BEGIN
       END IF;
     END IF;
   END LOOP;
-  -- Spelled-out phone (20261218120000): a run that mixes number words with
+  -- Spelled-out phone (20261218130200): a run that mixes number words with
   -- digits, split any way ("four one zero 5 five 5 01 99"). The shape list
   -- above only knows usual groupings, so "1,1,1,1,1,1,2,2" slipped through.
   -- Only runs with at least one number word count, so "sizes 10 12 14 16 18"
@@ -144,7 +144,7 @@ END;
 $$;
 
 COMMENT ON FUNCTION public.fn_application_contact_info_kinds(text) IS
-  'Kinds of contact details (phone, email, link) in an offer or chat message. Mirrors findContactInfo in lib/utils/application-message-rules.ts (#1078, spelled-out runs 20261218120000).';
+  'Kinds of contact details (phone, email, link) in an offer or chat message. Mirrors findContactInfo in lib/utils/application-message-rules.ts (#1078, spelled-out runs 20261218130200).';
 
 REVOKE ALL ON FUNCTION public.fn_application_contact_info_kinds(text) FROM PUBLIC, anon, authenticated;
 

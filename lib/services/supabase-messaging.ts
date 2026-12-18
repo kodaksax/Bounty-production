@@ -623,7 +623,7 @@ export async function sendMessage(
     }
 
     if (!inserted && isChatContactRefusal(lastError)) {
-      // The chat contact rule (20261216120000), not a failure: say why, and
+      // The chat contact rule (20261218130000), not a failure: say why, and
       // let the composer keep the draft.
       throw new ChatContactBlockedError(kindsFromRefusal(lastError));
     }

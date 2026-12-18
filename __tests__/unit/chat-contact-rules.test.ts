@@ -6,7 +6,7 @@ import {
   kindsFromRefusal,
 } from '../../lib/utils/chat-contact-rules';
 
-describe('chat contact rules (20261216120000)', () => {
+describe('chat contact rules (20261218130000)', () => {
   it.each([
     ['call me 415-555-0123', ['phone']],
     ['(415) 555 0123', ['phone']],

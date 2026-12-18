@@ -2,7 +2,7 @@ import { supabase } from '../supabase';
 
 /**
  * Whether the signed-in user may send phone numbers or email addresses in
- * this chat (rpc_chat_contact_allowed, migration 20261216120000).
+ * this chat (rpc_chat_contact_allowed, migration 20261218130000).
  *
  * 'unknown' when the server can't say (offline, or the migration isn't
  * applied yet): the composer then falls back to the advisory warning and the

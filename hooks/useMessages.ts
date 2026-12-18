@@ -65,7 +65,7 @@ function withUnsentMessages(
 /** What to tell the sender when a message didn't go. */
 function sendErrorMessage(err: unknown): string {
   const raw = err instanceof Error ? err.message : '';
-  // The chat contact rule (20261216120000): already written for the user.
+  // The chat contact rule (20261218130000): already written for the user.
   if (err instanceof ChatContactBlockedError) return raw;
   // Suspended/banned copy is already written for the user.
   if (getAccountStatusCopyByMessage(raw)) return raw;

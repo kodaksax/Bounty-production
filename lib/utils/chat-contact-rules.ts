@@ -2,7 +2,7 @@
  * Chat rule: no phone numbers or email addresses until money is held.
  *
  * The server enforces it (trigger a01_messages_contact_before_escrow,
- * migration 20261216120000): a message with a phone number or email address
+ * migration 20261218130000): a message with a phone number or email address
  * is refused unless the sender and the other person are the poster and hired
  * helper of an in-progress job whose money is held. This module is the app's
  * copy of the detection, so the composer can explain before sending.

@@ -1,4 +1,4 @@
--- Rollback for 20261218120000_contact_scan_spelled_phone_runs.sql
+-- Rollback for 20261218130200_contact_scan_spelled_phone_runs.sql
 -- Restores fn_application_contact_info_kinds exactly as 20261207190000 defined it.
 
 BEGIN;

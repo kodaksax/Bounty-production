@@ -1,4 +1,4 @@
--- Rollback for 20261216120000_chat_contact_block_before_escrow.sql
+-- Rollback for 20261218130000_chat_contact_block_before_escrow.sql
 --
 -- Removes the chat contact block. The chat goes back to the advisory warning
 -- only. No data is touched. Old app builds keep working either way: without

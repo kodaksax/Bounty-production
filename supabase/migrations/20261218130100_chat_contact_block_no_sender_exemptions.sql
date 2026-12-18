@@ -1,8 +1,8 @@
 -- Migration: chat contact block applies to every sender
 -- Date: 2026-12-16
--- Rollback: supabase/rollbacks/production/20261216130000_chat_contact_block_no_sender_exemptions.down.sql
+-- Rollback: supabase/rollbacks/production/20261218130100_chat_contact_block_no_sender_exemptions.down.sql
 --
--- 20261216120000 let senders with profiles.is_internal through, meant for
+-- 20261218130000 let senders with profiles.is_internal through, meant for
 -- staff concierge messages. But is_internal marks the team's QA and test
 -- accounts (20260913010000), and some of those also carry the admin role, so
 -- on staging a test hunter sent a phone number to a test poster with no
@@ -20,7 +20,7 @@ DO $$
 BEGIN
   IF to_regprocedure('public.fn_chat_contact_allowed(uuid,uuid)') IS NULL
      OR to_regprocedure('public.fn_chat_contact_info_kinds(text)') IS NULL THEN
-    RAISE EXCEPTION 'apply 20261216120000_chat_contact_block_before_escrow first';
+    RAISE EXCEPTION 'apply 20261218130000_chat_contact_block_before_escrow first';
   END IF;
 END $$;
 

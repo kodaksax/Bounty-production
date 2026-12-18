@@ -1,8 +1,8 @@
--- Rollback for 20261216130000_chat_contact_block_no_sender_exemptions.sql
+-- Rollback for 20261218130100_chat_contact_block_no_sender_exemptions.sql
 --
--- Puts back the 20261216120000 definitions, which let profiles.is_internal
+-- Puts back the 20261218130000 definitions, which let profiles.is_internal
 -- senders through. To remove the chat block entirely, run
--- 20261216120000_chat_contact_block_before_escrow.down.sql instead.
+-- 20261218130000_chat_contact_block_before_escrow.down.sql instead.
 
 BEGIN;
 
