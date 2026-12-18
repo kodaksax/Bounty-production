@@ -30,7 +30,8 @@ function extract(file, fn) {
   if (!m) throw new Error(`${fn} not found in ${file}`);
   return m[0];
 }
-const DETECTOR = extract('20261207190000_offer_rules_review_fixes.sql', 'fn_application_contact_info_kinds');
+// The newest definition: spelled-out phone runs (20261218120000) on top of the review fixes.
+const DETECTOR = extract('20261218120000_contact_scan_spelled_phone_runs.sql', 'fn_application_contact_info_kinds');
 const FUNDING_HELD = extract('20261002180000_bounty_funding_status_read_model.sql', 'fn_bounty_funding_held');
 
 const db = await PGlite.create();
@@ -95,7 +96,7 @@ async function send(conv, sender, text, extra = {}) {
 const refused = (r) => typeof r === 'object' && r.code === '23514' && r.message === 'chat_contact_info_before_escrow';
 
 console.log('Before hiring (job open, no money held)');
-for (const t of ['call me 415-555-0123', 'sam@gmail.com', 'sam @gmail . com', 'four one zero 5 five 5 0 one two three', 'sam at gmail dot com']) {
+for (const t of ['call me 415-555-0123', 'sam@gmail.com', 'sam @gmail . com', 'four one zero 5 five 5 0 one two three', 'Nine seven nine 2 seven 1 73 13 \n\nMessage me', 'sam at gmail dot com']) {
   check(`refused: ${t}`, refused(await send(C_PA, P, t)));
 }
 const both = await send(C_PA, A, 'text 415.555.0123 or sam@yahoo.com');

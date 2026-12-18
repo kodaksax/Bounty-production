@@ -94,6 +94,24 @@ function hasPhone(s: string): boolean {
   return /\b(?:call|text|phone|cell|mobile|my number|number is)\b[^0-9]{0,15}\d{3}[-. ]\d{4}(?!\d)/.test(s);
 }
 
+/**
+ * A phone number spelled partly in words and split any way, e.g.
+ * "four one zero 5 five 5 01 99" (groups 1,1,1,1,1,1,2,2, which the shape
+ * list above does not know). Only runs with at least one number word count,
+ * so "sizes 10 12 14 16 18" stays allowed. `raw` is the text before
+ * normalizeForContactScan turns the words into digits.
+ */
+function hasSpelledPhone(raw: string): boolean {
+  let t = String(raw ?? '').normalize('NFKC').replace(/[\u200b-\u200d\u2060\ufeff]/g, '').toLowerCase();
+  t = t.replace(/\b(zero|one|two|three|four|five|six|seven|eight|nine)\b/g, (w) => `#${NUMBER_WORDS[w]}`);
+  const runs = t.match(/#?\d(?:[ \t().,-]{0,3}#?\d)*/g) ?? [];
+  return runs.some((run) => {
+    if (!run.includes('#')) return false;
+    const digits = run.replace(/\D/g, '');
+    return digits.length === 10 || (digits.length === 11 && digits.startsWith('1'));
+  });
+}
+
 function hasEmail(s: string): boolean {
   return (
     /[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}/.test(s) ||
@@ -122,7 +140,7 @@ export function findContactInfo(text: string | null | undefined): ContactInfoKin
   const cased = normalizeForContactScan(text);
   const s = cased.toLowerCase();
   const found = new Set<ContactInfoKind>();
-  if (hasPhone(s)) found.add('phone');
+  if (hasPhone(s) || hasSpelledPhone(text)) found.add('phone');
   if (hasEmail(s)) found.add('email');
   if (hasLink(cased)) found.add('link');
   return KIND_ORDER.filter((k) => found.has(k));

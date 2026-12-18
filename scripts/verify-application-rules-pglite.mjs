@@ -35,6 +35,11 @@ const ROLLBACK = fs.readFileSync(`${REPO}/supabase/rollbacks/production/${NAME}.
 const FIX = '20261207190000_offer_rules_review_fixes';
 const FOLLOWUP = fs.readFileSync(`${REPO}/supabase/migrations/${FIX}.sql`, 'utf8');
 const FOLLOWUP_ROLLBACK = fs.readFileSync(`${REPO}/supabase/rollbacks/production/${FIX}.down.sql`, 'utf8');
+// Spelled-out phone runs ("four one zero 5 five 5 01 99"), Dec 18.
+const SPELLED = '20261218120000_contact_scan_spelled_phone_runs';
+const SPELLED_SQL = fs.readFileSync(`${REPO}/supabase/migrations/${SPELLED}.sql`, 'utf8');
+const SPELLED_ROLLBACK = fs.readFileSync(`${REPO}/supabase/rollbacks/production/${SPELLED}.down.sql`, 'utf8');
+const LA_SHAPE = 'Nine seven nine 2 seven 1 73 13 \n\nMessage me';
 // The funding guard as production has it before this migration (last defined
 // in 20260915061000; identical on prod 2026-12-07), so the check covers its
 // offer freeze being handed to the reward guard.
@@ -157,7 +162,8 @@ check('so is lowering one whose only offer was turned down', /locked_by_applicat
 // ── Apply ──────────────────────────────────────────────────────────────────
 await db.exec(MIGRATION);
 await db.exec(FOLLOWUP);
-console.log('\nMigration + review fixes applied');
+await db.exec(SPELLED_SQL);
+console.log('\nMigration + review fixes + spelled-out runs applied');
 
 console.log('\nContact detection: same fixture as the Jest test');
 for (const c of CASES) {
@@ -293,6 +299,14 @@ r = await asRole('anon', null, `SELECT public.rpc_set_bounty_reward($1, 10, NULL
 check('anon cannot call rpc_set_bounty_reward', r.error === '42501', r);
 
 console.log('\nRollback and re-apply');
+await db.exec(SPELLED_ROLLBACK);
+check('spelled-run rollback restores the review-fix detector (misses the LA shape again)', JSON.stringify(await fn(`SELECT public.fn_application_contact_info_kinds($1)`, [LA_SHAPE])) === '[]');
+check('...and keeps its other rules', JSON.stringify(await fn(`SELECT public.fn_application_contact_info_kinds('ASP.NET')`)) === '[]');
+await db.exec(SPELLED_SQL);
+await db.exec(SPELLED_SQL);
+check('spelled-run migration applies twice', JSON.stringify(await fn(`SELECT public.fn_application_contact_info_kinds($1)`, [LA_SHAPE])) === '["phone"]');
+r = await asRole('authenticated', P, `SELECT public.fn_application_contact_info_kinds('x')`);
+check('authenticated still cannot call the detector after it is re-created', r.error === '42501', r);
 r = await asRole('authenticated', P, `SELECT public.fn_bounty_funding_taken($1, 1)`, [B_ESCROW]);
 check('authenticated cannot call fn_bounty_funding_taken', r.error === '42501', r);
 await db.exec(FOLLOWUP_ROLLBACK);
