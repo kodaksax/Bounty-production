@@ -12,7 +12,7 @@
 -- Apply to staging and production BEFORE shipping the app update that asks the
 -- question. Until then the app's insert fails, is logged and is dropped.
 --
--- Down: supabase/rollbacks/{staging,production}/20261215140000_acquisition_self_reports.down.sql
+-- Down: supabase/rollbacks/{staging,production}/20261218120000_acquisition_self_reports.down.sql
 
 create table public.acquisition_self_reports (
   user_id uuid primary key references auth.users(id) on delete cascade,

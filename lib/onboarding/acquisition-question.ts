@@ -16,7 +16,7 @@ import { setPersonPropertiesOnce } from '../posthog';
 import { supabase } from '../supabase';
 import { logger } from '../utils/error-logger';
 
-/** Stored values. Must match the check list in 20261215140000_acquisition_self_reports.sql. */
+/** Stored values. Must match the check list in 20261218120000_acquisition_self_reports.sql. */
 export type AcquisitionSource =
   | 'web_search'
   | 'app_store'

@@ -74,7 +74,7 @@ describe('options', () => {
 
   it('stores exactly the values and surfaces the table allows', () => {
     const sql = readFileSync(
-      join(__dirname, '../../supabase/migrations/20261215140000_acquisition_self_reports.sql'),
+      join(__dirname, '../../supabase/migrations/20261218120000_acquisition_self_reports.sql'),
       'utf8'
     );
     const allowed = (column: string) =>

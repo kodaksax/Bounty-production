@@ -1,7 +1,7 @@
 /* scripts/verify-acquisition-question-pglite.mjs
  *
  * Functional checks for
- * supabase/migrations/20261215140000_acquisition_self_reports.sql on an
+ * supabase/migrations/20261218120000_acquisition_self_reports.sql on an
  * in-process PostgreSQL (PGlite): one row per user, written only by that user,
  * and the first answer can't be changed or removed from the app.
  *
@@ -19,7 +19,7 @@ const req = createRequire(process.env.PGLITE_DIR ? path.join(process.env.PGLITE_
 const { PGlite } = await import(pathToFileURL(req.resolve('@electric-sql/pglite')).href);
 const read = (p) => fs.readFileSync(path.join(REPO, 'supabase', p), 'utf8').replace(/\r\n/g, '\n');
 
-const NAME = '20261215140000_acquisition_self_reports';
+const NAME = '20261218120000_acquisition_self_reports';
 const A = '00000000-0000-4000-8000-0000000000a1';
 const B = '00000000-0000-4000-8000-0000000000b1';
 
