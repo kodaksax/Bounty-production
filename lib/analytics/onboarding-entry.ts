@@ -41,6 +41,7 @@ export const ONBOARDING_ENTRY_STEPS = [
   'style',
   'location',
   'role-select',
+  'heard-about',
   'payouts',
   'poster-profile',
   'founder-note',

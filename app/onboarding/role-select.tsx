@@ -32,13 +32,15 @@ import {
   ONBOARDING_TOTAL_STEPS,
   OnboardingProgressDots,
 } from '../../components/onboarding/OnboardingProgressDots';
+import { useAuthContext } from '../../hooks/use-auth-context';
 import { useOnboarding } from '../../lib/context/onboarding-context';
 import { hapticFeedback } from '../../lib/haptic-feedback';
 import { analyticsService } from '../../lib/services/analytics-service';
 import { authProfileService } from '../../lib/services/auth-profile-service';
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext';
 import type { AppTheme } from '../../lib/themes/types';
-import { nextStepAfterRole } from '../../lib/onboarding/next-step-after-role';
+import { shouldAskAcquisition } from '../../lib/onboarding/acquisition-question';
+import { firstStepAfterRole } from '../../lib/onboarding/next-step-after-role';
 
 type Intent = 'poster' | 'hunter';
 
@@ -67,16 +69,26 @@ export default function RoleSelectScreen() {
   const { theme } = useAppThemeContext();
   const styles = useMemo(() => makeStyles(theme), [theme]);
   const insets = useSafeAreaInsets();
+  const { session } = useAuthContext();
+  const userId = session?.user?.id ?? null;
   const { data: onboardingData, updateData } = useOnboarding();
   const [selected, setSelected] = useState<Intent | null>(onboardingData.intent);
   // A tap navigates, so a second tap landing before the push transition
   // starts would push the next step twice. Cleared whenever this screen
   // regains focus, so coming back to change the answer still works.
   const advancingRef = useRef(false);
+  // Whether "How did you hear about Bounty?" is still to be asked. Looked up
+  // on focus so the tap never waits for storage; a tap that beats the lookup
+  // goes to the question, which sends on anyone it has already been shown to.
+  const askAcquisitionRef = useRef(true);
   useFocusEffect(
     useCallback(() => {
       advancingRef.current = false;
-    }, [])
+      if (!userId) return;
+      void shouldAskAcquisition(userId, 'onboarding').then(ask => {
+        askAcquisitionRef.current = ask;
+      });
+    }, [userId])
   );
 
   const handleSelect = (intent: Intent) => {
@@ -94,10 +106,11 @@ export default function RoleSelectScreen() {
     authProfileService
       .updateProfile({ primary_role: intent }, { roleChangeSource: 'onboarding' })
       .catch(() => {});
-    // Hunters go to payout setup next; posters skip it, because nothing a
-    // poster does needs a Stripe payout account until they withdraw — see
+    // Both roles are asked how they heard about Bounty, once. Then hunters go
+    // to payout setup; posters skip it, because nothing a poster does needs a
+    // Stripe payout account until they withdraw — see
     // lib/onboarding/next-step-after-role.ts.
-    router.push(nextStepAfterRole(intent));
+    router.push(firstStepAfterRole(intent, !!userId && askAcquisitionRef.current));
   };
 
   // Reached from the style step (app/onboarding/style.tsx), which itself is

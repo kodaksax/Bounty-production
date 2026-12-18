@@ -7,7 +7,7 @@
  * user's behalf (the answer feeds declared intent).
  */
 import React from 'react';
-import { fireEvent, render } from '@testing-library/react-native';
+import { act, fireEvent, render } from '@testing-library/react-native';
 
 const mockPush = jest.fn();
 let mockFocusEffect: (() => void) | null = null;
@@ -20,6 +20,16 @@ jest.mock('expo-router', () => ({
 
 jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+}));
+
+let mockSession: { user: { id: string } } | null = null;
+jest.mock('../../../hooks/use-auth-context', () => ({
+  useAuthContext: () => ({ session: mockSession, isLoading: false }),
+}));
+
+const mockShouldAsk = jest.fn();
+jest.mock('../../../lib/onboarding/acquisition-question', () => ({
+  shouldAskAcquisition: (...args: unknown[]) => mockShouldAsk(...args),
 }));
 
 const mockUpdateData = jest.fn();
@@ -43,7 +53,7 @@ jest.mock('../../../lib/haptic-feedback', () => ({
 }));
 
 jest.mock('../../../components/onboarding/OnboardingProgressDots', () => ({
-  ONBOARDING_TOTAL_STEPS: 5,
+  ONBOARDING_TOTAL_STEPS: 6,
   OnboardingProgressDots: () => null,
 }));
 
@@ -57,11 +67,22 @@ beforeEach(() => {
   mockUpdateProfile.mockResolvedValue({ id: 'user-1' });
   mockIntent = null;
   mockFocusEffect = null;
+  mockSession = { user: { id: 'user-1' } };
+  mockShouldAsk.mockResolvedValue(false);
 });
 
+/** Renders the screen as focused, with the "already asked?" lookup done. */
+async function renderFocused() {
+  const view = render(<RoleSelectScreen />);
+  await act(async () => {
+    mockFocusEffect?.();
+  });
+  return view;
+}
+
 describe('onboarding role step', () => {
-  it('records the poster role and advances in a single tap', () => {
-    const { getByLabelText } = render(<RoleSelectScreen />);
+  it('records the poster role and advances in a single tap', async () => {
+    const { getByLabelText } = await renderFocused();
     fireEvent.press(getByLabelText(POSTER));
 
     expect(mockUpdateData).toHaveBeenCalledWith({ intent: 'poster' });
@@ -72,16 +93,42 @@ describe('onboarding role step', () => {
     expect(mockPush).toHaveBeenCalledWith('/onboarding/poster-profile');
   });
 
-  it('routes hunters to payout setup', () => {
-    const { getByLabelText } = render(<RoleSelectScreen />);
+  it('routes hunters to payout setup', async () => {
+    const { getByLabelText } = await renderFocused();
     fireEvent.press(getByLabelText(HUNTER));
 
     expect(mockUpdateData).toHaveBeenCalledWith({ intent: 'hunter' });
     expect(mockPush).toHaveBeenCalledWith('/onboarding/payouts');
   });
 
-  it('ignores a second tap until the screen regains focus', () => {
-    const { getByLabelText } = render(<RoleSelectScreen />);
+  it.each([
+    ['poster', POSTER],
+    ['hunter', HUNTER],
+  ])('asks a new %s how they heard about Bounty before their own step', async (_role, card) => {
+    mockShouldAsk.mockResolvedValue(true);
+    const { getByLabelText } = await renderFocused();
+    fireEvent.press(getByLabelText(card));
+    expect(mockShouldAsk).toHaveBeenCalledWith('user-1', 'onboarding');
+    expect(mockPush).toHaveBeenCalledWith('/onboarding/heard-about');
+  });
+
+  it('does not make the tap wait for the lookup', async () => {
+    mockShouldAsk.mockReturnValue(new Promise(() => {}));
+    const { getByLabelText } = await renderFocused();
+    fireEvent.press(getByLabelText(POSTER));
+    expect(mockPush).toHaveBeenCalledWith('/onboarding/heard-about');
+  });
+
+  it('skips the question when nobody is signed in to answer it', async () => {
+    mockSession = null;
+    const { getByLabelText } = await renderFocused();
+    fireEvent.press(getByLabelText(POSTER));
+    expect(mockShouldAsk).not.toHaveBeenCalled();
+    expect(mockPush).toHaveBeenCalledWith('/onboarding/poster-profile');
+  });
+
+  it('ignores a second tap until the screen regains focus', async () => {
+    const { getByLabelText } = await renderFocused();
     fireEvent.press(getByLabelText(POSTER));
     fireEvent.press(getByLabelText(HUNTER));
     expect(mockPush).toHaveBeenCalledTimes(1);
@@ -93,8 +140,8 @@ describe('onboarding role step', () => {
     expect(mockPush).toHaveBeenLastCalledWith('/onboarding/payouts');
   });
 
-  it('pre-selects nothing and has no Continue gate', () => {
-    const { getByLabelText, queryByLabelText } = render(<RoleSelectScreen />);
+  it('pre-selects nothing and has no Continue gate', async () => {
+    const { getByLabelText, queryByLabelText } = await renderFocused();
     expect(getByLabelText(POSTER).props.accessibilityState).toEqual({ selected: false });
     expect(getByLabelText(HUNTER).props.accessibilityState).toEqual({ selected: false });
     expect(queryByLabelText('Continue')).toBeNull();
@@ -105,8 +152,8 @@ describe('onboarding role step', () => {
 
   // SBA-13: primary_role used to be written only at onboarding completion,
   // so anyone who stopped after this step stayed NULL.
-  it('saves primary_role as soon as the role is chosen', () => {
-    const { getByLabelText } = render(<RoleSelectScreen />);
+  it('saves primary_role as soon as the role is chosen', async () => {
+    const { getByLabelText } = await renderFocused();
     fireEvent.press(getByLabelText(HUNTER));
     expect(mockUpdateProfile).toHaveBeenCalledWith(
       { primary_role: 'hunter' },
@@ -114,8 +161,8 @@ describe('onboarding role step', () => {
     );
   });
 
-  it('saves the changed answer when the user comes back and switches', () => {
-    const { getByLabelText } = render(<RoleSelectScreen />);
+  it('saves the changed answer when the user comes back and switches', async () => {
+    const { getByLabelText } = await renderFocused();
     fireEvent.press(getByLabelText(POSTER));
     mockFocusEffect?.();
     fireEvent.press(getByLabelText(HUNTER));
@@ -127,7 +174,7 @@ describe('onboarding role step', () => {
 
   it('still advances when the profile write fails', async () => {
     mockUpdateProfile.mockRejectedValueOnce(new Error('offline'));
-    const { getByLabelText } = render(<RoleSelectScreen />);
+    const { getByLabelText } = await renderFocused();
     fireEvent.press(getByLabelText(POSTER));
     expect(mockPush).toHaveBeenCalledWith('/onboarding/poster-profile');
     // Let the rejection settle: it must be handled, not thrown.

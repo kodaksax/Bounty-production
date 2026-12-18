@@ -14,7 +14,12 @@ import { hasLocalOnboardingFlag } from '../../lib/storage/onboarding';
 import { logger } from '../../lib/utils/error-logger';
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext';
 import type { AppTheme } from '../../lib/themes/types';
-import { isOnboardingRole, nextStepAfterRole } from '../../lib/onboarding/next-step-after-role';
+import { shouldAskAcquisition } from '../../lib/onboarding/acquisition-question';
+import {
+  firstStepAfterRole,
+  isOnboardingRole,
+  nextStepAfterRole,
+} from '../../lib/onboarding/next-step-after-role';
 
 // A fetch error alongside an already-verified username means "we couldn't
 // confirm current state," not "this is a new user" — retry a bounded number
@@ -32,6 +37,10 @@ export default function OnboardingIndex() {
   const { theme } = useAppThemeContext();
   const styles = useMemo(() => makeStyles(theme), [theme]);
   const retryCountRef = useRef(0);
+  // Set once this gate has sent the user on past role select. The check re-runs
+  // on every profile change, and a second run still in flight would replace the
+  // question with a fresh copy of itself, which then finds it already shown.
+  const resumedRef = useRef(false);
   const [showRetryError, setShowRetryError] = useState(false);
   const [retrying, setRetrying] = useState(false);
 
@@ -112,8 +121,11 @@ export default function OnboardingIndex() {
       // (app/onboarding/role-select.tsx) — send an authenticated user to style
       // unless a role was already picked (e.g. resuming a draft, or an
       // existing-but-incomplete account signing back in), which means both of
-      // those steps are behind them, so resume at the step after role
-      // (payouts.tsx for hunters, poster-profile.tsx for posters). Role
+      // those steps are behind them, so resume at the step after role: the
+      // "How did you hear about Bounty?" question (heard-about.tsx) if this
+      // account hasn't been shown it on this device, otherwise payouts.tsx for
+      // hunters or poster-profile.tsx for posters. An app killed on the
+      // question therefore resumes past it. Role
       // stays optional for the rest of the flow either way —
       // totalStepsFor(null) in username.tsx already covers the no-intent
       // variant.
@@ -123,7 +135,14 @@ export default function OnboardingIndex() {
       // This gate is skipped by most entry paths and re-runs on every profile
       // change, so it both missed starts and repeated them.
       if (isAuthenticated) {
-        router.replace(isOnboardingRole(onboardingData.intent) ? nextStepAfterRole(onboardingData.intent) : '/onboarding/style');
+        if (!isOnboardingRole(onboardingData.intent)) {
+          router.replace('/onboarding/style');
+          return;
+        }
+        const askAcquisition = await shouldAskAcquisition(userId!, 'onboarding');
+        if (resumedRef.current) return;
+        resumedRef.current = true;
+        router.replace(firstStepAfterRole(onboardingData.intent, askAcquisition));
         return;
       }
 
