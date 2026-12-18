@@ -106,8 +106,8 @@ describe('resumeStepForDraft', () => {
     expect(incompleteFieldsForStep('Task', retitled)).toEqual(['description']);
   });
 
-  it('moves past Task once the example was edited, even to under 20 letters', () => {
-    const edited = draft({ ...pinned, description: 'Sunday 8am', detailExampleId: 'walk_dog' });
+  it('moves past Task once the example was edited, even to under 10 letters', () => {
+    const edited = draft({ ...pinned, description: 'Sun 8am', detailExampleId: 'walk_dog' });
     expect(resumeStepForDraft(edited)).toBe(3);
     // A typed title keeps the minimum.
     expect(resumeStepForDraft({ ...edited, title: 'Walk my two beagles' })).toBe(1);

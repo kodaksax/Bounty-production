@@ -7,6 +7,7 @@
  */
 import {
   applyWhenChip,
+  detailFollowingTitle,
   findWhenChip,
   publishScheduleFromChip,
   scheduleForWhenChip,
@@ -21,7 +22,7 @@ import { isBountyDeadlinePassed, schedulePresetToDates } from '../../../lib/util
 const chip = (id: WhenChipId) => findWhenChip(id)!;
 
 describe('applyWhenChip', () => {
-  it('turns a short typed title plus "Tomorrow" into details that pass the 20-letter gate', () => {
+  it('turns a short typed title plus "Tomorrow" into details that pass the letter gate', () => {
     const title = 'Take trash to dump';
     expect(validateTaskDetail({ title, description: '' })).not.toBeNull();
     const description = applyWhenChip(chip('tomorrow'), { title, detail: '' });
@@ -91,9 +92,43 @@ describe('applyWhenChip', () => {
     expect(applyWhenChip(chip('say_time'), { title: 'Trash', detail: 'abc' })).toBeNull();
   });
 
-  it('never pads short details to 20: a 3-letter answer plus a time still fails', () => {
-    const description = applyWhenChip(chip('today'), { title: 'Take trash to dump', detail: 'abc' });
-    expect(description).toBe('abc, today.');
+  it('"Any day this week" with no title yet writes 18 letters, enough for step 1 (2026-12-16 report)', () => {
+    const description = applyWhenChip(chip('this_week'), { title: '', detail: '' });
+    expect(description).toBe('Any day this week.');
+    expect(description?.length).toBe(18);
+    expect(validateTaskDetail({ title: 'Take my trash to the curb', description: description ?? undefined })).toBeNull();
+  });
+
+  it.each([
+    ['today', 'Today.', 'Take trash out, today.'],
+    ['tomorrow', 'Tomorrow.', 'Take trash out, tomorrow.'],
+  ] as const)('%s tapped before the title: the details follow the title as it is typed', (id, bare, full) => {
+    expect(applyWhenChip(chip(id), { title: '', detail: '' })).toBe(bare);
+    const first = detailFollowingTitle({ chipId: id, detail: bare, previousTitle: '', nextTitle: 'T' });
+    expect(first).toBe(`T, ${id}.`);
+    expect(
+      detailFollowingTitle({ chipId: id, detail: first!, previousTitle: 'T', nextTitle: 'Take trash out' })
+    ).toBe(full);
+    expect(validateTaskDetail({ title: 'Take trash out', description: full })).toBeNull();
+  });
+
+  it('leaves details alone once the poster has edited them, or with no chip', () => {
+    expect(
+      detailFollowingTitle({ chipId: 'today', detail: 'Today. Two bags', previousTitle: '', nextTitle: 'Trash' })
+    ).toBeNull();
+    expect(detailFollowingTitle({ chipId: undefined, detail: 'Today.', previousTitle: '', nextTitle: 'Trash' })).toBeNull();
+    expect(detailFollowingTitle({ chipId: 'say_time', detail: '', previousTitle: '', nextTitle: 'Trash' })).toBeNull();
+  });
+
+  it('an emptied title takes the details back to the bare time', () => {
+    expect(
+      detailFollowingTitle({ chipId: 'today', detail: 'Trash, today.', previousTitle: 'Trash', nextTitle: '' })
+    ).toBe('Today.');
+  });
+
+  it('never pads short details to the minimum: a 1-letter answer plus a time still fails', () => {
+    const description = applyWhenChip(chip('today'), { title: 'Take trash to dump', detail: 'a' });
+    expect(description).toBe('a, today.');
     expect(validateTaskDetail({ title: 'Take trash to dump', description: description ?? undefined })).not.toBeNull();
   });
 });

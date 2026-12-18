@@ -126,7 +126,7 @@ describe('post_next_tapped on Task (step 1)', () => {
     const { getByLabelText, getByTestId } = render(
       <StepTaskHarness
         telemetry={createComposerTelemetry()}
-        initial={{ title: 'Walk my dog', description: 'Saturday 9am' }}
+        initial={{ title: 'Walk my dog', description: 'Sat 9am' }}
         onNext={onNext}
       />
     );
@@ -141,7 +141,7 @@ describe('post_next_tapped on Task (step 1)', () => {
         step_index: 1,
         blocked: true,
         missing_field: 'description',
-        detail_length: 12,
+        detail_length: 7,
         details_source: 'typed',
         title_source: 'template',
         template_id: 'walk_dog',
@@ -339,7 +339,7 @@ describe('post_validation_shown on Task', () => {
     const { getByLabelText } = render(
       <StepTaskHarness
         telemetry={createComposerTelemetry()}
-        initial={{ title: 'A'.repeat(91), description: '410-555-1212' }}
+        initial={{ title: 'A'.repeat(91), description: '555-1212' }}
       />
     );
 
