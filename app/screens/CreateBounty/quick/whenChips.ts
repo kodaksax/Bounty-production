@@ -2,11 +2,12 @@
  * The "When do you need it?" chips under step 1's details field.
  *
  * A returning poster typed "Take trash to dump" (18 letters) and never got
- * Next to turn on: the details then needed 20 (MIN_DETAIL_LENGTH, 10 since
- * 2026-12-17). The chips let a short request reach it with a real answer to
- * "when?", written as a sentence the poster can still edit. Nothing here pads
- * text to reach the minimum:
- * every word written is the title the poster typed or the time they chose.
+ * Next to turn on: the details then needed 20 letters. The chips give a short
+ * request a real answer to "when?", written as a sentence the poster can
+ * still edit. Since 2026-12-17 step 1 asks for 3 of the poster's own words
+ * across the title and details (taskDetails.ts), and a chip's words never
+ * count toward them: every word written here is the title the poster typed
+ * or the time they chose, so nothing pads a post past the bar.
  *
  * Pure, so the sentence rules can be tested without the screen.
  */
