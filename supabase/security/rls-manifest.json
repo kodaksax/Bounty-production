@@ -627,11 +627,12 @@
   "storage": {
     "_comment": [
       "File storage. buckets: expected visibility (optional: not on every environment).",
-      "restricted_buckets: reading object rows is how a bucket is listed, also a public one, so every SELECT policy that reaches one of these must carry a named condition: uploader, own_folder or admin."
+      "restricted_buckets: reading object rows is how a bucket is listed, also a public one, so every SELECT policy that reaches one of these must carry a named condition (STORAGE_CONDITIONS in rules.js)."
     ],
     "buckets": {
       "bounty-attachments": { "public": true },
       "attachments": { "public": true, "optional": true },
+      "private-media": { "public": false },
       "feedback-screenshots": { "public": false },
       "verification-docs": { "public": false },
       "portfolio_pictures": { "public": true },
@@ -642,11 +643,15 @@
     "restricted_buckets": {
       "bounty-attachments": ["uploader"],
       "attachments": ["uploader"],
+      "private-media": ["private_media"],
       "feedback-screenshots": ["own_folder", "admin"],
       "verification-docs": ["own_folder"]
     }
   },
   "functions": [
+    { "signature": "can_read_private_media(text)", "forbid_execute": ["anon", "PUBLIC"], "require_execute": ["authenticated"] },
+    { "signature": "can_upload_private_media(text)", "forbid_execute": ["anon", "PUBLIC"], "require_execute": ["authenticated"] },
+    { "signature": "fn_private_media_parts(text)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "fn_evaluate_release_hold(uuid,uuid,uuid,numeric,timestamp with time zone,text)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "fn_approve_release_review(uuid,uuid,uuid,text[])", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "fn_finish_reviewed_release(uuid)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },

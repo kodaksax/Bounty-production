@@ -13,7 +13,12 @@ const MAX_RETRY_DELAY_MS = 5000 // 5 seconds
 
 export interface AttachmentUploadOptions {
   bucket?: string // Supabase storage bucket name
-  folder?: string // Folder within bucket (e.g., 'bounties', 'profiles', 'proofs')
+  /**
+   * Folder within the bucket (e.g. 'bounties'). Null when the place it belongs
+   * isn't known yet (privateMediaFolder): picking then says so instead of
+   * uploading a file nobody could open.
+   */
+  folder?: string | null
   allowedTypes?: 'all' | 'images' | 'videos' | 'documents'
   maxSizeMB?: number
   allowsMultiple?: boolean
@@ -92,6 +97,10 @@ export function useAttachmentUpload(options: AttachmentUploadOptions = {}) {
    * Show picker options and handle the selected source
    */
   const pickAttachment = async (source?: PickSource) => {
+    if (folder === null) {
+      Alert.alert("Can't add a file yet", 'This is still loading. Please try again in a moment.')
+      return null
+    }
     try {
       if (isMounted.current) setState((s) => ({ ...s, isPicking: true, error: null }))
 
