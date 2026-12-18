@@ -4,6 +4,12 @@ import React, { useMemo } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useAppThemeContext } from '../../../../lib/themes/AppThemeContext';
 import type { AppTheme } from '../../../../lib/themes/types';
+import {
+  AcquisitionOptions,
+  AcquisitionSkip,
+} from '../../../../components/onboarding/AcquisitionQuestion';
+import type { AcquisitionQuestionState } from '../../../../hooks/useAcquisitionQuestion';
+import { ACQUISITION_QUESTION } from '../../../../lib/onboarding/acquisition-question';
 import { useRequestExpiryPolicy } from '../../../../hooks/useRequestExpiryPolicy';
 import { formatExpiryWindow } from '../../../../lib/utils/request-expiry';
 import {
@@ -31,6 +37,8 @@ interface StepPostPublishProps {
    * from the publish result, not the draft.
    */
   funded?: boolean;
+  /** "How did you hear about Bounty?", rendered only while it is being asked. */
+  acquisitionQuestion?: AcquisitionQuestionState;
   step: number;
   totalSteps: number;
 }
@@ -80,6 +88,7 @@ export function StepPostPublish({
   onAddDetail,
   onContinue,
   funded = false,
+  acquisitionQuestion,
   step,
   totalSteps,
 }: StepPostPublishProps) {
@@ -240,6 +249,21 @@ export function StepPostPublish({
         })}
       </View>
 
+      {acquisitionQuestion?.status === 'ask' && (
+        <View testID="post-publish-acquisition-question">
+          <Text style={[styles.sectionLabel, styles.sectionLabelSpaced]} accessibilityRole="header">
+            {ACQUISITION_QUESTION}
+          </Text>
+          <AcquisitionOptions onSelect={acquisitionQuestion.answer} />
+          <AcquisitionSkip onSkip={acquisitionQuestion.skip} />
+        </View>
+      )}
+      {acquisitionQuestion?.status === 'answered' && (
+        <Text style={styles.acquisitionThanks} accessibilityLiveRegion="polite">
+          Thanks for telling us.
+        </Text>
+      )}
+
       <Text style={[styles.sectionLabel, styles.sectionLabelSpaced]} accessibilityRole="header">
         What happens next
       </Text>
@@ -267,6 +291,7 @@ function makeStyles(theme: AppTheme) {
     },
     sectionLabelAfterCallout: { marginTop: 22 },
     sectionLabelSpaced: { marginTop: 24 },
+    acquisitionThanks: { marginTop: 24, fontSize: 15, color: theme.textSecondary },
     nextCard: { paddingVertical: 8, paddingHorizontal: 18 },
     nextRow: { flexDirection: 'row', alignItems: 'flex-start', paddingVertical: 8 },
     nextIcon: { marginTop: 1, marginRight: 12 },
