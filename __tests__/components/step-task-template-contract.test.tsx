@@ -148,6 +148,7 @@ describe('StepTask template tap (SBA-03)', () => {
       'Help me move in, suggested $90',
       'Design an artwork, suggested $100',
       'Assemble my furniture, suggested $40',
+      'Take my trash to the dump, suggested $30',
     ]);
   });
 });
@@ -186,8 +187,8 @@ describe('StepTask "What exactly, and when?" field', () => {
   it.each([
     ['a template title', 'Walk my dog'],
     ['a typed title', 'Fix my bike chain'],
-  ])('keeps Next disabled with %s until the details reach 20 characters', (_label, title) => {
-    const short = renderStep({ title, description: 'x'.repeat(19) });
+  ])('keeps Next disabled with %s until the details reach 10 characters', (_label, title) => {
+    const short = renderStep({ title, description: 'x'.repeat(9) });
     expect(nextDisabled(short.getByLabelText)).toBe(true);
     short.unmount();
 
@@ -198,13 +199,13 @@ describe('StepTask "What exactly, and when?" field', () => {
   });
 
   it('does not count surrounding whitespace', () => {
-    const { getByLabelText } = renderStep({ title: 'Walk my dog', description: `   ${'x'.repeat(19)}   ` });
+    const { getByLabelText } = renderStep({ title: 'Walk my dog', description: `   ${'x'.repeat(9)}   ` });
     expect(nextDisabled(getByLabelText)).toBe(true);
   });
 
   it('counts down the letters still needed', () => {
-    const { getByText } = renderStep({ title: 'Walk my dog', description: 'Saturday 9am' });
-    expect(getByText('8 more letters')).toBeTruthy();
+    const { getByText } = renderStep({ title: 'Walk my dog', description: 'Sat 9am' });
+    expect(getByText('3 more letters')).toBeTruthy();
   });
 
   it('still requires a valid title', () => {
@@ -371,12 +372,12 @@ describe('StepTask template example as draft text (composer-template-details)', 
     expect(getByTestId('step-task-hint')).toHaveTextContent('Change the example to what you need, and when');
   });
 
-  it('enables Next after one edit, even under 20 letters', () => {
+  it('enables Next after one edit, even under 10 letters', () => {
     const onNext = jest.fn();
     const { getByLabelText, queryByText } = render(<LiveStep onNext={onNext} />);
     fireEvent.press(getByLabelText('Walk my dog, suggested $20'));
 
-    fireEvent.changeText(getByLabelText(DETAIL_LABEL), 'Sunday 8am');
+    fireEvent.changeText(getByLabelText(DETAIL_LABEL), 'Sun 8am');
 
     expect(queryByText(EXAMPLE_LABEL)).toBeNull();
     expect(nextDisabled(getByLabelText)).toBe(false);
@@ -384,22 +385,22 @@ describe('StepTask template example as draft text (composer-template-details)', 
     expect(onNext).toHaveBeenCalledTimes(1);
   });
 
-  it('still needs 20 letters once the title is typed rather than a template', () => {
+  it('still needs 10 letters once the title is typed rather than a template', () => {
     const { getByLabelText, getByText } = render(<LiveStep />);
     fireEvent.press(getByLabelText('Walk my dog, suggested $20'));
-    fireEvent.changeText(getByLabelText(DETAIL_LABEL), 'Sunday 8am');
+    fireEvent.changeText(getByLabelText(DETAIL_LABEL), 'Sun 8am');
 
     fireEvent.changeText(getByLabelText('What do you need done?'), 'Walk my two beagles');
 
     expect(nextDisabled(getByLabelText)).toBe(true);
-    expect(getByText('10 more letters')).toBeTruthy();
+    expect(getByText('3 more letters')).toBeTruthy();
   });
 
-  it('typed title, typed details: the 20-letter minimum is unchanged', () => {
+  it('typed title, typed details: the 10-letter minimum applies', () => {
     const { getByLabelText } = render(<LiveStep initial={{ title: 'Fix my bike chain' }} />);
-    fireEvent.changeText(getByLabelText(DETAIL_LABEL), 'Sunday 8am');
+    fireEvent.changeText(getByLabelText(DETAIL_LABEL), 'Sun 8am');
     expect(nextDisabled(getByLabelText)).toBe(true);
-    fireEvent.changeText(getByLabelText(DETAIL_LABEL), 'Sunday 8am, chain slips');
+    fireEvent.changeText(getByLabelText(DETAIL_LABEL), 'Sunday 8am');
     expect(nextDisabled(getByLabelText)).toBe(false);
   });
 
@@ -415,7 +416,7 @@ describe('StepTask template example as draft text (composer-template-details)', 
     expect(field.props.value).toBe('');
     expect(field.props.placeholder).toBe(WALK_EXAMPLE);
     expect(queryByText(EXAMPLE_LABEL)).toBeNull();
-    fireEvent.changeText(field, 'Sunday 8am');
+    fireEvent.changeText(field, 'Sun 8am');
     expect(nextDisabled(getByLabelText)).toBe(true);
   });
 });
@@ -515,7 +516,7 @@ describe('StepTask template tap advances to step 2 (2026-12-07)', () => {
     fireEvent.press(getByLabelText('Walk my dog, suggested $20'));
     await waitFor(() => expect(focused).toEqual([DETAIL_LABEL]));
     expect(onTemplateAdvance).not.toHaveBeenCalled();
-    expect(getByText('17 more letters')).toBeTruthy();
+    expect(getByText('7 more letters')).toBeTruthy();
   });
 
   it('with the flag off, a template tap stays on step 1 (nothing to advance with)', async () => {

@@ -68,6 +68,7 @@ jest.mock('../../../lib/config/api', () => ({
 
 import {
   ACCOUNT_DELETION_COPY,
+  checkAccountDeletion,
   deleteUserAccount,
 } from '../../../lib/services/account-deletion-service';
 
@@ -139,26 +140,20 @@ describe('deleteUserAccount local-storage cleanup', () => {
     expect(store.has('BE:acceptedLegal')).toBe(false);
   });
 
-  it('surfaces a partial-deletion warning instead of reporting silent full success', async () => {
+  it('does not call a partial deletion a deletion, and keeps this device as it was', async () => {
     await seedRealisticLocalState();
     (global as any).fetch = jest.fn().mockResolvedValue({
       ok: true,
-      json: async () => ({
-        success: true,
-        warning: 'partial_deletion_auth_identity_retained',
-      }),
+      status: 200,
+      json: async () => ({ success: true, warning: 'partial_deletion_auth_identity_retained' }),
     });
     const consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
 
     const result = await deleteUserAccount();
 
-    expect(result.success).toBe(true);
-    expect(result.message).toContain('some account data could not be fully removed');
-    expect(consoleErrorSpy).toHaveBeenCalledWith(
-      expect.stringContaining('PARTIAL DELETION'),
-      USER_ID
-    );
-
+    expect(result).toMatchObject({ success: false, retryable: false, message: ACCOUNT_DELETION_COPY.notConfirmed });
+    expect(mockSignOut).not.toHaveBeenCalled();
+    expect(store.has(`@bounty_onboarding_completed:${USER_ID}`)).toBe(true);
     consoleErrorSpy.mockRestore();
   });
 });
@@ -266,5 +261,69 @@ describe('deleteUserAccount when the server does not confirm', () => {
     expect(result.success).toBe(true);
     expect(mockClientDelete).not.toHaveBeenCalled();
     expect(mockSignOut).toHaveBeenCalled();
+  });
+});
+
+describe('what has to be settled before deleting (#1163)', () => {
+  const REASONS = [{ code: 'job_as_helper', count: 1, titles: ['Move a couch'] }];
+  const answer = (status: number, body: unknown) => {
+    (global as any).fetch = jest.fn().mockResolvedValue({ ok: status < 400, status, json: async () => body });
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    mockGetSession.mockResolvedValue({
+      data: { session: { user: { id: USER_ID }, access_token: 'token-abc' } },
+      error: null,
+    });
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  it('asks without deleting anything', async () => {
+    answer(200, { can_delete: true, reasons: [], open_jobs: 2, pending_offers: 1, given_up: 0.34 });
+    await expect(checkAccountDeletion()).resolves.toEqual({
+      ok: true,
+      check: { reasons: [], openJobs: 2, pendingOffers: 1, givenUp: 0.34 },
+    });
+    const [url, init] = (global as any).fetch.mock.calls[0];
+    expect(url).toBe('http://localhost:3001/auth/delete-account');
+    expect(init).toMatchObject({ method: 'GET', headers: { Authorization: 'Bearer token-abc' } });
+    expect(mockSignOut).not.toHaveBeenCalled();
+  });
+
+  it('passes the reasons on', async () => {
+    answer(200, { can_delete: false, reasons: REASONS });
+    await expect(checkAccountDeletion()).resolves.toMatchObject({ ok: true, check: { reasons: REASONS, openJobs: 0 } });
+  });
+
+  it.each([
+    ['the check itself failed', 503, { success: false, error: 'deletion_check_failed' }],
+    ['a server without the check', 404, { error: 'Not found' }],
+    ['a page that is not the answer', 200, null],
+    ['an answer with no list in it', 200, { can_delete: true }],
+  ])('never reads "don\'t know" as "nothing in the way": %s', async (_name, status, body) => {
+    answer(status, body);
+    await expect(checkAccountDeletion()).resolves.toEqual({ ok: false, retryable: true, message: ACCOUNT_DELETION_COPY.notChecked });
+  });
+
+  it('offline: says it could not check', async () => {
+    (global as any).fetch = jest.fn().mockRejectedValue(new TypeError('Network request failed'));
+    await expect(checkAccountDeletion()).resolves.toEqual({ ok: false, retryable: true, message: ACCOUNT_DELETION_COPY.notChecked });
+  });
+
+  it('an ended session is asked to sign in, not to retry', async () => {
+    answer(401, { error: 'Invalid or expired token' });
+    await expect(checkAccountDeletion()).resolves.toEqual({ ok: false, retryable: false, message: ACCOUNT_DELETION_COPY.sessionEnded });
+    mockGetSession.mockResolvedValue({ data: { session: null }, error: null });
+    await expect(checkAccountDeletion()).resolves.toMatchObject({ ok: false, retryable: false });
+  });
+
+  it('a reason that came up after the check comes back with the refusal, and nothing here is cleared', async () => {
+    store.set(`@bounty_onboarding_completed:${USER_ID}`, 'true');
+    answer(409, { success: false, error: 'account_has_open_items', reasons: REASONS, message: 'Your account was not deleted.' });
+    await expect(deleteUserAccount()).resolves.toMatchObject({ success: false, retryable: false, reasons: REASONS });
+    expect(mockSignOut).not.toHaveBeenCalled();
+    expect(store.has(`@bounty_onboarding_completed:${USER_ID}`)).toBe(true);
   });
 });

@@ -52,8 +52,10 @@ describe('validateTaskDetail', () => {
       const draft = { title: template.title, description: template.detailExample, detailExampleId: template.id };
       expect(isOwnTemplateExample(draft)).toBe(true);
       expect(validateTaskDetail(draft)).toBeNull();
-      // posting_policy_config.require_in_person_description applies this one.
       expect(validateDescription(template.detailExample)).toBeNull();
+      // posting_policy_config.require_in_person_description applies this one:
+      // 20 trimmed characters, more than the composer's 10.
+      expect(template.detailExample.trim().length).toBeGreaterThanOrEqual(20);
     }
   );
 
@@ -66,12 +68,13 @@ describe('validateTaskDetail', () => {
     expect(validateTaskDetail({ ...fromTemplate, description: '   ' })).not.toBeNull();
   });
 
-  it('keeps the 20-letter minimum for typed titles and typed details', () => {
+  it('keeps the 10-letter minimum for typed titles and typed details', () => {
     expect(
-      validateTaskDetail({ title: 'Fix my bike chain', description: 'Sunday 8am', detailExampleId: 'walk_dog' })
+      validateTaskDetail({ title: 'Fix my bike chain', description: 'Sun 8am', detailExampleId: 'walk_dog' })
     ).not.toBeNull();
-    expect(validateTaskDetail({ title: 'Walk my dog', description: 'Sunday 8am' })).not.toBeNull();
-    expect(validateTaskDetail({ title: 'Walk my dog', description: 'Sunday 8am, thirty min' })).toBeNull();
+    expect(validateTaskDetail({ title: 'Walk my dog', description: 'Sun 8am' })).not.toBeNull();
+    expect(validateTaskDetail({ title: 'Walk my dog', description: 'Sunday 8am' })).toBeNull();
+    expect(validateTaskDetail({ title: 'Take trash to dump', description: 'Take trash to dump' })).toBeNull();
   });
 });
 

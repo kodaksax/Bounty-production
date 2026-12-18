@@ -44,7 +44,7 @@ export function detailsSourceFor(draft: Partial<DetailDraft>): DetailsSource {
 }
 
 /**
- * Whether the 20-letter minimum applies. It does not once the poster has
+ * Whether the details minimum (MIN_DETAIL_LENGTH) applies. It does not once the poster has
  * edited a template's example under a template title: any edit counts as
  * theirs. A typed title keeps the minimum, even over edited example text.
  */
@@ -66,7 +66,9 @@ export function detailNeedsMinLength(draft: Partial<DetailDraft>): boolean {
  * with under 20 characters of description when
  * posting_policy_config.require_in_person_description is true. It is off in
  * production. Turning it on would refuse the short edited examples this
- * allows, after the poster has already chosen a location and a price.
+ * allows, and typed details of 10 to 19 characters (the composer asks for 10
+ * since 2026-12-17), after the poster has already chosen a location and a
+ * price.
  */
 export function validateTaskDetail(draft: Partial<DetailDraft>): string | null {
   const detail = draft.description || '';

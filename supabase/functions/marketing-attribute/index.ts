@@ -3,6 +3,7 @@ import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2';
 
 import {
   asUuid,
+  attributionPersonProperties,
   type ClickCandidate,
   cleanDistinctId,
   cleanText,
@@ -10,12 +11,15 @@ import {
   type DeviceOs,
   FINGERPRINT_WINDOW_HOURS,
   fingerprintDays,
+  installReferrerState,
   ipHashInput,
+  parseFirstTouch,
   parseInstallReferrer,
   resolveInstallMatch,
   REPORTABLE_CONFIDENCE,
   type Utm,
 } from '../_shared/install-attribution.ts';
+import { capture } from '../_shared/posthog-capture.ts';
 
 // Claims the click (if any) that produced this user's install, once, and writes
 // public.marketing_attribution through fn_claim_install_attribution.
@@ -109,20 +113,6 @@ function parseBranch(value: unknown): { utm: Utm; guaranteed: boolean; clickId: 
   return { utm, guaranteed: input.match_guaranteed === true, clickId };
 }
 
-function parseFirstTouch(value: unknown): Utm | null {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  const input = value as Record<string, unknown>;
-  const utm: Utm = {
-    source: cleanText(input.utm_source),
-    medium: cleanText(input.utm_medium),
-    campaign: cleanText(input.utm_campaign),
-    content: cleanText(input.utm_content),
-    term: cleanText(input.utm_term),
-  };
-  // The browser always knows its own first touch, "direct" included.
-  return utm;
-}
-
 /**
  * Merges the website visitor into the signed-up user. Only ever called on a
  * deterministic match: a PostHog merge cannot be undone, so an inference is
@@ -201,6 +191,17 @@ Deno.serve(async request => {
   } = await authClient.auth.getUser();
   if (authError || !user) return jsonResponse({ error: 'Unauthorized' }, 401);
 
+  // One line per signed-in call, before anything can fail, to explain Android
+  // signups with no source. Join to `install_attribution` on execution_id.
+  console.log(
+    JSON.stringify({
+      evt: 'install_referrer',
+      os,
+      referrer_state:
+        os === 'android' ? installReferrerState(body.install_referrer) : 'not_applicable',
+    })
+  );
+
   const referrer = os === 'android' ? parseInstallReferrer(body.install_referrer) : null;
   const handoffClickId = asUuid(body.click_id);
   const branch = parseBranch(body.deferred_deep_link);
@@ -259,6 +260,12 @@ Deno.serve(async request => {
   const method = String(row.match_method ?? 'unattributed');
   const reportable = row.attribution_reportable === true;
 
+  // Sent from here so web-only people get it too; the app's own call covers
+  // phones only. Background and best effort: it cannot delay or fail the claim.
+  // Keyed by the Supabase user id, as lib/posthog.ts identifies everyone.
+  const person = attributionPersonProperties(row);
+  capture(user.id, '$set', { platform: os, source: 'marketing_attribute', ...person });
+
   // Retry an unconfirmed identity merge when a previous claim committed but
   // PostHog was unavailable.
   const mergeId = typeof row.web_distinct_id === 'string' ? row.web_distinct_id : null;
@@ -274,6 +281,7 @@ Deno.serve(async request => {
       os,
       method,
       confidence,
+      attribution_status: person.$set.attribution_status,
       has_click: Boolean(row.first_click_id),
       merged_web_person: mergeWeb,
     })
