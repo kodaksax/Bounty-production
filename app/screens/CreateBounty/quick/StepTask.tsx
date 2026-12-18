@@ -910,15 +910,21 @@ function makeStyles(theme: AppTheme, scale: number) {
       alignItems: 'center',
       justifyContent: 'space-between',
     },
+    // The only thing that says why Next is still grey ("5 more letters"), so
+    // it is body-size and full-contrast. At 13px secondary grey it went
+    // unread, by older posters on tablets above all (report 2026-12-16).
     cardHint: {
       flex: 1,
       marginRight: 12,
-      fontSize: 13,
-      color: theme.textSecondary,
+      fontSize: 15,
+      lineHeight: 20,
+      fontWeight: '600',
+      color: theme.text,
     },
     // After a tap on the disabled Next: the same line, louder.
     cardHintBlocked: {
-      fontSize: 14,
+      fontSize: 16,
+      lineHeight: 21,
       fontWeight: '700',
       color: theme.text,
     },
