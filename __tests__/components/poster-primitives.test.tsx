@@ -222,3 +222,32 @@ describe('controls', () => {
     expect(flat(pill.props.style).backgroundColor).toBe(darkTheme.poster.gtint);
   });
 });
+
+describe('accent: an alternative to the primary action (Repost this bounty)', () => {
+  /** WCAG contrast between two #rrggbb colours. */
+  function contrast(a: string, b: string): number {
+    const lum = (hex: string) => {
+      const n = parseInt(hex.replace('#', ''), 16);
+      const c = [16, 8, 0].map((s) => {
+        const v = ((n >> s) & 255) / 255;
+        return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    };
+    const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m);
+    return (x + 0.05) / (y + 0.05);
+  }
+
+  it.each([
+    ['light', lightTheme],
+    ['dark', darkTheme],
+  ])('is the same size as primary, in a different colour, readable in %s', (_name, theme) => {
+    const p = derivePosterPalette(theme);
+    const accent = getPosterButtonLook('accent', p);
+    const primary = getPosterButtonLook('primary', p);
+    expect(accent.minHeight).toBe(primary.minHeight);
+    expect(accent.fontSize).toBe(primary.fontSize);
+    expect(accent.backgroundColor).not.toBe(primary.backgroundColor);
+    expect(contrast(accent.color, accent.backgroundColor)).toBeGreaterThanOrEqual(4.5);
+  });
+});

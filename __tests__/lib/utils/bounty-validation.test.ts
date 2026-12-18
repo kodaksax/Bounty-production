@@ -30,8 +30,9 @@ describe('bounty validation utils', () => {
 
   test('validateDescription length and required', () => {
     expect(validateDescription('')).toBe('Description is required')
-    expect(validateDescription('short description')).toContain('Description must be at least')
-    const valid = 'a'.repeat(20)
+    expect(validateDescription('too short')).toContain('Description must be at least')
+    expect(validateDescription('Take trash to dump')).toBeNull()
+    const valid = 'a'.repeat(10)
     expect(validateDescription(valid)).toBeNull()
   })
 

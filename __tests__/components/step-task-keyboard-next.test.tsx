@@ -28,6 +28,8 @@ const DETAIL_LABEL = 'What exactly, and when?';
 const BLOCKED_TAP = 'blocked-tap-capture';
 const PINNED = 'step-task-pinned-footer';
 const TWENTY = 'One 30-minute walk!!';
+// One word: with one word of details still a word short of the 3 step 1 needs.
+const SHORT_TITLE = 'Dogwalking';
 
 const eventsNamed = (name: string) =>
   mockTrackEvent.mock.calls.filter((c) => c[0] === name).map((c) => c[1]);
@@ -91,7 +93,7 @@ afterEach(() => {
 describe('a tap on the disabled Next', () => {
   it('focuses the first missing field, says what it needs, and is reported as blocked', () => {
     const { getByTestId, getByLabelText, focused } = renderStep({
-      title: 'Walk my dog',
+      title: SHORT_TITLE,
       description: 'Saturday',
     });
 
@@ -99,10 +101,10 @@ describe('a tap on the disabled Next', () => {
 
     expect(focused).toEqual([DETAIL_LABEL]);
     expect(getByTestId('step-task-hint')).toHaveTextContent(
-      'Add a few words about what and when — 12 more letters'
+      'Add a few words about what you need — 1 more word'
     );
     expect(AccessibilityInfo.announceForAccessibility).toHaveBeenCalledWith(
-      'Add a few words about what and when — 12 more letters'
+      'Add a few words about what you need — 1 more word'
     );
     expect(eventsNamed('post_next_tapped')).toEqual([
       expect.objectContaining({ blocked: true, missing_field: 'description', detail_length: 8 }),
@@ -130,7 +132,7 @@ describe('a tap on the disabled Next', () => {
   });
 
   it('scrolls the missing field into view above the keyboard', () => {
-    const { getByTestId, scrolls } = renderStep({ title: 'Walk my dog', description: 'Saturday' });
+    const { getByTestId, scrolls } = renderStep({ title: SHORT_TITLE, description: 'Saturday' });
     // 300pt of scroll body left above the keyboard; the card starts 150pt
     // down and the details block sits 120–190pt into it — partly hidden.
     fireEvent(getByTestId('step-task-scroll'), 'layout', layout(300));
@@ -163,12 +165,15 @@ describe('a tap on the disabled Next', () => {
   });
 
   it('keeps the notice current while the poster types, and drops it once Next enables', () => {
-    const { getByTestId, getByLabelText } = renderStep({ title: 'Walk my dog', description: 'Saturday' });
+    const { getByTestId, getByLabelText } = renderStep({ title: SHORT_TITLE, description: '' });
     fireEvent.press(getByTestId(BLOCKED_TAP));
-
-    fireEvent.changeText(getByLabelText(DETAIL_LABEL), 'Saturday 9am');
     expect(getByTestId('step-task-hint')).toHaveTextContent(
-      'Add a few words about what and when — 8 more letters'
+      'Add a few words about what you need — 2 more words'
+    );
+
+    fireEvent.changeText(getByLabelText(DETAIL_LABEL), 'Saturday');
+    expect(getByTestId('step-task-hint')).toHaveTextContent(
+      'Add a few words about what you need — 1 more word'
     );
 
     fireEvent.changeText(getByLabelText(DETAIL_LABEL), TWENTY);
@@ -180,7 +185,7 @@ describe('a tap on the disabled Next', () => {
 describe('Next while a field is focused', () => {
   it('sits in the card at rest and moves to the pinned bar while a field is focused', () => {
     const { getByLabelText, getAllByLabelText, getByTestId, queryByTestId } = renderStep({
-      title: 'Walk my dog',
+      title: SHORT_TITLE,
       description: 'Saturday',
     });
     expect(queryByTestId(PINNED)).toBeNull();
@@ -189,7 +194,7 @@ describe('Next while a field is focused', () => {
 
     const pinned = getByTestId(PINNED);
     expect(within(pinned).getByLabelText('Next')).toBeTruthy();
-    expect(within(pinned).getByTestId('step-task-hint')).toHaveTextContent('12 more letters');
+    expect(within(pinned).getByTestId('step-task-hint')).toHaveTextContent('1 more word');
     // Moved, not duplicated.
     expect(getAllByLabelText('Next')).toHaveLength(1);
   });

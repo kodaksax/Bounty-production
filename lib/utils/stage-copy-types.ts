@@ -19,7 +19,7 @@ export interface StageMoney {
   text: string;
 }
 
-export type StageButtonKind = 'primary' | 'quiet' | 'secondary' | 'neutral' | 'text' | 'muted' | 'danger';
+export type StageButtonKind = 'primary' | 'quiet' | 'secondary' | 'neutral' | 'text' | 'muted' | 'danger' | 'accent';
 
 export interface StageAction<K extends string = string> {
   key: K;
@@ -27,6 +27,8 @@ export interface StageAction<K extends string = string> {
   kind: StageButtonKind;
   /** MaterialIcons glyph name. */
   icon?: string;
+  /** Draw an "or" divider just above this button: it is an alternative to the one before it. */
+  orBefore?: boolean;
 }
 
 /**

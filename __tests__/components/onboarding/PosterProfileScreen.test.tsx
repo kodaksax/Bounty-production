@@ -51,7 +51,7 @@ jest.mock('../../../lib/haptic-feedback', () => ({
 }));
 
 jest.mock('../../../components/onboarding/OnboardingProgressDots', () => ({
-  ONBOARDING_TOTAL_STEPS: 5,
+  ONBOARDING_TOTAL_STEPS: 6,
   OnboardingProgressDots: () => null,
 }));
 
