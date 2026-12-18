@@ -11,6 +11,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { signOutOnThisDevice } from '../auth/sign-out';
 import { getApiBaseUrl } from '../config/api';
 import { storageKeyFor as onboardingDraftKeyFor } from '../context/onboarding-context';
+import { ACQUISITION_QUESTION_KEY_PREFIX } from '../onboarding/acquisition-question';
 import {
   getOnboardingCompleteKey,
   HAS_SIGNED_IN_BEFORE_KEY,
@@ -75,6 +76,7 @@ async function clearLocalUserData(userId: string): Promise<void> {
     const keysToRemove = [
       getOnboardingCompleteKey(userId),
       onboardingDraftKeyFor(userId),
+      `${ACQUISITION_QUESTION_KEY_PREFIX}${userId}`,
       onboardingDraftKeyFor(null), // anon pre-auth draft, in case it never migrated
       HAS_SIGNED_IN_BEFORE_KEY,
       // Legacy / non-onboarding local caches.

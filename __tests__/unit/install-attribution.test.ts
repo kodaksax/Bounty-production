@@ -1,9 +1,15 @@
+import * as fs from 'fs'
+import * as path from 'path'
 import {
+  attributionPersonProperties,
   cleanDistinctId,
   fingerprintConfidence,
   fingerprintDays,
+  installReferrerState,
+  isIgnoredReferrerHost,
   isReportable,
   type MatchInput,
+  parseFirstTouch,
   parseHandoffText,
   parseInstallReferrer,
   REPORTABLE_CONFIDENCE,
@@ -151,5 +157,191 @@ describe('handoff and distinct ids', () => {
       '0192f3a4-5b6c-7d8e-9f01-23456789abcd'
     )
     expect(cleanDistinctId('"},{"event":"x')).toBeUndefined()
+  })
+})
+
+// The website writes an untagged visit's referrer hostname into utm_source
+// (Bounty-landing-page assets/analytics.js), so this is the shape it sends.
+const referredBy = (host: string) => ({
+  utm_source: host,
+  utm_medium: 'referral',
+  referrer: `https://${host}/some/path`,
+  landing: '/post-success',
+})
+const DIRECT = {
+  source: undefined,
+  medium: undefined,
+  campaign: undefined,
+  content: undefined,
+  term: undefined,
+}
+
+describe('false referrers', () => {
+  test.each([
+    ['a Stripe Checkout return', 'checkout.stripe.com'],
+    ['another Stripe subdomain', 'billing.stripe.com'],
+    ['stripe.com itself', 'stripe.com'],
+    ['any case or trailing dot', 'Checkout.Stripe.com.'],
+    ['Google sign-in', 'accounts.google.com'],
+    ['Apple sign-in', 'appleid.apple.com'],
+    ['our website', 'bountyfinder.net'],
+    ['our website subdomain', 'preview.bountyfinder.net'],
+    ['our app link domain', 'bountyfinder.app'],
+    ['the host app-link runs on', 'xwlwqzzphmmhghiqvkeu.supabase.co'],
+  ])('%s counts as a direct visit', (_name, host) => {
+    expect(isIgnoredReferrerHost(host)).toBe(true)
+    expect(parseFirstTouch(referredBy(host))).toEqual(DIRECT)
+  })
+
+  test.each([
+    'notstripe.com',
+    'stripe.com.evil.com',
+    'stripe.community',
+    'notbountyfinder.net',
+    'bountyfinder.net.evil.com',
+    'google.com',
+    'apple.com',
+    'other-project.supabase.co',
+    'stripe',
+  ])('%s is kept', host => {
+    expect(isIgnoredReferrerHost(host)).toBe(false)
+    expect(parseFirstTouch(referredBy(host))).toMatchObject({ source: host, medium: 'referral' })
+  })
+
+  test('a campaign source wins over an ignored referrer', () => {
+    expect(
+      parseFirstTouch({
+        utm_source: 'reddit',
+        utm_medium: 'social',
+        utm_campaign: 'spring',
+        referrer: 'https://checkout.stripe.com/c/pay/cs_live_x',
+      })
+    ).toMatchObject({ source: 'reddit', medium: 'social', campaign: 'spring' })
+  })
+
+  test('dropping the referrer keeps the tags the visit really carried', () => {
+    expect(
+      parseFirstTouch({ ...referredBy('checkout.stripe.com'), utm_medium: 'email', utm_campaign: 'spring' })
+    ).toMatchObject({ source: undefined, medium: 'email', campaign: 'spring' })
+  })
+
+  test('a Stripe return resolves to exactly what a plain direct visit does', () => {
+    const resolve = (touch: unknown) =>
+      resolveInstallMatch(input({ os: 'web', webUtm: parseFirstTouch(touch) }))
+    const direct = resolve({ landing: '/', at: '2026-12-15T00:00:00Z' })
+    expect(direct).toEqual({ method: 'web_session', confidence: 1, clickId: null, utm: DIRECT })
+    expect(resolve(referredBy('checkout.stripe.com'))).toEqual(direct)
+  })
+
+  test('no first touch at all is still null', () => {
+    expect(parseFirstTouch(undefined)).toBeNull()
+    expect(parseFirstTouch('checkout.stripe.com')).toBeNull()
+    expect(parseFirstTouch([])).toBeNull()
+  })
+})
+
+describe('attributionPersonProperties', () => {
+  const row = (overrides: Record<string, unknown>) => ({
+    match_method: 'web_session',
+    match_confidence: 1,
+    first_click_id: null,
+    first_utm_source: null,
+    first_utm_campaign: null,
+    ...overrides,
+  })
+  const known = (method: string, source?: string) => ({
+    $set: { attribution_status: 'known', attribution_method: method },
+    ...(source ? { $set_once: { install_source: source } } : {}),
+  })
+
+  test('a campaign, a click and the Play Store are known', () => {
+    expect(attributionPersonProperties(row({ first_utm_source: 'google.com' }))).toEqual(
+      known('web_session', 'google.com')
+    )
+    expect(attributionPersonProperties(row({ first_utm_campaign: 'spring' }))).toEqual(
+      known('web_session')
+    )
+    expect(
+      attributionPersonProperties(
+        row({ match_method: 'clipboard_handoff', first_click_id: CLICK, first_utm_source: 'website' })
+      )
+    ).toEqual(known('clipboard_handoff', 'website'))
+    expect(
+      attributionPersonProperties(
+        row({ match_method: 'play_referrer', first_utm_source: 'google-play' })
+      )
+    ).toEqual(known('play_referrer', 'google-play'))
+  })
+
+  test('confidence at the bar is known; below it is inferred and never sets install_source', () => {
+    const at = (match_confidence: number | string) =>
+      attributionPersonProperties(
+        row({ match_method: 'fingerprint', match_confidence, first_utm_source: 'reddit' })
+      )
+    expect(at(REPORTABLE_CONFIDENCE)).toEqual(known('fingerprint', 'reddit'))
+    expect(at('0.7')).toEqual({
+      $set: { attribution_status: 'inferred', attribution_method: 'fingerprint' },
+    })
+  })
+
+  test('nothing found, a direct web visit included, is unknown', () => {
+    expect(attributionPersonProperties(row({}))).toEqual({
+      $set: { attribution_status: 'unknown', attribution_method: 'web_session' },
+    })
+    expect(
+      attributionPersonProperties(row({ match_method: 'unattributed', match_confidence: 0 }))
+    ).toEqual({ $set: { attribution_status: 'unknown', attribution_method: 'unattributed' } })
+  })
+
+  test('a row already credited to Stripe is read as it stands, never changed, never reported', () => {
+    const stored = Object.freeze(
+      row({ first_utm_source: 'checkout.stripe.com', already_attributed: true })
+    )
+    expect(attributionPersonProperties(stored)).toEqual({
+      $set: { attribution_status: 'unknown', attribution_method: 'web_session' },
+    })
+    expect(stored.first_utm_source).toBe('checkout.stripe.com')
+  })
+})
+
+describe('installReferrerState', () => {
+  test.each([
+    [undefined, 'missing'],
+    ['', 'missing'],
+    ['(not set)', 'not_set'],
+    ['utm_source=(not%20set)&utm_medium=(not%20set)', 'not_set'],
+    ['utm_source=(not+set)&utm_medium=(not+set)', 'not_set'],
+    ['utm_source=google-play&utm_medium=organic', 'organic'],
+    [`utm_source=website&click_id=${CLICK}`, 'click'],
+    ['utm_source=reddit&utm_medium=social', 'campaign'],
+    ['gclid=abc123', 'unrecognized'],
+  ])('%s -> %s', (raw, state) => {
+    expect(installReferrerState(raw)).toBe(state)
+  })
+})
+
+describe('marketing-attribute (source contract)', () => {
+  const read = (p: string) => fs.readFileSync(path.join(__dirname, '../../', p), 'utf8')
+  const fn = read('supabase/functions/marketing-attribute/index.ts')
+  const writer = read('supabase/migrations/20261021180000_install_attribution_writer.sql')
+
+  test('an existing first-touch row is returned before anything is written', () => {
+    const body = writer.slice(
+      writer.indexOf('create or replace function public.fn_claim_install_attribution')
+    )
+    const earlyReturn = body.indexOf("jsonb_build_object('already_attributed', true)")
+    expect(earlyReturn).toBeGreaterThan(-1)
+    expect(earlyReturn).toBeLessThan(body.indexOf('insert into public.marketing_attribution'))
+    expect(body).not.toMatch(/(update|delete from) public\.marketing_attribution/i)
+    // The function's only way to write is that claim.
+    expect(fn).not.toMatch(/\.(insert|update|upsert|delete)\(/)
+    expect(fn).not.toContain("from('marketing_attribution')")
+  })
+
+  test('PostHog is told in the background, after the claim and before the merge can return', () => {
+    const send = fn.indexOf("capture(user.id, '$set'")
+    expect(send).toBeGreaterThan(fn.indexOf("admin.rpc('fn_claim_install_attribution'"))
+    expect(send).toBeLessThan(fn.indexOf('Web identity merge is pending'))
+    expect(fn).not.toContain('await capture(')
   })
 })

@@ -38,6 +38,46 @@ never merges PostHog persons on one. Fingerprint rows are kept as leads only.
 The rules live in `supabase/functions/_shared/install-attribution.ts` and are unit-tested in
 `__tests__/unit/install-attribution.test.ts`.
 
+## False referrers
+
+The website writes an untagged visit's referrer hostname into `utm_source`, so returning from
+Stripe Checkout used to look like a visit sent by `checkout.stripe.com`. `parseFirstTouch` drops
+Stripe, Google and Apple sign-in, and our own hosts (and their subdomains), which leaves a direct
+visit: `web_session` with no source. A tagged visit keeps its `utm_source` whatever the referrer.
+
+Rows written before this are not corrected. Exclude the one known row in reports with
+`first_utm_source is distinct from 'checkout.stripe.com'`.
+
+## PostHog person properties
+
+`marketing-attribute` sets these on the Supabase user id after every successful claim, on every
+platform, read from the stored row:
+
+| Property             | Value                                                                        |
+| -------------------- | ---------------------------------------------------------------------------- |
+| `attribution_status` | `known`: a campaign source, a click match at 0.9 or above, or the Play Store |
+|                      | `inferred`: a match below 0.9, never reported as a source                    |
+|                      | `unknown`: it ran and found nothing, direct web visits included              |
+| `attribution_method` | the row's `match_method`                                                     |
+| `install_source`     | `$set_once`, only when `known`, never a false referrer                       |
+
+No `attribution_status` at all means the function has not run for that person since this shipped.
+
+## Android referrer state
+
+Each signed-in call logs `{"evt":"install_referrer","os":...,"referrer_state":...}`. Join it to the
+`install_attribution` line on `execution_id`.
+
+| `referrer_state` | Meaning                                                                          |
+| ---------------- | -------------------------------------------------------------------------------- |
+| `missing`        | The app sent none. A Play timeout or error looks the same: the app sends nothing |
+| `not_set`        | Play answered `(not set)`                                                        |
+| `organic`        | Play's `google-play / organic`                                                   |
+| `click`          | Carries an app-link click id                                                     |
+| `campaign`       | Carries UTMs, no click id                                                        |
+| `unrecognized`   | Play answered with nothing we read, such as a bare `gclid`                       |
+| `not_applicable` | iPhone or web                                                                    |
+
 ## iOS clipboard handoff
 
 On an iPhone App Store tap the website copies `https://www.bountyfinder.net/?install=<click_id>`.
@@ -66,6 +106,33 @@ App Store, Android to Play with the referrer, anything else to `PUBLIC_MARKETING
 calls its `claim_marketing_attribution`. Calling it is what silenced attribution from 2026-09-09
 to 2026-10-21.
 
+## Weekly numbers
+
+[analytics/poster-by-source.sql](analytics/poster-by-source.sql) is the one query for "where do
+posters come from". It shows the observed source and the self-reported source in separate columns,
+with the funnel for each pair. The reading rules are at the top of the file.
+
+## Silent breakage alert
+
+The app never shows an attribution failure, so a broken writer is invisible unless something counts
+the rows. The ops-alert check `attribution-writes-daily` does: it fires when a finished UTC day had
+at least one external signup and none of that day's signups has a `marketing_attribution` row. It
+looks at the last finished day and moves to the next one at 06:00 UTC. It appears in Admin > Command
+Center and pages the `admin_recipients` list like every other ops alert.
+
+```sql
+-- what the check sees, day by day (read-only; run as the owner in the SQL editor)
+select c.* from generate_series(current_date - 30, current_date - 1, interval '1 day') d
+cross join lateral fn_attribution_write_check(d::date) c
+where c.signups > 0 order by c.day desc;
+```
+
+- A row counts for the day the person signed up, whenever it was written, so an old bad day can look
+  healthy later if those people open the app again.
+- Website guest checkout creates an account with no row until the person signs in. A day with only
+  guest-checkout signups fires, and the alert says so.
+- It comes from `20261215150000_attribution_write_alert.sql`. Nothing runs until that is applied.
+
 ## Checking it works
 
 ```sql
@@ -79,4 +146,28 @@ select count(*) profiles,
        count(*) filter (where a.match_confidence >= 0.9 and a.first_utm_source is not null) with_source
 from profiles p left join marketing_attribution a on a.user_id = p.id
 where not coalesce(p.is_internal, false) and p.created_at > '<release time>';
+```
+
+## Self-reported source
+
+iPhone installs from App Store search carry no referrer, so the app also asks "How did you hear
+about Bounty?" The answer is what the person said, not what was observed. It is stored on its own
+and must always be labelled self-reported in a report. Never merge it into `marketing_attribution`.
+
+| Where | What |
+| --- | --- |
+| `acquisition_self_reports` | One row per user: `source`, `surface`, `answered_at`. The first answer stands. |
+| PostHog person property `self_reported_source` | The stored value, set once, after the row is saved. |
+| `lib/onboarding/acquisition-question.ts` | Options, when to ask, the save. |
+
+It is asked right after role select (`surface = 'onboarding'`). A poster who gave no answer there is
+asked once more after posting (`surface = 'first_post'`). Each surface shows at most once per
+account on a device. A failed save is logged and dropped, never retried.
+
+```sql
+-- self-reported source of real accounts, by role
+select p.primary_role, s.source as self_reported_source, count(*)
+from acquisition_self_reports s join profiles p on p.id = s.user_id
+where not coalesce(p.is_internal, false)
+group by 1, 2 order by 3 desc;
 ```
