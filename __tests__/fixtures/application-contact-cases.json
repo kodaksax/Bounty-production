@@ -308,6 +308,48 @@
     {
       "text": "",
       "kinds": []
+    },
+    {
+      "text": "Nine seven nine 2 seven 1 73 13 \n\nMessage me",
+      "kinds": [
+        "phone"
+      ]
+    },
+    {
+      "text": "four one zero 5 five 5 01 99",
+      "kinds": [
+        "phone"
+      ]
+    },
+    {
+      "text": "call four 10 555 01 99",
+      "kinds": [
+        "phone"
+      ]
+    },
+    {
+      "text": "one four one zero 5 5 5 0 1 9 9",
+      "kinds": [
+        "phone"
+      ]
+    },
+    {
+      "text": "four, one, zero, 5, five, 5, 0, 1, 9, 9",
+      "kinds": [
+        "phone"
+      ]
+    },
+    {
+      "text": "I have two 2x4 boards and one 10 foot ladder",
+      "kinds": []
+    },
+    {
+      "text": "one or two people, 3 hours, 5 10 15 20 minute breaks",
+      "kinds": []
+    },
+    {
+      "text": "sizes 10 12 14 16 18 all fit, or one 20",
+      "kinds": []
     }
   ]
 }
