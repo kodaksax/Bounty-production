@@ -5,7 +5,7 @@
  * posting_policy_config.request_expiry_hours, the value
  * fn_expire_bounty_requests uses.
  */
-import { render, screen, waitFor, within } from '@testing-library/react-native';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import React from 'react';
 import { darkTheme } from '../../lib/themes/darkTheme';
 import { lightTheme } from '../../lib/themes/lightTheme';
@@ -132,5 +132,43 @@ describe('StepPostPublish — What happens next', () => {
     expect(text.color).toBe(theme.text);
     const surface = flat(screen.getByTestId('post-publish-what-next').props.style);
     expect(surface.backgroundColor).toBe(theme.surface);
+  });
+});
+
+describe('StepPostPublish — How did you hear about Bounty?', () => {
+  const renderWith = (status?: 'checking' | 'ask' | 'answered' | 'skipped' | 'not_needed') => {
+    const answer = jest.fn();
+    const skip = jest.fn();
+    render(
+      <StepPostPublish
+        draft={baseDraft}
+        onAddDetail={jest.fn()}
+        onContinue={jest.fn()}
+        acquisitionQuestion={status && { status, answer, skip }}
+        step={3}
+        totalSteps={3}
+      />
+    );
+    return { answer, skip };
+  };
+
+  it.each([undefined, 'checking', 'skipped', 'not_needed'] as const)('is absent when %s', status => {
+    renderWith(status);
+    expect(screen.queryByText('How did you hear about Bounty?')).toBeNull();
+    expect(screen.queryByText('Thanks for telling us.')).toBeNull();
+  });
+
+  it('answers or skips in one tap', () => {
+    const { answer, skip } = renderWith('ask');
+    fireEvent.press(screen.getByLabelText('Nextdoor'));
+    expect(answer).toHaveBeenCalledWith('nextdoor');
+    fireEvent.press(screen.getByLabelText('Skip this question'));
+    expect(skip).toHaveBeenCalledTimes(1);
+  });
+
+  it('is replaced by a thank-you once answered', () => {
+    renderWith('answered');
+    expect(screen.queryByText('How did you hear about Bounty?')).toBeNull();
+    expect(screen.getByText('Thanks for telling us.')).toBeTruthy();
   });
 });
