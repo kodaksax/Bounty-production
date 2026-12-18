@@ -246,8 +246,23 @@ export function validateAmount(
  *   ("bit.ly/x", "mysite.com"). The TLD list is deliberately the handful that
  *   show up in promotional text, not the full registry, so a sentence that
  *   ends with "...in the U.S." or "e.g." is not treated as a link.
+ *
+ * Two kinds of ordinary task text used to trip these and leave the poster
+ * stuck on step 1 with no idea why (tablet report, 2026-12-16):
+ *
+ * - Dates and time ranges written with digits ("12-18-2026", "9.30 - 11.30")
+ *   reach seven digits. They are blanked out before the phone check.
+ * - A missing space after a full stop ("my appointment.Me and my cane")
+ *   reads as a bare domain. A capitalised word-TLD (".Me", ".Us", ...) with
+ *   no path after it is a new sentence, not a link. Lowercase ("call.me"), a
+ *   path ("site.store/deal") or a scheme/www still count.
  */
 const PHONE_PATTERN = /(?:\d[\s().-]*){7,}/;
+// Month/day/year with a matching separator: 12-18-2026, 1.5.26, 12/18/2026.
+const DATE_PATTERN = /\b(?:0?[1-9]|1[0-2])([-./])(?:0?[1-9]|[12]\d|3[01])\1(?:19|20)?\d{2}\b/g;
+// A clock-time range: 9.30 - 11.30, 10:00-12:00, 9.30 to 11.
+const TIME_RANGE_PATTERN =
+  /\b(?:[01]?\d|2[0-3])[.:][0-5]\d\s*(?:-|–|—|to)\s*(?:[01]?\d|2[0-3])(?:[.:][0-5]\d)?\b/gi;
 const EMAIL_PATTERN = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i;
 const LINK_PATTERN =
   /(?:https?:\/\/|www\.)\S+|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|io|co|app|me|ly|gg|xyz|info|biz|us|tv|link|site|online|shop|store|dev|ai|edu)\b(?:\/\S*)?/i;
@@ -264,7 +279,28 @@ export const CONTACT_INFO_ERROR =
 export function containsContactInfo(value: string | undefined | null): boolean {
   const text = value ?? '';
   if (text.length === 0) return false;
-  return PHONE_PATTERN.test(text) || EMAIL_PATTERN.test(text) || LINK_PATTERN.test(text);
+  return PHONE_PATTERN.test(withoutDatesAndTimes(text)) || EMAIL_PATTERN.test(text) || containsLink(text);
+}
+
+function withoutDatesAndTimes(text: string): string {
+  return text.replace(DATE_PATTERN, ' ').replace(TIME_RANGE_PATTERN, ' ');
+}
+
+// Word-like TLDs that also start sentences ("...appointment.Me and my cane").
+const SENTENCE_WORD_TLDS = new Set(['me', 'us', 'info', 'link', 'site', 'online', 'shop', 'store']);
+
+function containsLink(text: string): boolean {
+  const links = new RegExp(LINK_PATTERN.source, 'gi');
+  for (const match of text.matchAll(links)) {
+    if (!isMissingSpaceAfterFullStop(match[0])) return true;
+  }
+  return false;
+}
+
+function isMissingSpaceAfterFullStop(candidate: string): boolean {
+  if (/^(?:https?:\/\/|www\.)/i.test(candidate) || candidate.includes('/')) return false;
+  const tld = candidate.slice(candidate.lastIndexOf('.') + 1);
+  return /^[A-Z][a-z]+$/.test(tld) && SENTENCE_WORD_TLDS.has(tld.toLowerCase());
 }
 
 /**
