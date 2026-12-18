@@ -32,7 +32,7 @@ import { SuggestionPlaceholder } from './SuggestionPlaceholder';
 import { withAlpha } from '../../../../lib/utils';
 import { findTaskTemplateByTitle, TASK_TEMPLATES, type TaskTemplate } from './taskTemplates';
 import { detailNeedsMinLength, isOwnTemplateExample, isTemplateExample, validateTaskDetail } from './taskDetails';
-import { applyWhenChip, selectedWhenChip, WHEN_CHIPS, type WhenChip } from './whenChips';
+import { applyWhenChip, detailFollowingTitle, selectedWhenChip, WHEN_CHIPS, type WhenChip } from './whenChips';
 import {
   MAX_TITLE_LENGTH as MAX_LENGTH,
   MIN_DETAIL_LENGTH,
@@ -119,9 +119,10 @@ interface StepTaskProps {
  * in, with an Edit that comes back here with the details selected.
  *
  * Under its own template title the untouched example passes Next; any edit
- * passes too, even under 20 characters. An example left under a typed or
+ * passes too, even under the minimum. An example left under a typed or
  * different template title does not (it describes another job), and a typed
- * title keeps the 20-character minimum (quick/taskDetails.ts).
+ * title keeps the 10-character minimum (MIN_DETAIL_LENGTH; 20 until
+ * 2026-12-17; quick/taskDetails.ts).
  *
  * Until 2026-12-07 the tap stayed here and waited for the poster to change
  * the example (SBA-03, 2.1.4 on 10-26; #1065). Template posters reaching
@@ -130,7 +131,7 @@ interface StepTaskProps {
  * Under the details, "When do you need it?" chips (Today, Tomorrow, ...)
  * write the chosen time into the details as an editable sentence ("Take
  * trash to dump, tomorrow."), so a short request in the poster's own words
- * can reach the 20 letters with a real answer (quick/whenChips.ts).
+ * can reach the minimum with a real answer (quick/whenChips.ts).
  *
  * Unlike the later steps this doesn't use QuickStepLayout: at rest the CTA
  * lives in the card next to the fields. While a field is focused it moves to
@@ -205,7 +206,16 @@ export function StepTask({ draft, onUpdate, onNext, onTemplateAdvance, onFieldFo
 
   const handleChange = (value: string) => {
     telemetry?.titleFirstTyped(step, draft);
-    onUpdate({ title: value });
+    // A time chip tapped before the title wrote only "Today." into the
+    // details; while they still read as the chip wrote them, they follow the
+    // title (quick/whenChips.ts detailFollowingTitle).
+    const followed = detailFollowingTitle({
+      chipId: draft.whenChipId,
+      detail: draft.description || '',
+      previousTitle: draft.title || '',
+      nextTitle: value,
+    });
+    onUpdate(followed === null ? { title: value } : { title: value, description: followed });
   };
 
   const handleDetailChange = (value: string) => {

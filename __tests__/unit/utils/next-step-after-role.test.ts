@@ -1,4 +1,22 @@
-import { isOnboardingRole, nextStepAfterRole } from '../../../lib/onboarding/next-step-after-role';
+import {
+  firstStepAfterRole,
+  isOnboardingRole,
+  nextStepAfterRole,
+} from '../../../lib/onboarding/next-step-after-role';
+
+describe('firstStepAfterRole', () => {
+  it.each(['poster', 'hunter'] as const)('asks a %s how they heard about Bounty first', role => {
+    expect(firstStepAfterRole(role, true)).toBe('/onboarding/heard-about');
+  });
+
+  it.each(['poster', 'hunter'] as const)('sends a %s straight on once that is asked', role => {
+    expect(firstStepAfterRole(role, false)).toBe(nextStepAfterRole(role));
+  });
+
+  it('throws for an unknown role even when the question is due', () => {
+    expect(() => firstStepAfterRole('both' as any, true)).toThrow(/unknown role/);
+  });
+});
 
 describe('nextStepAfterRole', () => {
   test('posters skip Stripe payout setup and build their profile', () => {

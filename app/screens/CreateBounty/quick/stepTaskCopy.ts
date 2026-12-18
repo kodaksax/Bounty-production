@@ -1,11 +1,12 @@
 import type { MissingField } from '../composerTelemetry';
 
-// Mirrors lib/utils/bounty-validation.ts validateDescription. The server can
-// enforce it for in-person bounties (20261019230000_posting_quality_rules,
-// behind posting_policy_config.require_in_person_description, off in
-// production). An edited template example is exempt on the client; see
-// quick/taskDetails.ts before turning the server switch on.
-export const MIN_DETAIL_LENGTH = 20;
+// Mirrors lib/utils/bounty-validation.ts validateDescription: 10 since
+// 2026-12-17 (was 20). The server rule for in-person bounties
+// (20261019230000_posting_quality_rules, behind
+// posting_policy_config.require_in_person_description, off in production)
+// still asks for 20, so lower it to 10 before switching it on. An edited
+// template example is exempt on the client; see quick/taskDetails.ts.
+export const MIN_DETAIL_LENGTH = 10;
 
 // Mirrors validateTitle's minimum.
 export const MIN_TITLE_LENGTH = 5;
@@ -25,7 +26,7 @@ export interface StepTaskCopyInput {
   missingField: MissingField | null;
   /** The details are still exactly a template's example. Default false. */
   uneditedExample?: boolean;
-  /** The 20-letter minimum applies (see detailNeedsMinLength). Default true. */
+  /** The details minimum applies (see detailNeedsMinLength). Default true. */
   needsMinLength?: boolean;
 }
 

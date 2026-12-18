@@ -2,14 +2,20 @@
 // Handles auth management routes previously served by the Node/Express server.
 // Routes:
 //   POST /auth/register  — public, creates a new user account
+//   GET    /auth/delete-account — what has to be settled before deleting
 //   DELETE /auth/delete-account
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import {
+  describeDeletionBlock,
+  readDeletionCheck,
+  type DeletionCheck,
+} from '../_shared/account-deletion.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, DELETE, OPTIONS',
+  'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
 };
 
 function jsonResponse(data: unknown, status = 200): Response {
@@ -253,9 +259,10 @@ Deno.serve(async (req: Request): Promise<Response> => {
   }
 
   // ──────────────────────────────────────────
-  // DELETE /auth/delete-account — requires auth
+  // GET    /auth/delete-account — what stands in the way; changes nothing
+  // DELETE /auth/delete-account — both require auth
   // ──────────────────────────────────────────
-  if (req.method === 'DELETE' && subPath === '/delete-account') {
+  if ((req.method === 'DELETE' || req.method === 'GET') && subPath === '/delete-account') {
     const authHeader = req.headers.get('Authorization');
     if (!authHeader?.startsWith('Bearer ')) {
       return jsonResponse({ error: 'Missing or invalid authorization header' }, 401);
@@ -270,7 +277,39 @@ Deno.serve(async (req: Request): Promise<Response> => {
     }
     const userId = user.id;
 
+    // What has to be settled first. The delete trigger refuses for the same
+    // reasons; asking here gives the person the list instead of an error.
+    const check = async (): Promise<DeletionCheck | null> => {
+      const { data, error } = await supabase.rpc('fn_account_deletion_blockers', { p_user_id: userId });
+      if (error) console.error('[auth] deletion check failed:', error.message);
+      return error ? null : readDeletionCheck(data);
+    };
+    const blocked = (found: DeletionCheck) =>
+      jsonResponse(
+        { success: false, error: 'account_has_open_items', message: describeDeletionBlock(found.reasons), ...found },
+        409
+      );
+
+    const found = await check();
+    if (!found) {
+      // Not knowing is not the same as nothing being in the way.
+      return jsonResponse(
+        {
+          success: false,
+          error: 'deletion_check_failed',
+          message: "We couldn't check whether you have a job or money on Bounty, so nothing was deleted. Please try again.",
+        },
+        503
+      );
+    }
+    // The app asks before it shows the confirmation.
+    if (req.method === 'GET') return jsonResponse({ can_delete: found.reasons.length === 0, ...found });
+
     console.log(`[auth] Received deletion request for user ${userId}`);
+    if (found.reasons.length > 0) {
+      console.log('[auth] deletion refused', { userId, reasons: found.reasons.map((r) => r.code) });
+      return blocked(found);
+    }
 
     try {
       // Step 1: Nullify conversations.created_by to avoid FK restriction
@@ -286,39 +325,25 @@ Deno.serve(async (req: Request): Promise<Response> => {
         console.warn('[auth] conversations pre-cleanup threw (continuing):', (e as Error).message);
       }
 
-      // Step 2: Delete auth user via admin API
-      let adminDeleted = false;
-      try {
-        const { error: adminError } = await supabase.auth.admin.deleteUser(userId);
-        if (adminError) {
-          console.error('[auth] admin.deleteUser failed, will fallback to profile-only deletion:', adminError.message);
-        } else {
-          adminDeleted = true;
-        }
-      } catch (e: unknown) {
-        console.error('[auth] admin.deleteUser threw, will fallback to profile-only deletion:', (e as Error).message);
-      }
-
-      // Step 3: Fallback manual profile deletion if admin delete failed
-      if (!adminDeleted) {
-        const { error: profileErr } = await supabase.from('profiles').delete().eq('id', userId);
-        if (profileErr) {
-          console.error('[auth] Manual profile deletion failed:', profileErr.message);
-          return jsonResponse(
-            { success: false, message: `Failed to delete account: ${profileErr.message}` },
-            500
-          );
-        }
-        // NOTE: the auth.users record still exists at this point — only the app
-        // profile was removed. The account can still authenticate. Logged at
-        // error level above so this partial state is diagnosable/alertable
-        // instead of silently reporting as a full deletion.
-        console.error(`[auth] PARTIAL DELETION for user ${userId}: profile removed but auth identity was NOT deleted. Manual cleanup required.`);
-        return jsonResponse({
-          success: true,
-          message: 'Account deletion completed successfully.',
-          warning: 'partial_deletion_auth_identity_retained',
-        });
+      // Step 2: Delete the auth user. The profile goes with it in the same
+      // transaction, so either the whole account is gone or none of it is.
+      // A failure here used to fall back to deleting only the profile and
+      // still answer success, which left someone able to sign in to an
+      // account with nothing in it.
+      const { error: adminError } = await supabase.auth.admin.deleteUser(userId);
+      if (adminError) {
+        console.error(`[auth] admin.deleteUser failed for ${userId}; the account is still there:`, adminError.message);
+        // Something may have changed since the check (they were just hired).
+        const now = await check();
+        if (now && now.reasons.length > 0) return blocked(now);
+        return jsonResponse(
+          {
+            success: false,
+            error: 'deletion_failed',
+            message: "We couldn't delete your account, so it is still there. Please try again or contact support.",
+          },
+          500
+        );
       }
 
       console.log(`[auth] Deletion flow complete for user ${userId}`);

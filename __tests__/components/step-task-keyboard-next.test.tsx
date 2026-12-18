@@ -99,10 +99,10 @@ describe('a tap on the disabled Next', () => {
 
     expect(focused).toEqual([DETAIL_LABEL]);
     expect(getByTestId('step-task-hint')).toHaveTextContent(
-      'Add a few words about what and when — 12 more letters'
+      'Add a few words about what and when — 2 more letters'
     );
     expect(AccessibilityInfo.announceForAccessibility).toHaveBeenCalledWith(
-      'Add a few words about what and when — 12 more letters'
+      'Add a few words about what and when — 2 more letters'
     );
     expect(eventsNamed('post_next_tapped')).toEqual([
       expect.objectContaining({ blocked: true, missing_field: 'description', detail_length: 8 }),
@@ -166,9 +166,9 @@ describe('a tap on the disabled Next', () => {
     const { getByTestId, getByLabelText } = renderStep({ title: 'Walk my dog', description: 'Saturday' });
     fireEvent.press(getByTestId(BLOCKED_TAP));
 
-    fireEvent.changeText(getByLabelText(DETAIL_LABEL), 'Saturday 9am');
+    fireEvent.changeText(getByLabelText(DETAIL_LABEL), 'Saturday!');
     expect(getByTestId('step-task-hint')).toHaveTextContent(
-      'Add a few words about what and when — 8 more letters'
+      'Add a few words about what and when — 1 more letter'
     );
 
     fireEvent.changeText(getByLabelText(DETAIL_LABEL), TWENTY);
@@ -189,7 +189,7 @@ describe('Next while a field is focused', () => {
 
     const pinned = getByTestId(PINNED);
     expect(within(pinned).getByLabelText('Next')).toBeTruthy();
-    expect(within(pinned).getByTestId('step-task-hint')).toHaveTextContent('12 more letters');
+    expect(within(pinned).getByTestId('step-task-hint')).toHaveTextContent('2 more letters');
     // Moved, not duplicated.
     expect(getAllByLabelText('Next')).toHaveLength(1);
   });
