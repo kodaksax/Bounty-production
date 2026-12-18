@@ -4,6 +4,7 @@ import { supabase as supabaseClient } from '../supabase'
 import { normalizeError } from '../utils/app-error'
 import { cacheDirectory, copyTo, readAsBase64, writeBase64ToFile } from '../utils/fs-utils'
 import { reportError } from './monitoring'
+import { PRIVATE_MEDIA_BUCKET, savedMediaLink } from './private-media'
 
 const STORAGE_PREFIX = 'attachment-cache-'
 
@@ -81,7 +82,8 @@ export const storageService = {
    * Upload a file to Supabase Storage.
    * @param fileUri - Local file URI (file://, content://, or data URI)
    * @param options - Upload options including bucket and path
-   * @returns The public URL on success; `success: false` with user-facing
+   * @returns The link to store on success (signed, for the private bucket;
+   *   see private-media.ts); `success: false` with user-facing
    *   copy in `error` when the file did not reach the bucket. Only with
    *   `allowLocalFallback` can it return a local cache key instead.
    */
@@ -400,9 +402,8 @@ export const storageService = {
         throw error
       }
 
-      // Get public URL
-      const publicUrl = this.getPublicUrl(bucket, path)
-      if (!publicUrl) {
+      const url = bucket === PRIVATE_MEDIA_BUCKET ? await savedMediaLink(path) : this.getPublicUrl(bucket, path)
+      if (!url) {
         throw new Error('Failed to get public URL')
       }
 
@@ -410,7 +411,7 @@ export const storageService = {
 
       return {
         success: true,
-        url: publicUrl,
+        url,
       }
     } catch (uploadError) {
       console.error('[StorageService] Supabase upload failed:', uploadError)

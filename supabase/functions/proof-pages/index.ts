@@ -115,7 +115,10 @@ Deno.serve(async (req: Request) => {
       const ext = typeof path === 'string' ? path.split('.').pop()?.toLowerCase() ?? '' : ''
       if (!path || !IMAGE_TYPES[ext]) return new Response(null, { status: 404, headers: { 'Cache-Control': 'no-store' } })
 
-      const { data: blob, error: dlError } = await db.storage.from('bounty-attachments').download(path)
+      // Proof sent since 20261216110000 is in the private bucket; a path
+      // published before that is in the public one.
+      const bucket = path.startsWith('proofs/') ? 'private-media' : 'bounty-attachments'
+      const { data: blob, error: dlError } = await db.storage.from(bucket).download(path)
       if (dlError || !blob || blob.size > MAX_IMAGE_BYTES) {
         console.error('[proof-pages] photo unavailable', seg[1], n, dlError?.message ?? (blob ? 'too large' : 'empty'))
         return new Response(null, { status: 404, headers: { 'Cache-Control': 'no-store' } })
