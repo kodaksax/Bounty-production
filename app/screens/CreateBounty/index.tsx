@@ -31,6 +31,7 @@ import { bountyService } from 'app/services/bountyService';
 import { ErrorBanner } from 'components/error-banner';
 import { EmailVerificationBanner } from 'components/ui/email-verification-banner';
 import { useAuthContext } from 'hooks/use-auth-context';
+import { useAcquisitionQuestion } from 'hooks/useAcquisitionQuestion';
 import { useEmailVerification } from 'hooks/use-email-verification';
 import { useBackHandler } from 'hooks/useBackHandler';
 import type { ComposerEntryKind } from 'lib/analytics/composer-entry';
@@ -244,6 +245,15 @@ export function CreateBountyFlow({
   // `draft` itself has been reset to defaults.
   const publishedDraftRef = useRef<BountyDraft | null>(null);
   const { session } = useAuthContext();
+  // Second chance at "How did you hear about Bounty?" for someone who gave no
+  // answer in onboarding. Held here, not in StepPostPublish, which unmounts
+  // while a detail screen is open. Waits for the celebration to finish, so it
+  // only counts as shown once the confirmation can be seen.
+  const acquisitionQuestion = useAcquisitionQuestion({
+    surface: 'first_post',
+    userId: session?.user?.id,
+    enabled: !!postedBountyId && !celebrating && isActive,
+  });
   const { draft, saveDraft, clearDraft, isLoading } = useBountyDraft(session?.user?.id);
   const { createEscrow, balance } = useWallet();
   const { paymentMethods } = useStripe();
@@ -1094,6 +1104,7 @@ export function CreateBountyFlow({
                 onAddDetail={handleAddDetail}
                 onContinue={handleFinish}
                 funded={postedFunded}
+                acquisitionQuestion={acquisitionQuestion}
                 step={TOTAL_STEPS}
                 totalSteps={TOTAL_STEPS}
               />
