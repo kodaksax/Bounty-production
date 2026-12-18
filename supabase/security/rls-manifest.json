@@ -635,7 +635,7 @@
       "feedback-screenshots": { "public": false },
       "verification-docs": { "public": false },
       "portfolio_pictures": { "public": true },
-      "Profilepictures": { "public": true },
+      "Profilepictures": { "public": true, "optional": true },
       "profiles": { "public": true },
       "share-pages": { "public": true, "optional": true }
     },
