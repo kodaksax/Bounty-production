@@ -38,6 +38,46 @@ never merges PostHog persons on one. Fingerprint rows are kept as leads only.
 The rules live in `supabase/functions/_shared/install-attribution.ts` and are unit-tested in
 `__tests__/unit/install-attribution.test.ts`.
 
+## False referrers
+
+The website writes an untagged visit's referrer hostname into `utm_source`, so returning from
+Stripe Checkout used to look like a visit sent by `checkout.stripe.com`. `parseFirstTouch` drops
+Stripe, Google and Apple sign-in, and our own hosts (and their subdomains), which leaves a direct
+visit: `web_session` with no source. A tagged visit keeps its `utm_source` whatever the referrer.
+
+Rows written before this are not corrected. Exclude the one known row in reports with
+`first_utm_source is distinct from 'checkout.stripe.com'`.
+
+## PostHog person properties
+
+`marketing-attribute` sets these on the Supabase user id after every successful claim, on every
+platform, read from the stored row:
+
+| Property             | Value                                                                        |
+| -------------------- | ---------------------------------------------------------------------------- |
+| `attribution_status` | `known`: a campaign source, a click match at 0.9 or above, or the Play Store |
+|                      | `inferred`: a match below 0.9, never reported as a source                    |
+|                      | `unknown`: it ran and found nothing, direct web visits included              |
+| `attribution_method` | the row's `match_method`                                                     |
+| `install_source`     | `$set_once`, only when `known`, never a false referrer                       |
+
+No `attribution_status` at all means the function has not run for that person since this shipped.
+
+## Android referrer state
+
+Each signed-in call logs `{"evt":"install_referrer","os":...,"referrer_state":...}`. Join it to the
+`install_attribution` line on `execution_id`.
+
+| `referrer_state` | Meaning                                                                          |
+| ---------------- | -------------------------------------------------------------------------------- |
+| `missing`        | The app sent none. A Play timeout or error looks the same: the app sends nothing |
+| `not_set`        | Play answered `(not set)`                                                        |
+| `organic`        | Play's `google-play / organic`                                                   |
+| `click`          | Carries an app-link click id                                                     |
+| `campaign`       | Carries UTMs, no click id                                                        |
+| `unrecognized`   | Play answered with nothing we read, such as a bare `gclid`                       |
+| `not_applicable` | iPhone or web                                                                    |
+
 ## iOS clipboard handoff
 
 On an iPhone App Store tap the website copies `https://www.bountyfinder.net/?install=<click_id>`.

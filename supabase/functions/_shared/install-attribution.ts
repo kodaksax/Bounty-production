@@ -107,6 +107,86 @@ export function parseInstallReferrer(raw: unknown): ParsedReferrer | null {
   return { utm, clickId, ...(referrer ? { referrer } : {}) };
 }
 
+/**
+ * What the Play Install Referrer said, for the function log only (nothing
+ * stored depends on it).
+ *
+ *   missing       the app sent no referrer. The app also sends none when the
+ *                 Play service timed out or failed, so those land here too:
+ *                 a timeout is not visible to the server.
+ *   not_set       Play answered "(not set)"
+ *   organic       Play's own google-play / organic
+ *   click         carries an app-link click id
+ *   campaign      carries UTMs but no click id
+ *   unrecognized  Play answered, with nothing we can read (a bare gclid, say)
+ */
+export type ReferrerState =
+  | 'missing'
+  | 'not_set'
+  | 'organic'
+  | 'click'
+  | 'campaign'
+  | 'unrecognized';
+
+export function installReferrerState(raw: unknown): ReferrerState {
+  if (typeof raw !== 'string' || !raw.trim()) return 'missing';
+  const parsed = parseInstallReferrer(raw);
+  if (!parsed) return /\(not(%20|\+|\s)set\)/i.test(raw) ? 'not_set' : 'unrecognized';
+  if (parsed.clickId) return 'click';
+  return parsed.utm.source === 'google-play' && parsed.utm.medium === 'organic'
+    ? 'organic'
+    : 'campaign';
+}
+
+/**
+ * Hosts a visitor passes through, never hosts that sent them to us. Each one
+ * covers its subdomains.
+ */
+const IGNORED_REFERRER_HOSTS = [
+  // Returning from Stripe Checkout or the billing portal.
+  'stripe.com',
+  // Returning from sign-in. Not google.com: that is search traffic.
+  'accounts.google.com',
+  'appleid.apple.com',
+  // Ourselves: the website, the app's link domain, and the host app-link
+  // (and so bountyfinder.net/r/...) is served from.
+  'bountyfinder.net',
+  'bountyfinder.app',
+  'xwlwqzzphmmhghiqvkeu.supabase.co',
+];
+
+/** Dot-boundary match: checkout.stripe.com yes, notstripe.com and stripe.com.evil.com no. */
+export function isIgnoredReferrerHost(value: string | null | undefined): boolean {
+  const host = (value ?? '').trim().toLowerCase().replace(/\.$/, '');
+  return IGNORED_REFERRER_HOSTS.some(ignored => host === ignored || host.endsWith(`.${ignored}`));
+}
+
+/**
+ * The website's stored first touch (Bounty-landing-page assets/analytics.js).
+ *
+ * The site writes an untagged visit's referrer hostname into utm_source, with
+ * utm_medium 'referral', so a false referrer arrives here looking like a
+ * source: before 2026-12-15 a return from Stripe Checkout was credited to
+ * checkout.stripe.com. Those are dropped, leaving a direct visit. Filtering
+ * here rather than only on the site also covers browsers that already stored
+ * one. A tagged visit keeps its own utm_source whatever the referrer was.
+ */
+export function parseFirstTouch(value: unknown): Utm | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const input = value as Record<string, unknown>;
+  const source = cleanText(input.utm_source);
+  const medium = cleanText(input.utm_medium);
+  const ignored = isIgnoredReferrerHost(source);
+  // The browser always knows its own first touch, "direct" included.
+  return {
+    source: ignored ? undefined : source,
+    medium: ignored && medium === 'referral' ? undefined : medium,
+    campaign: cleanText(input.utm_campaign),
+    content: cleanText(input.utm_content),
+    term: cleanText(input.utm_term),
+  };
+}
+
 export function deviceFromUserAgent(userAgent: string | null | undefined): string {
   const ua = (userAgent ?? '').toLowerCase();
   if (/iphone|ipad|ipod/.test(ua)) return 'ios';
@@ -219,6 +299,52 @@ export function resolveInstallMatch(input: MatchInput): ResolvedMatch {
 
 export function isReportable(match: Pick<ResolvedMatch, 'method' | 'confidence'>): boolean {
   return match.method === 'unattributed' || match.confidence >= REPORTABLE_CONFIDENCE;
+}
+
+/**
+ * known     a reportable result: a campaign source, a click, or the Play Store
+ * inferred  a match below the reportable bar; never reported as a source
+ * unknown   attribution ran and found nothing, a direct web visit included
+ *
+ * A PostHog person with no attribution_status at all never reached
+ * marketing-attribute, which is a different problem from `unknown`.
+ */
+export type AttributionStatus = 'known' | 'inferred' | 'unknown';
+
+export interface AttributionPersonProperties {
+  $set: { attribution_status: AttributionStatus; attribution_method: string };
+  $set_once?: { install_source: string };
+}
+
+/**
+ * PostHog person properties for a stored marketing_attribution row. Read from
+ * the row, not from this request's match, so an existing first touch is
+ * reported as it stands.
+ */
+export function attributionPersonProperties(
+  row: Record<string, unknown>
+): AttributionPersonProperties {
+  const method = String(row.match_method ?? 'unattributed');
+  const storedSource = cleanText(row.first_utm_source);
+  // Rows written before the filter can still hold a false referrer.
+  const source = isIgnoredReferrerHost(storedSource) ? undefined : storedSource;
+
+  let status: AttributionStatus = 'unknown';
+  if (method !== 'unattributed') {
+    if (Number(row.match_confidence ?? 0) < REPORTABLE_CONFIDENCE) status = 'inferred';
+    else if (
+      source ||
+      cleanText(row.first_utm_campaign) ||
+      row.first_click_id ||
+      method === 'play_referrer'
+    )
+      status = 'known';
+  }
+
+  return {
+    $set: { attribution_status: status, attribution_method: method },
+    ...(status === 'known' && source ? { $set_once: { install_source: source } } : {}),
+  };
 }
 
 /** The text the website copies on an iPhone App Store tap, and the app parses back. */
