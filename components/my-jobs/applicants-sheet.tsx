@@ -10,7 +10,7 @@
  */
 import { Image as ExpoImage } from 'expo-image'
 import * as React from 'react'
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { FlatList, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
 import { MaterialIcons } from '@expo/vector-icons'
 import { useApplicationListViews } from '../../hooks/useApplicationListViews'
@@ -19,6 +19,7 @@ import { useAppThemeContext } from '../../lib/themes/AppThemeContext'
 import type { AppTheme } from '../../lib/themes/types'
 import { formatApplicantDistance, partitionApplicantsByDistance } from '../../lib/utils/applicant-distance'
 import { getValidAvatarUrl } from '../../lib/utils/avatar-utils'
+import { useApplicationAlerts } from '../../lib/applications/application-alerts-context'
 import { NotNearbyToggle } from '../not-nearby-toggle'
 import { MyJobsSheet } from './my-jobs-sheet'
 
@@ -50,6 +51,13 @@ export function ApplicantsSheet({ visible, jobTitle, applicants, allPending, onC
   const { theme } = useAppThemeContext()
   const s = useMemo(() => makeStyles(theme), [theme])
   const [showFar, setShowFar] = useState(false)
+  // Having a row on screen counts as seeing it, so "New" is remembered for as
+  // long as the sheet stays open rather than vanishing as it is read.
+  const { newIds } = useApplicationAlerts()
+  const newHere = useRef<ReadonlySet<string>>(new Set())
+  newHere.current = visible
+    ? new Set(applicants.map((a) => String(a.id)).filter((id) => newIds.has(id) || newHere.current.has(id)))
+    : new Set()
 
   const rows = useMemo<Row[]>(() => {
     const { nearby, notNearby } = partitionApplicantsByDistance(applicants)
@@ -82,12 +90,13 @@ export function ApplicantsSheet({ visible, jobTitle, applicants, allPending, onC
     const avatar = getValidAvatarUrl(r.profile?.avatar)
     const distance = formatApplicantDistance(r.distance_mi)
     const note = r.message?.trim()
+    const isNew = newHere.current.has(String(r.id))
     return (
       <TouchableOpacity
         onPress={() => onOpenPerson(r)}
         style={s.person}
         accessibilityRole="button"
-        accessibilityLabel={`${name}${distance ? `, ${distance}` : ''}. See this person`}
+        accessibilityLabel={`${isNew ? 'New. ' : ''}${name}${distance ? `, ${distance}` : ''}. See this person`}
         testID={`applicant-row-${r.hunter_id}`}
       >
         <View style={s.avatar}>
@@ -98,7 +107,14 @@ export function ApplicantsSheet({ visible, jobTitle, applicants, allPending, onC
           )}
         </View>
         <View style={{ flex: 1 }}>
-          <Text style={s.name}>{name}</Text>
+          <View style={s.nameRow}>
+            <Text style={s.name}>{name}</Text>
+            {isNew ? (
+              <View style={s.newPill}>
+                <Text style={s.newPillText}>New</Text>
+              </View>
+            ) : null}
+          </View>
           {distance ? <Text style={s.meta}>{distance}</Text> : null}
           {note ? (
             <Text style={s.note} numberOfLines={3}>
@@ -162,7 +178,10 @@ function makeStyles(t: AppTheme) {
       overflow: 'hidden',
     },
     avatarText: { color: t.text, fontSize: 15, fontWeight: '800' },
-    name: { color: t.text, fontSize: 16, fontWeight: '800' },
+    nameRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    name: { flexShrink: 1, color: t.text, fontSize: 16, fontWeight: '800' },
+    newPill: { borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2, backgroundColor: t.primary },
+    newPillText: { color: t.onPrimary, fontSize: 12, fontWeight: '800' },
     meta: { color: t.textSecondary, fontSize: 14, marginTop: 2 },
     note: { color: t.text, fontSize: 14, lineHeight: 20, marginTop: 6 },
     jobLink: { minHeight: 48, alignItems: 'center', justifyContent: 'center' },

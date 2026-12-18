@@ -29,6 +29,7 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler'
 import { useAuthContext } from '../../hooks/use-auth-context'
 import { useTabBackToFeed } from '../../hooks/useTabBackToFeed'
 import { useConversations } from '../../hooks/useConversations'
+import { useApplicationAlerts } from '../../lib/applications/application-alerts-context'
 import { useBountyDraftInProgress } from '../hooks/useBountyDraft'
 import { useAdmin } from '../../lib/admin-context'
 import { ROUTES } from '../../lib/routes'
@@ -450,6 +451,8 @@ function BountyAppInner() {
 
   // Track total unread message count for the bottom nav badge
   const { totalUnreadCount: unreadMessageCount } = useConversations()
+  // People who applied and haven't been looked at: same badge, same tab.
+  const { newCount: newApplicantCount } = useApplicationAlerts()
   // Same per-user draft the composer autosaves to — drives the Post tab's
   // "unfinished post" dot (the composer itself offers the resume).
   const postDraftPending = useBountyDraftInProgress(currentUserId)
@@ -806,7 +809,7 @@ function BountyAppInner() {
         )}
 
         {showBottomNav && (
-          <MainTabBar activeScreen={barScreen} onNavigate={handleNavigate} showAdmin={showAdminTab} onBountyTabRepress={handleBountyTabRepress} unreadMessageCount={unreadMessageCount} postDraftPending={postDraftPending} />
+          <MainTabBar activeScreen={barScreen} onNavigate={handleNavigate} showAdmin={showAdminTab} onBountyTabRepress={handleBountyTabRepress} unreadMessageCount={unreadMessageCount} newApplicantCount={newApplicantCount} postDraftPending={postDraftPending} />
         )}
 
         {/* Moments Queue host — global, so a contextual activation prompt

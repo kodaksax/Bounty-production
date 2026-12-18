@@ -1191,6 +1191,36 @@
         ]
       },
       "notes": "Error-handling initiative 2026-12-04, Phase 6. Network loss and server failures cannot be produced by Shoal agents; those are covered by the Playwright fault-injection run (qa/fault-injection). Web build stubs Stripe."
+    },
+    {
+      "id": "poster-live-application",
+      "title": "Application awareness 2026-12-15 -- what a poster notices while browsing as people apply",
+      "phase": 4,
+      "task": "You posted a small job on this app a few minutes ago and it is still open. You are not checking on it now: you are curious what other people post, so stay on the Home marketplace and read at least five other people's jobs, opening two or three of them and coming back. Do not go looking for your own job. While you browse, behave like a normal person: if anything on screen tells you something has changed or wants your attention, say exactly what it says and where it is, then do what you would naturally do about it. If you end up dealing with people who want to do your job, work out who they are and what they said, and decide whether you would pick one, but do not finalise a choice. If nothing has called for your attention after five jobs, keep reading for a while longer, then stop. Finish by answering, quoting on-screen text: (1) Did the app tell you anything about your own job while you were reading other jobs? What, where, and did it get in your way? (2) How did you get from there to the information you needed, and how many taps was it? (3) After dealing with it, did any number or marker on screen still claim there was something new? (4) Was anything confusing, repeated, or wrong? This is a test environment: listings whose titles start with \"[shoal]\" are test jobs. Your account is a disposable test account.",
+      "strategy": [
+        "complete-task"
+      ],
+      "personas": [
+        "bounty-new-poster",
+        "bounty-skeptical-poster",
+        "careful-carl"
+      ],
+      "swarm": 3,
+      "poolOffset": 17,
+      "maxSteps": 45,
+      "path": "/tabs/bounty-app",
+      "requiresAuth": true,
+      "tags": {
+        "funnel": [
+          "funnel:apply"
+        ],
+        "area": [
+          "area:marketplace",
+          "area:ux",
+          "area:supabase"
+        ]
+      },
+      "notes": "Needs qa/shoal/bin/live-applicants.mjs running beside it with the same offset and count: that posts the job and has three hunters apply on a timer. The task never says anyone will apply."
     }
   ]
 }
