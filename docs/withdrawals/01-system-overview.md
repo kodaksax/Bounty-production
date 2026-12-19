@@ -91,7 +91,7 @@ Both RPCs are `service_role`-only (verified live) and additionally protected by 
 | `transfer.failed` | Refunds the balance, marks `'failed'`, follows a 3-strike retry ladder |
 | `transfer.reversed` | Refunds the balance, marks `'failed'`, **always** treated as permanently failed and CRITICAL-logged. No balance change when the row is `manually_paid` or was already refunded for a failed payout: those are reversals we made ourselves |
 | `payout.paid` | Notification only, no balance action |
-| `payout.failed` | Refunds the balance (the Transfer succeeded but the bank-level Payout didn't), marks `'failed'`, reverses the Transfer so the money is not also left in the connected account, notifies. New withdrawals are blocked until the reversal is done (`_shared/failed-payout-reversal.ts`) |
+| `payout.failed` | Refunds the balance (the Transfer succeeded but the bank-level Payout didn't), marks `'failed'`, reverses the Transfer so the money is not also left in the connected account, notifies. New withdrawals are blocked until the reversal is done (`_shared/failed-payout-reversal.ts`). Also applies to a `'completed'` row: Stripe can change a payout from paid to failed within 5 business days. That is confirmed with Stripe before refunding |
 | `payout.canceled` | Same refund mechanics as `payout.failed`, distinct customer copy (a canceled payout never reached the bank) |
 | `payout.updated` | Status-tracking only (`metadata.payout_status`), no balance action |
 | `account.updated` / `capability.updated` | Syncs Connect capability flags onto `profiles` |
