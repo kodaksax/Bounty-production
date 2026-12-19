@@ -100,6 +100,18 @@ describe('PayoutFailedBanner', () => {
       ).toBeTruthy();
     });
 
+    it('says the money is back and to withdraw again for insufficient_funds', () => {
+      setupWallet({ payoutFailed: true, payoutFailureCode: 'insufficient_funds' });
+      const { getByText, queryByText } = render(<PayoutFailedBanner />);
+      expect(
+        getByText(
+          "The payout didn't go through, so the money is back in your balance. Check your bank details, then withdraw again."
+        )
+      ).toBeTruthy();
+      // Nothing retries a failed payout, so never promise that it will.
+      expect(queryByText(/resolve automatically/i)).toBeNull();
+    });
+
     it('shows a generic code message for an unknown failure code', () => {
       setupWallet({ payoutFailed: true, payoutFailureCode: 'some_exotic_code' });
       const { getByText } = render(<PayoutFailedBanner />);
