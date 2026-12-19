@@ -15,6 +15,7 @@ let mockStageProps: any = null;
 let mockLifecycle: Record<string, unknown> = {};
 
 jest.mock('expo-router', () => ({
+  useFocusEffect: jest.fn(),
   useLocalSearchParams: () => ({ bountyId: 'b1' }),
   useRouter: () => ({ push: mockPush, replace: mockReplace, back: jest.fn(), canGoBack: () => true }),
 }));
