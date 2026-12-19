@@ -15,10 +15,12 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useAttachmentUpload } from '../../hooks/use-attachment-upload'
 import { disputeService } from '../../lib/services/dispute-service'
+import { PRIVATE_MEDIA_BUCKET, privateMediaFolder } from '../../lib/services/private-media'
 import { userProfileService } from '../../lib/services/userProfile'
 import type { BountyDispute } from '../../lib/types'
 import { getCurrentUserId } from '../../lib/utils/data-utils'
 import { getDisputeStatusColor, getDisputeStatusIcon } from '../../lib/utils/dispute-helpers'
+import { EvidenceContent, type EvidenceView } from '../../components/disputes/evidence-content'
 import { KeyboardAvoidingScreen } from '../../components/ui/keyboard-avoiding'
 import { withReplayMask } from '../../components/replay-mask';
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext';
@@ -43,6 +45,7 @@ type EvidenceItem = {
   type: string
   content: string
   description?: string
+  mimeType?: string
   createdAt: string
 }
 
@@ -64,8 +67,8 @@ function DisputeDetailScreen() {
   const [textEvidence, setTextEvidence] = useState('')
 
   const { pickAttachment } = useAttachmentUpload({
-    bucket: 'bounty-attachments',
-    folder: `disputes/${disputeId}`,
+    bucket: PRIVATE_MEDIA_BUCKET,
+    folder: privateMediaFolder('disputes', dispute?.bountyId, currentUserId),
     maxSizeMB: 10,
     allowsMultiple: false,
     onUploaded: async (attachment) => {
@@ -153,6 +156,7 @@ function DisputeDetailScreen() {
             type: e.type,
             content: e.content,
             description: e.description,
+            mimeType: e.mime_type,
             createdAt: e.created_at,
           }
         })
@@ -474,9 +478,7 @@ function DisputeDetailScreen() {
                   <Text style={styles.evidenceUploader}>{item.uploaderName}</Text>
                   <Text style={styles.evidenceTime}>{relativeTime(item.createdAt)}</Text>
                 </View>
-                <Text style={styles.evidenceContent} numberOfLines={4}>
-                  {item.type === 'text' ? item.content : item.description || item.content}
-                </Text>
+                <EvidenceContent item={item as EvidenceView} />
               </View>
             )}
           />
@@ -789,11 +791,6 @@ function makeStyles(theme: AppTheme) {
   evidenceTime: {
     color: withAlpha(theme.text, 0.4),
     fontSize: 12,
-  },
-  evidenceContent: {
-    color: withAlpha(theme.text, 0.8),
-    fontSize: 13,
-    lineHeight: 18,
   },
 })
 }

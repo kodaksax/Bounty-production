@@ -124,8 +124,16 @@ async function snapshot(client) {
        WHERE n.nspname = 'public'`);
     // A PUBLIC execute grant reaches anon and authenticated too.
     for (const f of functions) if (f.public_execute) f.grantees.push('anon', 'authenticated', 'PUBLIC');
+    // File storage lives in its own schema; its policies and bucket visibility
+    // are set in the dashboard as often as in a migration.
+    const storage = {
+      buckets: await q(`SELECT id, public FROM storage.buckets`),
+      policies: await q(`
+        SELECT policyname, permissive, cmd, roles::text AS roles, qual, with_check
+          FROM pg_policies WHERE schemaname = 'storage' AND tablename = 'objects'`),
+    };
     const [{ db }] = await q(`SELECT current_database() || ' / ' || split_part(current_setting('server_version'), ' ', 1) AS db`);
-    return { policies, grants, triggers, columns, tables, column_grants, functions, db };
+    return { policies, grants, triggers, columns, tables, column_grants, functions, storage, db };
   } finally {
     await client.query('ROLLBACK').catch(() => {});
   }
@@ -182,6 +190,7 @@ async function snapshot(client) {
 
   console.log(`rls-policy-check against ${snap.db}`);
   console.log(`  ${snap.policies.length} policies, ${Object.keys(manifest.protected).length} protected tables, ${findings.length} ratchet findings (${(manifest.baseline || []).length} baselined)`);
+  console.log(`  ${snap.storage.buckets.length} storage buckets, ${snap.storage.policies.length} file policies`);
   for (const w of warnings) console.log(`  warn  ${w}`);
   for (const e of errors) console.log(`  FAIL  ${e}`);
   if (errors.length) {

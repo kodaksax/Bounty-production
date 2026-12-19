@@ -77,8 +77,9 @@ beforeEach(() => {
 
 describe('draftReminderContent', () => {
   it('counts the steps still to go from where the draft would resume', () => {
-    expect(draftReminderContent(draft({ description: 'short' })).body).toBe(
-      '"Walk my dog" is 3 steps from going live.'
+    // Two words and no details: still on step 1.
+    expect(draftReminderContent(draft({ title: 'Dog walk', description: '' })).body).toBe(
+      '"Dog walk" is 3 steps from going live.'
     );
     expect(draftReminderContent(draft()).body).toBe('"Walk my dog" is 2 steps from going live.');
     expect(draftReminderContent(draft({ workType: 'online' })).body).toBe(

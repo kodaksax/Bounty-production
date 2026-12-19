@@ -15,6 +15,7 @@ import type { IconName } from '../../lib/my-jobs/types';
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext';
 import { FOCUS, type PosterPalette } from '../../lib/themes/poster-palette';
 import { ExpandableText } from '../ui/expandable-text';
+import { MediaImage } from '../ui/media-image';
 import { SectionLabel } from './blocks';
 import { useWhatBountyChecks, WhatBountyChecksLink } from './id-check';
 
@@ -68,7 +69,7 @@ export function ProofPhotos({
             accessibilityLabel={photo.label}
           >
             {photo.uri ? (
-              <ExpoImage source={{ uri: photo.uri }} style={StyleSheet.absoluteFill} contentFit="cover" />
+              <MediaImage uri={photo.uri} style={StyleSheet.absoluteFill} contentFit="cover" />
             ) : (
               <>
                 <MaterialIcons name={photo.icon ?? 'photo'} size={30} color={p.photoInk} />

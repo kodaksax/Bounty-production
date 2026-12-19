@@ -3,8 +3,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { analyticsService } from '../lib/services/analytics-service';
 import { messageService } from '../lib/services/message-service';
 import { reportError } from '../lib/services/monitoring';
+import { privateMediaPath } from '../lib/services/private-media';
 import * as supabaseMessaging from '../lib/services/supabase-messaging';
 import { showToast } from '../lib/toast';
+import { ChatContactBlockedError } from '../lib/utils/chat-contact-rules';
 import type { Message } from '../lib/types';
 import { getAccountStatusCopyByMessage } from '../lib/utils/account-status-errors';
 import { normalizeError, type AppError } from '../lib/utils/app-error';
@@ -33,7 +35,8 @@ interface UseMessagesResult {
   retryMessage: (messageId: string) => Promise<void>;
   pinMessage: (messageId: string) => Promise<void>;
   unpinMessage: (messageId: string) => Promise<void>;
-  copyMessage: (messageId: string) => Promise<void>;
+  /** True only when something reached the clipboard. */
+  copyMessage: (messageId: string) => Promise<boolean>;
   reportMessage: (messageId: string) => Promise<void>;
   refresh: () => Promise<void>;
 }
@@ -64,6 +67,8 @@ function withUnsentMessages(
 /** What to tell the sender when a message didn't go. */
 function sendErrorMessage(err: unknown): string {
   const raw = err instanceof Error ? err.message : '';
+  // The chat contact rule (20261218130000): already written for the user.
+  if (err instanceof ChatContactBlockedError) return raw;
   // Suspended/banned copy is already written for the user.
   if (getAccountStatusCopyByMessage(raw)) return raw;
   return normalizeError(err, {
@@ -330,12 +335,19 @@ export function useMessages(conversationId: string): UseMessagesResult {
       const message = messages.find(m => m.id === messageId);
       if (message) {
         // Attachment-only messages have no text — copy the media link instead
-        // of putting an empty string on the clipboard.
+        // of putting an empty string on the clipboard. Not a private file's
+        // link: that opens for whoever it is pasted to, until it runs out.
+        if (!message.text && privateMediaPath(message.mediaUrl)) {
+          showToast({ message: "Photos and files can't be copied. Open it to save it.", tone: 'info' });
+          return false;
+        }
         await Clipboard.setStringAsync(message.text || message.mediaUrl || '');
+        return true;
       }
     } catch {
       setError("Couldn't copy that message. Try again.");
     }
+    return false;
   }, [messages]);
 
   const reportMessage = useCallback(async (messageId: string) => {

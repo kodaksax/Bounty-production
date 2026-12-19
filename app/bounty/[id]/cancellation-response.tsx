@@ -16,7 +16,6 @@ import {
   type AcceptCancellationOutcome,
   type ReopenRefusal,
 } from 'lib/services/cancellation-service';
-import { useReopenAfterCancellationEnabled } from 'lib/cancellation/reopen-flag';
 import { analyticsService } from 'lib/services/analytics-service';
 import { failureEventProps } from 'lib/utils/stripe-error';
 import { bountyPaymentsService } from 'lib/services/bounty-payments-service';
@@ -82,7 +81,6 @@ function CancellationResponseScreen() {
   const [submitting, setSubmitting] = useState(false);
   const [responseMessage, setResponseMessage] = useState('');
   const [action, setAction] = useState<'accept' | 'reject' | 'reopen' | null>(null);
-  const reopenEnabled = useReopenAfterCancellationEnabled();
   // One answer at a time: accept and reject share the lock, so a double tap
   // (or both buttons) can't run the refund twice or answer twice.
   const respondFlight = useSingleFlight();
@@ -573,7 +571,7 @@ function CancellationResponseScreen() {
   // The server makes the final call (v1 wallet escrow still held, no dispute,
   // no submitted work); this only hides the button where it can never work.
   const canReopen =
-    reopenEnabled && cancellation.requesterType === 'hunter' && !bounty.is_for_honor && !isStripeNativeBounty(bounty);
+    cancellation.requesterType === 'hunter' && !bounty.is_for_honor && !isStripeNativeBounty(bounty);
   
   return (
     <SafeAreaView edges={['top', 'bottom']} style={{ flex: 1, backgroundColor: theme.background }}>

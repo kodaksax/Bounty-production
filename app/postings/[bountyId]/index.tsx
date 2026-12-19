@@ -61,6 +61,7 @@ import { PushTransition } from '../../../components/ui/slide-in-screen';
 import { PosterReviewModal } from '../../../components/poster-review-modal';
 import { ScreenLoader } from '../../../components/ui/screen-loader';
 import { useAuthContext } from '../../../hooks/use-auth-context';
+import { repostBounty } from '../../../components/poster/repost-bounty';
 import { useApplicationDecisionVisit } from '../../../hooks/useApplicationDecisionVisit';
 import { useAcceptFunding } from '../../../hooks/useAcceptFunding';
 import { useAcceptRequest } from '../../../hooks/useAcceptRequest';
@@ -834,6 +835,11 @@ export default function BountyDashboard() {
           return;
         case 'repost':
           router.push(POST_BOUNTY_ROUTE as never);
+          return;
+        case 'repost_this':
+          await repostBounty(currentUserId ?? undefined, bounty, {
+            openComposer: () => router.push(POST_BOUNTY_ROUTE as never),
+          });
           return;
       }
     },

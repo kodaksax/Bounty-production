@@ -1262,6 +1262,8 @@ export const disputeService = {
         return [];
       }
 
+      const counts = await this.countDisputeEvidence((data || []).map((item: any) => item.id));
+
       return (data || []).map((item: any) => ({
         id: item.id,
         cancellationId: item.cancellation_id,
@@ -1274,6 +1276,11 @@ export const disputeService = {
         winner: item.winner || null,
         resolvedBy: item.resolved_by,
         resolvedAt: item.resolved_at,
+        // The queue filters and counts on this; it was never mapped here, so
+        // "Escalated" always read 0.
+        escalated: item.escalated || false,
+        escalatedAt: item.escalated_at,
+        evidenceCount: counts?.get(String(item.id)) ?? (counts ? 0 : undefined),
         createdAt: item.created_at,
         updatedAt: item.updated_at,
       }));
@@ -1331,8 +1338,58 @@ export const disputeService = {
     }
   },
 
+  /** How many pieces of evidence each dispute has. Null when they couldn't be read. */
+  async countDisputeEvidence(disputeIds: (string | number)[]): Promise<Map<string, number> | null> {
+    if (disputeIds.length === 0) return new Map();
+    try {
+      const { data, error } = await supabase
+        .from('dispute_evidence')
+        .select('dispute_id')
+        .in('dispute_id', disputeIds);
+      if (error) throw error;
+      const counts = new Map<string, number>();
+      for (const row of data ?? []) {
+        const id = String(row.dispute_id);
+        counts.set(id, (counts.get(id) ?? 0) + 1);
+      }
+      return counts;
+    } catch (error) {
+      logger.error('Could not count dispute evidence', { error });
+      return null;
+    }
+  },
+
   /**
-   * Get all evidence for a dispute
+   * The evidence on a dispute, for a screen to show. Unlike getDisputeEvidence
+   * this throws when it can't be read: somebody deciding a dispute has to be
+   * able to tell "there is none" from "it didn't load".
+   */
+  async loadDisputeEvidence(disputeId: string): Promise<DisputeEvidence[]> {
+    const { data, error } = await supabase
+      .from('dispute_evidence')
+      .select('*')
+      .eq('dispute_id', disputeId)
+      .order('created_at', { ascending: true });
+    if (error) {
+      logger.error('Error fetching dispute evidence', { error, disputeId });
+      throw error;
+    }
+    return (data ?? []).map((row: any) => ({
+      id: String(row.id),
+      disputeId: String(row.dispute_id),
+      uploadedBy: row.uploaded_by,
+      type: row.type,
+      content: row.content,
+      description: row.description ?? undefined,
+      mimeType: row.mime_type ?? undefined,
+      fileSize: row.file_size ?? undefined,
+      uploadedAt: row.created_at,
+    }));
+  },
+
+  /**
+   * Get all evidence for a dispute. Empty when there is none or it couldn't be
+   * read; screens that show it use loadDisputeEvidence.
    */
   async getDisputeEvidence(disputeId: string): Promise<any[]> {
     try {

@@ -193,7 +193,7 @@ describe('CreateBountyFlow — "Continue your post" prompt', () => {
   });
 
   it('stays quiet for a draft still unfinished on step 1', () => {
-    mockDraft = draftWith({ description: 'too short' });
+    mockDraft = draftWith({ title: 'TV mount', description: '' });
     render(<CreateBountyFlow />);
 
     expect(screen.queryByTestId('resume-draft-banner')).toBeNull();
