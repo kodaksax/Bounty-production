@@ -707,6 +707,23 @@ async function handleUndeliveredPayout(
     if (action.kind === 'noop') {
       console.log(`[webhooks] payout.${outcome} ${payout.id}: no ledger action (${action.reason})`);
     } else {
+      if (action.kind === 'fail' && action.wasSettled) {
+        // Undoing a payout we recorded as paid. The event alone is not enough:
+        // payout.closed also lands here, and a wrong refund pays twice.
+        const live = await stripe.payouts.retrieve(payout.id, { stripeAccount: accountId });
+        if (live.status !== 'failed' && live.status !== 'canceled') {
+          logCritical('payout failure event for a payout Stripe still reports as settled; nothing changed', {
+            transactionId: candidateTxRow.id,
+            payoutId: payout.id,
+            userId: profile.id,
+            stripeStatus: live.status,
+          });
+          return;
+        }
+        console.warn(
+          `[webhooks] Payout ${payout.id} was paid and then ${live.status}; refunding withdrawal ${candidateTxRow.id}`
+        );
+      }
       const isConnectNative = candidateMetadata.connect_native === true;
       const refundAmount = Math.abs(candidateTxRow.amount);
       // Analytics only: true when THIS delivery moved the row to failed, which
@@ -718,6 +735,7 @@ async function handleUndeliveredPayout(
           .update({
             status: 'failed',
             stripe_payout_status: outcome,
+            completed_at: null,
             metadata: {
               ...candidateMetadata,
               payout_status: outcome,
@@ -782,6 +800,23 @@ async function handleUndeliveredPayout(
           refund_amount?: number | null;
         } | null;
         if (!refundResult?.refunded) {
+          // Not refunded is fine when another delivery got there first. If the
+          // row is still completed, nobody refunded it: the database is missing
+          // migration 20261220120000. Fail so Stripe keeps redelivering.
+          const { data: current, error: currentError } = await supabase
+            .from('wallet_transactions')
+            .select('status')
+            .eq('id', candidateTxRow.id)
+            .maybeSingle();
+          if (currentError) throw currentError;
+          if (current?.status === 'completed') {
+            logCritical('payout failed after it was paid and the wallet was NOT refunded', {
+              transactionId: candidateTxRow.id,
+              payoutId: payout.id,
+              userId: profile.id,
+            });
+            throw new Error(`late payout failure not refunded for ${payout.id}`);
+          }
           console.log(
             `[webhooks] Skipping duplicate refund for payout ${payout.id} — a concurrent delivery already resolved this transaction`
           );
