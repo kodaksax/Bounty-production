@@ -74,21 +74,21 @@ export function PayoutFailedBanner() {
     setFixError(null);
 
     try {
-      // Request an account_update link from the connect edge function
-      const response = await fetch(`${API_BASE_URL}/connect/create-account-link`, {
+      // Open the Stripe Express Dashboard. An `account_update` account link
+      // can't be used here: Stripe rejects that type for Express accounts.
+      const response = await fetch(`${API_BASE_URL}/connect/login-link`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${session.access_token}`,
           'Content-Type': 'application/json',
           ...(config.supabase.anonKey ? { apikey: config.supabase.anonKey } : {}),
         },
-        body: JSON.stringify({ type: 'account_update' }),
       });
 
       if (!response.ok) {
         const errData = await response.json().catch(() => ({}));
         throw new Error(
-          (errData as { error?: string }).error || 'Failed to create account update link'
+          (errData as { error?: string }).error || 'Could not open your payout dashboard. Please try again.'
         );
       }
 

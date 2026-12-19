@@ -148,6 +148,12 @@ describe('PayoutFailedBanner', () => {
       await waitFor(() => {
         expect(openUrlInBrowser).toHaveBeenCalledWith('https://stripe.com/update');
       });
+      // Stripe rejects `account_update` account links for Express accounts, so
+      // this must be the dashboard login link.
+      expect((global.fetch as jest.Mock).mock.calls.map(([url]) => url)).toEqual([
+        'https://api.example.com/connect/login-link',
+        'https://api.example.com/connect/verify-onboarding',
+      ]);
       expect(mockRefreshFromApi).toHaveBeenCalledWith('test-token');
     });
 
@@ -167,12 +173,12 @@ describe('PayoutFailedBanner', () => {
       await waitFor(() => {
         expect(queryByText('Browser unavailable')).toBeTruthy();
       });
-      // fetch should only have been called once (create-account-link), not twice
+      // fetch should only have been called once (login-link), not twice
       expect((global.fetch as jest.Mock).mock.calls.length).toBe(1);
       expect(mockRefreshFromApi).not.toHaveBeenCalled();
     });
 
-    it('shows a server error message when create-account-link fails', async () => {
+    it('shows a server error message when login-link fails', async () => {
       setupWallet();
       setupFetch([
         { ok: false, json: () => Promise.resolve({ error: 'No connected account found' }) },
