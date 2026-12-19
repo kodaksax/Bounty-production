@@ -21,6 +21,7 @@ import { completionService, type ProofItem } from '../../../../lib/services/comp
 import type { Bounty, BountyRequest } from '../../../../lib/services/database.types';
 import { disputeService } from '../../../../lib/services/dispute-service';
 import { reportError } from '../../../../lib/services/monitoring';
+import { PRIVATE_MEDIA_BUCKET, privateMediaFolder } from '../../../../lib/services/private-media';
 import { normalizeError, type AppError } from '../../../../lib/utils/app-error';
 import { presentError } from '../../../../lib/utils/present-error';
 import {
@@ -74,6 +75,11 @@ export default function HunterReviewAndVerifyScreen() {
   // some files made it and some didn't: one message, not one per file.
   const uploadFailuresRef = React.useRef(0);
 
+  const routeBountyId = React.useMemo(() => {
+    const raw = Array.isArray(bountyId) ? bountyId[0] : bountyId;
+    return raw && String(raw).trim().length > 0 ? String(raw) : null;
+  }, [bountyId]);
+
   // Attachment upload hook. requireRemote: a photo that only reached this
   // device's cache is a failed upload, never proof the poster can't open.
   const {
@@ -81,8 +87,9 @@ export default function HunterReviewAndVerifyScreen() {
     isUploading: isUploadingProof,
     isPicking: isPickingProof,
   } = useAttachmentUpload({
-    bucket: 'bounty-attachments',
-    folder: 'proofs',
+    // Often taken inside somebody's home: only the poster may open it.
+    bucket: PRIVATE_MEDIA_BUCKET,
+    folder: privateMediaFolder('proofs', routeBountyId, currentUserId),
     maxSizeMB: 10,
     allowsMultiple: true,
     requireRemote: true,
@@ -102,11 +109,6 @@ export default function HunterReviewAndVerifyScreen() {
       uploadFailuresRef.current += 1;
     },
   });
-
-  const routeBountyId = React.useMemo(() => {
-    const raw = Array.isArray(bountyId) ? bountyId[0] : bountyId;
-    return raw && String(raw).trim().length > 0 ? String(raw) : null;
-  }, [bountyId]);
 
   // For the poster's name in the copy (the same lifecycle every job screen reads).
   const { session } = useAuthContext();

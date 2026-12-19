@@ -77,6 +77,7 @@ import {
   type ReleaseOutcome,
   releaseRoute,
 } from '../_shared/web-release.ts'
+import { proofFiles, signPrivateProof } from '../_shared/proof-files.ts'
 
 const DEFAULT_ALLOWED_ORIGINS = ['https://www.bountyfinder.net', 'https://bountyfinder.net']
 const ACTIVE_DISPUTE_STATUSES = ['open', 'under_review', 'stripe_dispute']
@@ -105,35 +106,6 @@ const WEB_BOUNTY_URL_BASE = Deno.env.get('WEB_BOUNTY_URL_BASE') || 'https://www.
 
 function bountyPageUrl(bountyId: string, extra = ''): string {
   return `${WEB_BOUNTY_URL_BASE.replace(/\/+$/, '')}?id=${encodeURIComponent(bountyId)}${extra}`
-}
-
-function parseProofItems(raw: unknown, supabaseUrl: string) {
-  let items: unknown = raw
-  if (typeof raw === 'string') {
-    try {
-      items = JSON.parse(raw)
-    } catch {
-      return []
-    }
-  }
-  if (!Array.isArray(items)) return []
-  // Only files in this project's public storage; device-local paths are dropped.
-  const publicPrefix = `${supabaseUrl.replace(/\/+$/, '')}/storage/v1/object/public/`
-  const out: Array<{ name: string; type: 'image' | 'file'; url: string }> = []
-  for (const item of items) {
-    if (!item || typeof item !== 'object') continue
-    const it = item as Record<string, unknown>
-    const url = [it.remoteUri, it.url].find(
-      (u): u is string => typeof u === 'string' && u.startsWith(publicPrefix)
-    )
-    if (!url) continue
-    out.push({
-      name: typeof it.name === 'string' && it.name.trim() ? it.name.trim().slice(0, 200) : 'Attachment',
-      type: it.type === 'image' ? 'image' : 'file',
-      url,
-    })
-  }
-  return out
 }
 
 Deno.serve(async (req: Request) => {
@@ -902,6 +874,7 @@ Deno.serve(async (req: Request) => {
         people([posterId, hunterId].filter(Boolean) as string[]),
       ])
       const own = (row: any) => row && row.bounty_id === b.id && row.hunter_id === hunterId
+      const proofLinks = await signPrivateProof(admin.storage as any, ((subRows ?? []) as any[]).filter(own), supabaseUrl)
 
       const items: any[] = []
       for (const m of msgs) {
@@ -931,7 +904,7 @@ Deno.serve(async (req: Request) => {
             card.detail = {
               ...card.detail,
               message: s.message ?? null,
-              proof: parseProofItems(s.proof_items, supabaseUrl),
+              proof: proofFiles(s, supabaseUrl, proofLinks),
               submitted_at: s.submitted_at,
               revision_count: s.revision_count ?? 0,
               poster_feedback: s.poster_feedback ?? null,

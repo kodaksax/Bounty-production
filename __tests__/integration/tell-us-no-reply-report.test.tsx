@@ -38,6 +38,8 @@ function mockBuilder(table: string) {
   b.then = (resolve: (r: unknown) => unknown, reject: (e: unknown) => unknown) => Promise.resolve(result()).then(resolve, reject);
   return b;
 }
+// Draws with native image and video modules; evidence-content.test.tsx covers it.
+jest.mock('../../components/disputes/evidence-content', () => ({ EvidenceContent: () => null }));
 jest.mock('lib/supabase', () => ({
   isSupabaseConfigured: true,
   supabase: { from: (t: string) => mockBuilder(t), rpc: (...a: unknown[]) => (mockRpc as any)(...a) },

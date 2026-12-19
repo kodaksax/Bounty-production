@@ -38,6 +38,7 @@ import { useTypingIndicator } from '../../hooks/useSocketStub';
 import { useValidUserId } from '../../hooks/useValidUserId';
 import { useMessageDraft } from '../../hooks/useMessageDraft';
 import { blockingService } from '../../lib/services/blocking-service';
+import { PRIVATE_MEDIA_BUCKET, privateMediaFolder } from '../../lib/services/private-media';
 import { generateInitials } from '../../lib/services/supabase-messaging';
 import type { Attachment, FullConversation, Message } from '../../lib/types';
 import { getValidAvatarUrl } from '../../lib/utils/avatar-utils';
@@ -218,8 +219,10 @@ export function FullChatDetailScreen({
 
 
  const { pickAttachment, isPicking, isUploading } = useAttachmentUpload({
-   bucket: 'bounty-attachments',
-   folder: 'messages',
+   bucket: PRIVATE_MEDIA_BUCKET,
+   // Every thread here is between the same two people, so with no job chosen
+   // yet the newest one lets in exactly the right person.
+   folder: privateMediaFolder('messages', liveConversationId, currentUserId),
    allowsMultiple: false,
    // A device-local cache key can't be opened by the recipient, so never send
    // one as an attachment.
@@ -413,8 +416,7 @@ export function FullChatDetailScreen({
 
  const handleCopy = async () => {
    if (!selectedMessageId) return;
-   await copyMessage(selectedMessageId);
-   showToast({ message: 'Message copied to clipboard' });
+   if (await copyMessage(selectedMessageId)) showToast({ message: 'Message copied to clipboard' });
  };
 
 

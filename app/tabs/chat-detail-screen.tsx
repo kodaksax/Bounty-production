@@ -27,6 +27,7 @@ import { useTypingIndicator } from "../../hooks/useSocketStub"
 import { useValidUserId } from '../../hooks/useValidUserId'
 import { useMessageDraft } from '../../hooks/useMessageDraft'
 import { blockingService } from "../../lib/services/blocking-service"
+import { PRIVATE_MEDIA_BUCKET, privateMediaFolder } from "../../lib/services/private-media"
 import { generateInitials } from "../../lib/services/supabase-messaging"
 import type { Attachment, Conversation, Message } from "../../lib/types"
 import { getValidAvatarUrl } from "../../lib/utils/avatar-utils"
@@ -225,8 +226,8 @@ export function ChatDetailScreen({
   }
 
   const { pickAttachment, isPicking, isUploading } = useAttachmentUpload({
-    bucket: 'bounty-attachments',
-    folder: 'messages',
+    bucket: PRIVATE_MEDIA_BUCKET,
+    folder: privateMediaFolder('messages', conversation.id, currentUserId),
     allowsMultiple: false,
     // A device-local cache key can't be opened by the recipient, so never send
     // one as an attachment.
@@ -392,8 +393,7 @@ export function ChatDetailScreen({
 
   const handleCopy = async () => {
     if (!selectedMessageId) return
-    await copyMessage(selectedMessageId)
-    showToast({ message: 'Message copied to clipboard' })
+    if (await copyMessage(selectedMessageId)) showToast({ message: 'Message copied to clipboard' })
   }
 
   const handleReport = async () => {
