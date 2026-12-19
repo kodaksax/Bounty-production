@@ -158,73 +158,19 @@ export function releaseMayStart(stage: PayoutStage): boolean {
   return stage === 'held' || stage === 'failed' || stage === 'waiting_on_hunter'
 }
 
-// ─── Release responses ────────────────────────────────────────────────────
-
-export type ReleaseOutcome =
-  | { ok: true; state: 'paid' | 'sending' | 'balance_credited'; transferId: string | null; transactionId: string | null }
-  | { ok: false; waitingOnHunter: boolean; code: string; message: string; httpStatus: number }
-
-/** Codes a release returns when the hunter cannot receive a payout yet (v2 and v3 differ). */
-export const HUNTER_PAYOUT_SETUP_CODES = ['hunter_not_onboarded', 'hunter_payouts_disabled', 'payouts_disabled']
-
-/** Reads a bounty-payments /release response (v2 and v3). */
-export function interpretPaymentsRelease(httpStatus: number, body: any): ReleaseOutcome {
-  const status = typeof body?.status === 'string' ? body.status : null
-  const transferId = typeof body?.transferId === 'string' && body.transferId ? body.transferId : null
-
-  if (status === 'released' && transferId) {
-    return { ok: true, state: 'paid', transferId, transactionId: null }
-  }
-  // 200 for a new request; 409 when the same transfer was already requested.
-  if (status === 'release_pending' && transferId && (httpStatus === 200 || httpStatus === 409)) {
-    return { ok: true, state: 'sending', transferId, transactionId: null }
-  }
-  return releaseFailure(httpStatus, body)
+/** The payment already went out, so approving must not send another. */
+export function paymentWasSent(stage: PayoutStage): boolean {
+  return stage === 'sending' || stage === 'paid' || stage === 'balance_credited'
 }
 
-/** Reads a wallet /release response (v1). */
-export function interpretWalletRelease(httpStatus: number, body: any): ReleaseOutcome {
-  if (httpStatus === 200 && body?.success === true) {
-    return {
-      ok: true,
-      state: 'balance_credited',
-      transferId: null,
-      transactionId: typeof body.transactionId === 'string' ? body.transactionId : null,
-    }
-  }
-  // Already released earlier: the ledger row exists and is completed.
-  if (
-    body?.code === 'duplicate_transaction' &&
-    body?.settlementType === 'release' &&
-    body?.settlementStatus === 'completed'
-  ) {
-    return { ok: true, state: 'balance_credited', transferId: null, transactionId: null }
-  }
-  return releaseFailure(httpStatus, body)
-}
-
-function releaseFailure(httpStatus: number, body: any): ReleaseOutcome {
-  const code = typeof body?.code === 'string' ? body.code : `http_${httpStatus}`
-  const waitingOnHunter = HUNTER_PAYOUT_SETUP_CODES.includes(code)
-  const serverMessage = typeof body?.error === 'string' ? body.error.trim() : ''
-  return {
-    ok: false,
-    waitingOnHunter,
-    code,
-    message: waitingOnHunter
-      ? 'The hunter needs to finish their payout setup before they can be paid. We’ve let them know. Your payment stays held until then.'
-      : serverMessage || 'We couldn’t release the payment. Nothing was sent. Please try again.',
-    httpStatus: httpStatus >= 400 && httpStatus < 600 ? httpStatus : 502,
-  }
-}
-
-/** Which release endpoint a bounty uses, by bounties.payment_architecture_version. */
-export function releaseRoute(version: number | null | undefined): 'wallet' | 'bounty-payments' | null {
-  const v = Number(version)
-  if (v === 1) return 'wallet'
-  if (v === 2 || v === 3) return 'bounty-payments'
-  return null
-}
+// Release routing, answers and order are shared with poster-web.
+export {
+  HUNTER_PAYOUT_SETUP_CODES,
+  interpretPaymentsRelease,
+  interpretWalletRelease,
+  type ReleaseOutcome,
+  releaseRoute,
+} from '../_shared/web-release.ts'
 
 // ─── Event cards ──────────────────────────────────────────────────────────
 
