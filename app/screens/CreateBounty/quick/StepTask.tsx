@@ -31,11 +31,10 @@ import { StepProgressRow, useStepEntrance } from './QuickStepLayout';
 import { SuggestionPlaceholder } from './SuggestionPlaceholder';
 import { withAlpha } from '../../../../lib/utils';
 import { findTaskTemplateByTitle, TASK_TEMPLATES, type TaskTemplate } from './taskTemplates';
-import { detailNeedsMinLength, isOwnTemplateExample, isTemplateExample, validateTaskDetail } from './taskDetails';
-import { applyWhenChip, selectedWhenChip, WHEN_CHIPS, type WhenChip } from './whenChips';
+import { isOwnTemplateExample, isTemplateExample, validateTaskDetail, wordsMissing } from './taskDetails';
+import { applyWhenChip, detailFollowingTitle, selectedWhenChip, WHEN_CHIPS, type WhenChip } from './whenChips';
 import {
   MAX_TITLE_LENGTH as MAX_LENGTH,
-  MIN_DETAIL_LENGTH,
   stepTaskBlockedNotice,
   stepTaskHint,
 } from './stepTaskCopy';
@@ -110,18 +109,19 @@ interface StepTaskProps {
 
 /**
  * Step 1 — a green hero with the question, a raised card holding the title
- * field, a required "What exactly, and when?" field (saved as the bounty's
- * description) and the Next button, and a list of concrete task templates
+ * field, an optional but asked-for "What exactly, and when?" field (saved as
+ * the bounty's description) and the Next button, and a list of concrete task templates
  * below. Tapping a template prefills title, category, a suggested price and
  * (with the composer-template-details flag on, the default) the template's
  * example as editable details, then goes straight to step 2: the template is
  * a starting point, not a form to fill in again. Step 2 shows what was filled
  * in, with an Edit that comes back here with the details selected.
  *
- * Under its own template title the untouched example passes Next; any edit
- * passes too, even under 20 characters. An example left under a typed or
- * different template title does not (it describes another job), and a typed
- * title keeps the 20-character minimum (quick/taskDetails.ts).
+ * Next needs 3 words the poster wrote across the title and the details
+ * together (quick/taskDetails.ts; plan 2026-12-17). Until then the details
+ * box alone needed 20 letters, then 10. Under its own template title the
+ * untouched example passes; an example left under a typed or different
+ * template title does not (it describes another job).
  *
  * Until 2026-12-07 the tap stayed here and waited for the poster to change
  * the example (SBA-03, 2.1.4 on 10-26; #1065). Template posters reaching
@@ -130,7 +130,8 @@ interface StepTaskProps {
  * Under the details, "When do you need it?" chips (Today, Tomorrow, ...)
  * write the chosen time into the details as an editable sentence ("Take
  * trash to dump, tomorrow."), so a short request in the poster's own words
- * can reach the 20 letters with a real answer (quick/whenChips.ts).
+ * can say when in a tap (quick/whenChips.ts). A chip's words don't count
+ * toward the 3.
  *
  * Unlike the later steps this doesn't use QuickStepLayout: at rest the CTA
  * lives in the card next to the fields. While a field is focused it moves to
@@ -186,7 +187,7 @@ export function StepTask({ draft, onUpdate, onNext, onTemplateAdvance, onFieldFo
   const uneditedExample = isTemplateExample(detail);
   const ownExample = isOwnTemplateExample(draft);
   const blockingExample = uneditedExample && !ownExample;
-  const needsMinLength = detailNeedsMinLength(draft);
+  const missingWords = wordsMissing(draft);
   // Checked here rather than only at publish, where it surfaces as a generic
   // failure after the poster has already picked a location and price.
   const contactError = validateContactInfo(draft.title, detail);
@@ -205,7 +206,16 @@ export function StepTask({ draft, onUpdate, onNext, onTemplateAdvance, onFieldFo
 
   const handleChange = (value: string) => {
     telemetry?.titleFirstTyped(step, draft);
-    onUpdate({ title: value });
+    // A time chip tapped before the title wrote only "Today." into the
+    // details; while they still read as the chip wrote them, they follow the
+    // title (quick/whenChips.ts detailFollowingTitle).
+    const followed = detailFollowingTitle({
+      chipId: draft.whenChipId,
+      detail: draft.description || '',
+      previousTitle: draft.title || '',
+      nextTitle: value,
+    });
+    onUpdate(followed === null ? { title: value } : { title: value, description: followed });
   };
 
   const handleDetailChange = (value: string) => {
@@ -332,7 +342,7 @@ export function StepTask({ draft, onUpdate, onNext, onTemplateAdvance, onFieldFo
         : missingField === 'contact'
           ? contactField
           : null;
-  const copyInput = { title: draft.title || '', detail, missingField, uneditedExample: blockingExample, needsMinLength };
+  const copyInput = { title: draft.title || '', detail, missingField, uneditedExample: blockingExample, wordsMissing: missingWords };
   const blockedNotice = blockedTapped && !canContinue ? stepTaskBlockedNotice(copyInput) : null;
 
   useEffect(() => {
@@ -358,7 +368,7 @@ export function StepTask({ draft, onUpdate, onNext, onTemplateAdvance, onFieldFo
   // template tap, before the poster had done anything.
   const detailMessageShown =
     detailErrorShown || (!!blockedNotice && missingField === 'description');
-  const detailRule = blockingExample ? 'template_example' : 'min_length';
+  const detailRule = blockingExample ? 'template_example' : 'min_words';
 
   useEffect(() => {
     if (!telemetry) return;
@@ -471,8 +481,9 @@ export function StepTask({ draft, onUpdate, onNext, onTemplateAdvance, onFieldFo
       composer_screen: composerScreen,
     });
     if (advance) return;
-    // Something on step 1 still needs the poster (their own details are too
-    // short, or the flag is off): stay, and take them to the details. The
+    // Something on step 1 still needs the poster (contact details in their
+    // own text, since every template title is 3 words or more): stay, and
+    // take them to the details. The
     // template rows sit below the card, so this also scrolls back up to the
     // field, and focusing it pins Next above the keyboard.
     focusDetail();
@@ -619,7 +630,7 @@ export function StepTask({ draft, onUpdate, onNext, onTemplateAdvance, onFieldFo
 
           {touched && error && !isEmpty ? <Text style={styles.error}>{error}</Text> : null}
 
-          {/* Required detail — becomes the bounty description. */}
+          {/* Optional detail, asked for: becomes the bounty description. */}
           <View style={styles.detailBlock} onLayout={fieldLayout('description')} testID="step-task-detail-block">
             <Text style={styles.detailLabel}>
               What exactly, and when?
@@ -650,10 +661,8 @@ export function StepTask({ draft, onUpdate, onNext, onTemplateAdvance, onFieldFo
                 ownExample
                   ? 'Filled in from the template. Edit it to match your task and when.'
                   : blockingExample
-                  ? 'Required. This is an example: change it to your task and when.'
-                  : needsMinLength
-                    ? `Required, at least ${MIN_DETAIL_LENGTH} characters. For example: ${detailExample}`
-                    : 'Required. Say what you need and when.'
+                  ? 'This is an example: change it to your task and when.'
+                  : `Say what you need and when. For example: ${detailExample}`
               }
             />
             {contactError ? (
@@ -900,15 +909,21 @@ function makeStyles(theme: AppTheme, scale: number) {
       alignItems: 'center',
       justifyContent: 'space-between',
     },
+    // The only thing that says why Next is still grey ("5 more letters"), so
+    // it is body-size and full-contrast. At 13px secondary grey it went
+    // unread, by older posters on tablets above all (report 2026-12-16).
     cardHint: {
       flex: 1,
       marginRight: 12,
-      fontSize: 13,
-      color: theme.textSecondary,
+      fontSize: 15,
+      lineHeight: 20,
+      fontWeight: '600',
+      color: theme.text,
     },
     // After a tap on the disabled Next: the same line, louder.
     cardHintBlocked: {
-      fontSize: 14,
+      fontSize: 16,
+      lineHeight: 21,
       fontWeight: '700',
       color: theme.text,
     },

@@ -24,9 +24,11 @@
 //     readable by posters under RLS) with an explicit poster_id filter, and
 //     return only allowlisted fields (logic.ts summarizeHunter). A bounty the
 //     caller doesn't own is 404, not 403, so ids can't be probed.
-//   - Money: completion calls the UNCHANGED bounty-payments/release endpoint
-//     with the user's token, and accepting calls accept-bounty-request, which
-//     charges a saved card for any shortfall. This function never talks to Stripe.
+//   - Money: completion calls the UNCHANGED release endpoint that holds this
+//     bounty's payment (wallet/release or bounty-payments/release) with the
+//     user's token, and marks the work approved once it was sent. Accepting calls
+//     accept-bounty-request, which charges a saved card for any shortfall. This
+//     function never talks to Stripe.
 //
 // ROUTES
 //   GET  /poster-web/bounties
@@ -65,16 +67,30 @@ import {
   classifyHeldPostConfirm,
   classifyDecline,
   classifyRelease,
+  classifyWalletRelease,
+  CONFIRMATION_NOT_SAVED,
   decisionResult,
   explainBountyStatus,
   explainPayment,
   formatMoney,
   normalizeProofConsentInput,
   normalizeSupportInput,
+  PAID_NOT_SAVED,
+  releaseWasSent,
   summarizeHeldPost,
   summarizeHunter,
+  walletPayment,
+  type CompletionResult,
   type DecisionState,
 } from './logic.ts'
+import {
+  approvalComesFirst,
+  interpretWalletRelease,
+  payThenApprove,
+  recordApproval,
+  recordWalletPayoutCard,
+  releaseRoute,
+} from '../_shared/web-release.ts'
 
 const DEFAULT_ORIGINS = ['https://www.bountyfinder.net', 'https://bountyfinder.net']
 
@@ -152,7 +168,7 @@ Deno.serve(async (req: Request) => {
       const savedCard = await hasSavedCard(admin, userId)
       const { data: rows, error } = await admin
         .from('bounties')
-        .select('id, title, amount, status, work_type, location, created_at, accepted_by, funding_mode, is_for_honor')
+        .select('id, title, amount, status, work_type, location, created_at, accepted_by, funding_mode, is_for_honor, payment_architecture_version')
         .or(`poster_id.eq.${userId},user_id.eq.${userId}`)
         .neq('status', 'deleted')
         .order('created_at', { ascending: false })
@@ -170,7 +186,10 @@ Deno.serve(async (req: Request) => {
         : [{ data: [] }, { data: [] }, { data: [] }]
 
       const pendingBy = countBy((pending.data ?? []) as Json[], 'bounty_id')
-      const paymentBy = new Map(((payments.data ?? []) as Json[]).map((p) => [p.bounty_id as string, p]))
+      const paymentBy = new Map([
+        ...(await walletPayments(admin, bounties)),
+        ...((payments.data ?? []) as Json[]).map((p): [string, Json] => [p.bounty_id as string, p]),
+      ])
       const submittedBy = countBy((submissions.data ?? []) as Json[], 'bounty_id')
 
       return reply({
@@ -204,7 +223,7 @@ Deno.serve(async (req: Request) => {
       const bounty = await loadOwnedBounty(admin, bountyId, userId)
       if (!bounty) return reply({ error: 'We couldn’t find that bounty on your account.', code: 'not_found' }, 404)
 
-      const [{ data: reqRows }, { data: submission }, { data: payment }] = await Promise.all([
+      const [{ data: reqRows }, { data: submission }, { data: cardPayment }, walletBy] = await Promise.all([
         admin
           .from('bounty_requests')
           .select('id, status, message, created_at, hunter_id, rejection_source')
@@ -218,7 +237,9 @@ Deno.serve(async (req: Request) => {
           .limit(1)
           .maybeSingle(),
         admin.from('bounty_payments').select('status, amount').eq('bounty_id', bountyId).maybeSingle(),
+        walletPayments(admin, [bounty as unknown as Json]),
       ])
+      const payment = cardPayment ?? walletBy.get(bountyId) ?? null
 
       const requests = (reqRows ?? []) as Json[]
       const hunterIds = [...new Set(requests.map((r) => r.hunter_id as string).filter(isUuid))]
@@ -479,22 +500,18 @@ Deno.serve(async (req: Request) => {
         })
       }
 
-      // 1. Record the poster's approval — the app's own write, as the user.
-      if ((submission as Json).status === 'pending') {
-        const { error: approveErr } = await asUser
-          .from('completion_submissions')
-          .update({ status: 'approved', reviewed_at: new Date().toISOString() })
-          .eq('id', (submission as Json).id)
-          .eq('status', 'pending')
-        if (approveErr) {
-          console.error('[poster-web] approve failed', { bountyId, code: approveErr.code, message: approveErr.message })
-          return reply({ ok: false, outcome: 'retry', message: 'We couldn’t save your confirmation. Nothing changed — please try again.' }, 503)
-        }
-      }
+      const submissionId = (submission as Json).id as string
+      const approvedAlready = (submission as Json).status === 'approved'
+      // The app's own write, as the user.
+      const approve = (from: string[]) => recordApproval({ asUser, admin }, submissionId, from, 'poster-web')
 
       // One value for the row and for bounty_completed's timestamp.
       const completedAt = new Date().toISOString()
       if (bounty.is_for_honor) {
+        // 1. No money: the poster's word is the whole thing.
+        if (!approvedAlready && (await approve(['pending'])) !== 'approved') {
+          return reply(CONFIRMATION_NOT_SAVED, CONFIRMATION_NOT_SAVED.httpStatus)
+        }
         const { data: completed, error: completeErr } = await asUser
           .from('bounties')
           .update({ status: 'completed', completed_at: completedAt })
@@ -516,23 +533,50 @@ Deno.serve(async (req: Request) => {
         return reply({ ok: true, outcome: 'completed', message: 'Thank you — the job is complete.' })
       }
 
-      // 2. Release through the unchanged payments endpoint, as the user. It
-      //    is idempotent (Stripe idempotency keys + status checks), so a
-      //    retried confirmation can't pay twice.
+      // 2. Release as the user, through the unchanged endpoint that holds this
+      //    bounty's money, then record the approval (payThenApprove says why in
+      //    that order). Both endpoints are idempotent, so a retried
+      //    confirmation can't pay twice.
+      const viaWallet = releaseRoute(bounty.payment_architecture_version) === 'wallet'
+      const approvalFirst = approvalComesFirst(bounty.payment_architecture_version)
       let releaseStatus = 0
       let releaseBody: Json | null = null
-      try {
-        const resp = await fetch(`${supabaseUrl}/functions/v1/bounty-payments/release`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, apikey: anonKey },
-          body: JSON.stringify({ bountyId }),
-        })
-        releaseStatus = resp.status
-        releaseBody = (await resp.json().catch(() => null)) as Json | null
-      } catch (e) {
-        console.error('[poster-web] release request failed', { bountyId, e: String(e) })
+      const step = await payThenApprove<CompletionResult>({
+        approvalFirst,
+        approved: approvedAlready,
+        wasSent: releaseWasSent,
+        approve: () => approve(approvalFirst ? ['pending'] : ['pending', 'revision_requested']),
+        release: async () => {
+          try {
+            const resp = await fetch(`${supabaseUrl}/functions/v1/${viaWallet ? 'wallet' : 'bounty-payments'}/release`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, apikey: anonKey },
+              body: JSON.stringify(viaWallet ? { bountyId, idempotencyKey: `web_release_${submissionId}` } : { bountyId }),
+            })
+            releaseStatus = resp.status
+            releaseBody = (await resp.json().catch(() => null)) as Json | null
+          } catch (e) {
+            console.error('[poster-web] release request failed', { bountyId, e: String(e) })
+          }
+          if (!viaWallet) return classifyRelease(releaseStatus, releaseBody)
+          const released = interpretWalletRelease(releaseStatus, releaseBody)
+          if (released.ok && bounty.accepted_by) {
+            await recordWalletPayoutCard(
+              admin,
+              { bountyId, hunterId: bounty.accepted_by, posterId: userId, transactionId: released.transactionId },
+              'poster-web'
+            )
+          }
+          return classifyWalletRelease(releaseStatus, releaseBody)
+        },
+      })
+      if (step.step === 'approval_refused') return reply(CONFIRMATION_NOT_SAVED, CONFIRMATION_NOT_SAVED.httpStatus)
+      if (step.step === 'not_recorded') {
+        capture(userId, 'web_completion_confirmed', { bounty_id: bountyId, outcome: 'paid_not_saved' })
+        return reply(PAID_NOT_SAVED, PAID_NOT_SAVED.httpStatus)
       }
-      const result = classifyRelease(releaseStatus, releaseBody)
+      // release always runs here, so there is always an answer to read.
+      const result = step.release as CompletionResult
 
       // 3. Only a confirmed transfer completes a paid bounty (the same rule
       //    as fn_bounties_guard_paid_completion).
@@ -562,8 +606,8 @@ Deno.serve(async (req: Request) => {
           channel: 'web',
           posterId: userId,
           bountyId,
-          summary: `Poster confirmed "${bounty.title}" is done, but payout could not start (${String(releaseBody?.code ?? releaseStatus)}). Help the hunter finish payout setup, then release.`,
-          metadata: { release_status: releaseStatus, release_code: releaseBody?.code ?? null },
+          summary: `Poster confirmed "${bounty.title}" is done, but payout could not start (${String((releaseBody as Json | null)?.code ?? releaseStatus)}). Help the hunter finish payout setup, then release.`,
+          metadata: { release_status: releaseStatus, release_code: (releaseBody as Json | null)?.code ?? null },
           dedupeKey: `release_blocked:${bountyId}`,
           reopenResolved: true,
         })
@@ -794,9 +838,34 @@ interface OwnedBounty {
   created_at: string
   poster_id: string | null
   user_id: string | null
+  accepted_by: string | null
   accepted_request_id: string | null
   funding_mode: string | null
   is_for_honor: boolean | null
+  payment_architecture_version: number | null
+}
+
+// What the wallet ledger says about wallet-funded bounties, per bounty. They
+// have no bounty_payments row, so without this the page can't say whether the
+// money is held, paid or returned. A failed read says nothing about the money.
+async function walletPayments(admin: any, bounties: Json[]): Promise<Map<string, Json>> {
+  const out = new Map<string, Json>()
+  const ids = bounties
+    .filter((b) => !b.is_for_honor && releaseRoute(b.payment_architecture_version as number | null) === 'wallet')
+    .map((b) => b.id as string)
+  if (!ids.length) return out
+  const { data, error } = await admin
+    .from('wallet_transactions')
+    .select('bounty_id, type, amount')
+    .in('bounty_id', ids)
+    .in('type', ['escrow', 'release', 'refund'])
+    .eq('status', 'completed')
+  if (error) console.error('[poster-web] wallet ledger lookup failed', { code: error.code })
+  for (const id of ids) {
+    const payment = walletPayment(((data ?? []) as Json[]).filter((t) => t.bounty_id === id))
+    if (payment) out.set(id, payment as unknown as Json)
+  }
+  return out
 }
 
 // Whether the poster has a card on file, for "Card saved" before a hire. A
@@ -814,7 +883,7 @@ async function loadOwnedBounty(admin: any, bountyId: string, userId: string): Pr
   if (!isUuid(bountyId)) return null
   const { data } = await admin
     .from('bounties')
-    .select('id, title, description, amount, status, work_type, location, created_at, poster_id, user_id, accepted_request_id, funding_mode, is_for_honor')
+    .select('id, title, description, amount, status, work_type, location, created_at, poster_id, user_id, accepted_by, accepted_request_id, funding_mode, is_for_honor, payment_architecture_version')
     .eq('id', bountyId)
     .maybeSingle()
   if (!data || data.status === 'deleted') return null

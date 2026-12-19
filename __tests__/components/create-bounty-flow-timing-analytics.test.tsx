@@ -967,7 +967,7 @@ describe('CreateBountyFlow — bounty_started means composer intent, not navigat
       const { unmount } = render(<CreateBountyFlow deliberateTap />);
       unmount();
 
-      // mockDraft has a valid title and an empty description.
+      // mockDraft has a two-word title and an empty description: a word short of Next.
       expect(lastEventNamed('post_step_abandoned')).toMatchObject({
         last_field: 'none',
         fields_touched: [],

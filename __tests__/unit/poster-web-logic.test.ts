@@ -4,6 +4,10 @@ import {
   classifyHeldPostConfirm,
   classifyDecline,
   classifyRelease,
+  classifyWalletRelease,
+  PAID_NOT_SAVED,
+  releaseWasSent,
+  walletPayment,
   explainBountyStatus,
   explainPayment,
   formatMoney,
@@ -182,6 +186,68 @@ describe('classifyRelease — what the poster is told after confirming', () => {
   test('any other refusal is handed to a person, never shown as paid', () => {
     const r = classifyRelease(409, { code: 'invalid_status', status: 'refunded' })
     expect(r).toMatchObject({ outcome: 'support_will_finish', needsSupport: true })
+  })
+})
+
+describe('a wallet-funded bounty (#1182)', () => {
+  // Every job paid for when the poster hires is held in the wallet ledger. The
+  // page asked the card endpoint to pay it, got "no payment record", and told
+  // the poster a person would finish it. Nobody was paid.
+  test('reads the wallet endpoint’s answers', () => {
+    expect(classifyWalletRelease(200, { success: true, transactionId: 'tx' })).toMatchObject({ ok: true, outcome: 'paid', needsSupport: false })
+    expect(
+      classifyWalletRelease(409, { code: 'duplicate_transaction', settlementType: 'release', settlementStatus: 'completed' }).outcome
+    ).toBe('paid')
+    expect(
+      classifyWalletRelease(409, { code: 'duplicate_transaction', settlementType: 'refund', settlementStatus: 'completed' })
+    ).toMatchObject({ outcome: 'support_will_finish', needsSupport: true })
+    expect(classifyWalletRelease(409, { code: 'release_under_review', status: 'release_pending' })).toMatchObject({
+      outcome: 'support_will_finish',
+      needsSupport: false,
+    })
+    expect(classifyWalletRelease(503, null).outcome).toBe('retry')
+  })
+
+  test('the work may be marked approved for the two "sent" answers only', () => {
+    const answers = {
+      paid: classifyRelease(200, { released: true, status: 'released' }),
+      onItsWay: classifyRelease(200, { status: 'release_pending', transferId: 'tr_1' }),
+      setup: classifyRelease(400, { code: 'hunter_not_onboarded' }),
+      held: classifyRelease(409, { code: 'release_under_review', status: 'release_pending' }),
+      refused: classifyRelease(409, { code: 'invalid_status' }),
+      trouble: classifyRelease(0, null),
+    }
+    expect(Object.entries(answers).filter(([, r]) => releaseWasSent(r)).map(([name]) => name)).toEqual(['paid', 'onItsWay'])
+  })
+
+  test('paid but not saved says both, and never reads as "not paid"', () => {
+    expect(PAID_NOT_SAVED).toMatchObject({ ok: false, outcome: 'retry', httpStatus: 503 })
+    expect(PAID_NOT_SAVED.message).toMatch(/has been paid/)
+    expect(PAID_NOT_SAVED.message).toMatch(/Nothing will be paid twice/)
+    // The plain retry no longer claims the confirmation was recorded: it isn't.
+    expect(classifyRelease(0, null).message).not.toMatch(/you confirmed/i)
+  })
+
+  test('the ledger says where the money is', () => {
+    const escrow = { type: 'escrow', amount: '-25.00' }
+    expect(walletPayment([])).toBeNull()
+    expect(walletPayment([escrow])).toEqual({ status: 'captured', amount: 25, wallet: true })
+    // The release row is what the hunter received; the poster paid the escrow.
+    expect(walletPayment([escrow, { type: 'release', amount: '23.00' }])).toEqual({ status: 'released', amount: 25, wallet: true })
+    expect(walletPayment([escrow, { type: 'refund', amount: '25.00' }])).toEqual({ status: 'refunded', amount: 25, wallet: true })
+  })
+
+  test('REGRESSION: once paid, the page says so instead of "we can’t show the payment"', () => {
+    const done = { amount: 25, funding_mode: 'at_accept', status: 'completed' }
+    const paid = explainPayment(walletPayment([{ type: 'escrow', amount: -25 }, { type: 'release', amount: 23 }]), done)
+    expect(paid).toMatchObject({ state: 'paid_out', label: 'Paid to your hunter' })
+    expect(paid.explanation).toBe('You paid $25, and your hunter has been paid.')
+    const back = explainPayment(walletPayment([{ type: 'escrow', amount: -25 }, { type: 'refund', amount: 25 }]), { ...done, status: 'cancelled' })
+    expect(back.explanation).toBe('$25 went back to your Bounty balance.')
+    expect(back.explanation).not.toMatch(/card/)
+    // Held at post from the balance: also used to fall through to "unknown".
+    const atPost = { amount: 25, funding_mode: 'at_post', status: 'in_progress' }
+    expect(explainPayment(walletPayment([{ type: 'escrow', amount: -25 }]), atPost).state).toBe('held')
   })
 })
 

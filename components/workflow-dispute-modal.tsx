@@ -16,6 +16,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useAttachmentUpload } from '../hooks/use-attachment-upload'
 import { KeyboardAvoidingScreen, KeyboardAwareScrollView } from './ui/keyboard-avoiding'
 import { DisputeAlreadyActiveError, disputeService } from '../lib/services/dispute-service'
+import { PRIVATE_MEDIA_BUCKET, privateMediaFolder } from '../lib/services/private-media'
 import { useAppThemeContext } from '../lib/themes/AppThemeContext'
 import type { AppTheme } from '../lib/themes/types'
 import type { LocalDisputeEvidence } from '../lib/types'
@@ -76,8 +77,8 @@ export function WorkflowDisputeModal({
   const submitFlight = useSingleFlight()
 
   const { pickAttachment, isUploading } = useAttachmentUpload({
-    bucket: 'bounty-attachments',
-    folder: `disputes/${bountyId}`,
+    bucket: PRIVATE_MEDIA_BUCKET,
+    folder: privateMediaFolder('disputes', bountyId, initiatorId),
     maxSizeMB: 10,
     allowsMultiple: true,
     // An on-device cache key is not evidence anyone else can open.

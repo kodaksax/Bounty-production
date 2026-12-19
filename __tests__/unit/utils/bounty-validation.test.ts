@@ -327,5 +327,31 @@ describe('Bounty Validation Utils', () => {
       expect(containsContactInfo('call 5551234567')).toBe(true);
       expect(containsContactInfo('Walk my dog')).toBe(false);
     });
+
+    // Ordinary task text that used to read as contact details and kept step 1's
+    // Next disabled (tablet report, 2026-12-16).
+    it('should accept dates and clock-time ranges written with digits', () => {
+      expect(validateContactInfo('Pick up groceries on 12-18-2026 in the morning')).toBeNull();
+      expect(validateContactInfo('Pharmacy run 12.18.2026 please')).toBeNull();
+      expect(validateContactInfo('Need help 9.30 - 11.30 on Friday')).toBeNull();
+      expect(validateContactInfo('Carry 2 boxes, 10.00 - 12.00 Tuesday')).toBeNull();
+      expect(validateContactInfo('Yard work 10:00-12:00 on 1/5/27')).toBeNull();
+      expect(validateContactInfo('Ride 9.30 to 11 on 12-18-26')).toBeNull();
+    });
+
+    it('should accept a missing space after a full stop before a capitalised word', () => {
+      expect(validateContactInfo('Drive me to my appointment.Me and my cane need a ride')).toBeNull();
+      expect(validateContactInfo('Help us move a couch.Us two cannot lift it')).toBeNull();
+    });
+
+    it('should still catch phone numbers and links next to dates, times and sentence breaks', () => {
+      expect(validateContactInfo('On 12-18-2026 call 555-123-4567')).toBe(CONTACT_INFO_ERROR);
+      expect(validateContactInfo('9.30 - 11.30, text 5551234567')).toBe(CONTACT_INFO_ERROR);
+      expect(validateContactInfo('Phone 12-18-2026 5551234')).toBe(CONTACT_INFO_ERROR);
+      expect(validateContactInfo('message call.me for details')).toBe(CONTACT_INFO_ERROR);
+      expect(validateContactInfo('deals at mysite.Store/sale')).toBe(CONTACT_INFO_ERROR);
+      expect(validateContactInfo('see www.Example.Me')).toBe(CONTACT_INFO_ERROR);
+      expect(validateContactInfo('visit mysite.Com today')).toBe(CONTACT_INFO_ERROR);
+    });
   });
 });
