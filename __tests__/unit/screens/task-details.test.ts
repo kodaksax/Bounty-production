@@ -5,10 +5,14 @@
 
 import {
   detailsSourceFor,
+  FEW_WORDS_ERROR,
   isOwnTemplateExample,
   isTemplateExample,
+  MIN_OWN_WORDS,
+  ownWordCount,
   UNEDITED_EXAMPLE_ERROR,
   validateTaskDetail,
+  wordsMissing,
 } from 'app/screens/CreateBounty/quick/taskDetails';
 import { stepTaskBlockedNotice, stepTaskHint } from 'app/screens/CreateBounty/quick/stepTaskCopy';
 import { TASK_TEMPLATES } from 'app/screens/CreateBounty/quick/taskTemplates';
@@ -52,8 +56,10 @@ describe('validateTaskDetail', () => {
       const draft = { title: template.title, description: template.detailExample, detailExampleId: template.id };
       expect(isOwnTemplateExample(draft)).toBe(true);
       expect(validateTaskDetail(draft)).toBeNull();
-      // posting_policy_config.require_in_person_description applies this one.
       expect(validateDescription(template.detailExample)).toBeNull();
+      // posting_policy_config.require_in_person_description applies this one:
+      // 20 trimmed characters, more than the composer's 10.
+      expect(template.detailExample.trim().length).toBeGreaterThanOrEqual(20);
     }
   );
 
@@ -62,16 +68,33 @@ describe('validateTaskDetail', () => {
     expect(validateTaskDetail({ ...fromTemplate, description: 'x' })).toBeNull();
   });
 
-  it('still requires something', () => {
-    expect(validateTaskDetail({ ...fromTemplate, description: '   ' })).not.toBeNull();
+  it('needs 3 words across title and details, and the details may be empty', () => {
+    expect(MIN_OWN_WORDS).toBe(3);
+    expect(validateTaskDetail({ title: 'Fix my bike chain', description: '' })).toBeNull();
+    expect(validateTaskDetail({ title: 'Walk my dog', description: '   ' })).toBeNull();
+    expect(validateTaskDetail({ title: 'Trash', description: 'two bags' })).toBeNull();
+    expect(validateTaskDetail({ title: 'Trash pickup', description: '' })).toBe(FEW_WORDS_ERROR);
+    expect(validateTaskDetail({ title: 'Help', description: '' })).toBe(FEW_WORDS_ERROR);
+    expect(validateTaskDetail({ title: '', description: '' })).toBe(FEW_WORDS_ERROR);
+    expect(wordsMissing({ title: 'Help', description: '' })).toBe(2);
   });
 
-  it('keeps the 20-letter minimum for typed titles and typed details', () => {
+  it("doesn't count what a time chip wrote", () => {
+    // The chip's sentence from the title alone adds nothing.
+    expect(ownWordCount({ title: 'Trash pickup', description: 'Trash pickup, today.', whenChipId: 'today' })).toBe(2);
+    expect(ownWordCount({ title: '', description: 'Any day this week.', whenChipId: 'this_week' })).toBe(0);
+    // The poster's own words around it do count.
     expect(
-      validateTaskDetail({ title: 'Fix my bike chain', description: 'Sunday 8am', detailExampleId: 'walk_dog' })
-    ).not.toBeNull();
-    expect(validateTaskDetail({ title: 'Walk my dog', description: 'Sunday 8am' })).not.toBeNull();
-    expect(validateTaskDetail({ title: 'Walk my dog', description: 'Sunday 8am, thirty min' })).toBeNull();
+      ownWordCount({ title: 'Trash pickup', description: 'Trash pickup, today. Two bags', whenChipId: 'today' })
+    ).toBe(6);
+    // Maggie, 2026-12-16: "Any day this week" first, then the job in the title.
+    expect(
+      validateTaskDetail({
+        title: 'Take my trash to the curb',
+        description: 'Take my trash to the curb, any day this week.',
+        whenChipId: 'this_week',
+      })
+    ).toBeNull();
   });
 });
 
@@ -105,9 +128,11 @@ describe('step-1 copy for the example', () => {
     expect(stepTaskBlockedNotice(input)).toBe('Change the example to what you need, and when');
   });
 
-  it('drops the letter count where the minimum does not apply', () => {
-    const input = { ...base, detail: '', needsMinLength: false };
-    expect(stepTaskBlockedNotice(input)).toBe('Add a few words about what and when');
-    expect(stepTaskHint({ ...input, detail: 'Sunday', missingField: null })).toBe('Location and reward come next');
+  it('counts the words still needed, and asks for details without requiring them', () => {
+    expect(stepTaskBlockedNotice({ ...base, title: 'Help', detail: '', wordsMissing: 2 })).toBe(
+      'Add a few words about what you need — 2 more words'
+    );
+    expect(stepTaskHint({ ...base, detail: '', missingField: null })).toBe('Add when and details to get more replies');
+    expect(stepTaskHint({ ...base, detail: 'Sunday', missingField: null })).toBe('Location and reward come next');
   });
 });

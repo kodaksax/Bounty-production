@@ -1,7 +1,8 @@
 /**
  * Onboarding Poster Profile
- * The poster branch's last asking step: right after role select
- * (app/onboarding/role-select.tsx, "Make today pay.") and before the founder
+ * The poster branch's last asking step: after role select
+ * (app/onboarding/role-select.tsx, "Make today pay.") and the "How did you
+ * hear about Bounty?" question (app/onboarding/heard-about.tsx), before the founder
  * note (app/onboarding/founder-note.tsx), which closes the flow. It holds the
  * same slot in the progress dots that payouts holds for hunters, so both
  * branches stay ONBOARDING_TOTAL_STEPS long.
@@ -184,7 +185,7 @@ export default function PosterProfileScreen() {
 
         <OnboardingProgressDots
           total={ONBOARDING_TOTAL_STEPS}
-          activeIndex={4}
+          activeIndex={5}
           style={styles.dotsContainer}
         />
 

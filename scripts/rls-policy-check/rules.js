@@ -24,6 +24,11 @@
  *                                        declared guard trigger
  *       dangerous_grant:<table>:<role>:<priv>  TRUNCATE/TRIGGER/REFERENCES to
  *                                        anon/authenticated (TRUNCATE bypasses RLS)
+ *
+ * File storage (manifest.storage) is checked separately, see analyzeStorage().
+ * The policies there live in another schema and were made in the dashboard, so
+ * until 2026-12 this check could not see that every chat photo, dispute file
+ * and completion photo could be listed with the public key (#1161).
  */
 
 const COMMANDS = ['SELECT', 'INSERT', 'UPDATE', 'DELETE'];
@@ -107,6 +112,81 @@ function overlappingPermissive(policies, cmd) {
   return [...sets.values()];
 }
 
+/**
+ * What a policy on a restricted bucket may be conditioned on. Matched against
+ * the expression Postgres prints back, so both spellings of auth.uid() count.
+ */
+const STORAGE_CONDITIONS = {
+  // The row's uploader is the caller.
+  uploader: /\bowner(_id)?\b/,
+  // The file sits in a folder named after the caller.
+  own_folder: /storage\.foldername\(name\)\)\[1\]/,
+  admin: /\bis_admin\(\)/,
+};
+
+/**
+ * File storage. Two rules:
+ *   buckets             a bucket is public or private as the manifest says.
+ *                       A live bucket the manifest does not know is a warning:
+ *                       buckets are made in the dashboard, on one environment
+ *                       at a time.
+ *   restricted_buckets  a policy that lets a client role read object rows
+ *                       (which is what listing a bucket is, even a public one)
+ *                       must carry one of the named conditions. A policy with
+ *                       no bucket condition reaches every bucket, so it is
+ *                       judged against all of them.
+ */
+function analyzeStorage(storage, spec) {
+  const errors = [];
+  const warnings = [];
+  if (!spec) return { errors, warnings };
+  if (!storage) {
+    errors.push('storage: the snapshot has no storage section, so buckets and file policies were NOT checked');
+    return { errors, warnings };
+  }
+
+  const live = new Map((storage.buckets || []).map((b) => [b.id, b]));
+  for (const [bucket, want] of Object.entries(spec.buckets || {})) {
+    const have = live.get(bucket);
+    if (!have) {
+      if (!want.optional) errors.push(`storage: bucket ${bucket} is missing`);
+    } else if (Boolean(have.public) !== Boolean(want.public)) {
+      errors.push(`storage: bucket ${bucket} is ${have.public ? 'PUBLIC' : 'private'}, expected ${want.public ? 'public' : 'private'}`);
+    }
+  }
+  for (const bucket of live.keys()) {
+    if (!(spec.buckets || {})[bucket]) {
+      warnings.push(`storage: bucket ${bucket} is not in the manifest; add it with the visibility it should have`);
+    }
+  }
+
+  const readable = (storage.policies || []).filter((p) => {
+    const roles = normRoles(p.roles);
+    return (
+      p.permissive === 'PERMISSIVE' &&
+      expandCommands(p.cmd).includes('SELECT') &&
+      (roles.includes('public') || CLIENT_ROLES.some((r) => roles.includes(r)))
+    );
+  });
+  for (const [bucket, conditions] of Object.entries(spec.restricted_buckets || {})) {
+    if (!live.has(bucket)) continue;
+    const allowed = conditions.map((name) => {
+      if (!STORAGE_CONDITIONS[name]) throw new Error(`storage.restricted_buckets.${bucket}: unknown condition "${name}"`);
+      return STORAGE_CONDITIONS[name];
+    });
+    for (const p of readable) {
+      const qual = norm(p.qual) || '';
+      const reaches = qual.includes(`'${bucket}'`) || !/\bbucket_id\b/.test(qual);
+      if (reaches && !allowed.some((re) => re.test(qual))) {
+        errors.push(
+          `storage: policy "${p.policyname}" lets ${normRoles(p.roles).join(', ')} list every file in ${bucket} (needs one of: ${conditions.join(', ')})`
+        );
+      }
+    }
+  }
+  return { errors, warnings };
+}
+
 function policyKey(p) {
   return JSON.stringify([
     p.policyname,
@@ -129,6 +209,7 @@ function policyKey(p) {
  *              column-level grants only (pg_attribute.attacl), not table-wide ones
  *   columns:   [{ table_name, column_name }]
  *   functions: [{ signature, grantees: string[] }]  (EXECUTE grantees)
+ *   storage:   { buckets: [{ id, public }], policies: [same shape as above] }
  * @param {object} manifest  supabase/security/rls-manifest.json
  * @returns {{ errors: string[], warnings: string[], findings: string[] }}
  */
@@ -196,6 +277,19 @@ function analyze(snapshot, manifest) {
         const missing = want.filter((x) => !have.includes(x));
         if (extra.length) errors.push(`${table}: unexpected ${role} grant(s): ${extra.join(', ')}`);
         if (missing.length) errors.push(`${table}: missing ${role} grant(s): ${missing.join(', ')}`);
+      }
+    }
+
+    // Privileges a client role must not hold, for a table whose other grants
+    // are not worth pinning exactly.
+    if (spec.forbid_grants) {
+      for (const role of CLIENT_ROLES) {
+        const banned = spec.forbid_grants[role] || [];
+        const held = snapshot.grants
+          .filter((g) => g.table_name === table && g.grantee === role && banned.includes(g.privilege_type))
+          .map((g) => g.privilege_type)
+          .sort();
+        if (held.length) errors.push(`${table}: ${role} must not have: ${held.join(', ')}`);
       }
     }
 
@@ -288,7 +382,11 @@ function analyze(snapshot, manifest) {
     if (!live.has(b)) warnings.push(`baseline entry no longer present (can be removed): ${b}`);
   }
 
+  const storage = analyzeStorage(snapshot.storage, manifest.storage);
+  errors.push(...storage.errors);
+  warnings.push(...storage.warnings);
+
   return { errors, warnings, findings: uniqueFindings };
 }
 
-module.exports = { analyze, isSelfOnly, norm, normRoles, policyKey };
+module.exports = { analyze, analyzeStorage, isSelfOnly, norm, normRoles, policyKey };

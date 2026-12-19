@@ -25,12 +25,15 @@ import { useNormalizedProfile } from "../../hooks/useNormalizedProfile"
 import { isServerMessage } from "../../lib/utils/hired-phase"
 import { useTypingIndicator } from "../../hooks/useSocketStub"
 import { useValidUserId } from '../../hooks/useValidUserId'
+import { useMessageDraft } from '../../hooks/useMessageDraft'
 import { blockingService } from "../../lib/services/blocking-service"
 import { generateInitials } from "../../lib/services/supabase-messaging"
 import type { Attachment, Conversation, Message } from "../../lib/types"
 import { getValidAvatarUrl } from "../../lib/utils/avatar-utils"
 import { getMediaKind, getMediaMimeType, mediaFileName, mediaPreviewLabel } from "../../lib/utils/message-media"
+import { chatContactAllowed } from "../../lib/services/chat-contact-service"
 import { messagingStrings } from "../../lib/strings/messaging"
+import { describeChatContactBlock } from "../../lib/utils/chat-contact-rules"
 import { ChatSafetyWarning } from "../../components/chat-safety-warning"
 import { useChatSendProtection, useChatSendScope } from "../../hooks/use-chat-send-protection"
 import { detectOffPlatformRisk, latestIncomingRisk } from "../../lib/utils/off-platform-risk"
@@ -121,7 +124,7 @@ export function ChatDetailScreen({
   const [selectedMessageId, setSelectedMessageId] = useState<string | null>(null)
   const [showActions, setShowActions] = useState(false)
   const [showReportModal, setShowReportModal] = useState(false)
-  const [inputText, setInputText] = useState('')
+  const [inputText, setInputText] = useMessageDraft(currentUserId, conversation.id)
   // Attachment staged in the composer: already uploaded, not yet sent, so the
   // user can add a caption (or back out) before it goes to the thread.
   const [pendingAttachment, setPendingAttachment] = useState<Attachment | null>(null)
@@ -232,6 +235,12 @@ export function ChatDetailScreen({
 
   const handlePickAttachment = async () => {
     setShowEmojiPicker(false)
+    // Photos and files wait until a hired job's money is held (20261219120000).
+    // Say so before picking, so nothing is uploaded that can't be sent.
+    if (conversation.id && (await chatContactAllowed(conversation.id)) === false) {
+      Alert.alert(messagingStrings.attachmentsLockedTitle, describeChatContactBlock(['attachment']))
+      return
+    }
     const uploaded = await pickAttachment()
     if (!uploaded || uploaded.length === 0) return
     // Stage it in the composer rather than firing it off immediately, so a
@@ -252,7 +261,7 @@ export function ChatDetailScreen({
     sendInFlight.current = true
     const isCurrentSend = captureSendScope()
     try {
-      if (!await confirmSend(textToSend) || !isCurrentSend()) return
+      if (!await confirmSend(textToSend, { hasAttachment: !!mediaUrl }) || !isCurrentSend()) return
       setInputText('')
       setPendingAttachment(null)
       setReplyingTo(null)
@@ -272,7 +281,7 @@ export function ChatDetailScreen({
 
   const handleInsertEmoji = useCallback((emoji: string) => {
     setInputText(prev => prev + emoji)
-  }, [])
+  }, [setInputText])
 
   // Focusing the composer means "I want to write" -- bring the thread back to
   // the newest message (offset 0 in the inverted list) if the viewer had

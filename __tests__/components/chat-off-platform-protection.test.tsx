@@ -3,6 +3,7 @@ import { act, fireEvent, render } from '@testing-library/react-native';
 import * as RN from 'react-native';
 import type { Message } from '../../lib/types';
 import { trustSafetyStrings } from '../../lib/strings/trust-safety';
+import { clearAllMessageDrafts } from '../../hooks/useMessageDraft';
 
 const mockSend = jest.fn();
 const mockPick = jest.fn();
@@ -26,6 +27,8 @@ jest.mock('../../hooks/use-attachment-upload', () => ({
   useAttachmentUpload: () => ({ pickAttachment: mockPick, isPicking: false, isUploading: false }),
 }));
 jest.mock('../../lib/services/blocking-service', () => ({ blockingService: {} }));
+// The server can't be asked here, so contact details get the advisory warning.
+jest.mock('../../lib/services/chat-contact-service', () => ({ chatContactAllowed: jest.fn(async () => 'unknown') }));
 jest.mock('../../lib/services/supabase-messaging', () => ({ generateInitials: () => 'AB' }));
 jest.mock('../../lib/haptic-feedback', () => ({ useHapticFeedback: () => ({ triggerHaptic: jest.fn() }) }));
 jest.mock('../../components/ui/keyboard-avoiding', () => ({
@@ -76,12 +79,42 @@ beforeAll(() => {
 beforeEach(() => {
   jest.useFakeTimers();
   jest.clearAllMocks();
+  // Each test opens the same chat as the same user; start every one with an
+  // empty composer rather than the draft the previous test left behind.
+  clearAllMessageDrafts();
   global.requestAnimationFrame = jest.fn(callback => { callback(0); return 0; });
   mockMessages = [original];
   mockSend.mockResolvedValue(true);
   mockPick.mockResolvedValue([attachment]);
 });
 afterEach(() => jest.useRealTimers());
+
+describe.each([
+  ['primary', ChatDetailScreen],
+  ['full', FullChatDetailScreen],
+] as const)('%s chat before money is held (20261219120000)', (_name, Screen) => {
+  const { chatContactAllowed } = jest.requireMock('../../lib/services/chat-contact-service');
+
+  it('explains before picking a photo and uploads nothing', async () => {
+    chatContactAllowed.mockResolvedValueOnce(false);
+    const ui = render(<Screen conversation={conversation} />);
+    await act(async () => { fireEvent.press(ui.getByLabelText('Add attachment')); });
+    expect(mockPick).not.toHaveBeenCalled();
+    const [title, message] = (RN.Alert.alert as jest.Mock).mock.calls[0];
+    expect(title).toBe('Photos and files can’t be sent yet');
+    expect(message).toMatch(/^Remove the photo or file to send this\./);
+    expect(ui.queryByText('photo.jpg')).toBeNull();
+  });
+
+  it('opens the picker once money is held', async () => {
+    chatContactAllowed.mockResolvedValueOnce(true);
+    const ui = render(<Screen conversation={conversation} />);
+    await act(async () => { fireEvent.press(ui.getByLabelText('Add attachment')); });
+    expect(mockPick).toHaveBeenCalledTimes(1);
+    expect(ui.getByText('photo.jpg')).toBeTruthy();
+    expect(RN.Alert.alert).not.toHaveBeenCalled();
+  });
+});
 
 describe.each([
   ['primary', ChatDetailScreen],
@@ -94,7 +127,8 @@ describe.each([
     await act(async () => { fireEvent.press(ui.getByLabelText('Add attachment')); });
     fireEvent.changeText(ui.getByLabelText('Message input field'), 'Pay me via Venmo @hunter');
     expect(ui.getByText(trustSafetyStrings.paymentRequest)).toBeTruthy();
-    fireEvent.press(ui.getByLabelText('Send message'));
+    // A staged photo makes the send ask the server first (20261219120000).
+    await act(async () => { fireEvent.press(ui.getByLabelText('Send message')); });
     expect(mockSend).not.toHaveBeenCalled();
     expect(RN.Alert.alert).toHaveBeenCalledTimes(1);
     await act(async () => { (RN.Alert.alert as jest.Mock).mock.calls[0][2][0].onPress(); });
@@ -103,7 +137,7 @@ describe.each([
     expect(ui.getByLabelText('Cancel reply')).toBeTruthy();
     expect(mockSend).not.toHaveBeenCalled();
 
-    fireEvent.press(ui.getByLabelText('Send message'));
+    await act(async () => { fireEvent.press(ui.getByLabelText('Send message')); });
     await act(async () => { (RN.Alert.alert as jest.Mock).mock.calls[1][2][1].onPress(); });
     expect(mockSend).toHaveBeenCalledTimes(1);
     expect(mockSend).toHaveBeenCalledWith('Pay me via Venmo @hunter', attachment.remoteUri, original.id);
@@ -148,7 +182,7 @@ describe.each([
     const ui = render(<Screen conversation={conversation} />);
     await act(async () => { fireEvent.press(ui.getByLabelText('Add attachment')); });
     fireEvent.changeText(ui.getByLabelText('Message input field'), 'Text me');
-    fireEvent.press(ui.getByLabelText('Send message'));
+    await act(async () => { fireEvent.press(ui.getByLabelText('Send message')); });
     await act(async () => { (RN.Alert.alert as jest.Mock).mock.calls[0][2][1].onPress(); });
     expect(ui.getByLabelText('Message input field').props.value).toBe('Text me');
     expect(ui.getByText('photo.jpg')).toBeTruthy();
@@ -177,11 +211,15 @@ describe('alternate sticky composer', () => {
     fireEvent.changeText(input, 'Email me at worker@example.com');
     fireEvent.press(ui.getByText('Email me at worker@example.com'));
     expect(ui.getByText(trustSafetyStrings.contactRequest)).toBeTruthy();
-    fireEvent.press(ui.getAllByLabelText('Send message', { includeHiddenElements: true }).slice(-1)[0]);
+    await act(async () => {
+      fireEvent.press(ui.getAllByLabelText('Send message', { includeHiddenElements: true }).slice(-1)[0]);
+    });
     expect(mockSend).not.toHaveBeenCalled();
     await act(async () => { (RN.Alert.alert as jest.Mock).mock.calls[0][2][0].onPress(); });
     expect(ui.getByLabelText('Message input field').props.value).toBe('Email me at worker@example.com');
-    fireEvent.press(ui.getAllByLabelText('Send message', { includeHiddenElements: true }).slice(-1)[0]);
+    await act(async () => {
+      fireEvent.press(ui.getAllByLabelText('Send message', { includeHiddenElements: true }).slice(-1)[0]);
+    });
     await act(async () => { (RN.Alert.alert as jest.Mock).mock.calls[1][2][1].onPress(); });
     expect(mockSend).toHaveBeenCalledTimes(1);
     expect(mockSend).toHaveBeenCalledWith('Email me at worker@example.com');
