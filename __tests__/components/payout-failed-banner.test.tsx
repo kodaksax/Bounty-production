@@ -100,6 +100,18 @@ describe('PayoutFailedBanner', () => {
       ).toBeTruthy();
     });
 
+    it('says the money is back and to withdraw again for insufficient_funds', () => {
+      setupWallet({ payoutFailed: true, payoutFailureCode: 'insufficient_funds' });
+      const { getByText, queryByText } = render(<PayoutFailedBanner />);
+      expect(
+        getByText(
+          "The payout didn't go through, so the money is back in your balance. Check your bank details, then withdraw again."
+        )
+      ).toBeTruthy();
+      // Nothing retries a failed payout, so never promise that it will.
+      expect(queryByText(/resolve automatically/i)).toBeNull();
+    });
+
     it('shows a generic code message for an unknown failure code', () => {
       setupWallet({ payoutFailed: true, payoutFailureCode: 'some_exotic_code' });
       const { getByText } = render(<PayoutFailedBanner />);
@@ -136,6 +148,12 @@ describe('PayoutFailedBanner', () => {
       await waitFor(() => {
         expect(openUrlInBrowser).toHaveBeenCalledWith('https://stripe.com/update');
       });
+      // Stripe rejects `account_update` account links for Express accounts, so
+      // this must be the dashboard login link.
+      expect((global.fetch as jest.Mock).mock.calls.map(([url]) => url)).toEqual([
+        'https://api.example.com/connect/login-link',
+        'https://api.example.com/connect/verify-onboarding',
+      ]);
       expect(mockRefreshFromApi).toHaveBeenCalledWith('test-token');
     });
 
@@ -155,12 +173,12 @@ describe('PayoutFailedBanner', () => {
       await waitFor(() => {
         expect(queryByText('Browser unavailable')).toBeTruthy();
       });
-      // fetch should only have been called once (create-account-link), not twice
+      // fetch should only have been called once (login-link), not twice
       expect((global.fetch as jest.Mock).mock.calls.length).toBe(1);
       expect(mockRefreshFromApi).not.toHaveBeenCalled();
     });
 
-    it('shows a server error message when create-account-link fails', async () => {
+    it('shows a server error message when login-link fails', async () => {
       setupWallet();
       setupFetch([
         { ok: false, json: () => Promise.resolve({ error: 'No connected account found' }) },
