@@ -46,6 +46,7 @@ import { useHunterHelp } from '../../../../components/hunter/use-hunter-help';
 import { useAuthContext } from '../../../../hooks/use-auth-context';
 import { useBountyLifecycle } from '../../../../hooks/useBountyLifecycle';
 import { usePayingSlow } from '../../../../hooks/usePayingSlow';
+import { useRefreshOnFocus } from '../../../../hooks/useRefreshOnFocus';
 import { FOCUS_POLICY } from '../../../../lib/constants/focus-policy';
 import { lastPersonMessageAt, resolveHiredPhase } from '../../../../lib/utils/hired-phase';
 import { useJobConversation, useJobProblemRecords } from '../../../../hooks/useJobWorkspaceData';
@@ -102,6 +103,7 @@ export default function HunterWorkInProgressScreen() {
   // what this screen says; the loaders below still guard who may see it.
   const { session } = useAuthContext();
   const lifecycle = useBountyLifecycle(routeBountyId, session?.user?.id ?? currentUserId ?? null);
+  useRefreshOnFocus(lifecycle.refresh);
   // "Add details" can change the job after hiring; the lifecycle hears about it.
   const bounty = React.useMemo(
     () => withLiveDetails(loadedBounty, lifecycle.bounty),

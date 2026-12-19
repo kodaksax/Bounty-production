@@ -8,6 +8,7 @@ import { Linking, Text, TouchableOpacity, View } from 'react-native';
 import { useAppTheme } from '../../../hooks/use-app-theme';
 import type { AdminBountyCase, CaseCancellation, CaseSubmission } from '../../../lib/admin/bountyCaseClient';
 import { ROUTES } from '../../../lib/routes';
+import { mediaLink } from '../../../lib/services/private-media';
 import { AdminBadge, AdminLinkRow, AdminPanel, AdminSection, formatDateTime, formatMoney, shortId } from '../AdminUI';
 import { CouldntCheck, EmptyNote, SmallLabel } from './CaseParts';
 
@@ -97,7 +98,9 @@ function SubmissionCard({ s }: { s: CaseSubmission }) {
   const openProof = useCallback(async (url?: string) => {
     if (!url) return;
     try {
-      if (await Linking.canOpenURL(url)) await Linking.openURL(url);
+      // Proof is private: ask for a link that opens now (the stored one lasts a week).
+      const link = await mediaLink(url).catch(() => url);
+      if (await Linking.canOpenURL(link)) await Linking.openURL(link);
     } catch {
       /* An unopenable proof address is not worth interrupting the operator over. */
     }

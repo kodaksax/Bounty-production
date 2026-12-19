@@ -23,7 +23,7 @@
  */
 import { MaterialIcons } from '@expo/vector-icons';
 import { saveStructuredBountyEdit } from '../../../lib/services/bounty-requirements-service';
-import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useMemo, useState } from 'react';
 import { Alert, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -61,11 +61,13 @@ import { PushTransition } from '../../../components/ui/slide-in-screen';
 import { PosterReviewModal } from '../../../components/poster-review-modal';
 import { ScreenLoader } from '../../../components/ui/screen-loader';
 import { useAuthContext } from '../../../hooks/use-auth-context';
+import { repostBounty } from '../../../components/poster/repost-bounty';
 import { useApplicationDecisionVisit } from '../../../hooks/useApplicationDecisionVisit';
 import { useAcceptFunding } from '../../../hooks/useAcceptFunding';
 import { useAcceptRequest } from '../../../hooks/useAcceptRequest';
 import { formatExactAddress, useBountyExactLocation } from '../../../hooks/useBountyExactLocation';
 import { useBountyLifecycle } from '../../../hooks/useBountyLifecycle';
+import { useRefreshOnFocus } from '../../../hooks/useRefreshOnFocus';
 import { useShownPerson } from '../../../hooks/useShownPerson';
 import { useClosedOffers, useHireTime, useJobConversation, usePendingApplicants } from '../../../hooks/useJobWorkspaceData';
 import { useHireBanner } from '../../../hooks/useHireBanner';
@@ -395,21 +397,8 @@ export default function BountyDashboard() {
   }, [reloadAll]);
 
   // Coming back from a chat, the dispute screen or support: re-read quietly so
-  // the page doesn't keep showing the state it had when the poster left. The
-  // first focus is the initial load. Read through a ref so a new `refresh`
-  // identity (auth restoring) doesn't count as a focus.
-  const hasFocusedOnceRef = React.useRef(false);
-  const reloadRef = React.useRef(reloadAll);
-  reloadRef.current = reloadAll;
-  useFocusEffect(
-    useCallback(() => {
-      if (!hasFocusedOnceRef.current) {
-        hasFocusedOnceRef.current = true;
-        return;
-      }
-      void reloadRef.current();
-    }, [])
-  );
+  // the page doesn't keep showing the state it had when the poster left.
+  useRefreshOnFocus(reloadAll);
 
   const goBack = useCallback(() => {
     if (router.canGoBack()) router.back();
@@ -836,6 +825,11 @@ export default function BountyDashboard() {
           return;
         case 'repost':
           router.push(POST_BOUNTY_ROUTE as never);
+          return;
+        case 'repost_this':
+          await repostBounty(currentUserId ?? undefined, bounty, {
+            openComposer: () => router.push(POST_BOUNTY_ROUTE as never),
+          });
           return;
       }
     },

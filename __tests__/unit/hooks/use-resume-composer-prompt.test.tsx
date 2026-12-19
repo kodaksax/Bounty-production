@@ -57,7 +57,9 @@ function promptEvents() {
   return trackEvent.mock.calls.filter(c => c[0] === 'post_resume_prompt').map(c => c[1]);
 }
 
-async function seedAbandonedDraft(title = 'Mount my TV') {
+// Two words and no details: still a word short on step 1, so the prompt
+// reopens Task.
+async function seedAbandonedDraft(title = 'TV mount') {
   mockStore.set(`bounty-draft-v1:${USER}`, JSON.stringify({ title }));
   await markDraftAbandoned(USER);
 }
@@ -85,7 +87,7 @@ describe('useResumeComposerPrompt', () => {
     await seedAbandonedDraft();
     const { result } = renderHook(() => useResumeComposerPrompt(USER, 'bounty'));
 
-    await waitFor(() => expect(result.current.draftTitle).toBe('Mount my TV'));
+    await waitFor(() => expect(result.current.draftTitle).toBe('TV mount'));
     expect(promptEvents()).toEqual([
       { surface: 'app_open', action: 'shown', to_step: 1, to_step_name: 'Task' },
     ]);
@@ -166,7 +168,7 @@ describe('useResumeComposerPrompt', () => {
     act(() => appStateListener?.('background'));
     now.mockReturnValue(1_000_000 + 3 * SESSION_GAP_MS);
     act(() => appStateListener?.('active'));
-    await waitFor(() => expect(result.current.draftTitle).toBe('Mount my TV'));
+    await waitFor(() => expect(result.current.draftTitle).toBe('TV mount'));
     now.mockRestore();
   });
 });

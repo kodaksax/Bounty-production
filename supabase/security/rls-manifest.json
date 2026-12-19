@@ -300,7 +300,12 @@
     },
     "messages": {
       "commands": ["INSERT", "UPDATE", "DELETE"],
-      "required_triggers": ["trg_messages_guard_event_cards"]
+      "required_triggers": ["trg_messages_guard_event_cards"],
+      "forbid_grants": {
+        "anon": ["INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"],
+        "authenticated": ["UPDATE", "TRUNCATE", "REFERENCES", "TRIGGER"]
+      },
+      "column_grants": {}
     },
     "bounties": {
       "policies": [
@@ -497,6 +502,50 @@
         ]
       }
     },
+    "conversations": {
+      "commands": ["INSERT", "UPDATE", "DELETE"],
+      "policies": [
+        {
+          "policyname": "Participants can update conversations",
+          "cmd": "UPDATE",
+          "permissive": "PERMISSIVE",
+          "roles": ["authenticated"],
+          "qual": "(id IN ( SELECT my_conversation_ids() AS my_conversation_ids))",
+          "with_check": "(id IN ( SELECT my_conversation_ids() AS my_conversation_ids))"
+        }
+      ],
+      "forbid_grants": {
+        "anon": ["INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"],
+        "authenticated": ["INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"]
+      },
+      "column_grants": {
+        "authenticated": {
+          "UPDATE": ["last_message", "last_message_at", "updated_at"]
+        }
+      }
+    },
+    "conversation_participants": {
+      "commands": ["INSERT", "UPDATE", "DELETE"],
+      "policies": [
+        {
+          "policyname": "Users can update their own participant record",
+          "cmd": "UPDATE",
+          "permissive": "PERMISSIVE",
+          "roles": ["authenticated"],
+          "qual": "(user_id = ( SELECT auth.uid() AS uid))",
+          "with_check": "(user_id = ( SELECT auth.uid() AS uid))"
+        }
+      ],
+      "forbid_grants": {
+        "anon": ["INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"],
+        "authenticated": ["INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"]
+      },
+      "column_grants": {
+        "authenticated": {
+          "UPDATE": ["deleted_at", "last_read_at", "left_at", "muted", "updated_at"]
+        }
+      }
+    },
     "bounty_cancellations": {
       "commands": [
         "UPDATE"
@@ -575,7 +624,34 @@
       }
     }
   },
+  "storage": {
+    "_comment": [
+      "File storage. buckets: expected visibility (optional: not on every environment).",
+      "restricted_buckets: reading object rows is how a bucket is listed, also a public one, so every SELECT policy that reaches one of these must carry a named condition (STORAGE_CONDITIONS in rules.js)."
+    ],
+    "buckets": {
+      "bounty-attachments": { "public": true },
+      "attachments": { "public": true, "optional": true },
+      "private-media": { "public": false },
+      "feedback-screenshots": { "public": false },
+      "verification-docs": { "public": false },
+      "portfolio_pictures": { "public": true },
+      "Profilepictures": { "public": true, "optional": true },
+      "profiles": { "public": true },
+      "share-pages": { "public": true, "optional": true }
+    },
+    "restricted_buckets": {
+      "bounty-attachments": ["uploader"],
+      "attachments": ["uploader"],
+      "private-media": ["private_media"],
+      "feedback-screenshots": ["own_folder", "admin"],
+      "verification-docs": ["own_folder"]
+    }
+  },
   "functions": [
+    { "signature": "can_read_private_media(text)", "forbid_execute": ["anon", "PUBLIC"], "require_execute": ["authenticated"] },
+    { "signature": "can_upload_private_media(text)", "forbid_execute": ["anon", "PUBLIC"], "require_execute": ["authenticated"] },
+    { "signature": "fn_private_media_parts(text)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "fn_evaluate_release_hold(uuid,uuid,uuid,numeric,timestamp with time zone,text)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "fn_approve_release_review(uuid,uuid,uuid,text[])", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "fn_finish_reviewed_release(uuid)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
@@ -596,7 +672,9 @@
     { "signature": "apply_deposit(uuid,numeric,text,jsonb)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "apply_escrow(uuid,uuid,numeric,text,jsonb)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "fn_claim_stripe_funding(uuid,uuid,integer)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "fn_account_deletion_blockers(uuid)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "fn_bounty_has_card_payment(uuid)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "fn_money_held_on_closed_jobs(interval)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "apply_release_tx(uuid,uuid,numeric)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "apply_refund_tx(uuid,uuid,numeric)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "apply_refund(uuid,numeric,text,text,text,jsonb)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
@@ -630,6 +708,11 @@
     { "signature": "fn_bounty_reward_block_reason(uuid,numeric,boolean)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "fn_bounty_funding_taken(uuid,integer)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "fn_bounties_guard_reward_change()", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "fn_chat_contact_allowed(uuid,uuid)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "fn_chat_contact_info_kinds(text)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "fn_chat_link_present(text)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "fn_messages_contact_before_escrow()", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "rpc_chat_contact_allowed(uuid)", "forbid_execute": ["anon", "PUBLIC"] },
     { "signature": "rpc_bounty_reward_status(uuid)", "forbid_execute": ["anon", "PUBLIC"] },
     { "signature": "rpc_set_bounty_reward(uuid,numeric,numeric)", "forbid_execute": ["anon", "PUBLIC"] },
     { "signature": "reserve_withdrawal_attempt(uuid,text,text,integer,integer,integer,integer,integer,integer,integer,integer,integer)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
@@ -752,6 +835,13 @@
     },
     {
       "signature": "fn_backfill_bounty_location_privacy(boolean)",
+      "forbid_execute": [
+        "anon",
+        "authenticated",
+        "PUBLIC"
+      ]
+    },
+    {
       "signature": "admin_revert_legacy_rating_verification()",
       "forbid_execute": [
         "anon",
@@ -965,7 +1055,6 @@
       "multi_permissive:risk_assessments:SELECT",
       "multi_permissive:risk_communications:SELECT",
       "multi_permissive:wallet_transactions:SELECT",
-      "self_only_update:messages:Users can update their own messages",
       "self_only_update:remediation_workflows:Users can update their own remediation workflows",
       "self_only_update:user_activation_moments:Users can update own moment state"
     ],
@@ -1012,12 +1101,6 @@
       "dangerous_grant:completion_ready:authenticated:REFERENCES",
       "dangerous_grant:completion_ready:authenticated:TRIGGER",
       "dangerous_grant:completion_ready:authenticated:TRUNCATE",
-      "dangerous_grant:conversation_participants:authenticated:REFERENCES",
-      "dangerous_grant:conversation_participants:authenticated:TRIGGER",
-      "dangerous_grant:conversation_participants:authenticated:TRUNCATE",
-      "dangerous_grant:conversations:authenticated:REFERENCES",
-      "dangerous_grant:conversations:authenticated:TRIGGER",
-      "dangerous_grant:conversations:authenticated:TRUNCATE",
       "dangerous_grant:dispute_appeals:authenticated:REFERENCES",
       "dangerous_grant:dispute_appeals:authenticated:TRIGGER",
       "dangerous_grant:dispute_appeals:authenticated:TRUNCATE",
@@ -1051,9 +1134,6 @@
       "dangerous_grant:hunter_service_areas:authenticated:REFERENCES",
       "dangerous_grant:hunter_service_areas:authenticated:TRIGGER",
       "dangerous_grant:hunter_service_areas:authenticated:TRUNCATE",
-      "dangerous_grant:messages:authenticated:REFERENCES",
-      "dangerous_grant:messages:authenticated:TRIGGER",
-      "dangerous_grant:messages:authenticated:TRUNCATE",
       "dangerous_grant:moderation_actions:authenticated:REFERENCES",
       "dangerous_grant:moderation_actions:authenticated:TRIGGER",
       "dangerous_grant:moderation_actions:authenticated:TRUNCATE",
@@ -1226,7 +1306,6 @@
       "multi_permissive:risk_assessments:SELECT",
       "multi_permissive:risk_communications:SELECT",
       "multi_permissive:wallet_transactions:SELECT",
-      "self_only_update:messages:Users can update their own messages",
       "self_only_update:remediation_workflows:Users can update their own remediation workflows",
       "self_only_update:user_activation_moments:Users can update own moment state"
     ]
