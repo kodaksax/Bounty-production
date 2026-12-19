@@ -45,6 +45,7 @@ import {
     type Health,
     type Severity,
 } from './reconciliation-logic.ts';
+import { findStrandedMoney } from './stranded-money.ts';
 
 // @ts-ignore: Deno global is not present in the Node typecheck environment.
 declare const Deno: { env: { get(key: string): string | undefined } };
@@ -1318,14 +1319,25 @@ serve(async (req: Request) => {
       console.error('[reconciliation] v3 pass threw (non-fatal)', v3PassErr);
     }
 
+    // Jobs, not withdrawals: card releases Stripe finished and never told us
+    // about, refunds nobody recorded, and money left on a finished job. Each
+    // part reports its own failure, so this never takes down the run.
+    const stranded = await findStrandedMoney(supabase, stripe);
+    findings.push(...stranded.findings);
+    safeRepairs += stranded.confirmed;
+    for (const f of stranded.findings) alert(f.severity, f.findingType, f.details);
+
     const deltaCents = totalStripeAmountCents - totalLedgerAmountCents;
-    const comparedItems = payoutsCompared + transfersCompared + ledgerCompared + v3Compared;
+    const comparedItems = payoutsCompared + transfersCompared + ledgerCompared + v3Compared + stranded.compared;
     const criticalFindings = findings.filter(f => f.severity === 'CRITICAL').length;
     const health = computeHealth({
       mismatched,
       orphanStripe,
       orphanLedger,
-      stalePending,
+      // YELLOW is "something needs a human eventually", which money on a
+      // finished job is. Not added to the report's stale_pending column: that
+      // one counts withdrawals.
+      stalePending: stalePending + stranded.waiting,
       deltaCents,
       criticalFindings,
     });
@@ -1374,7 +1386,8 @@ serve(async (req: Request) => {
             severity: f.severity.toLowerCase(),
             user_id: f.userId,
             details: f.details,
-            auto_repaired: f.findingType === 'ledger_status_repaired',
+            auto_repaired:
+              f.findingType === 'ledger_status_repaired' || f.findingType === 'card_release_confirmed_from_stripe',
           })),
         }
       );

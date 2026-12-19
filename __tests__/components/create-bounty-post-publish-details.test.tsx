@@ -156,6 +156,14 @@ jest.mock('app/screens/CreateBounty/quick/PostCelebration', () => ({
   },
 }));
 
+const mockShouldAsk = jest.fn();
+const mockRecordSurface = jest.fn();
+jest.mock('lib/onboarding/acquisition-question', () => ({
+  shouldAskAcquisition: (...a: unknown[]) => mockShouldAsk(...a),
+  recordAcquisitionSurface: (...a: unknown[]) => mockRecordSurface(...a),
+  saveAcquisitionSelfReport: jest.fn(),
+}));
+
 const mockNotifyBountyPublished = jest.fn();
 jest.mock('lib/moments/publishSignal', () => ({
   notifyBountyPublished: (...a: unknown[]) => mockNotifyBountyPublished(...a),
@@ -166,6 +174,7 @@ jest.mock('app/screens/CreateBounty/quick/StepPostPublish', () => ({
     return (
       <View>
         <Text>StepPostPublish</Text>
+        <Text>{`heard-about:${props.acquisitionQuestion?.status}`}</Text>
         {/* Renders the summary the poster actually sees, so a save that
             didn't land can't masquerade as one that did. */}
         <Text accessibilityLabel="summary-photos">
@@ -296,6 +305,7 @@ async function publishThenReachConfirmation() {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockShouldAsk.mockResolvedValue(false);
   mockedService.createBounty.mockResolvedValue({
     bounty: { id: 'bounty-1' } as any,
     created: true,
@@ -402,7 +412,7 @@ describe('post-publish detail saves', () => {
 
   // SBA-03: step 1 now requires "What exactly, and when?". The optional
   // details screen must not strip it from the live bounty afterwards.
-  it('refuses to shorten step-1 details below 20 characters', async () => {
+  it('refuses to shorten step-1 details below 10 characters', async () => {
     const original = mockDraft.description;
     mockDraft.description = 'One 30-minute walk for a friendly lab, Saturday morning';
     try {
@@ -414,7 +424,7 @@ describe('post-publish detail saves', () => {
       });
 
       expect(mockedService.updateBountyDetails).not.toHaveBeenCalled();
-      expect(screen.getByText('Keep at least 20 characters about what needs doing, and when.')).toBeTruthy();
+      expect(screen.getByText('Keep at least 10 characters about what needs doing, and when.')).toBeTruthy();
       expect(screen.getByText('StepPhotos')).toBeTruthy();
     } finally {
       mockDraft.description = original;
@@ -455,5 +465,28 @@ describe('the moment of publishing', () => {
     } finally {
       Object.assign(mockDraft, original);
     }
+  });
+});
+
+describe('the second chance at "How did you hear about Bounty?"', () => {
+  it('waits for the celebration, then stays up across a detail edit', async () => {
+    mockShouldAsk.mockResolvedValue(true);
+    await publishThenReachConfirmation();
+    // The confirmation is mounted underneath the celebration by now.
+    expect(mockShouldAsk).not.toHaveBeenCalled();
+
+    await act(async () => {
+      fireEvent.press(screen.getByLabelText('stub-celebration-done'));
+    });
+    expect(mockShouldAsk.mock.calls).toEqual([['poster-1', 'first_post']]);
+    expect(screen.getByText('heard-about:ask')).toBeTruthy();
+
+    fireEvent.press(screen.getByLabelText('stub-add-photos'));
+    expect(screen.queryByText('StepPostPublish')).toBeNull();
+    await act(async () => {
+      fireEvent.press(screen.getByLabelText('stub-photos-continue'));
+    });
+    expect(screen.getByText('heard-about:ask')).toBeTruthy();
+    expect(mockRecordSurface.mock.calls).toEqual([['poster-1', 'first_post', 'shown']]);
   });
 });

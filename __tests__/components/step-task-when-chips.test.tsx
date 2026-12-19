@@ -95,10 +95,49 @@ afterEach(() => {
   jest.useRealTimers();
 });
 
-describe('"When do you need it?" chips', () => {
-  it('"Take trash to dump" + Tomorrow turns Next on, with the caret at the end of the sentence', () => {
-    const { getByLabelText, getByTestId, focused, selections } = renderStep({ initial: { title: TITLE } });
+// 2026-12-16: a poster tapped "Any day this week" before writing a title, which
+// wrote "Any day this week." (18 letters) as the details, then typed her job
+// into the title box. The details stayed at 18, so Next stayed off under the
+// old 20-letter floor however much she typed. 10 letters lets it through.
+describe('a time chip tapped before the title', () => {
+  it('"Any day this week" first, then a typed title: Next turns on', () => {
+    const { getByLabelText, getByTestId } = renderStep();
+    fireEvent.press(getByTestId('step-task-when-this_week'));
+    expect(getByLabelText(DETAIL_LABEL).props.value).toBe('Any day this week.');
+
+    fireEvent.changeText(getByLabelText('What do you need done?'), 'Take my trash to the curb');
+
+    expect(getByLabelText(DETAIL_LABEL).props.value).toBe('Take my trash to the curb, any day this week.');
+    expect(nextDisabled(getByLabelText)).toBe(false);
+  });
+
+  it('"Today" first, then a typed title: the details follow the title and Next turns on', () => {
+    const { getByLabelText, getByTestId } = renderStep();
+    fireEvent.press(getByTestId('step-task-when-today'));
+    expect(getByLabelText(DETAIL_LABEL).props.value).toBe('Today.');
     expect(nextDisabled(getByLabelText)).toBe(true);
+
+    fireEvent.changeText(getByLabelText('What do you need done?'), 'Take my trash out');
+
+    expect(getByLabelText(DETAIL_LABEL).props.value).toBe('Take my trash out, today.');
+    expect(latestDraft.whenChipId).toBe('today');
+    expect(nextDisabled(getByLabelText)).toBe(false);
+  });
+
+  it('details the poster edited after the chip stay as written when the title changes', () => {
+    const { getByLabelText, getByTestId } = renderStep();
+    fireEvent.press(getByTestId('step-task-when-today'));
+    fireEvent.changeText(getByLabelText(DETAIL_LABEL), 'Today. Two bags by the door');
+    fireEvent.changeText(getByLabelText('What do you need done?'), 'Take my trash out');
+    expect(getByLabelText(DETAIL_LABEL).props.value).toBe('Today. Two bags by the door');
+  });
+});
+
+describe('"When do you need it?" chips', () => {
+  it('"Take trash to dump" + Tomorrow writes the sentence, with the caret at the end of it', () => {
+    const { getByLabelText, getByTestId, focused, selections } = renderStep({ initial: { title: TITLE } });
+    // Four words of title: Next is already on; the chip answers "when".
+    expect(nextDisabled(getByLabelText)).toBe(false);
 
     fireEvent.press(getByTestId('step-task-when-tomorrow'));
     act(() => {
@@ -132,13 +171,13 @@ describe('"When do you need it?" chips', () => {
     expect(focused).toEqual([DETAIL_LABEL]);
   });
 
-  it('a 3-letter answer still blocks Next, with or without a time', () => {
-    const { getByLabelText, getByTestId } = renderStep({ initial: { title: TITLE, description: 'abc' } });
+  it("a chip's words don't make up the 3: two words plus a time still block Next", () => {
+    const { getByLabelText, getByTestId } = renderStep({ initial: { title: 'Trash', description: 'a' } });
     expect(nextDisabled(getByLabelText)).toBe(true);
     fireEvent.press(getByTestId('step-task-when-today'));
-    expect(getByLabelText(DETAIL_LABEL).props.value).toBe('abc, today.');
+    expect(getByLabelText(DETAIL_LABEL).props.value).toBe('a, today.');
     expect(nextDisabled(getByLabelText)).toBe(true);
-    expect(getByTestId('step-task-hint')).toHaveTextContent('9 more letters');
+    expect(getByTestId('step-task-hint')).toHaveTextContent('1 more word');
   });
 
   it('reports the chip and the details length, never the text', () => {

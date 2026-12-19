@@ -75,6 +75,39 @@ export async function readBountyDraftInProgress(userId?: string): Promise<Bounty
 }
 
 /**
+ * Starts the composer's draft from a whole earlier bounty ("Repost this
+ * bounty" on a finished job's summary), and hands it to any composer already
+ * mounted. Same rule as seedBountyDraftTitle: never overwrites an unfinished
+ * post unless `replaceExisting` is set after the poster chose Replace.
+ */
+export async function seedBountyDraft(
+  userId: string | undefined,
+  fields: Partial<BountyDraft> & { title: string },
+  { replaceExisting = false }: { replaceExisting?: boolean } = {}
+): Promise<BountyDraft | null> {
+  const draftKey = getDraftKey(userId);
+  let existing: BountyDraft | null = null;
+  try {
+    const saved = await storage.getItem(draftKey);
+    existing = saved ? (JSON.parse(saved) as BountyDraft) : null;
+  } catch {
+    existing = null;
+  }
+  const inProgress = isBountyDraftInProgress(existing);
+  if (inProgress && !replaceExisting) return null;
+
+  const next: BountyDraft = { ...defaultDraft, ...fields };
+  await storage.setItem(draftKey, JSON.stringify(next));
+  notifyDraftPresence(draftKey, isBountyDraftInProgress(next));
+  draftWriteListeners.forEach((listener) => listener(draftKey, next));
+  if (userId) {
+    if (inProgress) await clearDraftAbandoned(userId);
+    scheduleDraftReminderSoon(userId, next);
+  }
+  return next;
+}
+
+/**
  * Starts the composer's draft from a title chosen outside it (Search's "Post
  * this"), and hands the result to any composer already mounted.
  *
