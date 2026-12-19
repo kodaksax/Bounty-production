@@ -29,6 +29,7 @@ import { normalizeError, type AppError } from '../../../../lib/utils/app-error';
 import { presentError } from '../../../../lib/utils/present-error';
 import { getCurrentUserId } from '../../../../lib/utils/data-utils';
 import { formatPublicLocation } from '../../../../lib/utils/public-location';
+import { describeJobWhen } from '../../../../lib/utils/job-when';
 import { formatExactAddress, useBountyExactLocation } from '../../../../hooks/useBountyExactLocation';
 import { TrustSafetyNotice } from '../../../../components/ui/trust-safety-notice';
 import { getApplicationSafetyMessage } from '../../../../lib/utils/bounty-lifecycle';
@@ -40,6 +41,7 @@ import type { AppTheme } from '../../../../lib/themes/types';
 import { withAlpha } from '../../../../lib/utils';
 import { showToast } from '../../../../lib/toast';
 import { HunterStageScreen } from '../../../../components/hunter/hunter-stage-view';
+import { JobAddress } from '../../../../components/hunter/job-address';
 import { useHunterHelp } from '../../../../components/hunter/use-hunter-help';
 import { useAuthContext } from '../../../../hooks/use-auth-context';
 import { useBountyLifecycle } from '../../../../hooks/useBountyLifecycle';
@@ -114,8 +116,9 @@ export default function HunterWorkInProgressScreen() {
     !!bounty && !!currentUserId && String(bounty.accepted_by ?? '') === String(currentUserId),
     lifecycle.bounty?.updated_at
   );
-  const locationText =
-    formatExactAddress(exactLocation) || (bounty ? formatPublicLocation(bounty) : null);
+  const exactAddress = formatExactAddress(exactLocation);
+  const publicLocation = bounty ? formatPublicLocation(bounty) : null;
+  const jobWhen = describeJobWhen(bounty);
   const worksBothSides = useWorksBothSides(currentUserId);
   const jobConversation = useJobConversation({
     viewerId: currentUserId,
@@ -533,20 +536,22 @@ export default function HunterWorkInProgressScreen() {
         bounty, viewerId: currentUserId, requestStatus: request.status,
       })} />
 
-      {/* Where, and the poster's own timing notes. */}
+      {/* Where and when: what the helper needs to get there. */}
       <View style={styles.infoRow}>
-        {locationText && (
+        {exactAddress ? (
+          <JobAddress address={exactAddress} street={exactLocation?.location} />
+        ) : publicLocation ? (
           <View style={styles.infoItem}>
-            <MaterialIcons name="location-on" size={16} color={theme.primaryLight} />
-            <Text style={styles.infoText}>{locationText}</Text>
+            <MaterialIcons name="location-on" size={20} color={theme.poster.gt} />
+            <Text style={styles.infoText}>{publicLocation}</Text>
           </View>
-        )}
-        {bounty.timeline && (
-          <View style={styles.infoItem}>
-            <MaterialIcons name="schedule" size={16} color={theme.primaryLight} />
-            <Text style={styles.infoText}>{bounty.timeline}</Text>
+        ) : null}
+        {jobWhen ? (
+          <View style={styles.infoItem} accessible accessibilityLabel={`When: ${jobWhen}`} testID="work-when">
+            <MaterialIcons name="schedule" size={20} color={theme.poster.gt} />
+            <Text style={styles.infoText}>{jobWhen}</Text>
           </View>
-        )}
+        ) : null}
       </View>
 
       {/* DESIGN-GAP: H.7 in the handoff has no quick message or progress update;
