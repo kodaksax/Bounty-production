@@ -156,7 +156,8 @@ describe('proof pages migration: public surface', () => {
   });
 
   it('the Edge Function never hands out a storage path', () => {
-    expect(edge).toContain("db.storage.from('bounty-attachments').download(path)");
+    expect(edge).toContain("const bucket = path.startsWith('proofs/') ? 'private-media' : 'bounty-attachments'");
+    expect(edge).toContain('db.storage.from(bucket).download(path)');
     expect(edge).not.toMatch(/createSignedUrl|getPublicUrl|Location:/);
     expect(edge).toMatch(/req\.method !== 'GET' && req\.method !== 'HEAD'/);
     expect(config).toMatch(/\[functions\.proof-pages\]\s+verify_jwt = false/);
