@@ -18,6 +18,7 @@ let mockExact: { location: string | null; unit: string | null; latitude: number 
 jest.mock('expo-router', () => ({
   useLocalSearchParams: () => ({ bountyId: 'b1' }),
   useRouter: () => ({ replace: jest.fn(), push: jest.fn() }),
+  useFocusEffect: jest.fn(),
 }));
 jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
