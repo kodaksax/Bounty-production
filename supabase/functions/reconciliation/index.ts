@@ -46,6 +46,11 @@ import {
     type Severity,
 } from './reconciliation-logic.ts';
 import { findStrandedMoney } from './stranded-money.ts';
+import {
+  FAILED_PAYOUT_COLUMNS,
+  owesTransferReversal,
+  type FailedPayoutRow,
+} from '../_shared/failed-payout-reversal.ts';
 
 // @ts-ignore: Deno global is not present in the Node typecheck environment.
 declare const Deno: { env: { get(key: string): string | undefined } };
@@ -460,6 +465,55 @@ serve(async (req: Request) => {
 
     const seenPayoutIds = new Set<string>();
 
+    // Failed payouts whose wallet refund is recorded. "Both sides say failed"
+    // is not the end of it: until the transfer is reversed the money is in the
+    // connected account and in the wallet. Not limited to the window, because
+    // nothing else would ever find an old one.
+    const takenBackTransferIds = new Set<string>();
+    const { data: failedPayoutRows, error: failedPayoutError } = await supabase
+      .from('wallet_transactions')
+      .select(`${FAILED_PAYOUT_COLUMNS}, user_id, amount, stripe_payout_id`)
+      .eq('type', 'withdrawal')
+      .eq('status', 'failed')
+      .not('stripe_transfer_id', 'is', null)
+      .order('created_at', { ascending: false })
+      .limit(1000);
+    if (failedPayoutError) {
+      findings.push({
+        findingType: 'invariant_sweep_failed',
+        severity: 'WARNING',
+        userId: null,
+        details: { stage: 'failed_payout_transfers', error: failedPayoutError.message },
+      });
+    }
+    for (const row of (failedPayoutRows ?? []) as unknown as Array<
+      FailedPayoutRow & { user_id: string; amount: number; stripe_payout_id: string | null }
+    >) {
+      const takenBack = row.metadata?.reversed_transfer_id;
+      if (typeof takenBack === 'string') takenBackTransferIds.add(takenBack);
+      if (!owesTransferReversal(row)) continue;
+      const details = {
+        transactionId: row.id,
+        transferId: row.stripe_transfer_id,
+        payoutId: row.stripe_payout_id,
+        amount: row.amount,
+        note: 'The payout failed and the wallet was refunded, but the transfer was not reversed, so this money exists twice. Use Reverse Stripe Transfer in Withdrawal Recovery.',
+      };
+      findings.push({
+        findingType: 'failed_payout_transfer_not_reversed',
+        severity: 'CRITICAL',
+        userId: row.user_id,
+        details,
+      });
+      alert('CRITICAL', 'failed_payout_transfer_not_reversed', details);
+      unreconciled.push({
+        kind: 'failed_payout_transfer_not_reversed',
+        transactionId: row.id,
+        userId: row.user_id,
+        amountCents: Math.round(Math.abs(Number(row.amount)) * 100),
+      });
+    }
+
     // Pending withdrawals that completed hop 1 (transfer) but carry no payout
     // id. These are the rows an "orphan" Stripe payout is most likely to
     // actually belong to — see correlatePayoutToPendingWithdrawal.
@@ -819,8 +873,13 @@ serve(async (req: Request) => {
         for (const tr of transfers.data) {
           const ageH = hoursSince(tr.created);
           // A reversed transfer that the ledger still treats as money in
-          // hand is a real correctness problem.
-          if (tr.reversed && tr.amount_reversed >= tr.amount) {
+          // hand is a real correctness problem. One we took back after a failed
+          // payout is not: the ledger already says so.
+          if (
+            tr.reversed &&
+            tr.amount_reversed >= tr.amount &&
+            !takenBackTransferIds.has(tr.id)
+          ) {
             findings.push({
               findingType: 'transfer_fully_reversed',
               severity: 'CRITICAL',
