@@ -705,6 +705,7 @@
     { "signature": "fn_bounties_guard_reward_change()", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "fn_chat_contact_allowed(uuid,uuid)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "fn_chat_contact_info_kinds(text)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "fn_chat_link_present(text)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "fn_messages_contact_before_escrow()", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "rpc_chat_contact_allowed(uuid)", "forbid_execute": ["anon", "PUBLIC"] },
     { "signature": "rpc_bounty_reward_status(uuid)", "forbid_execute": ["anon", "PUBLIC"] },

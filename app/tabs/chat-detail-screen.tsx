@@ -30,7 +30,9 @@ import { generateInitials } from "../../lib/services/supabase-messaging"
 import type { Attachment, Conversation, Message } from "../../lib/types"
 import { getValidAvatarUrl } from "../../lib/utils/avatar-utils"
 import { getMediaKind, getMediaMimeType, mediaFileName, mediaPreviewLabel } from "../../lib/utils/message-media"
+import { chatContactAllowed } from "../../lib/services/chat-contact-service"
 import { messagingStrings } from "../../lib/strings/messaging"
+import { describeChatContactBlock } from "../../lib/utils/chat-contact-rules"
 import { ChatSafetyWarning } from "../../components/chat-safety-warning"
 import { useChatSendProtection, useChatSendScope } from "../../hooks/use-chat-send-protection"
 import { detectOffPlatformRisk, latestIncomingRisk } from "../../lib/utils/off-platform-risk"
@@ -232,6 +234,12 @@ export function ChatDetailScreen({
 
   const handlePickAttachment = async () => {
     setShowEmojiPicker(false)
+    // Photos and files wait until a hired job's money is held (20261219120000).
+    // Say so before picking, so nothing is uploaded that can't be sent.
+    if (conversation.id && (await chatContactAllowed(conversation.id)) === false) {
+      Alert.alert(messagingStrings.attachmentsLockedTitle, describeChatContactBlock(['attachment']))
+      return
+    }
     const uploaded = await pickAttachment()
     if (!uploaded || uploaded.length === 0) return
     // Stage it in the composer rather than firing it off immediately, so a
@@ -252,7 +260,7 @@ export function ChatDetailScreen({
     sendInFlight.current = true
     const isCurrentSend = captureSendScope()
     try {
-      if (!await confirmSend(textToSend) || !isCurrentSend()) return
+      if (!await confirmSend(textToSend, { hasAttachment: !!mediaUrl }) || !isCurrentSend()) return
       setInputText('')
       setPendingAttachment(null)
       setReplyingTo(null)
