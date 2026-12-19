@@ -25,6 +25,7 @@ import { useNormalizedProfile } from "../../hooks/useNormalizedProfile"
 import { isServerMessage } from "../../lib/utils/hired-phase"
 import { useTypingIndicator } from "../../hooks/useSocketStub"
 import { useValidUserId } from '../../hooks/useValidUserId'
+import { useMessageDraft } from '../../hooks/useMessageDraft'
 import { blockingService } from "../../lib/services/blocking-service"
 import { generateInitials } from "../../lib/services/supabase-messaging"
 import type { Attachment, Conversation, Message } from "../../lib/types"
@@ -123,7 +124,7 @@ export function ChatDetailScreen({
   const [selectedMessageId, setSelectedMessageId] = useState<string | null>(null)
   const [showActions, setShowActions] = useState(false)
   const [showReportModal, setShowReportModal] = useState(false)
-  const [inputText, setInputText] = useState('')
+  const [inputText, setInputText] = useMessageDraft(currentUserId, conversation.id)
   // Attachment staged in the composer: already uploaded, not yet sent, so the
   // user can add a caption (or back out) before it goes to the thread.
   const [pendingAttachment, setPendingAttachment] = useState<Attachment | null>(null)
@@ -280,7 +281,7 @@ export function ChatDetailScreen({
 
   const handleInsertEmoji = useCallback((emoji: string) => {
     setInputText(prev => prev + emoji)
-  }, [])
+  }, [setInputText])
 
   // Focusing the composer means "I want to write" -- bring the thread back to
   // the newest message (offset 0 in the inverted list) if the viewer had
