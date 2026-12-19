@@ -3,7 +3,7 @@ import { Alert } from 'react-native';
 import { chatContactAllowed } from '../lib/services/chat-contact-service';
 import { messagingStrings } from '../lib/strings/messaging';
 import { trustSafetyStrings } from '../lib/strings/trust-safety';
-import { describeChatContactBlock, findChatContactInfo } from '../lib/utils/chat-contact-rules';
+import { chatSendKinds, describeChatContactBlock, isContactOnly } from '../lib/utils/chat-contact-rules';
 import { detectOffPlatformRisk } from '../lib/utils/off-platform-risk';
 
 /** Capture a send's screen lifetime before awaiting, including benign messages. */
@@ -23,10 +23,11 @@ export function useChatSendScope(scopeId?: string) {
 /**
  * Runs before any draft, reply, attachment, or send state is changed.
  *
- * 1. Phone number or email address, and the server says this chat isn't
- *    unlocked (no hired job with money held): blocked, with only "Edit".
- * 2. Otherwise the advisory warning (payment requests, links, and contact
- *    details when the server couldn't be asked): "Edit / Send anyway".
+ * 1. Phone number, email address, link or a staged photo/file, and the
+ *    server says this chat isn't unlocked (no hired job with money held):
+ *    blocked, with only "Edit".
+ * 2. Otherwise the advisory warning (payment requests, and contact details
+ *    when the server couldn't be asked): "Edit / Send anyway".
  *
  * `scopeId` resets a pending prompt when the screen changes; `conversationId`
  * is the chat to ask about (defaults to `scopeId`).
@@ -39,11 +40,11 @@ export function useChatSendProtection(scopeId?: string, conversationId?: string)
     pending.current = null;
   }, [scopeId]);
 
-  return useCallback(async (text: string): Promise<boolean> => {
+  return useCallback(async (text: string, options?: { hasAttachment?: boolean }): Promise<boolean> => {
     if (pending.current) return false;
 
     let contactUnlocked = false;
-    const kinds = findChatContactInfo(text);
+    const kinds = chatSendKinds(text, options?.hasAttachment === true);
     if (kinds.length > 0 && chatId) {
       // Hold the slot while asking, so a double tap can't start a second send.
       const holder = () => {};
@@ -60,7 +61,7 @@ export function useChatSendProtection(scopeId?: string, conversationId?: string)
           };
           pending.current = finish;
           Alert.alert(
-            messagingStrings.contactBlockedTitle,
+            isContactOnly(kinds) ? messagingStrings.contactBlockedTitle : messagingStrings.sharingBlockedTitle,
             describeChatContactBlock(kinds),
             [{ text: messagingStrings.edit, style: 'cancel', onPress: () => finish(false) }],
             { cancelable: true, onDismiss: () => finish(false) },

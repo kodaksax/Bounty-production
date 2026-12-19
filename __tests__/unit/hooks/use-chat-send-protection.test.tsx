@@ -136,3 +136,57 @@ describe('chat pre-send confirmation', () => {
     });
   });
 });
+
+describe('links, photos and files before money is held (20261219120000)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  it('blocks a staged photo when the chat is not unlocked, with only Edit', async () => {
+    allowed.mockResolvedValue(false);
+    const { result } = renderHook(() => useChatSendProtection('a'));
+    let decision!: Promise<boolean>;
+    await act(async () => { decision = result.current('', { hasAttachment: true }); });
+    const [title, message, buttons] = (Alert.alert as jest.Mock).mock.calls[0];
+    expect(title).toBe('This can’t be sent yet');
+    expect(message).toBe(
+      "Remove the photo or file to send this. You can share contact details, links, photos and files once the poster has hired someone and the job's money is held, so the job stays protected.",
+    );
+    expect(buttons.map((b: { text: string }) => b.text)).toEqual(['Edit']);
+    await act(async () => { buttons[0].onPress(); expect(await decision).toBe(false); });
+    expect(allowed).toHaveBeenCalledWith('a');
+  });
+
+  it('blocks a link to another site when the chat is not unlocked', async () => {
+    allowed.mockResolvedValue(false);
+    const { result } = renderHook(() => useChatSendProtection('a'));
+    let decision!: Promise<boolean>;
+    await act(async () => { decision = result.current('my work: https://example.com/portfolio'); });
+    expect((Alert.alert as jest.Mock).mock.calls[0][1]).toMatch(/^Remove the link to send this\./);
+    await act(async () => { (Alert.alert as jest.Mock).mock.calls[0][2][0].onPress(); expect(await decision).toBe(false); });
+  });
+
+  it('lets a link to Bounty through without asking the server', async () => {
+    allowed.mockResolvedValue(false);
+    const { result } = renderHook(() => useChatSendProtection('a'));
+    expect(await result.current('The job: https://bountyfinder.net/b/123')).toBe(true);
+    expect(allowed).not.toHaveBeenCalled();
+    expect(Alert.alert).not.toHaveBeenCalled();
+  });
+
+  it('sends photos, files and links freely once money is held', async () => {
+    allowed.mockResolvedValue(true);
+    const { result } = renderHook(() => useChatSendProtection('a'));
+    expect(await result.current('parts list https://example.com/part', { hasAttachment: true })).toBe(true);
+    expect(Alert.alert).not.toHaveBeenCalled();
+  });
+
+  it('leaves a photo to the server when it cannot be asked', async () => {
+    allowed.mockResolvedValue('unknown');
+    const { result } = renderHook(() => useChatSendProtection('a'));
+    expect(await result.current('', { hasAttachment: true })).toBe(true);
+    expect(Alert.alert).not.toHaveBeenCalled();
+  });
+});
