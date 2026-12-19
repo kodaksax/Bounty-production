@@ -126,7 +126,7 @@ describe('post_next_tapped on Task (step 1)', () => {
     const { getByLabelText, getByTestId } = render(
       <StepTaskHarness
         telemetry={createComposerTelemetry()}
-        initial={{ title: 'Walk my dog', description: 'Saturday 9am' }}
+        initial={{ title: 'Dogwalking', description: 'Sat' }}
         onNext={onNext}
       />
     );
@@ -135,16 +135,17 @@ describe('post_next_tapped on Task (step 1)', () => {
 
     expect(onNext).not.toHaveBeenCalled();
     expect(getByLabelText('Next').props.accessibilityState).toEqual({ disabled: true });
+    // Two of the poster's own words across both boxes; Next needs three.
     expect(eventsNamed('post_next_tapped')).toEqual([
       {
         step_name: 'Task',
         step_index: 1,
         blocked: true,
         missing_field: 'description',
-        detail_length: 12,
+        detail_length: 3,
         details_source: 'typed',
-        title_source: 'template',
-        template_id: 'walk_dog',
+        title_source: 'typed',
+        template_id: null,
         composer_screen: 'composer_task',
       },
     ]);
@@ -152,7 +153,7 @@ describe('post_next_tapped on Task (step 1)', () => {
 
   it.each([
     ['title', { title: '', description: TWENTY }],
-    ['description', { title: 'Fix my bike chain', description: '' }],
+    ['description', { title: 'Bike chain', description: '' }],
     ['contact', { title: 'Fix my bike chain', description: 'Saturday morning, text me at 410-555-1212' }],
   ])('names %s as the field stopping Next', (missingField, initial) => {
     const { getByTestId } = render(
@@ -191,7 +192,7 @@ describe('post_next_tapped on Task (step 1)', () => {
   });
 
   it('sends nothing without telemetry (a preloaded, off-screen flow)', () => {
-    const { getByLabelText, getByTestId } = render(<StepTaskHarness initial={{ title: 'Walk my dog' }} />);
+    const { getByLabelText, getByTestId } = render(<StepTaskHarness initial={{ title: 'Dogwalking' }} />);
     // The blocked tap still guides the poster to the missing field; it just
     // isn't reported.
     fireEvent.press(getByTestId(BLOCKED_TAP));
@@ -281,9 +282,9 @@ describe('post_validation_shown on Task', () => {
     ]);
   });
 
-  it('does not fire for the grey hint while a typed title has short details', () => {
+  it('does not fire for the grey hint while the poster is a word short', () => {
     const { getByLabelText } = render(
-      <StepTaskHarness telemetry={createComposerTelemetry()} initial={{ title: 'Fix my bike chain' }} />
+      <StepTaskHarness telemetry={createComposerTelemetry()} initial={{ title: 'Dogwalking' }} />
     );
     fireEvent.changeText(getByLabelText(DETAIL_LABEL), 'Sat');
     expect(eventsNamed('post_validation_shown')).toEqual([]);
@@ -291,19 +292,19 @@ describe('post_validation_shown on Task', () => {
     // The red line appears once the field loses focus.
     fireEvent(getByLabelText(DETAIL_LABEL), 'blur');
     expect(eventsNamed('post_validation_shown')).toEqual([
-      { field: 'description', rule: 'min_length', composer_screen: 'composer_task' },
+      { field: 'description', rule: 'min_words', composer_screen: 'composer_task' },
     ]);
   });
 
   it('fires once per field and rule per composer session', () => {
     const telemetry = createComposerTelemetry();
-    const first = render(<StepTaskHarness telemetry={telemetry} initial={{ title: 'Fix my bike chain' }} />);
+    const first = render(<StepTaskHarness telemetry={telemetry} initial={{ title: 'Dogwalking' }} />);
     fireEvent.changeText(first.getByLabelText(DETAIL_LABEL), 'Sat');
     fireEvent(first.getByLabelText(DETAIL_LABEL), 'blur');
     fireEvent.changeText(first.getByLabelText(DETAIL_LABEL), 'Satu');
     first.unmount();
     const second = render(
-      <StepTaskHarness telemetry={telemetry} initial={{ title: 'Fix my bike chain', description: 'Satu' }} />
+      <StepTaskHarness telemetry={telemetry} initial={{ title: 'Dogwalking', description: 'Satu' }} />
     );
     fireEvent.press(second.getByTestId(BLOCKED_TAP));
 
@@ -335,11 +336,11 @@ describe('post_validation_shown on Task', () => {
     ]);
   });
 
-  it('does not report a hidden min-length error when contact information takes precedence', () => {
+  it('does not report a hidden few-words error when contact information takes precedence', () => {
     const { getByLabelText } = render(
       <StepTaskHarness
         telemetry={createComposerTelemetry()}
-        initial={{ title: 'A'.repeat(91), description: '410-555-1212' }}
+        initial={{ title: 'A'.repeat(91), description: '555-1212' }}
       />
     );
 

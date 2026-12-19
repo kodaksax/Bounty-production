@@ -1,3 +1,4 @@
+import { findContactDetails } from '../../supabase/functions/_shared/contact-details';
 import { SUPPORT_EMAIL, SUPPORT_PHONE } from '../constants/support';
 import { trustSafetyStrings } from '../strings/trust-safety';
 
@@ -128,6 +129,13 @@ export function detectOffPlatformRisk(plaintext: string): OffPlatformRisk | null
     }
     if (contactMove.test(clause) ||
         /\b(?:talk|chat|message|communicate|communication|conversation|agreement)\b.{0,45}\b(?:outside\s+(?:bounty|the\s+app)|off[- ]?(?:platform|app))\b/.test(clause)) contact = true;
+  }
+  // Disguised contact details ("name@gmail . com", "name at gmail dot com", a
+  // phone number in number words, "message me on g mail") are checked on the
+  // whole message, because the clause split above cuts "gmail. com" in two.
+  // Safety advice like "don't share your number" is removed first.
+  if (!contact) {
+    contact = scanTexts.some(text => findContactDetails(withoutNegatedInstructions(text)).length > 0);
   }
   return contact ? 'contact' : null;
 }

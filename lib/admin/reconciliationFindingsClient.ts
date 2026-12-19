@@ -159,6 +159,10 @@ const TITLES: Record<string, string> = {
   platform_balance_drift: "Platform Stripe balance doesn't match",
   stripe_account_unreadable: "Couldn't read a helper's Stripe account",
   release_fee_rate_mismatch: 'Release fee is not 8%',
+  money_held_on_closed_job: 'Money still held on a finished job',
+  refund_not_recorded: 'Card refund never recorded as finished',
+  card_release_unconfirmed: "Card payout Stripe doesn't confirm",
+  card_release_confirmed_from_stripe: 'Card payout confirmed by checking Stripe',
   bounty_location_not_geocoded: 'Bounty address has no map point',
   bounty_liquidity_no_candidates: 'No nearby helpers for a bounty',
 };
