@@ -22,11 +22,13 @@ const ME = 'me-0000';
 
 const mockPush = jest.fn();
 const mockBack = jest.fn();
+const mockReplace = jest.fn();
 jest.mock('expo-router', () => {
   const { navigationGuard } = jest.requireActual('../../lib/navigation/navigation-guard');
   const router = navigationGuard.wrapRouter({
     push: (...args: unknown[]) => mockPush(...args),
     back: (...args: unknown[]) => mockBack(...args),
+    replace: (...args: unknown[]) => mockReplace(...args),
     canGoBack: () => true,
   });
   return { useRouter: () => router };
@@ -77,7 +79,15 @@ jest.mock('../../components/ui/branding-logo', () => ({ BrandingLogo: () => null
 jest.mock('../../components/ui/skeleton-loaders', () => ({ ConversationsListSkeleton: () => null }));
 jest.mock('../../components/ui/empty-state', () => {
   const { Text: RNText } = require('react-native');
-  return { EmptyState: ({ title }: { title: string }) => <RNText>{title}</RNText> };
+  return {
+    EmptyState: ({ title, actionLabel, onAction, secondaryActionLabel, onSecondaryAction }: any) => (
+      <>
+        <RNText>{title}</RNText>
+        {actionLabel ? <RNText onPress={onAction}>{actionLabel}</RNText> : null}
+        {secondaryActionLabel ? <RNText onPress={onSecondaryAction}>{secondaryActionLabel}</RNText> : null}
+      </>
+    ),
+  };
 });
 jest.mock('../../components/ui/search-bar-row', () => {
   const { View: RNView } = require('react-native');
@@ -138,6 +148,18 @@ beforeEach(() => {
 });
 afterEach(() => {
   jest.useRealTimers();
+});
+
+describe('an empty inbox (#1198)', () => {
+  it.each([
+    ['Find work nearby', '/tabs/bounty-app?tab=bounty'],
+    ['Post a bounty', '/tabs/bounty-app?tab=postings'],
+  ])('"%s" goes there', (label, path) => {
+    mockReplace.mockReset();
+    const view = render(<MessengerScreen activeScreen="messages" onNavigate={jest.fn()} />);
+    fireEvent.press(view.getByText(label));
+    expect(mockReplace).toHaveBeenCalledWith(path);
+  });
 });
 
 describe('conversation list', () => {
