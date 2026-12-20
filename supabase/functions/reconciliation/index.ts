@@ -44,6 +44,7 @@ import {
     splitInvariantViolations,
     type Health,
     type Severity,
+  ledgerAmountCents,
 } from './reconciliation-logic.ts';
 import { findStrandedMoney } from './stranded-money.ts';
 import {
@@ -693,10 +694,10 @@ serve(async (req: Request) => {
 
         const ledgerStatus = local.status as string;
         const expected = normalizeStripeStatus(payout.status);
-        totalLedgerAmountCents += Math.abs(Number(local.amount ?? 0)) * 100;
+        const ledgerCents = ledgerAmountCents(local.amount);
+        totalLedgerAmountCents += ledgerCents;
 
         // --- Amount mismatch: never repairable, always critical ---
-        const ledgerCents = Math.round(Math.abs(Number(local.amount ?? 0)) * 100);
         if (ledgerCents !== payout.amount) {
           mismatched++;
           unreconciled.push({

@@ -80,6 +80,18 @@ export function isSafeStatusRepair(
   return false;
 }
 
+/**
+ * A ledger amount (dollars) in whole cents, the unit Stripe uses.
+ *
+ * Rounded here, before anything is added up: 64.01 * 100 is
+ * 6401.000000000001. Added as it was, a run where both sides agreed had a delta
+ * of -0.0000000000009, which read as RED, and the report couldn't be saved at
+ * all because its cents columns are whole numbers.
+ */
+export function ledgerAmountCents(amount: unknown): number {
+  return Math.round(Math.abs(Number(amount ?? 0)) * 100);
+}
+
 export interface HealthCounts {
   mismatched: number;
   orphanStripe: number;
