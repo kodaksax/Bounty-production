@@ -361,6 +361,20 @@ describe('with moments-eligibility-fix on', () => {
   });
 });
 
+describe('a moment about one job', () => {
+  it('"Rate now" opens that job, where the rating card is, not the feed', async () => {
+    queue(row('rate_completed_bounty', { metadata: { bountyId: 'b-1' } }));
+    render(<Root />);
+    await waitFor(() => expect(latest?.activeMoment?.type).toBe('rate_completed_bounty'));
+    await settle();
+    elapse(1000);
+    await act(async () => {
+      await latest!.accept();
+    });
+    expect(mockPush).toHaveBeenCalledWith('/in-progress/b-1/hunter/payout');
+  });
+});
+
 describe('with moments-eligibility-fix off', () => {
   beforeEach(() => {
     mockFlagOn = false;
@@ -400,7 +414,7 @@ describe('with moments-eligibility-fix off', () => {
     expect(latest?.activeMoment).toBeNull();
   });
 
-  it('keeps the legacy route for the post_first_bounty button', async () => {
+  it('"Post a bounty" opens the composer here too, not the retired screen (#1176)', async () => {
     queue(row('post_first_bounty'));
     render(<Root />);
     await waitFor(() => expect(acceptPostFirstBounty).not.toBeNull());
@@ -411,7 +425,7 @@ describe('with moments-eligibility-fix off', () => {
       await acceptPostFirstBounty!();
     });
 
-    expect(mockPush).toHaveBeenCalledWith('/tabs/postings-screen?deliberateTap=1');
-    expect(mockOpenComposer).not.toHaveBeenCalled();
+    expect(mockOpenComposer).toHaveBeenCalledWith('moment_post_first_bounty');
+    expect(mockPush).not.toHaveBeenCalled();
   });
 });

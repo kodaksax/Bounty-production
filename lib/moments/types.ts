@@ -184,6 +184,10 @@ export interface MomentDefinition {
   checkCompleted?: (ctx: MomentContext) => boolean;
   content: (ctx: MomentContext) => MomentContent;
   action: MomentAction;
-  /** Replaces `action` while the `moments-eligibility-fix` flag is on. */
-  flaggedAction?: MomentAction;
+  /**
+   * For a `navigate` action: the route for this particular enqueue, built from
+   * the metadata it was queued with (e.g. the bounty it is about). Returning
+   * null falls back to `action.route`.
+   */
+  routeFor?: (metadata: Record<string, unknown> | undefined) => string | null;
 }
