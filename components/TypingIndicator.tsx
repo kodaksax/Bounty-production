@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { View, Text, Animated, StyleSheet } from 'react-native';
+import { useAccessibleAnimation } from '../hooks/use-accessible-animation';
 import { useAppThemeContext } from '../lib/themes/AppThemeContext';
 import type { AppTheme } from '../lib/themes/types';
 
@@ -17,7 +18,13 @@ export function TypingIndicator({ userName = 'Someone' }: TypingIndicatorProps) 
   const dot2 = useRef(new Animated.Value(0)).current;
   const dot3 = useRef(new Animated.Value(0)).current;
 
+  const { prefersReducedMotion } = useAccessibleAnimation();
   useEffect(() => {
+    // Still dots: "… is typing" beside them says the same thing.
+    if (prefersReducedMotion) {
+      [dot1, dot2, dot3].forEach(dot => dot.setValue(0));
+      return;
+    }
     const createAnimation = (dotValue: Animated.Value, delay: number) => {
       return Animated.loop(
         Animated.sequence([
@@ -47,7 +54,7 @@ export function TypingIndicator({ userName = 'Someone' }: TypingIndicatorProps) 
     return () => {
       animations.stop();
     };
-  }, [dot1, dot2, dot3]);
+  }, [dot1, dot2, dot3, prefersReducedMotion]);
 
   return (
     <View style={styles.container}>

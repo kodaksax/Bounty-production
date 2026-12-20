@@ -196,7 +196,7 @@ export function UpdatePasswordScreen() {
     return (
       <View className="flex-1 px-6 pt-20 pb-8" style={{ backgroundColor: theme.background }}>
         <View className="items-center">
-          <View className="bg-red-500/20 rounded-full p-4 mb-4">
+          <View className="rounded-full p-4 mb-4" style={{ backgroundColor: theme.errorTint }}>
             <MaterialIcons name="error-outline" size={48} color={theme.errorText} />
           </View>
           <Text className="font-bold text-xl mb-2" style={{ color: theme.text }}>Invalid Reset Link</Text>
@@ -280,7 +280,10 @@ export function UpdatePasswordScreen() {
 
           {/* Error Alert */}
           {error && (
-            <View className="bg-red-500/20 border border-red-400 rounded-lg p-4 mb-4 flex-row items-start">
+            <View
+              className="border rounded-lg p-4 mb-4 flex-row items-start"
+              style={{ backgroundColor: theme.errorTint, borderColor: theme.error }}
+            >
               <MaterialIcons name="error-outline" size={20} color={theme.errorText} style={{ marginTop: 2 }} />
               <View className="ml-3 flex-1">
                 <Text style={{ color: theme.errorText, fontSize: 14 }}>{error}</Text>
@@ -330,7 +333,7 @@ export function UpdatePasswordScreen() {
               {fieldErrors.password && (
                 <View className="flex-row items-center mt-2">
                   <MaterialIcons name="error-outline" size={14} color={theme.errorText} />
-                  <Text className="text-red-400 text-xs ml-1">{fieldErrors.password}</Text>
+                  <Text className="text-sm ml-1" style={{ color: theme.errorText }}>{fieldErrors.password}</Text>
                 </View>
               )}
 
@@ -416,7 +419,7 @@ export function UpdatePasswordScreen() {
               {fieldErrors.confirmPassword && (
                 <View className="flex-row items-center mt-2">
                   <MaterialIcons name="error-outline" size={14} color={theme.errorText} />
-                  <Text className="text-red-400 text-xs ml-1">{fieldErrors.confirmPassword}</Text>
+                  <Text className="text-sm ml-1" style={{ color: theme.errorText }}>{fieldErrors.confirmPassword}</Text>
                 </View>
               )}
               {/* Password match indicator */}
@@ -430,7 +433,7 @@ export function UpdatePasswordScreen() {
                   ) : (
                     <>
                       <MaterialIcons name="cancel" size={14} color={theme.errorText} />
-                      <Text className="text-red-400 text-xs ml-1">Passwords do not match</Text>
+                      <Text className="text-sm ml-1" style={{ color: theme.errorText }}>Passwords do not match</Text>
                     </>
                   )}
                 </View>
