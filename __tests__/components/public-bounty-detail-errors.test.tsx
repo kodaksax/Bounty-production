@@ -25,8 +25,13 @@ jest.mock('react-native-safe-area-context', () => ({
   SafeAreaView: ({ children }: { children?: React.ReactNode }) => require('react').createElement('View', {}, children),
   useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
 }));
+const SIGNED_IN = { session: { user: { id: 'helper-1' } }, isEmailVerified: true, isLoading: false };
+const mockAuth: { current: any } = { current: null };
+jest.mock('../../components/signed-out-job', () => ({
+  SignedOutJob: ({ bountyId }: { bountyId: string }) => require('react').createElement('Text', {}, `signed out: ${bountyId}`),
+}));
 jest.mock('../../hooks/use-auth-context', () => ({
-  useAuthContext: () => ({ session: { user: { id: 'helper-1' } }, isEmailVerified: true, isLoading: false }),
+  useAuthContext: () => mockAuth.current,
 }));
 jest.mock('../../hooks/useAuthProfile', () => ({ useAuthProfile: () => ({ profile: null }) }));
 jest.mock('../../hooks/useNormalizedProfile', () => ({ useNormalizedProfile: () => ({ profile: null, loading: false }) }));
@@ -111,6 +116,7 @@ async function renderPage() {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockAuth.current = SIGNED_IN;
   mockGetAll.mockResolvedValue([]);
 });
 
@@ -194,6 +200,27 @@ describe('when the job is', () => {
     const utils = await renderPage();
     expect(utils.queryByTestId('job-when')).toBeNull();
     expect(utils.queryByText('When')).toBeNull();
+  });
+});
+
+describe('signed out (#1165)', () => {
+  it('shows the signed-out screen and never makes the read that would be refused', async () => {
+    mockAuth.current = { session: null, isEmailVerified: false, isLoading: false };
+    const utils = await renderPage();
+    expect(utils.getByText('signed out: job-1')).toBeTruthy();
+    expect(mockGetById).not.toHaveBeenCalled();
+  });
+
+  it('waits for the session before deciding, then loads for whoever it is', async () => {
+    mockAuth.current = { session: null, isEmailVerified: false, isLoading: true };
+    mockGetById.mockResolvedValue(job);
+    const utils = await renderPage();
+    expect(utils.queryByText(/signed out/)).toBeNull();
+    expect(mockGetById).not.toHaveBeenCalled();
+    mockAuth.current = SIGNED_IN;
+    await act(async () => utils.rerender(<PublicBountyDetail />));
+    expect(mockGetById).toHaveBeenCalledTimes(1);
+    expect(utils.getByLabelText('Offer to do this')).toBeTruthy();
   });
 });
 
