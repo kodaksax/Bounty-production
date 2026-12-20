@@ -16,6 +16,8 @@ export interface ConversationRow extends Conversation {
   otherUserId: string | null;
   /** Every conversation this row stands for (read/delete act on all of them). */
   backingConversationIds: string[];
+  /** Other jobs with this person, beyond the one in `jobTitle`. */
+  otherJobCount?: number;
 }
 
 function timeOf(conv: Conversation): number {
@@ -59,6 +61,11 @@ export function buildConversationRows(
       // old contact to the top without anything having been said.
       updatedAt: (withMessage ?? latest).updatedAt,
       unread: sorted.reduce((sum, c) => sum + (c.unread ?? 0), 0),
+      // The job the message shown is about, never another one's.
+      jobTitle: (withMessage ?? latest).jobTitle ?? null,
+      otherJobCount: new Set(
+        sorted.filter((c) => c.jobTitle && c.bountyId !== (withMessage ?? latest).bountyId).map((c) => c.bountyId)
+      ).size,
       otherUserId,
       backingConversationIds: sorted.map((c) => c.id),
     });
@@ -82,6 +89,13 @@ export function buildVisibleConversationRows(
   return buildConversationRows(conversations, currentUserId).filter(
     (row) => row.isGroup || row.lastMessage !== undefined
   );
+}
+
+/** "Fix the garden fence", "Fix the garden fence and 2 more jobs", or null. */
+export function conversationJobLine(row: Pick<ConversationRow, 'jobTitle' | 'otherJobCount'>): string | null {
+  if (!row.jobTitle) return null;
+  const more = row.otherJobCount ?? 0;
+  return more > 0 ? `${row.jobTitle} and ${more} more job${more === 1 ? '' : 's'}` : row.jobTitle;
 }
 
 /**

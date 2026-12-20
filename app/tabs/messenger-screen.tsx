@@ -49,6 +49,7 @@ import type { UserProfile } from "../../lib/types"
 import { userSearchService } from "../../lib/services/user-search-service"
 import {
   buildVisibleConversationRows,
+  conversationJobLine,
   formatConversationTime,
   type ConversationRow,
 } from "../../lib/utils/conversation-rows"
@@ -601,6 +602,7 @@ const ConversationItem = React.memo(function ConversationItem({
         avatarUrl={avatarUrl}
         initials={initials}
         timeLabel={time}
+        about={conversationJobLine(conversation)}
         preview={conversation.lastMessage ?? "No messages yet"}
         unread={unread}
         onPress={onPress}

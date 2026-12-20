@@ -69,6 +69,21 @@ describe('taps', () => {
   });
 });
 
+describe('the My jobs badge', () => {
+  it('adds up messages, new applicants and jobs waiting on you (#1173)', () => {
+    const { rerender } = render(<FloatingTabBar activeScreen="bounty" onNavigate={jest.fn()} jobsWaitingCount={1} />);
+    expect(screen.getByTestId('my-jobs-badge')).toBeTruthy();
+    expect(screen.getByTestId('tab-messages').props.accessibilityLabel).toBe('My jobs, 1 job needs you');
+    rerender(<FloatingTabBar activeScreen="bounty" onNavigate={jest.fn()} jobsWaitingCount={1} newApplicantCount={2} unreadMessageCount={3} />);
+    expect(screen.getByText('6')).toBeTruthy();
+  });
+
+  it('is gone when nothing waits', () => {
+    render(<FloatingTabBar activeScreen="bounty" onNavigate={jest.fn()} />);
+    expect(screen.queryByTestId('my-jobs-badge')).toBeNull();
+  });
+});
+
 describe('pickTabBarMaterial', () => {
   it.each([
     ['ios', false, true, 'glass'],
