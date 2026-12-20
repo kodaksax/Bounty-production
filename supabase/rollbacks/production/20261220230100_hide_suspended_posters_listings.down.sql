@@ -42,7 +42,7 @@ CREATE OR REPLACE VIEW public.public_bounties AS
     b.category,
     b.work_type,
         CASE
-            WHEN b.work_type = 'online'::work_type_enum THEN 'Remote'::text
+            WHEN b.work_type::text = 'online'::text THEN 'Remote'::text
             WHEN COALESCE(NULLIF(TRIM(BOTH FROM b.neighborhood), ''::text), NULLIF(TRIM(BOTH FROM b.zip_code), ''::text)) IS NOT NULL THEN COALESCE(NULLIF(TRIM(BOTH FROM b.neighborhood), ''::text), NULLIF(TRIM(BOTH FROM b.zip_code), ''::text))
             ELSE NULL::text
         END AS generalized_location,
