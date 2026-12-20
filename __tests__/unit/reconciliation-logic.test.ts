@@ -15,6 +15,7 @@ import {
   TRANSFER_PENDING_WARN_HOURS,
   computeHealth,
   isSafeStatusRepair,
+  ledgerAmountCents,
   normalizeStripeStatus,
   payoutAgeSeverity,
   stalePendingSeverity,
@@ -139,6 +140,28 @@ describe('computeHealth', () => {
   });
 });
 
+describe('ledgerAmountCents', () => {
+  it('a payout both sides agree on leaves no delta, and reads GREEN', () => {
+    // $64.01, 2026-12-20: the report was refused for "-9.094947017729282e-13".
+    expect(6401 - 64.01 * 100).not.toBe(0);
+    const deltaCents = 6401 - ledgerAmountCents(64.01);
+    expect(deltaCents).toBe(0);
+    expect(computeHealth({ mismatched: 0, orphanStripe: 0, orphanLedger: 0, stalePending: 0, deltaCents, criticalFindings: 0 })).toBe('GREEN');
+  });
+
+  it('is whole cents for every amount up to $1,000', () => {
+    for (let cents = 0; cents <= 100_000; cents++) if (ledgerAmountCents(cents / 100) !== cents) throw new Error(String(cents));
+  });
+
+  it('reads withdrawals, numeric strings and missing amounts', () => {
+    expect([ledgerAmountCents(-64.01), ledgerAmountCents('64.01'), ledgerAmountCents(null), ledgerAmountCents(undefined)]).toEqual([6401, 6401, 0, 0]);
+  });
+
+  it('still shows a real one-cent difference', () => {
+    expect(6402 - ledgerAmountCents(64.01)).toBe(1);
+  });
+});
+
 describe('age-based severities', () => {
   it('does not warn on a fresh payout', () => {
     expect(payoutAgeSeverity(1)).toBeNull();
@@ -228,6 +251,12 @@ describe('reconciliation edge function wiring', () => {
     expect(indexSource).toContain("findingType: 'orphan_ledger_withdrawal'");
     const orphanStripeIdx = indexSource.indexOf("findingType: 'orphan_stripe_payout'");
     expect(indexSource.slice(orphanStripeIdx, orphanStripeIdx + 200)).toContain("'CRITICAL'");
+  });
+
+  it('adds up only whole cents, so the report can be saved', () => {
+    const added = indexSource.match(/total(Ledger|Stripe)AmountCents \+= [^;]+;/g);
+    expect(added).toEqual(['totalStripeAmountCents += payout.amount;', 'totalLedgerAmountCents += ledgerCents;']);
+    expect(indexSource).toContain('const ledgerCents = ledgerAmountCents(local.amount);');
   });
 
   it('never auto-repairs an amount mismatch', () => {
