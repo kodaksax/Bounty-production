@@ -17,7 +17,8 @@ import { useForegroundRefresh } from './useForegroundRefresh';
  * - needs_area: the server has no idea where they are
  * - needs_push: never asked on this phone
  * - push_blocked: turned off, and only the phone's settings can turn it on
- * - null: not known (checking, or a read failed), so nothing is promised
+ * - null: not known (checking, or a read failed), or they turned these alerts
+ *   off in Bounty's own settings, so nothing is promised
  */
 export type NearbyAlerts = 'on' | 'needs_area' | 'needs_push' | 'push_blocked' | null;
 
@@ -37,7 +38,12 @@ export async function readNearbyAlerts(userId: string): Promise<NearbyAlerts> {
     if (!area) return 'needs_area';
     // No push on the web: the news waits in the bell there.
     if (Platform.OS === 'web') return 'on';
-    const push = await notificationService.getPermissionStatus();
+    const [push, choices] = await Promise.all([
+      notificationService.getPermissionStatus(),
+      notificationService.getChannelPreferences(),
+    ]);
+    // The same choice the server checks before it sends one (absent = on).
+    if (choices['marketplace:push'] === false) return null;
     return push === 'granted' ? 'on' : push === 'denied' ? 'push_blocked' : 'needs_push';
   } catch {
     return null;

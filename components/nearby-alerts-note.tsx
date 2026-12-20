@@ -18,11 +18,11 @@ import { PosterButton } from './poster/poster-button';
 import { ZipLocationModal } from './zip-location-modal';
 
 const WORDS: Record<NonNullable<NearbyAlerts>, { text: string; action: string | null }> = {
-  on: { text: "We'll tell you when someone near you posts a job.", action: null },
-  needs_area: { text: 'Tell us where you are, and we can let you know when someone nearby posts a job.', action: 'Add my ZIP code' },
-  needs_push: { text: 'We can tell you when someone near you posts a job.', action: 'Turn on notifications' },
+  on: { text: "We'll tell you when someone near you posts a bounty.", action: null },
+  needs_area: { text: 'Tell us where you are, and we can let you know when someone nearby posts a bounty.', action: 'Add my ZIP code' },
+  needs_push: { text: 'We can tell you when someone near you posts a bounty.', action: 'Turn on notifications' },
   push_blocked: {
-    text: 'Notifications are off for Bounty on this phone, so you would miss new jobs near you.',
+    text: 'Notifications are off for Bounty on this phone, so you would miss new bounties near you.',
     action: 'Open settings',
   },
 };

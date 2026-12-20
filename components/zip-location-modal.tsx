@@ -22,7 +22,7 @@ export interface ZipLocationModalProps {
 const REASONS = {
   apply:
     'This job is in person. Posters choose people nearby, so we show them roughly how far away you are. Only the distance is shown, never your ZIP.',
-  alerts: "We'll let you know when someone near you posts a job. Nobody else sees your ZIP.",
+  alerts: "We'll let you know when someone near you posts a bounty. Nobody else sees your ZIP.",
 };
 
 /**

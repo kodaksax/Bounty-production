@@ -317,7 +317,7 @@ export function MessengerScreen({
         description="You'll talk here with people who offer to help you, and with people you offer to help."
         actionLabel="Find work nearby"
         onAction={() => router.replace(bountyAppTabPath('bounty') as never)}
-        secondaryActionLabel="Post a job"
+        secondaryActionLabel="Post a bounty"
         onSecondaryAction={() => router.replace(bountyAppTabPath('postings') as never)}
       />
     )

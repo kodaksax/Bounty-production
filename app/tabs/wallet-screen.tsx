@@ -222,12 +222,12 @@ export function WalletScreen({ onBack }: WalletScreenProps = {}) {
           <EmptyState
             icon="receipt-long"
             title="No transactions yet"
-            description="What you pay for jobs, and what you earn from them, will be listed here."
+            description="What you pay for bounties, and what you earn from them, will be listed here."
             actionLabel="Find work nearby"
             // Inside the tabs these only switch tab; opened on its own, the
             // Wallet has to open them.
             onAction={onBack ?? (() => router.push(bountyAppTabPath('bounty') as never))}
-            secondaryActionLabel="Post a job"
+            secondaryActionLabel="Post a bounty"
             onSecondaryAction={() =>
               onBack ? requestComposer('wallet_empty') : router.push(bountyAppTabPath('postings') as never)
             }

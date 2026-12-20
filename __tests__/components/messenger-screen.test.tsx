@@ -153,7 +153,7 @@ afterEach(() => {
 describe('an empty inbox (#1198)', () => {
   it.each([
     ['Find work nearby', '/tabs/bounty-app?tab=bounty'],
-    ['Post a job', '/tabs/bounty-app?tab=postings'],
+    ['Post a bounty', '/tabs/bounty-app?tab=postings'],
   ])('"%s" goes there', (label, path) => {
     mockReplace.mockReset();
     const view = render(<MessengerScreen activeScreen="messages" onNavigate={jest.fn()} />);

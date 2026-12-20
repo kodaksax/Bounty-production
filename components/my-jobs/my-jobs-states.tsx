@@ -22,8 +22,8 @@ export function MyJobsEmptyState({ onPostJob, onFindWork }: { onPostJob: () => v
     <View style={{ gap: 20 }} testID="my-jobs-empty">
       <EmptyHero
         icon="add-task"
-        title="No jobs yet"
-        body="Jobs you post and jobs you do both appear here, with one clear next step at a time."
+        title="No bounties yet"
+        body="Bounties you post and bounties you do both appear here, with one clear next step at a time."
       />
       <ConsequenceList
         label="HOW IT WORKS"
