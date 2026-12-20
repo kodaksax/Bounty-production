@@ -126,6 +126,8 @@ const STORAGE_CONDITIONS = {
   // The file sits in a folder named after the caller.
   own_folder: /storage\.foldername\(name\)\)\[1\]/,
   admin: /\bis_admin\(\)/,
+  // The caller has a part in the conversation, job or dispute in the path.
+  private_media: /\bcan_read_private_media\(name\)/,
 };
 
 /**

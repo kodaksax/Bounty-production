@@ -74,13 +74,17 @@ owner column is `profile_id` (not `user_id`).
 | 1 | A new chat message is sent | Trigger `handle_new_message_notification` on `messages` | All conversation participants except sender | `Message from {sender}` | first 100 chars of message | `message` | in-app + push |
 | 2 | A hunter applies to a bounty | Trigger `handle_bounty_request_notification` (INSERT) on `bounty_requests` | Poster | `New Bounty Application` | `Someone applied to your bounty: {title}` | `application` | in-app + push |
 | 3 | Poster accepts an application | Trigger `handle_bounty_request_notification` (UPDATE pending→accepted) | Hunter | `Bounty Accepted!` | `Your application for "{title}" was accepted` | `acceptance` | in-app + push |
-| 4 | Bounty status changes (any status **except** `completed`) | Trigger `handle_bounty_status_notification` (Scenario B) on `bounties` | Accepted hunter (`accepted_by`) | `Bounty Update` | `Bounty "{title}" status is now: {status}` | `update` | in-app + push |
+| 4 | A job someone was hired for is cancelled, archived or deleted **while under way**, and no more specific notice covers it (rows 11, 12) | Trigger `handle_bounty_status_notification` on `bounties` | Accepted hunter, unless they did it | `Job cancelled` / `Job closed` | `{poster} cancelled "{title}". Please stop work on it. …` | `update` (`subtype: job_ended`) | in-app + push |
 | 5 | **Hunter submits work for review** | `completion-service.ts` → `submitCompletion` | Poster | `Review Needed` | `A hunter has submitted their work on "{title}" for your review.` | `review_needed` | in-app + push |
-| 6 | **Poster approves work / payout released** (Supabase-direct path) | `completion-service.ts` → `approveSubmission` | Hunter | `Work Approved! 🎉` | `Your work on "{title}" was approved. Payment is on its way.` | `completion` (`subtype: approval`) | in-app + push |
+| 6a | **A wallet-funded job is paid** | Trigger `fn_notify_payee_on_release` on `wallet_transactions` | Hunter | `{poster} approved your work` | `${amount} for "{title}" is in your Bounty balance.` plus `Finish payout setup…` when that is the next step | `payout_setup_required`, or `payment` once payouts are set up | in-app + push |
+| 6b | Work is approved and 6a did not fire (for honor, card-funded, or not paid yet) | Trigger `handle_completion_review_notification` on `completion_submissions` | Hunter | `{poster} approved your work` | Says whether the payment is on its way, still held, or that there is none | `completion` (`subtype: approval`) | in-app + push |
 | 7 | Bounty completed via REST endpoint | `api/server.js` → `POST /api/bounties/:id/complete` | Hunter (`accepted_by`) | `Work Approved!` | `Your work on '{title}' has been approved.` | `completion` | in-app + push |
 | 8 | Bounty accepted via REST endpoint | `api/server.js` → `notifyBountyParticipants('accept')` | Poster + all requesting hunters | `Bounty accepted` | `Bounty '{title}' moved to in-progress` | `acceptance` | in-app + push |
 | 9 | Poster requests a revision | `completion-service.ts` → `requestRevision` | Hunter | `Revision Requested` | `The poster requested changes to "{title}". Check the feedback and resubmit.` | `completion` (`subtype: revision_requested`) | in-app + push |
-| 10 | Poster approves work (asks hunter to rate) | `poster-review-modal.tsx` / `review-and-verify.tsx` `notifyFn` | Hunter | `Please rate the poster` | `Please rate your experience for "{title}".` | `completion` (`subtype: rating_prompt`) | in-app + push |
+| 10 | An hour after approval, if the hunter has not rated the poster | Schedule `fn_remind_pending_hunter_ratings` | Hunter | `How was working with {poster}?` | `Leave a quick rating for "{title}". …` | `completion` (`subtype: rating_prompt`) | in-app + push |
+| 11 | A request to cancel is answered | Trigger `fn_notify_cancellation_answer` on `bounty_cancellations` (a reopened job is announced by `reopen_bounty_after_hunter_cancellation` instead) | Hunter who asked. Also the poster when support answered for them | `{poster} accepted your cancellation` / `{poster} wants you to finish the job` | Where the money is, and what the poster wrote | `cancellation_accepted` / `cancellation_rejected` | in-app + push |
+| 12 | A dispute is decided and someone else opened it | Trigger `fn_notify_helper_of_dispute_outcome` on `bounty_disputes` | Accepted hunter. Everyone else hears it from the admin screen (`dispute-service.ts`) | `Dispute decided` / `Dispute decided in your favor` | Who it was decided for | `dispute_resolved` | in-app + push |
+| 13 | Our team holds a payment to check it, stops it, or lets it through | Trigger `fn_notify_release_review` on `release_reviews` | Both sides when held or stopped, the poster when it goes out | `We're checking this payment`, `This payment was stopped`, `Your payment went out` | What happens to the money and whether to do anything | `payment` | in-app + push |
 
 Notes:
 
@@ -169,8 +173,8 @@ requested or when they were asked to rate. Both now enqueue via
 |---|---|
 | Change message/application/acceptance/status wording | The relevant trigger migration under `supabase/migrations/` (add a new migration; do not edit historical ones) |
 | Change "Review Needed" (submission) wording | `lib/services/completion-service.ts` → `submitCompletion` |
-| Change "Work Approved!" (approval) wording | `lib/services/completion-service.ts` → `approveSubmission` (Supabase path) and `api/server.js` `/complete` (REST path) — keep them consistent |
-| Change revision / rating-prompt wording | `completion-service.ts` → `requestRevision`, `poster-review-modal.tsx`, `review-and-verify.tsx` |
+| Change what a hunter reads when work is approved or paid, or when a rating is asked for | A new migration replacing the function named in rows 6a, 6b and 10. One event, one notice: 6b stays silent when 6a already said it |
+| Change what people read when a job, cancellation, dispute or held payment ends | A new migration replacing the function named in rows 4, 11, 12 and 13 |
 | Change delivery / preferences / token pruning | `supabase/functions/process-notification/` |
 
 > When adding a new notification that must reach users while the app is closed,

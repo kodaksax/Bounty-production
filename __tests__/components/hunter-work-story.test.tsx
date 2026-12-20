@@ -11,6 +11,7 @@ const mockSend = jest.fn();
 const mockConfirm = jest.fn();
 const mockReload = jest.fn();
 jest.mock('expo-router', () => ({
+  useFocusEffect: jest.fn(),
   useLocalSearchParams: () => ({ bountyId: 'b1' }),
   useRouter: () => ({ replace: jest.fn(), push: jest.fn() }),
 }));

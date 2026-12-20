@@ -23,7 +23,7 @@
  */
 import { MaterialIcons } from '@expo/vector-icons';
 import { saveStructuredBountyEdit } from '../../../lib/services/bounty-requirements-service';
-import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useMemo, useState } from 'react';
 import { Alert, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -61,11 +61,13 @@ import { PushTransition } from '../../../components/ui/slide-in-screen';
 import { PosterReviewModal } from '../../../components/poster-review-modal';
 import { ScreenLoader } from '../../../components/ui/screen-loader';
 import { useAuthContext } from '../../../hooks/use-auth-context';
+import { repostBounty } from '../../../components/poster/repost-bounty';
 import { useApplicationDecisionVisit } from '../../../hooks/useApplicationDecisionVisit';
 import { useAcceptFunding } from '../../../hooks/useAcceptFunding';
 import { useAcceptRequest } from '../../../hooks/useAcceptRequest';
 import { formatExactAddress, useBountyExactLocation } from '../../../hooks/useBountyExactLocation';
 import { useBountyLifecycle } from '../../../hooks/useBountyLifecycle';
+import { useRefreshOnFocus } from '../../../hooks/useRefreshOnFocus';
 import { useShownPerson } from '../../../hooks/useShownPerson';
 import { useClosedOffers, useHireTime, useJobConversation, usePendingApplicants } from '../../../hooks/useJobWorkspaceData';
 import { useHireBanner } from '../../../hooks/useHireBanner';
@@ -114,6 +116,7 @@ import {
 import { jobStage } from '../../../lib/utils/job-stage';
 import { JOB_STEP } from '../../../lib/utils/job-steps';
 import { formatPublicLocation } from '../../../lib/utils/public-location';
+import { describeJobWhen } from '../../../lib/utils/job-when';
 import { jobStory } from '../../../lib/utils/job-story-copy';
 import { markBountyRemovedLocally } from '../../../lib/utils/bounty-visibility';
 import { shareBounty } from '../../../lib/utils/share-utils';
@@ -171,6 +174,7 @@ export default function BountyDashboard() {
   // Poster sees their own exact address; bounty.location is only the public label.
   const { exact: exactLocation } = useBountyExactLocation(bounty?.id, role === 'poster', bounty?.updated_at);
   const locationText = formatExactAddress(exactLocation) || (bounty ? formatPublicLocation(bounty) : null);
+  const jobWhen = describeJobWhen(bounty);
 
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
@@ -393,21 +397,8 @@ export default function BountyDashboard() {
   }, [reloadAll]);
 
   // Coming back from a chat, the dispute screen or support: re-read quietly so
-  // the page doesn't keep showing the state it had when the poster left. The
-  // first focus is the initial load. Read through a ref so a new `refresh`
-  // identity (auth restoring) doesn't count as a focus.
-  const hasFocusedOnceRef = React.useRef(false);
-  const reloadRef = React.useRef(reloadAll);
-  reloadRef.current = reloadAll;
-  useFocusEffect(
-    useCallback(() => {
-      if (!hasFocusedOnceRef.current) {
-        hasFocusedOnceRef.current = true;
-        return;
-      }
-      void reloadRef.current();
-    }, [])
-  );
+  // the page doesn't keep showing the state it had when the poster left.
+  useRefreshOnFocus(reloadAll);
 
   const goBack = useCallback(() => {
     if (router.canGoBack()) router.back();
@@ -834,6 +825,11 @@ export default function BountyDashboard() {
           return;
         case 'repost':
           router.push(POST_BOUNTY_ROUTE as never);
+          return;
+        case 'repost_this':
+          await repostBounty(currentUserId ?? undefined, bounty, {
+            openComposer: () => router.push(POST_BOUNTY_ROUTE as never),
+          });
           return;
       }
     },
@@ -1273,7 +1269,7 @@ export default function BountyDashboard() {
         description={bounty.description ?? ''}
         rows={[
           locationText ? { icon: 'place' as IconName, text: locationText } : null,
-          bounty.timeline ? { icon: 'schedule' as IconName, text: bounty.timeline } : null,
+          jobWhen ? { icon: 'schedule' as IconName, text: jobWhen } : null,
           bounty.skills_required ? { icon: 'build' as IconName, text: bounty.skills_required } : null,
           formatCategoryLabel((bounty as any).category) ? { icon: 'local-offer' as IconName, text: formatCategoryLabel((bounty as any).category) as string } : null,
           bounty.work_type ? { icon: (bounty.work_type === 'online' ? 'computer' : 'person-pin') as IconName, text: bounty.work_type === 'online' ? 'Online' : 'In person' } : null,

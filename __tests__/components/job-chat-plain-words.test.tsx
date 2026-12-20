@@ -216,6 +216,36 @@ describe.each(['poster', 'hunter'] as const)('job chat, %s side', (role) => {
   });
 });
 
+// #1166: neither person could see, in the chat where they arrange it, when the job is.
+describe.each(['poster', 'hunter'] as const)("the job's time in the chat, %s side", (role) => {
+  const strip = (scenario: string, bounty: Record<string, unknown>) => {
+    const sc = SCENARIOS.find((s) => s.name === scenario)!;
+    setUp(role, { ...sc, bounty: { ...sc.bounty, ...bounty } }, 'someone');
+    return render(<BountyThreadRoute />).queryByTestId('job-strip-when');
+  };
+  const ASAP = { schedule_type: 'asap', timeline: '' };
+
+  it.each(['open, an offer waiting', 'hired, nobody has written', 'helper asked to cancel'])('%s: under the header', (name) => {
+    expect(strip(name, ASAP)?.props).toMatchObject({ accessibilityLabel: 'When: Needed ASAP', children: 'Needed ASAP' });
+  });
+
+  it.each(['released', 'job cancelled'])('%s: gone, there is no time left to keep', (name) => {
+    expect(strip(name, ASAP)).toBeNull();
+  });
+
+  it('no time given: no empty line', () => {
+    expect(strip('hired, nobody has written', { timeline: '' })).toBeNull();
+  });
+
+  it('the card for the posted job carries it too', () => {
+    const sc = SCENARIOS.find((s) => s.name === 'open, an offer waiting')!;
+    setUp(role, { ...sc, bounty: { ...ASAP } }, 'someone');
+    const said = everythingSaid(render(<BountyThreadRoute />).toJSON());
+    // Where and when, side by side, as the card draws its rows.
+    expect(said.join(' ')).toMatch(/Where[\s\S]{0,10}Elm Street[\s\S]{0,10}When[\s\S]{0,10}Needed ASAP/);
+  });
+});
+
 describe('job chat, poster side, cancelled', () => {
   it('"The job was cancelled" links to the job page for the money, and says nothing about money itself', () => {
     setUp('poster', SCENARIOS.find((s) => s.name === 'cancel accepted')!, 'ana_helps');

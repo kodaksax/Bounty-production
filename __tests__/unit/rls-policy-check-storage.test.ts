@@ -32,6 +32,8 @@ const cleanPolicies = () => [
   file('Users can read their own feedback screenshots',
     "((bucket_id = 'feedback-screenshots'::text) AND ((storage.foldername(name))[1] = (auth.uid())::text))", { roles: '{authenticated}' }),
   file('Anyone can view profile images', "(bucket_id = 'profiles'::text)"),
+  file('Private media: people involved can open',
+    "((bucket_id = 'private-media'::text) AND can_read_private_media(name))", { roles: '{authenticated}' }),
 ];
 const run = (policies = cleanPolicies(), buckets = liveBuckets()) => analyzeStorage({ policies, buckets }, manifest.storage);
 

@@ -63,6 +63,11 @@ jest.mock('lib/storage/onboarding', () => ({
   hasLocalOnboardingFlag: (...args: unknown[]) => mockHasLocalOnboardingFlag(...args),
 }));
 
+const mockShouldAsk = jest.fn().mockResolvedValue(false);
+jest.mock('lib/onboarding/acquisition-question', () => ({
+  shouldAskAcquisition: (...args: unknown[]) => mockShouldAsk(...args),
+}));
+
 jest.mock('lib/utils/error-logger', () => ({
   logger: { warning: jest.fn(), error: jest.fn(), info: jest.fn() },
 }));
@@ -83,6 +88,7 @@ function resetState() {
   mockOnboarding.data.intent = null;
   mockOnboarding.loading = false;
   mockHasLocalOnboardingFlag.mockClear().mockResolvedValue(false);
+  mockShouldAsk.mockClear().mockResolvedValue(false);
 }
 
 describe('onboarding gate (app/onboarding/index.tsx)', () => {
@@ -137,6 +143,36 @@ describe('onboarding gate (app/onboarding/index.tsx)', () => {
 
       await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/onboarding/poster-profile'));
       expect(mockReplace).not.toHaveBeenCalledWith('/onboarding/payouts');
+    });
+
+    it.each(['poster', 'hunter'] as const)(
+      'resumes a %s who was never asked how they heard about Bounty at that question',
+      async intent => {
+        mockShouldAsk.mockResolvedValue(true);
+        mockAuthContext.session = SIGNED_IN;
+        mockAuthProfile.profile = { username: 'newuser', onboarding_completed: false };
+        mockOnboarding.data.intent = intent;
+
+        render(<OnboardingIndex />);
+
+        await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/onboarding/heard-about'));
+        expect(mockShouldAsk).toHaveBeenCalledWith('user-abc', 'onboarding');
+      }
+    );
+
+    it('routes to the question once when the profile changes mid-check', async () => {
+      mockShouldAsk.mockResolvedValue(true);
+      mockAuthContext.session = SIGNED_IN;
+      mockAuthProfile.profile = { username: 'newuser', onboarding_completed: false };
+      mockOnboarding.data.intent = 'poster';
+
+      const view = render(<OnboardingIndex />);
+      mockAuthProfile.profile = { username: 'newuser', onboarding_completed: false, bio: 'x' };
+      view.rerender(<OnboardingIndex />);
+
+      await waitFor(() => expect(mockShouldAsk).toHaveBeenCalledTimes(2));
+      await new Promise(resolve => setTimeout(resolve, 20));
+      expect(mockReplace.mock.calls).toEqual([['/onboarding/heard-about']]);
     });
 
     it('a corrupted stored intent restarts at the style step instead of guessing a role', async () => {
