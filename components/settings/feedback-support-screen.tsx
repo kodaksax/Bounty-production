@@ -9,6 +9,7 @@ import { useAppThemeContext } from '../../lib/themes/AppThemeContext';
 import type { AppTheme } from '../../lib/themes/types';
 import { FeedbackForm } from './feedback-form';
 import { supportInboxHref } from '../../lib/navigation/support';
+import { useTabInnerBack } from '../../hooks/useTabInnerBack';
 
 interface FeedbackSupportScreenProps {
   onBack: () => void;
@@ -21,6 +22,7 @@ export const FeedbackSupportScreen: React.FC<FeedbackSupportScreenProps> = ({ on
   const s = useMemo(() => makeStyles(theme), [theme]);
   const [panel, setPanel] = useState<Panel>('root');
   const [rateProcessing, setRateProcessing] = useState(false);
+  useTabInnerBack('profile', () => setPanel('root'), panel !== 'root');
 
   // The support chat (PostHog Support): one place for every conversation with
   // the team, readable on any device. It falls back to the email form itself

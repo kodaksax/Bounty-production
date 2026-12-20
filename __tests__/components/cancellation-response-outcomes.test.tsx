@@ -15,9 +15,11 @@ import React from 'react';
 import { Alert } from 'react-native';
 
 const mockBack = jest.fn();
+const mockReplace = jest.fn();
+let mockCanGoBack = true;
 jest.mock('expo-router', () => ({
   useLocalSearchParams: () => ({ id: 'job-a' }),
-  useRouter: () => ({ push: jest.fn(), replace: jest.fn(), back: mockBack, canGoBack: () => true }),
+  useRouter: () => ({ push: jest.fn(), replace: mockReplace, back: mockBack, canGoBack: () => mockCanGoBack }),
 }));
 jest.mock('lib/supabase', () => ({ isSupabaseConfigured: true, supabase: { from: jest.fn(), rpc: jest.fn() } }));
 jest.mock('hooks/use-auth-context', () => ({ useAuthContext: () => ({ session: { user: { id: 'poster-1' } } }) }));
@@ -73,6 +75,7 @@ function acceptCallingRefund(after: (refunded: boolean) => object) {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockCanGoBack = true;
   mockGetBounty.mockResolvedValue(JOB);
   mockGetRequest.mockResolvedValue(REQUEST);
   jest.spyOn(Alert, 'alert').mockImplementation(() => {});
@@ -108,6 +111,33 @@ describe('loading', () => {
     mockGetRequest.mockResolvedValueOnce(null);
     render(<CancellationResponseScreen />);
     expect(await screen.findByText('Cancellation request not found', ALL)).toBeTruthy();
+  });
+});
+
+// #1202: the push about a request opens this screen with nothing under it.
+describe('leaving the page', () => {
+  it("opened by a notification: Back goes to the poster's own page for the job", async () => {
+    mockCanGoBack = false;
+    render(<CancellationResponseScreen />);
+    fireEvent.press(await screen.findByLabelText('Go back', ALL));
+    expect(mockReplace).toHaveBeenCalledWith({ pathname: '/bounty/[id]', params: { id: 'job-a' } });
+    expect(mockBack).not.toHaveBeenCalled();
+  });
+
+  it('opened from the job: Back returns to it', async () => {
+    render(<CancellationResponseScreen />);
+    fireEvent.press(await screen.findByLabelText('Go back', ALL));
+    expect(mockBack).toHaveBeenCalledTimes(1);
+    expect(mockReplace).not.toHaveBeenCalled();
+  });
+});
+
+describe("the helper's reason", () => {
+  it("is shown as they wrote it, without the app's own tag", async () => {
+    mockGetRequest.mockResolvedValue({ ...REQUEST, reason: '[category:changed_mind] My car broke down' });
+    render(<CancellationResponseScreen />);
+    expect(await screen.findByText('My car broke down', ALL)).toBeTruthy();
+    expect(screen.queryByText(/category:/, ALL)).toBeNull();
   });
 });
 

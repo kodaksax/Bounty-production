@@ -31,6 +31,7 @@ import { SkillsetEditScreen } from "../../components/skillset-edit-screen";
 import { useAuthContext } from '../../hooks/use-auth-context';
 import { useAuthProfile } from "../../hooks/useAuthProfile";
 import { useNormalizedProfile } from "../../hooks/useNormalizedProfile";
+import { useTabInnerBack } from "../../hooks/useTabInnerBack";
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext';
 import type { AppTheme } from '../../lib/themes/types';
 import { withAlpha } from '../../lib/utils';
@@ -222,6 +223,11 @@ export function ProfileScreen({ onBack }: { onBack?: () => void } = {}) {
   }
 
   // Removed test simulation functions for activity
+
+  // Android back does what each one's own arrow does.
+  useTabInnerBack('profile', () => setIsEditing(false), isEditing)
+  useTabInnerBack('profile', () => void handleSettingsClose(), showSettings)
+  useTabInnerBack('profile', () => setShowHistory(false), showHistory)
 
   if (isEditing) {
     return <SkillsetEditScreen initialSkills={skills} userId={authUserId} onBack={() => setIsEditing(false)} onSave={handleSaveSkills} />

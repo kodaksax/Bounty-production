@@ -24,6 +24,7 @@ import { CommunityGuidelinesScreen } from './settings/community-guidelines-scree
 import { FAQScreen } from './settings/faq-screen';
 import { FeedbackSupportScreen } from './settings/feedback-support-screen';
 import { HelpSupportScreen } from './settings/help-support-screen';
+import { useTabInnerBack } from '../hooks/useTabInnerBack';
 import { LocationSettingsScreen } from './settings/location-settings-screen';
 import { NotificationsCenterScreen } from './settings/notifications-center-screen';
 import { PrivacySecurityScreen } from './settings/privacy-security-screen';
@@ -98,6 +99,9 @@ export function SettingsScreen({ onBack }: SettingsScreenProps = {}) {
   };
 
   const deleteAccount = useDeleteAccount(authProfile?.id);
+
+  // Android back follows the same steps as each panel's own arrow.
+  useTabInnerBack('profile', () => setPanel(panel === 'terms' || panel === 'faq' ? 'help' : 'root'), panel !== 'root');
 
   // Panel routing
   if (panel === 'privacy') return <PrivacySecurityScreen onBack={() => setPanel('root')} />;

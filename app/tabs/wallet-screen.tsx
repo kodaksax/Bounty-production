@@ -31,9 +31,12 @@ import { useStripe } from '../../lib/stripe-context';
 import { trustSafetyStrings } from '../../lib/strings/trust-safety';
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext';
 import type { AppTheme } from '../../lib/themes/types';
+import { bountyAppTabPath } from '../../lib/navigation/bounty-app-tab';
+import { requestComposer } from '../../lib/navigation/composer-request';
 import { formatCurrency, formatCurrencyCents } from '../../lib/utils';
 import { describeOnTheWay, titleFromDescription } from '../../lib/wallet/helper-wallet';
 import { useWallet, type WalletTransactionRecord } from '../../lib/wallet-context';
+import { useTabInnerBack } from '../../hooks/useTabInnerBack';
 import {
   EMPTY_BALANCE_SPLIT,
   WALLET_COPY,
@@ -231,17 +234,23 @@ export function WalletScreen({ onBack }: WalletScreenProps = {}) {
           ) : (
           <EmptyState
             icon="receipt-long"
-            title="No Transactions Yet"
-            description="Your transaction history will appear here. Start by posting a bounty or completing work to see your activity."
-            actionLabel="Browse Bounties"
-            onAction={() => router.push('/tabs/bounty-app')}
+            title="No transactions yet"
+            description="What you pay for bounties, and what you earn from them, will be listed here."
+            actionLabel="Find work nearby"
+            // Inside the tabs these only switch tab; opened on its own, the
+            // Wallet has to open them.
+            onAction={onBack ?? (() => router.push(bountyAppTabPath('bounty') as never))}
+            secondaryActionLabel="Post a bounty"
+            onSecondaryAction={() =>
+              onBack ? requestComposer('wallet_empty') : router.push(bountyAppTabPath('postings') as never)
+            }
             style={{ paddingVertical: 40 }}
           />
           )}
         </View>
       </View>
     ),
-    [s, router, syncFailed, onRefresh]
+    [s, router, onBack, syncFailed, onRefresh]
   );
 
   const renderTransactionItem = useCallback(
@@ -284,6 +293,11 @@ export function WalletScreen({ onBack }: WalletScreenProps = {}) {
     },
     [s, theme]
   );
+
+  // Android back does what each one's own arrow does.
+  useTabInnerBack('wallet', () => setShowWithdraw(false), showWithdraw)
+  useTabInnerBack('wallet', () => setShowAddMoney(false), showAddMoney)
+  useTabInnerBack('wallet', () => setShowTransactionHistory(false), showTransactionHistory)
 
   if (showWithdraw) {
     return (

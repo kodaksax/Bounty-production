@@ -13,10 +13,13 @@ import React from 'react';
 import { Alert } from 'react-native';
 
 const mockPush = jest.fn();
+const mockReplace = jest.fn();
+const mockBack = jest.fn();
+let mockCanGoBack = true;
 // Draws with native image and video modules; evidence-content.test.tsx covers it.
 jest.mock('../../components/disputes/evidence-content', () => ({ EvidenceContent: () => null }));
 jest.mock('expo-router', () => ({
-  useRouter: () => ({ push: mockPush, replace: jest.fn(), back: jest.fn(), canGoBack: () => true }),
+  useRouter: () => ({ push: mockPush, replace: mockReplace, back: mockBack, canGoBack: () => mockCanGoBack }),
   useLocalSearchParams: () => ({ id: 'job-a' }),
 }));
 jest.mock('react-native-safe-area-context', () => ({
@@ -86,6 +89,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockUpload.isUploading = false;
   mockCancellation = null;
+  mockCanGoBack = true;
   // Confirm every "Submit Dispute?" dialog; other alerts just record.
   jest.spyOn(Alert, 'alert').mockImplementation((_title, _message, buttons) => {
     (buttons as { text?: string; onPress?: () => void }[] | undefined)
@@ -199,6 +203,14 @@ describe('WorkflowDisputeModal', () => {
 });
 
 describe('Report a problem screen', () => {
+  it('#1202: opened by a link, Back goes to the job instead of nowhere', async () => {
+    mockCanGoBack = false;
+    render(<DisputeScreen />);
+    fireEvent.press(await screen.findByLabelText('Go back', ALL));
+    expect(mockReplace).toHaveBeenCalledWith({ pathname: '/bounty/[id]', params: { id: 'job-a' } });
+    expect(mockBack).not.toHaveBeenCalled();
+  });
+
   async function send(text: string) {
     render(<DisputeScreen />);
     const field = await screen.findByPlaceholderText('Describe the issue in detail...', ALL);

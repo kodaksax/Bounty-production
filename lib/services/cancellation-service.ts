@@ -7,12 +7,18 @@ import { bountyService } from './bounty-service';
 import type { Bounty } from './database.types';
 
 export type CancellationReasonCategory =
+  // The helper's reasons (lib/utils/cancel-request-copy.ts).
+  | 'something_came_up'
+  | 'cant_reach_poster'
+  | 'not_as_described'
+  | 'safety_concern'
+  | 'other'
+  // Sent by app versions before #1202, which offered the helper the poster's.
   | 'changed_mind'
   | 'posted_by_mistake'
   | 'no_longer_needed'
   | 'timeline_issue'
-  | 'communication_issue'
-  | 'other';
+  | 'communication_issue';
 
 /**
  * What acceptCancellationWithOutcome did. The refund moves money before any
@@ -236,9 +242,13 @@ export const cancellationService = {
     }
   },
 
+  /** Read it back with cancellationReasonText: the tag is for Bounty, not for people. */
   composeReasonWithCategory(reason: string, reasonCategory: CancellationReasonCategory): string {
     const cleanReason = reason.trim();
-    return `[category:${reasonCategory}] ${cleanReason}`;
+    // The poster can read this row, so a safety concern is not written on it.
+    // It is counted in trackCancellationMetrics, which they can't see.
+    const tag = reasonCategory === 'safety_concern' ? 'other' : reasonCategory;
+    return `[category:${tag}] ${cleanReason}`;
   },
 
   async trackCancellationMetrics(params: {

@@ -24,6 +24,7 @@ import { WithdrawalConfirmSheet } from './ui/withdrawal-confirm-sheet';
 import { WithdrawalResultScreen, type WithdrawalResultStatus } from './ui/withdrawal-result-screen';
 import { WithdrawalVerifyingScreen } from './ui/withdrawal-verifying-screen';
 import { KeyboardAwareScrollView, KeyboardAvoidingScreen } from './ui/keyboard-avoiding';
+import { useTabInnerBack } from '../hooks/useTabInnerBack';
 
 // Mirrors the server-side defaults (INSTANT_PAYOUT_FEE_PERCENT /
 // INSTANT_PAYOUT_FEE_MIN_USD in supabase/functions/connect/index.ts) for
@@ -267,6 +268,18 @@ export function InstantCashOutScreen({
     }
   };
 
+  const closeResult = () => {
+    const wasSuccess = cashOutResult?.status === 'success';
+    setCashOutResult(null);
+    if (wasSuccess) {
+      setAmount('');
+      onComplete?.();
+      onBack();
+    }
+  };
+  // Android back does what the result's own button does.
+  useTabInnerBack('wallet', closeResult, !!cashOutResult);
+
   if (cashOutResult?.status === 'verifying') {
     return (
       <WithdrawalVerifyingScreen
@@ -274,7 +287,7 @@ export function InstantCashOutScreen({
         amount={parsedAmount || 0}
         destinationLabel={destinationLabel}
         onCheckStatus={() => performCashOut()}
-        onDismiss={() => setCashOutResult(null)}
+        onDismiss={closeResult}
       />
     );
   }
@@ -292,15 +305,7 @@ export function InstantCashOutScreen({
         fellBackToStandard={cashOutResult.fellBackToStandard}
         errorCode={cashOutResult.errorCode}
         errorMessage={cashOutResult.errorMessage}
-        onDismiss={() => {
-          const wasSuccess = cashOutResult.status === 'success';
-          setCashOutResult(null);
-          if (wasSuccess) {
-            setAmount('');
-            onComplete?.();
-            onBack();
-          }
-        }}
+        onDismiss={closeResult}
         onRetry={cashOutResult.status === 'failure' ? () => performCashOut() : undefined}
         onManagePayoutMethods={cashOutResult.status === 'failure' ? handleOpenPayoutDashboard : undefined}
       />

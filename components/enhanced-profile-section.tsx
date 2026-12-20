@@ -839,7 +839,7 @@ export function EnhancedProfileSection({
                             size={28}
                             color={isPdfSource(item) ? theme.errorText : theme.primary}
                           />
-                          <Text className="text-[10px] mt-1" style={{ color: theme.textSecondary }} numberOfLines={2}>
+                          <Text className="mt-1" style={[theme.textStyles.micro, { color: theme.textSecondary }]} numberOfLines={2}>
                             {item.name || 'File'}
                           </Text>
                         </View>
@@ -1182,7 +1182,7 @@ export function PortfolioSection({
                         size={28}
                         color={isPdfSource(item) ? theme.errorText : theme.primary}
                       />
-                      <Text className="text-[10px] mt-1" style={{ color: theme.textSecondary }} numberOfLines={2}>
+                      <Text className="mt-1" style={[theme.textStyles.micro, { color: theme.textSecondary }]} numberOfLines={2}>
                         {item.name || 'File'}
                       </Text>
                     </View>

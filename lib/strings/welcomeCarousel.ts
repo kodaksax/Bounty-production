@@ -83,9 +83,10 @@ export interface WelcomeCarouselTrustRow {
 export const welcomeCarouselStrings = {
   slides: [
     {
+      // Says what Bounty does on its own (#1130): many people never see slide 2.
       key: 'help',
       headline: 'Help in any form.',
-      body: "Big, small, weird, or specific. Someone can help.",
+      body: "Say what you need and your price. Someone nearby does it, and gets paid when you say it's done.",
     },
     {
       key: 'proof',
@@ -94,7 +95,9 @@ export const welcomeCarouselStrings = {
     },
     {
       key: 'escrow',
-      headline: "You don't pay till it's done. Your way.",
+      // Not "you don't pay till it's done": the money is taken when they choose
+      // someone, as the line below says, and held until the job is done.
+      headline: "Your money waits till it's done. Your way.",
       body: "Money is secured when you accept a hunter and only released when you're satisfied.",
     },
     {

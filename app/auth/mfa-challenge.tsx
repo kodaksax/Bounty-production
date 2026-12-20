@@ -198,7 +198,7 @@ export default function MfaChallengeScreen() {
               accessibilityHint="6-digit code from your authenticator app"
             />
             {error && (
-              <Text className="text-xs text-red-400 mt-2 text-center">{error}</Text>
+              <Text className="text-sm mt-2 text-center" style={{ color: theme.errorText }}>{error}</Text>
             )}
           </View>
 

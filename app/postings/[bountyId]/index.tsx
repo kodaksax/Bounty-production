@@ -55,6 +55,8 @@ import {
 } from '../../../components/poster';
 import { useConfirmDialog } from '../../../components/poster/confirm-dialog';
 import { RewardRow } from '../../../components/poster/reward-control';
+import { JobReceiptRow } from '../../../components/poster/job-receipt-row';
+import { jobReceipt } from '../../../lib/utils/job-receipt';
 import { describeRewardSaved } from '../../../lib/utils/reward-change';
 import { CallButton, useCallLauncher } from '../../../components/calls';
 import { PushTransition } from '../../../components/ui/slide-in-screen';
@@ -155,7 +157,7 @@ export default function BountyDashboard() {
   }, [bountyId]);
 
   const {
-    bounty,
+    bounty: loadedBounty,
     role,
     state,
     otherParty,
@@ -170,6 +172,18 @@ export default function BountyDashboard() {
     notFound,
     refresh,
   } = useBountyLifecycle(routeBountyId, currentUserId);
+
+  // A reward the server has just saved, on the whole page at once, until the
+  // page's own read replaces the row it was saved over. The page said "changed
+  // to $65" over a reward that still read $60 (#1244).
+  const [savedReward, setSavedReward] = useState<{ amount: number; over: string | null } | null>(null);
+  const bounty = useMemo(
+    () =>
+      savedReward && loadedBounty && (loadedBounty.updated_at ?? null) === savedReward.over
+        ? { ...loadedBounty, amount: savedReward.amount }
+        : loadedBounty,
+    [loadedBounty, savedReward]
+  );
 
   // Poster sees their own exact address; bounty.location is only the public label.
   const { exact: exactLocation } = useBountyExactLocation(bounty?.id, role === 'poster', bounty?.updated_at);
@@ -247,9 +261,13 @@ export default function BountyDashboard() {
   // it (hired, working, a change asked for, cancelling: describePosterStage).
   const storyShown =
     isPoster && !!helperId && (bounty?.status === 'in_progress' || String(bounty?.status) === 'cancellation_requested');
+  // And on a finished, paid job, for its receipt (#1241).
+  const hasReceipt =
+    isPoster && !!helperId && !bounty?.is_for_honor &&
+    (bounty?.status === 'completed' || (String(bounty?.status) === 'archived' && !!(bounty as any)?.completed_at));
   const jobStoryRead = useJobStory(
     bounty?.id != null ? String(bounty.id) : null,
-    storyShown,
+    storyShown || hasReceipt,
     `${bounty?.status ?? ''}:${submission?.status ?? ''}:${(submission as any)?.revision_count ?? ''}`
   );
   // "You chose Ana. Ana is your helper now." until the poster dismisses it.
@@ -699,8 +717,8 @@ export default function BountyDashboard() {
   // closed offers, so "hired", "working" and "silent" are never guessed.
   const hiredReady = !hiredWorking || (hire.loaded && conversation.loaded && closedOffers.ready);
   // And for the story's read, so it never paints one version and changes
-  // under the reader.
-  const storyReady = jobStoryRead.status !== 'loading';
+  // under the reader. A finished job doesn't wait for its receipt.
+  const storyReady = !storyShown || jobStoryRead.status !== 'loading';
   const stageReady =
     !isAuthLoading &&
     !isLoading &&
@@ -1116,6 +1134,10 @@ export default function BountyDashboard() {
     },
   });
   const lastMessage = conversation.lastFromOther;
+  const receipt =
+    hasReceipt && view.stageKey === 'finished' && jobStoryRead.status === 'ready'
+      ? jobReceipt({ bounty, rows: jobStoryRead.rows, helperName })
+      : null;
 
   const workspace = (
     <WorkspaceLayout
@@ -1169,6 +1191,7 @@ export default function BountyDashboard() {
       {toast ? <StageToast text={toast} onHide={() => setToast(null)} /> : null}
 
       <FourQuestions now={view.now} means={view.means} money={view.money} after={view.after} moneyTestID="bounty-payment-state" />
+      {receipt ? <JobReceiptRow receipt={receipt} /> : null}
       {/* #1078: change the reward right here while nobody is chosen; the
           sheet says why when it can't (money already held, offers pending). */}
       {isPoster && bounty.status === 'open' && !bounty.accepted_by && !bounty.is_for_honor ? (
@@ -1176,6 +1199,7 @@ export default function BountyDashboard() {
           bountyId={String(bounty.id)}
           amount={Number(bounty.amount) || 0}
           onChanged={(next) => {
+            setSavedReward({ amount: next, over: loadedBounty?.updated_at ?? null });
             setToast(describeRewardSaved(next));
             void refresh();
           }}

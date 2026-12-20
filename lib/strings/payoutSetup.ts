@@ -9,6 +9,10 @@
  * incomplete" — and the wallet genuinely is not incomplete. All this step does
  * is attach a Stripe Connect account so money can leave the wallet and reach a
  * bank. Keep that distinction in any rewrite.
+ *
+ * And it must answer what people asked here (#1200): what Stripe is, whether it
+ * costs anything, and whether it can wait. It can: pay is held in the Bounty
+ * balance until there is a bank to send it to.
  */
 
 export type PayoutCountry = {
@@ -33,13 +37,13 @@ export const PAYOUT_COUNTRIES: PayoutCountry[] = [
 export const DEFAULT_PAYOUT_COUNTRY: PayoutCountry = PAYOUT_COUNTRIES[0];
 
 export const PAYOUT_SETUP_COPY = {
-  headerTitle: 'Payouts',
-  heroTitle: 'Set Up Payouts',
-  heroBody: 'Your Bounty wallet is already configured. Connect Stripe so your money can reach your bank.',
-  getStarted: 'Get Started',
-  sheetTitle: 'Set Up Payouts',
+  headerTitle: 'Getting paid',
+  heroTitle: 'Where should your pay go?',
+  heroBody: 'You can start working now. What you earn waits safely in your Bounty balance until you add your bank.',
+  getStarted: 'Add my bank',
+  sheetTitle: 'Add your bank',
   sheetBody:
-    'Your wallet is configured and ready — this step is only the Stripe payout connection. Once you link a Stripe account, you can move your balance out to your bank account.',
-  createAccount: 'Create Stripe Account',
+    'Stripe, the payment company Bounty uses, sends your pay to your bank. Setting it up is free and takes a few minutes. You can also do it later, when you have pay to move.',
+  createAccount: 'Continue with Stripe',
   skip: "I'll do this later",
 } as const;

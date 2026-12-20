@@ -28,6 +28,8 @@ interface BottomNavProps {
   unreadMessageCount?: number; // Total unread message count badge for the chat icon
   /** Applicants the poster hasn't looked at yet; shares the My jobs badge with unread messages. */
   newApplicantCount?: number;
+  /** Jobs that can't move until this person answers (lib/my-jobs/jobs-waiting.ts); same badge. */
+  jobsWaitingCount?: number;
   /** A saved, unfinished post exists — shows a dot on the Post tab while it isn't the active tab. */
   postDraftPending?: boolean;
 }
@@ -41,15 +43,16 @@ const CENTER_ICON_SIZE = 32;     // Larger center GPS icon for emphasis
 const NAV_LABEL_MAX_FONT_SCALE = 1.2;
 
 /** What the My jobs tab's badge counts, in words. */
-export function myJobsTabLabel(unreadMessages: number, newApplicants: number): string {
+export function myJobsTabLabel(unreadMessages: number, newApplicants: number, jobsWaiting = 0): string {
   const parts = ["My jobs"];
+  if (jobsWaiting > 0) parts.push(`${jobsWaiting} job${jobsWaiting === 1 ? " needs" : "s need"} you`);
   if (newApplicants > 0) parts.push(`${newApplicants} new applicant${newApplicants === 1 ? "" : "s"}`);
   if (unreadMessages > 0) parts.push(`${unreadMessages} unread message${unreadMessages === 1 ? "" : "s"}`);
   return parts.join(", ");
 }
 
-export function BottomNav({ activeScreen, onNavigate, showAdmin = false, onBountyTabRepress, unreadMessageCount = 0, newApplicantCount = 0, postDraftPending = false }: BottomNavProps) {
-  const myJobsBadge = unreadMessageCount + newApplicantCount;
+export function BottomNav({ activeScreen, onNavigate, showAdmin = false, onBountyTabRepress, unreadMessageCount = 0, newApplicantCount = 0, jobsWaitingCount = 0, postDraftPending = false }: BottomNavProps) {
+  const myJobsBadge = unreadMessageCount + newApplicantCount + jobsWaitingCount;
   const centerButtonScale = useRef(new Animated.Value(1)).current;
   const centerButtonRotation = useRef(new Animated.Value(0)).current;
   const { triggerHaptic } = useHapticFeedback();
@@ -133,7 +136,7 @@ export function BottomNav({ activeScreen, onNavigate, showAdmin = false, onBount
             style={styles.navButton}
             accessible={true}
             accessibilityRole="button"
-            accessibilityLabel={myJobsTabLabel(unreadMessageCount, newApplicantCount)}
+            accessibilityLabel={myJobsTabLabel(unreadMessageCount, newApplicantCount, jobsWaitingCount)}
             accessibilityState={{ selected: activeScreen === "messages" }}
           >
             <View style={styles.iconWrapper}>
