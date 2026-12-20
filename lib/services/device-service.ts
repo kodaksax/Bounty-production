@@ -116,6 +116,10 @@ export const deviceService = {
      * read it, so a lost phone stayed signed in while its owner was told
      * otherwise. The list is per phone model, so it can't name one session.
      *
+     * Pushes go by the phone's address, not its session, so those addresses are
+     * removed too: a lost phone would go on showing messages. This phone then
+     * adds its own back.
+     *
      * False when the server didn't confirm it.
      */
     async signOutOtherDevices(): Promise<boolean> {
@@ -125,6 +129,17 @@ export const deviceService = {
         } catch (error) {
             console.error('[DeviceService] Error signing out other devices:', error);
             return false;
+        }
+        try {
+            const { data: { user } } = await supabase.auth.getUser();
+            if (user) {
+                const { error } = await supabase.from('push_tokens').delete().eq('profile_id', user.id);
+                if (error) throw error;
+            }
+            const { notificationService } = await import('./notification-service');
+            await notificationService.requestPermissionsAndRegisterToken({ prompt: false });
+        } catch (error) {
+            console.warn('[DeviceService] Could not stop pushes to the other devices:', error);
         }
         try {
             // Only tidies the list; the sessions above are what counted.
