@@ -3,7 +3,7 @@
  *
  * Approved means paid, and paid means finished (#1182, #1221), on an in-process
  * PostgreSQL (PGlite), for
- *   20261216170000_approved_means_paid.sql
+ *   20261220230200_approved_means_paid.sql
  *
  * Who can mark what approved on each payment rail, next to the repo's own
  * submission guard; and which paid jobs the sweep closes, which it leaves to a
@@ -21,7 +21,7 @@ const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const req = createRequire(process.env.PGLITE_DIR ? path.join(process.env.PGLITE_DIR, 'noop.js') : import.meta.url);
 const { PGlite } = await import(pathToFileURL(req.resolve('@electric-sql/pglite')).href);
 const read = (p) => fs.readFileSync(path.join(REPO, 'supabase', p), 'utf8').replace(/\r\n/g, '\n');
-const NAME = '20261216170000_approved_means_paid';
+const NAME = '20261220230200_approved_means_paid';
 const migration = read(`migrations/${NAME}.sql`);
 const grab = (file, name) => {
   const sql = read(`migrations/${file}`);

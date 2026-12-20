@@ -1,4 +1,4 @@
--- Rollback (production) of 20261216170000_approved_means_paid.sql.
+-- Rollback (staging) of 20261220230200_approved_means_paid.sql.
 -- Jobs the sweep already closed stay closed: they were paid.
 
 BEGIN;

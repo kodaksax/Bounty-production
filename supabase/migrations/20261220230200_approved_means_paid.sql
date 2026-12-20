@@ -15,10 +15,10 @@
 -- 2. fn_finish_paid_jobs                       every 15 minutes, closes a job
 --    whose payment went through and that nobody closed
 --
--- Must go out after the website change in this branch's base: before it, the
--- website approved first and this would refuse it.
+-- Must go out after #1250: before it, the website approved first and this would
+-- refuse it.
 --
--- Rollback: supabase/rollbacks/production/20261216170000_approved_means_paid.down.sql
+-- Rollback: supabase/rollbacks/production/20261220230200_approved_means_paid.down.sql
 
 -- ---------------------------------------------------------------------------
 -- 1. Approved means paid
