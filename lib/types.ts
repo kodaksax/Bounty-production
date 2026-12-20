@@ -515,7 +515,10 @@ export interface BountyDispute {
   initiatorId: string;
   respondentId?: string; // The other party in the dispute
   reason: string;
+  /** From the legacy evidence_json column, which nothing writes any more. Use disputeService.loadDisputeEvidence. */
   evidence?: DisputeEvidence[];
+  /** Rows in dispute_evidence; undefined when they couldn't be counted. */
+  evidenceCount?: number;
   status:
     | 'open'
     | 'under_review'

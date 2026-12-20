@@ -30,6 +30,7 @@ const FLOW_FILES = [
   'app/onboarding/style.tsx',
   'app/onboarding/location.tsx',
   'app/onboarding/role-select.tsx',
+  'app/onboarding/heard-about.tsx',
   'app/onboarding/payouts.tsx',
   'app/onboarding/poster-profile.tsx',
   'app/onboarding/founder-note.tsx',
@@ -41,6 +42,7 @@ const FLOW_FILES = [
   'components/onboarding/BountyFormatPreview.tsx',
   'components/onboarding/BountyCompassMark.tsx',
   'components/onboarding/SkipAuthLink.tsx',
+  'components/onboarding/AcquisitionQuestion.tsx',
 ];
 
 /**

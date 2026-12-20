@@ -75,6 +75,7 @@ function replacementHarness() {
         select: () => query,
         eq: (key: string, value: unknown) => { filters.push([key, value]); return query; },
         is: (key: string, value: unknown) => { filters.push([key, value]); return query; },
+        not: () => query,
         update: (value: unknown) => { patch = value; return query; },
         insert: (value: unknown) => { walletRow = { id: 'withdrawal', ...(value as any) }; patch = value; return query; },
         maybeSingle: async () => result(),
@@ -139,6 +140,7 @@ function replacementHarness() {
       if (specifier.includes('connect-account-operations')) return operations;
       if (specifier.includes('payout-audit')) return { writePayoutAudit: jest.fn() };
       if (specifier.includes('payout-state')) return require('../../supabase/functions/_shared/payout-state');
+      if (specifier.includes('failed-payout-reversal')) return require('../../supabase/functions/_shared/failed-payout-reversal');
       if (specifier.includes('withdrawal-guard')) return require('../../supabase/functions/_shared/withdrawal-guard');
       return {};
     },

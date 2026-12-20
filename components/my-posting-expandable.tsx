@@ -34,6 +34,7 @@ import {
 import { useAttachmentUpload } from '../hooks/use-attachment-upload';
 import { useSingleFlight } from '../hooks/useSingleFlight';
 import { logClientError } from '../lib/services/monitoring';
+import { PRIVATE_MEDIA_BUCKET, privateMediaFolder } from '../lib/services/private-media';
 
 import { useWallet } from '../lib/wallet-context';
 import { useAppThemeContext } from '../lib/themes/AppThemeContext';
@@ -897,8 +898,8 @@ export function MyPostingExpandable({
     isUploading: isAttUploading,
     progress: attProgress,
   } = useAttachmentUpload({
-    bucket: 'bounty-attachments',
-    folder: `bounties/${bounty.id}/proofs`,
+    bucket: PRIVATE_MEDIA_BUCKET,
+    folder: privateMediaFolder('proofs', String(bounty.id), currentUserId ?? getCurrentUserId()),
     maxSizeMB: 20,
     allowsMultiple: true,
   });

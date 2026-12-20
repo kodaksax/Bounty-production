@@ -49,9 +49,12 @@ describe('posting quality rules migration (SBA-03)', () => {
       expect(code).not.toMatch(/SET\s+require_in_person_description\s*=\s*true/i);
     });
 
-    it('needs 20 trimmed characters, the same bar as the composer', () => {
+    it('needs 20 trimmed characters, more than the composer asks for since 2026-12-17', () => {
       expect(fn).toContain("char_length(btrim(COALESCE(NEW.description, ''), E' \\t\\r\\n')) < 20");
-      expect(stepTaskCopy).toContain('export const MIN_DETAIL_LENGTH = 20;');
+      // The composer asks for 10. Lower the server rule to match before
+      // switching require_in_person_description on, or it will refuse posts
+      // of 10 to 19 characters after the poster has picked a place and price.
+      expect(stepTaskCopy).toContain('export const MIN_DETAIL_LENGTH = 10;');
     });
   });
 

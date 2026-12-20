@@ -33,6 +33,7 @@ export type PosterButtonKind =
   | 'text'
   | 'muted'
   | 'danger'
+  | 'accent'
   | 'disabled'
   | 'loading';
 
@@ -63,6 +64,9 @@ export function getPosterButtonLook(kind: PosterButtonKind, p: PosterPalette): P
       return { backgroundColor: transparent, color: p.ink2, borderColor: transparent, minHeight: FOCUS.buttonText, fontSize: 16, underline: true, opacity: 1 };
     case 'danger':
       return { backgroundColor: p.e, color: p.onFill, borderColor: p.e, minHeight: FOCUS.buttonPrimary, fontSize: 19, underline: false, opacity: 1 };
+    case 'accent':
+      // Same size as primary in a second colour: an alternative to it.
+      return { backgroundColor: p.alt, color: p.onAlt, borderColor: p.alt, minHeight: FOCUS.buttonPrimary, fontSize: 19, underline: false, opacity: 1 };
     case 'disabled':
       return { backgroundColor: p.g, color: p.onFill, borderColor: p.g, minHeight: FOCUS.buttonPrimary, fontSize: 19, underline: false, opacity: 0.45 };
     case 'loading':
