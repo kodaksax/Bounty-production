@@ -1332,7 +1332,7 @@ export function SignInForm() {
                     accessibilityRole="button"
                     accessibilityLabel={`Use suggested email: ${emailSuggestion}`}
                   >
-                    <Text className="text-yellow-300 text-xs mt-1">
+                    <Text className="text-sm mt-1" style={{ color: theme.warningText }}>
                       Did you mean <Text className="underline font-medium">{emailSuggestion}</Text>?
                     </Text>
                   </TouchableOpacity>
@@ -1349,11 +1349,10 @@ export function SignInForm() {
                       onPress={() => router.push('/auth/reset-password')}
                       accessibilityRole="link"
                       accessibilityLabel="Forgot password"
-                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      // With the line itself, 44 points to tap.
+                      hitSlop={{ top: 13, bottom: 13, left: 13, right: 13 }}
                     >
-                      <Text className="text-[11px]" style={{ color: theme.textSecondary }}>
-                        Forgot?
-                      </Text>
+                      <Text style={[theme.textStyles.caption, { color: theme.textSecondary }]}>Forgot password?</Text>
                     </TouchableOpacity>
                   </View>
                   <View className="relative">
