@@ -543,3 +543,29 @@ describe('connect Edge Function — stripeAttempted marks genuine provider failu
     expect(stripeAttemptedFlags.length).toBe(2);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Paid, then failed (2026-12-20)
+// ---------------------------------------------------------------------------
+
+describe('a payout that fails after it was reported paid', () => {
+  const handler = stripComments(
+    regionBetween(
+      webhooksSource,
+      'async function handleUndeliveredPayout(',
+      'async function handleTransferSetback('
+    )
+  );
+
+  test('is confirmed with Stripe, on the connected account, before any refund', () => {
+    const confirm = handler.indexOf(
+      'stripe.payouts.retrieve(payout.id, { stripeAccount: accountId })'
+    );
+    expect(confirm).toBeGreaterThan(handler.indexOf('action.wasSettled'));
+    expect(confirm).toBeLessThan(handler.indexOf("rpc('fail_legacy_withdrawal'"));
+  });
+
+  test('a refund that did not happen is an error, not a duplicate', () => {
+    expect(handler).toMatch(/current\?\.status === 'completed'[\s\S]*?throw new Error/);
+  });
+});

@@ -158,7 +158,7 @@ function CancellationRequestScreen() {
       <View style={s.centered}>
         <ErrorState
           error={loadError}
-          title="We couldn't load this job"
+          title="We couldn't load this bounty"
           onRetry={() => void loadBounty()}
           secondaryActionLabel="Go back"
           onSecondaryAction={goBack}
@@ -201,7 +201,7 @@ function CancellationRequestScreen() {
   if (!bounty) {
     return panel({
       icon: 'search-off',
-      title: "We can't find this job",
+      title: "We can't find this bounty",
       text: 'It may have been taken down.',
       testID: 'cancel-not-found',
     });
@@ -227,7 +227,7 @@ function CancellationRequestScreen() {
       title: sent === 'asked' ? copy.sentTitle : copy.waitingTitle,
       text: copy.waitingText,
       primary: { label: copy.message, icon: 'chat-bubble-outline', onPress: openThread },
-      secondary: { label: 'Back to the job', onPress: goBack },
+      secondary: { label: 'Back to the bounty', onPress: goBack },
       testID: 'cancel-waiting',
     });
   }
@@ -236,8 +236,8 @@ function CancellationRequestScreen() {
   if (isPoster && bounty.status === 'cancellation_requested') {
     return panel({
       icon: 'event-busy',
-      title: 'Your helper asked to cancel',
-      text: 'The job goes on until you answer.',
+      title: 'Your hunter asked to cancel',
+      text: 'The bounty goes on until you answer.',
       primary: {
         label: 'Answer the request',
         onPress: () => router.replace({ pathname: '/bounty/[id]/cancellation-response', params: { id } } as never),
@@ -249,7 +249,7 @@ function CancellationRequestScreen() {
   if (bounty.status === 'cancelled') {
     return panel({
       icon: 'event-busy',
-      title: 'This job was already cancelled',
+      title: 'This bounty was already cancelled',
       text: 'There is nothing left to do here.',
       testID: 'cancel-already',
     });
@@ -258,7 +258,7 @@ function CancellationRequestScreen() {
   if (bounty.status === 'completed' || bounty.status === 'archived') {
     return panel({
       icon: 'task-alt',
-      title: 'This job is already finished',
+      title: 'This bounty is already finished',
       text: "It can't be cancelled now. If something went wrong, tell Bounty.",
       primary: { label: 'Message Bounty support', icon: 'support-agent', onPress: contactSupport },
       testID: 'cancel-finished',
@@ -269,7 +269,7 @@ function CancellationRequestScreen() {
     return panel({
       icon: 'report-problem',
       title: 'Report a problem instead',
-      text: "Once a helper is on your job, you can't cancel it yourself. If they've gone quiet or the work isn't right, tell us. Bounty hears from both of you and decides where the money goes.",
+      text: "Once a hunter is on your bounty, you can't cancel it yourself. If they've gone quiet or the work isn't right, tell us. Bounty hears from both of you and decides where the money goes.",
       primary: {
         label: 'Report a problem',
         onPress: () => router.replace({ pathname: '/bounty/[id]/dispute', params: { id: String(id) } } as never),
@@ -295,7 +295,7 @@ function CancellationRequestScreen() {
         </PinnedFooter>
       }
     >
-      <FlowNav label="Back to the job" onBack={goBack} />
+      <FlowNav label="Back to the bounty" onBack={goBack} />
       <FlowTitle title={copy.title} meta={bounty.title} />
       <NoteBox tone="w" icon="info-outline" text={copy.whatHappens} testID="cancel-what-happens" />
 

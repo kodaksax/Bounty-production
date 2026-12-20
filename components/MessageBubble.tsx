@@ -1,5 +1,4 @@
 import { MaterialIcons } from '@expo/vector-icons';
-import { Image } from 'expo-image';
 import React, { memo, useMemo, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { cn } from '../lib/utils';
@@ -7,6 +6,7 @@ import { getMediaKind, isEmojiOnly, mediaFileName, mediaPreviewLabel } from '../
 import { useAppThemeContext } from '../lib/themes/AppThemeContext';
 import type { AppTheme } from '../lib/themes/types';
 import { withAlpha } from '../lib/utils';
+import { MediaImage } from './ui/media-image';
 
 /**
  * Every text size in a message bubble, in one place. Change these to resize
@@ -222,8 +222,8 @@ export const MessageBubble = memo(({
         accessibilityLabel={mediaKind === 'video' ? 'Open video attachment' : 'Open image attachment'}
       >
         <View style={[styles.mediaWrapper, hasText && styles.mediaWrapperWithText]}>
-          <Image
-            source={{ uri: mediaUrl }}
+          <MediaImage
+            uri={mediaUrl}
             style={styles.media}
             contentFit="cover"
             transition={120}

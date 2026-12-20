@@ -89,7 +89,7 @@ describe('asking', () => {
     choose('cant_reach_poster');
     await send();
     expect(title()).toContain('Sent to Lee');
-    expect(screen.getByText(/You're still on the job until Lee answers/)).toBeTruthy();
+    expect(screen.getByText(/You're still on the bounty until Lee answers/)).toBeTruthy();
     fireEvent.press(screen.getByText('Message Lee'));
     expect(mockRouter.push).toHaveBeenCalledWith({
       pathname: '/tabs/bounty-thread/[bountyId]',
@@ -102,7 +102,7 @@ describe('asking', () => {
     await open({ ...JOB, amount: 0, is_for_honor: true });
     choose('something_came_up');
     await send();
-    expect(title()).toContain("You're off this job");
+    expect(title()).toContain("You're off this bounty");
   });
 
   it('a for-honor job the server kept waiting (money is held on it) does not claim it ended', async () => {
@@ -122,7 +122,7 @@ describe('asking', () => {
       params: { entry: 'cancel', bountyId: 'job-a', bountyTitle: 'Paint the fence' },
     });
     await send();
-    expect(mockCreate.mock.calls[0][2]).toBe("I can't finish this job.");
+    expect(mockCreate.mock.calls[0][2]).toBe("I can't finish this bounty.");
   });
 });
 
@@ -186,7 +186,7 @@ describe('a way out of every page', () => {
   it('a failed load offers both Try again and a way back', async () => {
     mockGetBounty.mockRejectedValue(new Error('Network request failed'));
     render(<CancellationRequestScreen />);
-    await waitFor(() => expect(screen.getByText("We couldn't load this job")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("We couldn't load this bounty")).toBeTruthy());
     expect(screen.getByText('Try again')).toBeTruthy();
     expect(screen.getByText('Go back')).toBeTruthy();
   });

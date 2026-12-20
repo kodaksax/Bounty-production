@@ -15,8 +15,9 @@ import {
   type CreatedDispute,
   type DisputeReasonCode,
 } from 'lib/services/dispute-service';
+import { PRIVATE_MEDIA_BUCKET, privateMediaFolder } from 'lib/services/private-media';
 import { getDisputeReasonOptions } from 'lib/utils/dispute-reasons';
-import type { BountyCancellation, BountyDispute, LocalDisputeEvidence } from 'lib/types';
+import type { BountyCancellation, BountyDispute, DisputeEvidence, LocalDisputeEvidence } from 'lib/types';
 import { AlertCircle, ArrowLeft, HelpCircle, Mail, MessageCircle, Phone } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import {
@@ -32,6 +33,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ROUTES } from '../../../lib/routes';
+import { EvidenceContent } from '../../../components/disputes/evidence-content';
 import { KeyboardAwareScrollView } from '../../../components/ui/keyboard-avoiding';
 import { withReplayMask } from '../../../components/replay-mask';
 import { useAppThemeContext } from '../../../lib/themes/AppThemeContext';
@@ -61,6 +63,7 @@ function DisputeScreen() {
   const [dispute, setDispute] = useState<BountyDispute | null>(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [evidence, setEvidence] = useState<DisputeEvidence[]>([]);
   const [showEvidenceModal, setShowEvidenceModal] = useState(false);
   const [evidenceInput, setEvidenceInput] = useState('');
   // Work is waiting on the poster's review (workflow dispute stage + reasons).
@@ -96,6 +99,7 @@ function DisputeScreen() {
         existingDispute = await disputeService.getDisputeByBountyId(id);
       }
       setDispute(existingDispute);
+      setEvidence(existingDispute ? await disputeService.loadDisputeEvidence(existingDispute.id).catch(() => []) : []);
     } catch (error) {
       console.error('Error loading data:', error);
       Alert.alert("Couldn't load this job", "Please try again.");
@@ -174,13 +178,21 @@ function DisputeScreen() {
             let content = item.content;
 
             if (item.type === 'image' || item.type === 'document') {
-              const uploaded = await attachmentService.upload({
-                id: item.id,
-                name: item.description || item.id,
-                uri: item.content,
-                mimeType: item.mimeType,
-                size: item.fileSize,
-              });
+              const folder = privateMediaFolder('disputes', String(bounty.id), userId);
+              if (!folder) {
+                evidenceFailures += 1;
+                continue;
+              }
+              const uploaded = await attachmentService.upload(
+                {
+                  id: item.id,
+                  name: item.description || item.id,
+                  uri: item.content,
+                  mimeType: item.mimeType,
+                  size: item.fileSize,
+                },
+                { bucket: PRIVATE_MEDIA_BUCKET, pathPrefix: folder }
+              );
 
               if (uploaded.status !== 'uploaded' || !uploaded.remoteUri) {
                 evidenceFailures += 1;
@@ -211,6 +223,7 @@ function DisputeScreen() {
       // second tap failed with "already active". The toast host draws on web
       // and native.
       setDispute(result);
+      disputeService.loadDisputeEvidence(result.id).then(setEvidence, () => {});
       const filesNote =
         evidenceFailures > 0
           ? `${evidenceFailures} ${evidenceFailures === 1 ? 'file' : 'files'} didn't upload. You can add ${evidenceFailures === 1 ? 'it' : 'them'} again on this page.`
@@ -426,12 +439,12 @@ function DisputeScreen() {
                   {dispute.reason}
                 </Text>
                 
-                {dispute.evidence && dispute.evidence.length > 0 && (
+                {evidence.length > 0 && (
                   <>
                     <Text className="text-sm mb-2" style={{ color: theme.textSecondary }}>Evidence</Text>
-                    {dispute.evidence.map((ev, idx) => (
+                    {evidence.map((ev) => (
                       <View key={ev.id} className="rounded p-3 mb-2" style={{ backgroundColor: theme.surfaceSecondary }}>
-                        <Text className="text-sm" style={{ color: theme.text }}>{ev.content}</Text>
+                        <EvidenceContent item={ev} />
                         <Text className="text-xs mt-1" style={{ color: theme.textSecondary }}>
                           {new Date(ev.uploadedAt).toLocaleString()}
                         </Text>

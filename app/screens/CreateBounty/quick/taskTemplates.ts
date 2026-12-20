@@ -38,6 +38,8 @@ export const TASK_TEMPLATES: TaskTemplate[] = [
   { id: 'help_move_in', title: 'Help me move in', category: 'labor', amount: 90, icon: 'local-shipping', detailExample: 'Carry boxes and a couch up 2 flights, Saturday 10am to 1pm' },
   { id: 'design_artwork', title: 'Design an artwork', category: 'design', amount: 100, icon: 'brush', detailExample: 'A square logo for my bakery, 2 drafts, final files by next Friday' },
   { id: 'assemble_furniture', title: 'Assemble my furniture', category: 'labor', amount: 40, icon: 'handyman', detailExample: 'One IKEA dresser and a bed frame, Sunday after 2pm' },
+  // Real posters ask for trash runs (2026-12), and no other template fits them.
+  { id: 'trash_run', title: 'Take my trash to the dump', category: 'labor', amount: 30, icon: 'delete', detailExample: 'Three bags and an old chair by the curb, Monday after 1pm' },
 ];
 
 /** The template this title came from, derived so it survives drafts and Back. */

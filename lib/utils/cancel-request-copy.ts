@@ -24,9 +24,9 @@ export function cancelReasons(poster: string): CancelReason[] {
   return [
     { key: 'something_came_up', label: 'Something came up', sends: "Something came up and I can't do it." },
     { key: 'cant_reach_poster', label: `I can't reach ${poster}`, sends: "I haven't been able to reach you." },
-    { key: 'not_as_described', label: "It's not what was described", sends: "The job isn't what was described." },
+    { key: 'not_as_described', label: "It's not what was described", sends: "The bounty isn't what was described." },
     // The poster reads what is sent, so this one says nothing about safety.
-    { key: 'safety_concern', label: "I don't feel safe", sends: "I can't finish this job." },
+    { key: 'safety_concern', label: "I don't feel safe", sends: "I can't finish this bounty." },
     { key: 'other', label: 'Something else', sends: null },
   ];
 }
@@ -56,28 +56,28 @@ export function cancelRequestCopy({
 }) {
   const Poster = capital(poster);
   return {
-    title: "Can't do this job?",
+    title: "Can't do this bounty?",
     whatHappens: isForHonor
-      ? `This ends the job right away. ${Poster} is told and can post it again. No money was held.`
-      : `${Poster} has to agree. If they do, the job ends, the full ${amount} goes back to them, and you aren't paid. They can also say no, or report a problem.`,
+      ? `This ends the bounty right away. ${Poster} is told and can post it again. No money was held.`
+      : `${Poster} has to agree. If they do, the bounty ends, the full ${amount} goes back to them, and you aren't paid. They can also say no, or report a problem.`,
     why: 'What happened?',
     note: `Anything ${poster} should know?`,
     noteHint: `${Poster} will read this.`,
     safetyTitle: 'If you are in danger, leave and call 911',
     safetyText: `${Poster} reads what you send here, so we only tell them you can't finish. Tell Bounty the rest in private.`,
     safetyButton: 'Tell Bounty privately',
-    send: isForHonor ? 'End the job' : `Ask ${poster} to cancel`,
-    sending: isForHonor ? 'Ending the job' : 'Sending your request',
-    keep: 'Keep the job',
+    send: isForHonor ? 'End the bounty' : `Ask ${poster} to cancel`,
+    sending: isForHonor ? 'Ending the bounty' : 'Sending your request',
+    keep: 'Keep the bounty',
     sentTitle: `Sent to ${poster}`,
     waitingTitle: `Waiting for ${poster}`,
-    waitingText: `You're still on the job until ${poster} answers. We'll tell you when they do. A quick message helps.`,
-    endedTitle: "You're off this job",
+    waitingText: `You're still on the bounty until ${poster} answers. We'll tell you when they do. A quick message helps.`,
+    endedTitle: "You're off this bounty",
     endedText: `${Poster} has been told. No money was held, so there is nothing to pay back.`,
     message: `Message ${poster}`,
     failedTitle: "That didn't send",
-    failedText: 'Nothing changed, and you are still on the job. Please try again.',
+    failedText: 'Nothing changed, and you are still on the bounty. Please try again.',
     unknownTitle: "We couldn't check that it was sent",
-    unknownText: 'Check your connection, then open the job again to see before you send it twice.',
+    unknownText: 'Check your connection, then open the bounty again to see before you send it twice.',
   };
 }

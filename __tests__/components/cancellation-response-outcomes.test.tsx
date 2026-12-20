@@ -34,8 +34,6 @@ const mockGetRequest = jest.fn();
 const mockAccept = jest.fn();
 const mockReject = jest.fn();
 const mockReopen = jest.fn();
-let mockReopenEnabled = false;
-jest.mock('lib/cancellation/reopen-flag', () => ({ useReopenAfterCancellationEnabled: () => mockReopenEnabled }));
 jest.mock('lib/services/cancellation-service', () => ({
   cancellationService: {
     getCancellationByBountyId: (...a: unknown[]) => mockGetRequest(...a),
@@ -77,7 +75,6 @@ function acceptCallingRefund(after: (refunded: boolean) => object) {
 
 beforeEach(() => {
   jest.clearAllMocks();
-  mockReopenEnabled = false;
   mockCanGoBack = true;
   mockGetBounty.mockResolvedValue(JOB);
   mockGetRequest.mockResolvedValue(REQUEST);
@@ -246,7 +243,6 @@ describe('reopening for other hunters (#1112)', () => {
   const WALLET_JOB = { ...JOB, payment_architecture_version: 1, is_for_honor: false };
 
   beforeEach(() => {
-    mockReopenEnabled = true;
     mockGetBounty.mockResolvedValue(WALLET_JOB);
   });
 
@@ -287,8 +283,8 @@ describe('reopening for other hunters (#1112)', () => {
     );
   });
 
-  it('is hidden while the flag is off', async () => {
-    mockReopenEnabled = false;
+  it('is hidden for a for-honor job (no money to keep)', async () => {
+    mockGetBounty.mockResolvedValue({ ...WALLET_JOB, is_for_honor: true });
     render(<CancellationResponseScreen />);
     expect(await screen.findByText('Accept Cancellation', ALL)).toBeTruthy();
     expect(screen.queryByText('Reopen for other hunters', ALL)).toBeNull();

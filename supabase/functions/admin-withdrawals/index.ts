@@ -32,6 +32,13 @@ import Stripe from 'npm:stripe@14';
 import { reserveAccountOperation, finishAccountOperation, isDefinitiveStripeRejection, isDefinitiveDatabaseRejection, withdrawalAccountMatches } from '../_shared/connect-account-operations.ts';
 import type { Profile, WalletTransaction } from '../_shared/types.ts';
 import { mayAdminReopenFailedWithdrawal } from '../_shared/payout-state.ts';
+import {
+  FAILED_PAYOUT_COLUMNS,
+  owesTransferReversal,
+  reverseFailedPayoutTransfer,
+  settleOwedReversals,
+  withoutPayoutOutcome,
+} from '../_shared/failed-payout-reversal.ts';
 import { writePayoutAudit } from '../_shared/payout-audit.ts';
 import { requireAdmin } from '../_shared/admin-auth.ts';
 import { bearerToken, secretMatches } from '../_shared/secret-compare.ts';
@@ -505,6 +512,21 @@ async function attemptRecoverableRepair(
       continue;
     }
 
+    // The missed webhook would also have taken the transfer back.
+    const { data: failedRow } = await supabase
+      .from('wallet_transactions')
+      .select(FAILED_PAYOUT_COLUMNS)
+      .eq('id', row.id)
+      .maybeSingle();
+    const reversal = failedRow
+      ? await reverseFailedPayoutTransfer(supabase, stripe, failedRow)
+      : null;
+    if (reversal?.state === 'owed') {
+      logCritical('missed-webhook replay: wallet refunded but the transfer could not be reversed', {
+        transactionId: row.id, userId, transferId: row.stripe_transfer_id, code: reversal.code, error: reversal.message,
+      });
+    }
+
     const { data: finding } = await supabase
       .from('reconciliation_findings')
       .insert({
@@ -880,6 +902,29 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ error: 'Insufficient balance for retry' }, 400);
     }
 
+    // Never send a second transfer while the first is still out.
+    const settled = await settleOwedReversals(supabase, stripe, targetUserId);
+    if (!settled.ok) {
+      await logAdminAction(supabase, {
+        adminUserId: adminUser.id,
+        actionType: 'force_retry_withdrawal',
+        targetUserId,
+        targetTransactionId: transactionId,
+        amount,
+        reason,
+        result: 'failure',
+        metadata: { error: 'transfer_reversal_owed', owedBy: settled.transactionId, detail: settled.message },
+      });
+      return jsonResponse(
+        {
+          error: `The transfer behind a failed payout has not been taken back yet (${settled.message}). Retrying now would send the money twice.`,
+          code: 'transfer_reversal_owed',
+          transactionId: settled.transactionId,
+        },
+        409
+      );
+    }
+
     let accountOperation: string;
     try {
       accountOperation = await reserveAccountOperation(
@@ -1023,9 +1068,10 @@ Deno.serve(async (req: Request) => {
         // NOT 'completed'. Only the payout.paid webhook may write that, and
         // only once Stripe says the money landed.
         status: 'pending',
+        stripe_payout_status: null,
         payout_method: 'standard',
         metadata: {
-          ...t.metadata,
+          ...withoutPayoutOutcome(t.metadata as Record<string, unknown> | null),
           retry_count: retryCount + 1,
           retried_at: new Date().toISOString(),
           retried_by_admin: adminUser.id,
@@ -1425,10 +1471,11 @@ Deno.serve(async (req: Request) => {
     if (existingMeta.transfer_reversed === true) {
       return jsonResponse({ success: true, alreadyReversed: true, transactionId });
     }
-    if (t.status !== 'manually_paid') {
+    const failedPayout = owesTransferReversal(t as Parameters<typeof owesTransferReversal>[0]);
+    if (t.status !== 'manually_paid' && !failedPayout) {
       return jsonResponse(
         {
-          error: `Transaction status '${t.status}' is not eligible for transfer reversal — it must already be 'manually_paid' (call mark_externally_settled first). This ordering prevents the reversal webhook from resurrecting the balance.`,
+          error: `Transaction status '${t.status}' is not eligible for transfer reversal — it must be a failed payout that still owes one, or already be 'manually_paid' (call mark_externally_settled first). This ordering prevents the reversal webhook from resurrecting the balance.`,
         },
         400
       );
@@ -1445,6 +1492,36 @@ Deno.serve(async (req: Request) => {
       apiVersion: '2023-10-16',
       httpClient: Stripe.createFetchHttpClient(),
     });
+
+    // The wallet was refunded when the payout failed; only the transfer is left.
+    if (failedPayout) {
+      const result = await reverseFailedPayoutTransfer(
+        supabase,
+        stripe,
+        t as Parameters<typeof reverseFailedPayoutTransfer>[2]
+      );
+      const done = result.state === 'reversed';
+      await logAdminAction(supabase, {
+        adminUserId: adminUser.id,
+        actionType: 'reverse_stripe_transfer',
+        targetUserId: t.user_id,
+        targetTransactionId: transactionId,
+        amount: t.amount,
+        reason,
+        result: done ? 'success' : 'failure',
+        metadata: { failedPayout: true, ...result },
+      });
+      if (result.state !== 'reversed') {
+        return jsonResponse(
+          {
+            error: `Could not take the transfer back: ${result.state === 'owed' ? result.message : 'nothing is owed'}`,
+            code: 'transfer_reversal_owed',
+          },
+          502
+        );
+      }
+      return jsonResponse({ success: true, transactionId, reversalId: result.reversalId });
+    }
 
     const originalTransfer = await stripe.transfers.retrieve(t.stripe_transfer_id);
     const destinationId = typeof originalTransfer.destination === 'string'

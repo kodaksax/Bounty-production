@@ -138,14 +138,49 @@ describe('getScheduleChip', () => {
   });
 
   describe('scheduled — start date drives labeling when no end urgency', () => {
-    test('starting within the hour is a warning', () => {
-      const chip = getScheduleChip('scheduled', iso(2026, 6, 4, 10, 30));
+    // Two real times: only jobs from when the composer had a clock.
+    test('a start time within the hour is a warning', () => {
+      const chip = getScheduleChip('scheduled', iso(2026, 6, 4, 10, 30), iso(2026, 6, 8, 17, 0));
       expect(chip).toEqual({ label: 'Starting Soon', icon: '⚡', variant: 'warning' });
     });
 
-    test('starting later today shows the start time', () => {
-      const chip = getScheduleChip('scheduled', iso(2026, 6, 4, 14, 0));
+    test('a start time later today is shown', () => {
+      const chip = getScheduleChip('scheduled', iso(2026, 6, 4, 14, 0), iso(2026, 6, 8, 17, 0));
       expect(chip).toEqual({ label: 'Starts 2 PM', icon: '⏰', variant: 'normal' });
+    });
+
+    // A date from the calendar carries the clock time of the tap, so the card
+    // said "Starts 3:47 PM" on the day, and nothing once that minute passed.
+    test.each([
+      ['before the hour of the tap', iso(2026, 6, 4, 15, 47)],
+      ['within the hour of it', iso(2026, 6, 4, 10, 30)],
+      ['after it', iso(2026, 6, 4, 8, 12)],
+    ])('a calendar date says Today all day: %s', (_name, startDate) => {
+      expect(getScheduleChip('scheduled', startDate)).toEqual({ label: 'Today', icon: '🟠', variant: 'warning' });
+    });
+
+    test('a calendar date that has passed has no chip', () => {
+      expect(getScheduleChip('scheduled', iso(2026, 6, 3, 15, 47))).toBeNull();
+    });
+
+    // "Any day this week" stores 9 AM today. The card said "Starts 9 AM" until
+    // nine, and nothing for the rest of the week.
+    test.each([
+      ['before 9 AM on the first day', new Date(2026, 6, 4, 8, 30, 0)],
+      ['after 9 AM on the first day', new Date(2026, 6, 4, 10, 0, 0)],
+      ['in the middle of it', new Date(2026, 6, 7, 10, 0, 0)],
+    ])('a week to do it in says the last day of it: %s', (_name, now) => {
+      const { startDate, endDate } = schedulePresetToDates('this_week', NOW);
+      jest.setSystemTime(now);
+      try {
+        expect(getScheduleChip('scheduled', startDate, endDate)).toEqual({
+          label: 'By Sat, Jul 11',
+          icon: '📅',
+          variant: 'normal',
+        });
+      } finally {
+        jest.setSystemTime(NOW);
+      }
     });
 
     test('starting tomorrow shows a tomorrow chip', () => {
@@ -185,29 +220,77 @@ describe('formatScheduleDescription', () => {
     expect(formatScheduleDescription({ type: 'flexible' })).toBe('Flexible schedule');
   });
 
-  test('describes a start time today', () => {
-    const schedule: BountySchedule = { type: 'scheduled', startDate: iso(2026, 6, 4, 14, 0) };
-    expect(formatScheduleDescription(schedule)).toBe('Today at 2 PM');
+  // "Pick a date" opens a calendar with no clock, and stores the moment of the
+  // tap as the time. That moment used to be printed as the start time.
+  describe('a date picked in the calendar says the day, never an hour', () => {
+    const pickedAt = (d: number, h: number, mi: number, s = 30) => new Date(2026, 6, d, h, mi, s, 412).toISOString();
+
+    test.each([
+      ['today', pickedAt(4, 15, 47), 'Today'],
+      ['tomorrow', pickedAt(5, 15, 47), 'Tomorrow'],
+      ['a later date', pickedAt(10, 15, 47), 'Fri, Jul 10'],
+      ['a date that has passed', pickedAt(1, 15, 47), 'Wed, Jul 1'],
+      // Android's picker drops the seconds, so a round time proves nothing.
+      ['a tap on the hour', iso(2026, 6, 10, 14, 0), 'Fri, Jul 10'],
+    ])('%s', (_name, startDate, expected) => {
+      expect(formatScheduleDescription({ type: 'scheduled', startDate })).toBe(expected);
+    });
   });
 
-  test('describes a start time tomorrow', () => {
-    const schedule: BountySchedule = { type: 'scheduled', startDate: iso(2026, 6, 5, 8, 30) };
-    expect(formatScheduleDescription(schedule)).toBe('Tomorrow at 8:30 AM');
+  // What the chips and the When step store, written out by schedulePresetToDates.
+  describe('a day choice says the days, never 9 AM or 11:59 PM', () => {
+    test.each([
+      ['today', 'Today'],
+      ['tomorrow', 'Tomorrow'],
+      // NOW is a Saturday.
+      ['this_weekend', 'Today to tomorrow'],
+      ['this_week', 'Today to Sat, Jul 11'],
+    ] as const)('%s', (preset, expected) => {
+      expect(formatScheduleDescription({ type: 'scheduled', ...schedulePresetToDates(preset) })).toBe(expected);
+    });
+
+    test('a weekend still ahead names both days', () => {
+      const wednesday = new Date(2026, 6, 8, 16, 20, 0);
+      expect(formatScheduleDescription({ type: 'scheduled', ...schedulePresetToDates('this_weekend', wednesday) })).toBe(
+        'Sat, Jul 11 to Sun, Jul 12'
+      );
+    });
+
+    test('a window that began before today keeps both ends', () => {
+      const monday = new Date(2026, 5, 29, 12, 0, 0);
+      expect(formatScheduleDescription({ type: 'scheduled', ...schedulePresetToDates('this_week', monday) })).toBe(
+        'Mon, Jun 29 to Mon, Jul 6'
+      );
+    });
+
+    test('reads the same on a phone in another time zone', () => {
+      // "Tomorrow", chosen in a zone three hours ahead of this phone.
+      const threeHoursEast = (isoDate: string) => new Date(new Date(isoDate).getTime() - 3 * 60 * 60 * 1000).toISOString();
+      const { startDate, endDate } = schedulePresetToDates('tomorrow');
+      expect(
+        formatScheduleDescription({ type: 'scheduled', startDate: threeHoursEast(startDate), endDate: threeHoursEast(endDate) })
+      ).toBe('Tomorrow');
+    });
+
+    test('a clock change inside the window does not turn it back into times', () => {
+      const { startDate, endDate } = schedulePresetToDates('this_week');
+      for (const hour of [-1, 1]) {
+        const shifted = new Date(new Date(endDate).getTime() + hour * 60 * 60 * 1000).toISOString();
+        expect(formatScheduleDescription({ type: 'scheduled', startDate, endDate: shifted })).toBe('Today to Sat, Jul 11');
+      }
+    });
   });
 
-  test('describes a future start date with a full date', () => {
-    const schedule: BountySchedule = { type: 'scheduled', startDate: iso(2026, 6, 10, 14, 0) };
-    expect(formatScheduleDescription(schedule)).toBe('Starts Fri, Jul 10, 2 PM');
+  test('names the day a window with real times ends on, when it is another day', () => {
+    expect(
+      formatScheduleDescription({ type: 'scheduled', startDate: iso(2026, 6, 10, 10, 0), endDate: iso(2026, 6, 12, 14, 0) })
+    ).toBe('Starts Fri, Jul 10, 10 AM · until Sun, Jul 12, 2 PM');
   });
 
-  test('describes a future start date with an AM time and minutes', () => {
-    const schedule: BountySchedule = { type: 'scheduled', startDate: iso(2026, 6, 10, 8, 15) };
-    expect(formatScheduleDescription(schedule)).toBe('Starts Fri, Jul 10, 8:15 AM');
-  });
-
-  test('describes a future start date at noon', () => {
-    const schedule: BountySchedule = { type: 'scheduled', startDate: iso(2026, 6, 10, 12, 0) };
-    expect(formatScheduleDescription(schedule)).toBe('Starts Fri, Jul 10, 12 PM');
+  test('a window with real times that has begun no longer "starts"', () => {
+    expect(
+      formatScheduleDescription({ type: 'scheduled', startDate: iso(2026, 6, 2, 10, 0), endDate: iso(2026, 6, 2, 12, 0) })
+    ).toBe('Thu, Jul 2, 10 AM · until 12 PM');
   });
 
   test('describes an end-only deadline today', () => {
@@ -239,7 +322,7 @@ describe('formatScheduleDescription', () => {
       durationMinutes: 120,
     };
     expect(formatScheduleDescription(schedule)).toBe(
-      'Today at 2 PM · until 6 PM · or until the first Associate arrives · Arrive by 3 PM · ~~2 hrs'
+      'Today at 2 PM · until 6 PM · or until the first Associate arrives · Arrive by 3 PM · ~2 hrs'
     );
   });
 

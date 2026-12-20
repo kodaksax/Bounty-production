@@ -20,13 +20,14 @@ import {
   type AdminNoticeTone,
   type SheetTargetRow,
 } from '../../../components/admin/ConfirmSheet';
+import { EvidenceContent } from '../../../components/disputes/evidence-content';
 import { ROUTES } from '../../../lib/routes';
 import { useAdmin } from '../../../lib/admin-context';
 import { bountyService } from '../../../lib/services/bounty-service';
 import { cancellationService } from '../../../lib/services/cancellation-service';
 import type { Bounty } from '../../../lib/services/database.types';
 import { disputeService, type DisputeSettlement } from '../../../lib/services/dispute-service';
-import type { BountyCancellation, BountyDispute } from '../../../lib/types';
+import type { BountyCancellation, BountyDispute, DisputeEvidence } from '../../../lib/types';
 import { getDisputeStatusColor, getDisputeStatusIcon } from '../../../lib/utils/dispute-helpers';
 import { KeyboardAwareScrollView } from '../../../components/ui/keyboard-avoiding';
 
@@ -124,6 +125,8 @@ export default function AdminDisputeDetailScreen() {
   const { isAdmin, isLoading: isAdminLoading } = useAdmin();
 
   const [data, setData] = useState<DisputeDetailData | null>(null);
+  /** Null when it couldn't be read, which is not the same as there being none. */
+  const [evidence, setEvidence] = useState<DisputeEvidence[] | null>([]);
   const [loading, setLoading] = useState(true);
   const [resolving, setResolving] = useState(false);
   const [resolution, setResolution] = useState('');
@@ -132,6 +135,10 @@ export default function AdminDisputeDetailScreen() {
   const [settling, setSettling] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const sheet = useAdminSheet();
+
+  const loadEvidence = useCallback(async () => {
+    setEvidence(await disputeService.loadDisputeEvidence(id).catch(() => null));
+  }, [id]);
 
   const loadDisputeDetails = useCallback(async () => {
     if (!isAdmin || isAdminLoading) {
@@ -156,6 +163,7 @@ export default function AdminDisputeDetailScreen() {
         dispute.cancellationId
           ? cancellationService.getCancellationById(dispute.cancellationId)
           : Promise.resolve(null) as Promise<BountyCancellation | null>,
+        loadEvidence(),
       ]);
 
       setData({ dispute, bounty, cancellation });
@@ -165,7 +173,13 @@ export default function AdminDisputeDetailScreen() {
     } finally {
       setLoading(false);
     }
-  }, [id, isAdmin, isAdminLoading]);
+  }, [id, isAdmin, isAdminLoading, loadEvidence]);
+
+  const evidenceFrom = (userId: string): string => {
+    if (userId === data?.bounty?.accepted_by) return 'the helper';
+    if (userId === (data?.bounty?.poster_id ?? data?.bounty?.user_id)) return 'the poster';
+    return 'someone no longer on this job';
+  };
 
   /** Who and what a money confirm is about: the job, the amount, the side. */
   const disputeTarget = (side: 'hunter' | 'poster'): SheetTargetRow[] => {
@@ -506,15 +520,28 @@ export default function AdminDisputeDetailScreen() {
         </AdminCard>
 
         {/* Evidence */}
-        {dispute.evidence && dispute.evidence.length > 0 && (
+        {evidence === null ? (
+          <AdminCard>
+            <View style={styles.sectionHeader}>
+              <MaterialIcons name="attach-file" size={20} color={theme.primary} />
+              <Text style={styles.sectionTitle}>Evidence</Text>
+            </View>
+            <Text style={styles.evidenceMissing}>
+              {"The evidence didn't load, so there may be photos or statements you can't see here. Load it before you decide."}
+            </Text>
+            <TouchableOpacity accessibilityRole="button" onPress={loadEvidence} style={styles.evidenceRetry}>
+              <Text style={styles.evidenceRetryText}>Load evidence again</Text>
+            </TouchableOpacity>
+          </AdminCard>
+        ) : evidence.length > 0 ? (
           <AdminCard>
             <View style={styles.sectionHeader}>
               <MaterialIcons name="attach-file" size={20} color={theme.primary} />
               <Text style={styles.sectionTitle}>
-                Evidence ({dispute.evidence.length})
+                Evidence ({evidence.length})
               </Text>
             </View>
-            {dispute.evidence.map((item, index) => (
+            {evidence.map((item) => (
               <View key={item.id} style={styles.evidenceItem}>
                 <View style={styles.evidenceHeader}>
                   <MaterialIcons
@@ -530,19 +557,22 @@ export default function AdminDisputeDetailScreen() {
                     size={16}
                     color={theme.primary}
                   />
-                  <Text style={styles.evidenceType}>{item.type.toUpperCase()}</Text>
+                  <Text style={styles.evidenceType}>{`From ${evidenceFrom(item.uploadedBy)}`}</Text>
                   <Text style={styles.evidenceDate}>
                     {new Date(item.uploadedAt).toLocaleDateString()}
                   </Text>
                 </View>
-                {item.description && (
-                  <Text style={styles.evidenceDescription}>{item.description}</Text>
-                )}
-                <Text style={styles.evidenceContent} numberOfLines={3}>
-                  {item.content}
-                </Text>
+                <EvidenceContent item={item} />
               </View>
             ))}
+          </AdminCard>
+        ) : (
+          <AdminCard>
+            <View style={styles.sectionHeader}>
+              <MaterialIcons name="attach-file" size={20} color={theme.primary} />
+              <Text style={styles.sectionTitle}>Evidence</Text>
+            </View>
+            <Text style={styles.evidenceMissing}>Neither side has added any.</Text>
           </AdminCard>
         )}
 
@@ -900,16 +930,20 @@ const makeStyles = (theme: AppTheme) =>
     color: theme.textDisabled,
     marginLeft: 'auto',
   },
-  evidenceDescription: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: theme.text,
-    marginBottom: 4,
-  },
-  evidenceContent: {
-    fontSize: 13,
+  evidenceMissing: {
+    fontSize: 14,
+    lineHeight: 20,
     color: theme.textSecondary,
-    lineHeight: 18,
+  },
+  evidenceRetry: {
+    alignSelf: 'flex-start',
+    minHeight: 44,
+    justifyContent: 'center',
+  },
+  evidenceRetryText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: theme.primary,
   },
   actionButton: {
     flexDirection: 'row',

@@ -29,7 +29,7 @@ describe('the reasons', () => {
   });
 
   it('"I don\'t feel safe" never tells the poster so', () => {
-    expect(cancelReasonToSend(pick('safety_concern'), '')).toBe("I can't finish this job.");
+    expect(cancelReasonToSend(pick('safety_concern'), '')).toBe("I can't finish this bounty.");
   });
 });
 
@@ -43,9 +43,9 @@ describe('what it says will happen', () => {
 
   it('for honor: it ends now, and no money is mentioned as moving', () => {
     const copy = cancelRequestCopy({ poster: 'the poster', amount: '$0', isForHonor: true });
-    expect(copy.whatHappens).toContain('ends the job right away. The poster is told');
+    expect(copy.whatHappens).toContain('ends the bounty right away. The poster is told');
     expect(copy.whatHappens).not.toContain('$');
-    expect(copy.send).toBe('End the job');
+    expect(copy.send).toBe('End the bounty');
   });
 });
 

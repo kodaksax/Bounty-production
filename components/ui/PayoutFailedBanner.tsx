@@ -40,7 +40,10 @@ export const FAILURE_CODE_MESSAGES: Record<string, string> = {
     'The account holder address does not match. Please update your details.',
   incorrect_account_holder_tax_id:
     'The tax ID associated with your account is incorrect. Please update your details.',
-  insufficient_funds: 'Your Stripe balance was insufficient. This should resolve automatically.',
+  // Nothing retries a failed payout: the withdrawal is refunded and the user
+  // has to start a new one.
+  insufficient_funds:
+    "The payout didn't go through, so the money is back in your balance. Check your bank details, then withdraw again.",
   invalid_account_number: 'The bank account number is invalid. Please update your details.',
   invalid_currency: 'The currency is not supported for your bank account.',
   no_account: 'The bank account could not be found. Please re-enter your details.',
@@ -71,21 +74,21 @@ export function PayoutFailedBanner() {
     setFixError(null);
 
     try {
-      // Request an account_update link from the connect edge function
-      const response = await fetch(`${API_BASE_URL}/connect/create-account-link`, {
+      // Open the Stripe Express Dashboard. An `account_update` account link
+      // can't be used here: Stripe rejects that type for Express accounts.
+      const response = await fetch(`${API_BASE_URL}/connect/login-link`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${session.access_token}`,
           'Content-Type': 'application/json',
           ...(config.supabase.anonKey ? { apikey: config.supabase.anonKey } : {}),
         },
-        body: JSON.stringify({ type: 'account_update' }),
       });
 
       if (!response.ok) {
         const errData = await response.json().catch(() => ({}));
         throw new Error(
-          (errData as { error?: string }).error || 'Failed to create account update link'
+          (errData as { error?: string }).error || 'Could not open your payout dashboard. Please try again.'
         );
       }
 

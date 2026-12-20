@@ -16,6 +16,8 @@ const mockPush = jest.fn();
 const mockReplace = jest.fn();
 const mockBack = jest.fn();
 let mockCanGoBack = true;
+// Draws with native image and video modules; evidence-content.test.tsx covers it.
+jest.mock('../../components/disputes/evidence-content', () => ({ EvidenceContent: () => null }));
 jest.mock('expo-router', () => ({
   useRouter: () => ({ push: mockPush, replace: mockReplace, back: mockBack, canGoBack: () => mockCanGoBack }),
   useLocalSearchParams: () => ({ id: 'job-a' }),
@@ -46,6 +48,7 @@ jest.mock('lib/services/dispute-service', () => {
       uploadEvidence: (...a: unknown[]) => mockUploadEvidence(...a),
       getDisputeByCancellationId: jest.fn(async () => null),
       getDisputeByBountyId: jest.fn(async () => null),
+      loadDisputeEvidence: jest.fn(async () => []),
     },
   };
 });

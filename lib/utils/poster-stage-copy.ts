@@ -42,7 +42,8 @@ export type PosterActionKey =
   | 'respond_cancellation'
   | 'see_report'
   | 'back_to_jobs'
-  | 'repost';
+  | 'repost'
+  | 'repost_this';
 
 /** Whether a still-open, unhired job has charged the poster (the server's answer). */
 export type OpenJobCharge = 'held' | 'not_charged' | 'checking' | 'unknown';
@@ -621,6 +622,9 @@ export function describePosterStage(input: PosterStageInput): PosterStageView {
         money: hired ? held : null,
         after: lifecycle.nextStep || null,
         primary: hired ? action('message', `Message ${helper}`, 'quiet', 'chat-bubble-outline') : action('repost', 'Post a new bounty', 'primary'),
+        // Same size as "Post a new bounty" in a second colour, after an "or":
+        // puts this job's details back in the composer so it can go up again.
+        secondary: hired ? [] : [{ ...action('repost_this', 'Repost this bounty', 'accent'), orBefore: true }],
         show: NO_BLOCKS,
       };
     }

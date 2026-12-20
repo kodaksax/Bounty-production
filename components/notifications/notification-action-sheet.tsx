@@ -51,7 +51,7 @@ export function NotificationActionSheet({ notification, currentUserId, onClose, 
   const [busy, setBusy] = useState<string | null>(null);
   const [replyText, setReplyText] = useState('');
   const replyInFlight = useRef(false);
-  const confirmSend = useChatSendProtection(notification?.id);
+  const confirmSend = useChatSendProtection(notification?.id, notification?.data?.conversationId);
   const captureSendScope = useChatSendScope(notification?.id);
   const replyRisk = useMemo(() => detectOffPlatformRisk(replyText), [replyText]);
   useEffect(() => {
