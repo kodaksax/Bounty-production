@@ -135,7 +135,10 @@ export function isTerminalLedgerStatus(status: LedgerStatus | string): boolean {
  *     pending -> failed         payout.failed / payout.canceled
  *     pending -> manually_paid  admin escape hatch (mark_externally_settled)
  *
- * Terminal states are absorbing. A replayed webhook, an out-of-order delivery
+ * Plus one that is not in the table: `completed -> failed`, when the payout the
+ * row was completed on is returned by the bank. See decidePayoutEventAction.
+ *
+ * Otherwise terminal states are absorbing. A replayed webhook, an out-of-order delivery
  * or a duplicate reconciliation pass therefore cannot move an already-resolved
  * row, which is what makes those operations safe to repeat.
  */
@@ -200,7 +203,14 @@ export function mayCompleteWithdrawal(args: {
 /** The ledger effect a payout webhook should have. */
 export type PayoutLedgerAction =
   | { kind: 'complete'; transactionId: string }
-  | { kind: 'fail'; transactionId: string; refundAmount: number; outcome: 'failed' | 'canceled' }
+  | {
+      kind: 'fail';
+      transactionId: string;
+      refundAmount: number;
+      outcome: 'failed' | 'canceled';
+      /** The row says this payout was paid. Ask Stripe before undoing that. */
+      wasSettled: boolean;
+    }
   | { kind: 'noop'; reason: PayoutNoopReason };
 
 export type PayoutNoopReason =
@@ -217,10 +227,12 @@ export type PayoutNoopReason =
  * resolved, and it is pure so those cases can actually be tested rather than
  * reasoned about. The rules:
  *
- *   - A row that is already terminal absorbs everything. This is what makes a
- *     duplicate delivery a no-op, and what stops a late `payout.failed` from
- *     un-completing (or double-refunding) a withdrawal that `payout.paid`
- *     already settled.
+ *   - A row that is already terminal absorbs everything, which is what makes a
+ *     duplicate delivery a no-op. The exception is a `completed` row whose
+ *     payout then fails: Stripe can report a payout paid and change it to
+ *     failed within 5 business days, when the bank returns it. Until 2026-12-20
+ *     that was ignored, and the hunter got neither the money nor the balance.
+ *     The caller must confirm the failure with Stripe first (`wasSettled`).
  *   - A refund is issued at most once, tracked by `metadata.payout_status`,
  *     so redelivery of a failure cannot credit the balance twice.
  *   - An unmatched payout does nothing. Payouts frequently have no
@@ -244,17 +256,8 @@ export function decidePayoutEventAction(args: {
      * The `stripe_payout_status` column, REQUIRED (pass `null` explicitly if
      * the caller genuinely does not have it).
      *
-     * This is deliberately not optional. A `completed` row's correctness now
-     * turns on this field via `hasSettlementEvidence` — a `completed` row with
-     * no settlement evidence is treated as unproven and CAN be refunded by a
-     * late `payout.failed`/`payout.canceled`, while a genuinely-settled one
-     * must not be. An optional field lets a caller that simply forgot to
-     * SELECT the column pass `undefined` by accident, which reads as "no
-     * evidence" and would refund a withdrawal that was already correctly
-     * paid — crediting a balance that already received its money, the
-     * opposite failure from the one this field exists to prevent. Requiring
-     * it forces every call site to look up the column (or its `metadata`
-     * fallback) and decide, rather than omit it silently.
+     * Decides `wasSettled`, so a caller that forgot to SELECT the column must
+     * not be able to pass `undefined` by accident and skip the check.
      */
     stripePayoutStatus: string | null;
   } | null;
@@ -264,27 +267,12 @@ export function decidePayoutEventAction(args: {
   if (!row) return { kind: 'noop', reason: 'no_matching_withdrawal' };
 
   if (isTerminalLedgerStatus(row.status)) {
-    // Terminal states absorb — with one exception, and it is a money-loss one.
-    //
-    // This module's rule is that a withdrawal may only be `completed` once a
-    // settled Payout has been observed. Production violates it: five rows
-    // reached `completed` carrying a payout id but no settled payout status,
-    // because a reconciliation pass promoted them before payout.paid landed.
-    //
-    // For such a row, absorbing a later `payout.failed`/`payout.canceled`
-    // means the money never reached the bank, the balance is never credited
-    // back, and the hunter is permanently short the withdrawal amount with no
-    // automated recovery — precisely the 2026-08-13 failure this module was
-    // written to prevent, reached by a different route.
-    //
-    // So a `completed` row with NO settlement evidence is not treated as
-    // absorbing for a failure outcome. Everything else still absorbs, and
-    // double-refunding is still prevented by the `already_refunded` check
-    // below plus the atomic refund RPC, which reports `refunded: false` when
-    // a concurrent delivery got there first.
-    const failureOutcome = outcome === 'failed' || outcome === 'canceled';
-    const prematurelyCompleted = row.status === 'completed' && !hasSettlementEvidence(row);
-    if (!(failureOutcome && prematurelyCompleted)) {
+    // Terminal states absorb, except a `completed` row whose payout failed:
+    // either Stripe returned a payout it had reported paid, or the row was
+    // completed with no settled payout at all. In both the money is not in the
+    // bank. Double refunds are still prevented by `already_refunded` below and
+    // by the refund RPC, which locks the row and moves it to failed.
+    if (!(outcome !== 'paid' && row.status === 'completed')) {
       return { kind: 'noop', reason: 'already_terminal' };
     }
   }
@@ -301,9 +289,8 @@ export function decidePayoutEventAction(args: {
     return { kind: 'noop', reason: 'already_refunded' };
   }
 
-  // `completed` is not in ALLOWED_TRANSITIONS' exits, so the premature-
-  // completion case above has to bypass this check too; it is the same
-  // decision, expressed once.
+  // `completed` has no exits in ALLOWED_TRANSITIONS, so the exception above
+  // has to bypass this check too.
   if (row.status !== 'completed' && !canTransition(row.status, 'failed')) {
     return { kind: 'noop', reason: 'already_terminal' };
   }
@@ -313,6 +300,7 @@ export function decidePayoutEventAction(args: {
     transactionId: row.id,
     refundAmount: Math.abs(row.amount),
     outcome,
+    wasSettled: row.status === 'completed' && hasSettlementEvidence(row),
   };
 }
 

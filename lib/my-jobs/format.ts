@@ -86,9 +86,10 @@ export function getFeaturedFlag(job: Pick<MyJob, 'finished' | 'needsYou' | 'rank
  */
 export function featuredCardOpenLabel(
   job: Pick<MyJob, 'contextLine' | 'title' | 'status' | 'detail' | 'historyLine'>,
-  flagText: string
+  flagText: string,
+  when?: string | null
 ): string {
-  return [flagText, job.contextLine, job.title, job.status.text, job.detail, job.historyLine]
+  return [flagText, job.contextLine, job.title, when, job.status.text, job.detail, job.historyLine]
     .map((part) => part?.trim().replace(/[.!?]$/, ''))
     .filter(Boolean)
     .join('. ')

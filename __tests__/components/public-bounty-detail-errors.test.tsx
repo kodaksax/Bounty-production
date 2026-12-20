@@ -9,7 +9,7 @@
  *    the pitch and says why.
  *  - HUN-21: a double tap on Send sends one offer.
  */
-import { act, fireEvent, render } from '@testing-library/react-native';
+import { act, fireEvent, render, within } from '@testing-library/react-native';
 import * as React from 'react';
 
 const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn() };
@@ -160,6 +160,40 @@ describe('loading the job', () => {
     const utils = await renderPage();
     expect(utils.getByText(MISSING)).toBeTruthy();
     expect(utils.queryByLabelText('Try again')).toBeNull();
+  });
+});
+
+// #1166: the page a shared link or a search opens said only "By Saturday"
+// for a job with an end date, and nothing for ASAP, flexible or a picked date.
+describe('when the job is', () => {
+  const asap = { ...job, schedule_type: 'asap', timeline: '' };
+
+  it('someone deciding whether to offer reads it once, in the job facts', async () => {
+    mockGetById.mockResolvedValue(asap);
+    const utils = await renderPage();
+    expect(within(utils.getByTestId('job-facts')).getByText('Needed ASAP')).toBeTruthy();
+    expect(utils.getAllByText('Needed ASAP')).toHaveLength(1);
+  });
+
+  it('someone who already offered sees it too, though the facts are gone', async () => {
+    mockGetById.mockResolvedValue(asap);
+    mockGetAll.mockResolvedValue([{ id: 'r1', bounty_id: 'job-1', hunter_id: 'helper-1', status: 'pending', created_at: '2026-12-02T10:00:00Z' }]);
+    const utils = await renderPage();
+    expect(utils.queryByTestId('job-facts')).toBeNull();
+    expect(within(utils.getByTestId('job-when')).getByText('Needed ASAP')).toBeTruthy();
+  });
+
+  it('a job from before the schedule keeps its deadline', async () => {
+    mockGetById.mockResolvedValue({ ...job, deadline: '2026-12-19T17:00:00Z' });
+    const utils = await renderPage();
+    expect(within(utils.getByTestId('job-facts')).getByText(/^By /)).toBeTruthy();
+  });
+
+  it('no time given: no empty box', async () => {
+    mockGetById.mockResolvedValue(job);
+    const utils = await renderPage();
+    expect(utils.queryByTestId('job-when')).toBeNull();
+    expect(utils.queryByText('When')).toBeNull();
   });
 });
 

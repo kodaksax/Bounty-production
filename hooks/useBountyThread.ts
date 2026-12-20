@@ -26,6 +26,7 @@ import type { BountyDispute, Conversation } from 'lib/types';
 import type { BountyThreadEvent, BountyThreadRole } from 'lib/utils/bounty-thread-events';
 import { buildBountyThreadEvents } from 'lib/utils/bounty-thread-events';
 import { normalizeReadError } from 'lib/utils/read-error';
+import { PAYING_POLL_MS, PAYING_POLL_STOP_MS } from 'lib/utils/stage-progress';
 import { isOpenJob, isUntaggedThread, type PairJob } from 'lib/messaging/pair-job-threads';
 import { fetchPairJobs } from 'lib/services/pair-jobs';
 import { JOB_CHAT_COPY } from 'lib/utils/job-chat-copy';
@@ -277,6 +278,41 @@ export function useBountyThread({ bountyId, role, viewerId, counterpartId }: Use
     ],
     onChange: load,
   });
+
+  // A card payment settles after the job is finished, in a table that isn't
+  // published, and nothing on the job row changes. So while the answer can
+  // still change, ask for just that, for a limited time. After that, coming
+  // back to the thread reads it again.
+  const settling = paymentState === 'pending' || paymentState === 'unknown';
+  useEffect(() => {
+    if (!settling || !bountyId) return;
+    const id = String(bountyId);
+    const startedAt = Date.now();
+    let active = true;
+    let reading = false;
+    const timer = setInterval(() => {
+      if (Date.now() - startedAt >= PAYING_POLL_STOP_MS) {
+        clearInterval(timer);
+        return;
+      }
+      if (reading) return;
+      reading = true;
+      getBountyPaymentSettlementStates([id])
+        .then(states => {
+          const next = states.get(id);
+          if (active && next) setPaymentState(next);
+        })
+        // A failed read says nothing new: keep what is on screen.
+        .catch(() => {})
+        .finally(() => {
+          reading = false;
+        });
+    }, PAYING_POLL_MS);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [settling, bountyId]);
 
   useEffect(() => {
     if (!bountyId) return;

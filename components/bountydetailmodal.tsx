@@ -7,7 +7,7 @@ import { useAppThemeContext } from '../lib/themes/AppThemeContext'
 import type { AppTheme } from '../lib/themes/types'
 import { formatCategoryLabel } from 'lib/utils/data-utils'
 import { formatPostedAgo } from 'lib/utils/format-relative-date'
-import { formatScheduleDescription } from 'lib/utils/schedule-utils'
+import { describeJobWhen } from 'lib/utils/job-when'
 import { shareBounty } from "lib/utils/share-utils"
 import { useEffect, useMemo, useRef, useState } from "react"
 import {
@@ -423,33 +423,8 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
   // rather than rendering a bare "Description" heading over nothing.
   const description = bounty.description?.trim() || ""
 
-  // Timing shown in Additional Details. The post flow writes the structured
-  // schedule_* columns, so those win; `timeline` is only a fallback for legacy
-  // rows created before the flow was rewritten (new rows always store '').
-  const scheduleSummary = useMemo(() => {
-    if (bounty.schedule_type) {
-      const summary = formatScheduleDescription({
-        type: bounty.schedule_type,
-        startDate: bounty.start_date ?? undefined,
-        endDate: bounty.end_date ?? undefined,
-        latestArrivalTime: bounty.latest_arrival_time ?? undefined,
-        durationMinutes: bounty.duration_minutes ?? undefined,
-        conditionalEndNote: bounty.conditional_end_note ?? undefined,
-      })
-      // formatScheduleDescription returns this sentinel when nothing resolved;
-      // treat it as "no schedule" so we fall through rather than print it.
-      if (summary && summary !== 'No schedule set') return summary
-    }
-    return bounty.timeline?.trim() || null
-  }, [
-    bounty.schedule_type,
-    bounty.start_date,
-    bounty.end_date,
-    bounty.latest_arrival_time,
-    bounty.duration_minutes,
-    bounty.conditional_end_note,
-    bounty.timeline,
-  ])
+  // Timing shown in Additional Details.
+  const scheduleSummary = describeJobWhen(bounty)
 
   const imageAttachments = actualAttachments.filter(a =>
     !!(a.mimeType?.startsWith('image/') || /\.(jpg|jpeg|png|gif|webp)$/i.test(a.name))
@@ -1082,7 +1057,7 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
                         scheduleSummary && {
                           icon: 'schedule' as const,
                           color: theme.textSecondary,
-                          label: 'Timeline',
+                          label: 'When',
                           value: scheduleSummary,
                         },
                         bounty.skills_required && {
