@@ -95,6 +95,15 @@ describe('cancellationService.createCancellationRequest', () => {
     expect(result?.id).toBe('c1');
   });
 
+  it('a safety concern is counted for Bounty but not written where the poster can read it', async () => {
+    await cancellationService.createCancellationRequest(42, 'hunter-1', "I can't finish this job.", 'safety_concern');
+    expect(rpc.mock.calls[0][1].p_reason).toBe("[category:other] I can't finish this job.");
+    expect(analyticsService.trackEvent).toHaveBeenCalledWith(
+      'bounty_cancelled',
+      expect.objectContaining({ reason_category: 'safety_concern' })
+    );
+  });
+
   it('does not let the caller choose the requester type or the refund split', async () => {
     await cancellationService.createCancellationRequest(42, 'hunter-1', 'reason');
 

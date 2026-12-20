@@ -14,6 +14,7 @@
  * hires, the hunter submits, the poster pays), which is what makes the thread
  * read as turn-taking.
  */
+import { cancellationReasonText } from './shared-job-copy';
 
 export type BountyThreadRole = 'hunter' | 'poster';
 
@@ -290,7 +291,7 @@ export function buildBountyThreadEvents(input: BountyThreadInput): BountyThreadE
       action: pending ? (viewerIsRequester ? 'view_cancellation' : 'respond_cancellation') : null,
       yourTurn: pending && !viewerIsRequester,
       live: pending,
-      note: cancellation.reason ?? null,
+      note: cancellationReasonText(cancellation.reason),
     });
     if (!pending) {
       push({

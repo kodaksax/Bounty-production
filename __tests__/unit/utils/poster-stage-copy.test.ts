@@ -260,6 +260,19 @@ describe('J.2 / J.3 — paused and cancellation', () => {
     expect(v.after).toBe('You can post the job again.');
     expect(v.primary?.label).toBe("Respond to Ada's request");
   });
+
+  it("J.3: the poster reads the helper's words, not the tag stored with them (#1202)", () => {
+    const v = describePosterStage(
+      input({
+        bounty: HIRED,
+        lifecycle: lifecycle('cancellation_requested'),
+        helperName: 'Ada',
+        cancellation: { requesterType: 'hunter', reason: '[category:changed_mind] My van broke down.', refundAmount: 60, refundPercentage: 100 },
+        openJobCharge: null,
+      })
+    );
+    expect(v.means).toMatch(/^“My van broke down\.” Ada offers/);
+  });
 });
 
 describe('header, days and the person view', () => {
