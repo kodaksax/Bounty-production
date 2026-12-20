@@ -57,6 +57,8 @@ interface FloatingTabBarProps {
   unreadMessageCount?: number;
   /** Applicants the poster hasn't looked at yet; shares the My jobs badge with unread messages. */
   newApplicantCount?: number;
+  /** Jobs that can't move until this person answers (lib/my-jobs/jobs-waiting.ts); same badge. */
+  jobsWaitingCount?: number;
   /** A saved, unfinished post exists — dots the Post tab while it isn't the
    * active tab, so a poster who wandered off mid-post has a way back. */
   postDraftPending?: boolean;
@@ -151,6 +153,7 @@ export function FloatingTabBar({
   onBountyTabRepress,
   unreadMessageCount = 0,
   newApplicantCount = 0,
+  jobsWaitingCount = 0,
   postDraftPending = false,
 }: FloatingTabBarProps) {
   const { theme } = useAppThemeContext();
@@ -167,7 +170,7 @@ export function FloatingTabBar({
         key: "messages",
         icon: "work",
         title: "My jobs",
-        label: myJobsTabLabel(unreadMessageCount, newApplicantCount),
+        label: myJobsTabLabel(unreadMessageCount, newApplicantCount, jobsWaitingCount),
       },
       { key: "wallet", icon: "account-balance-wallet", title: "Wallet", label: "View wallet and transactions" },
       // Bounty's crosshair. Green only while Home is the current tab.
@@ -182,7 +185,7 @@ export function FloatingTabBar({
         ? { key: "admin", icon: "admin-panel-settings", title: "Admin", label: "Admin panel" }
         : { key: "profile", icon: "person", title: "Profile", label: "View and edit profile" },
     ],
-    [showAdmin, unreadMessageCount, newApplicantCount, postDraftPending]
+    [showAdmin, unreadMessageCount, newApplicantCount, jobsWaitingCount, postDraftPending]
   );
 
   const [moreOpen, setMoreOpen] = useState(false);
@@ -245,7 +248,7 @@ export function FloatingTabBar({
     [activeScreen, onNavigate, onBountyTabRepress, triggerHaptic]
   );
 
-  const myJobsBadge = unreadMessageCount + newApplicantCount;
+  const myJobsBadge = unreadMessageCount + newApplicantCount + jobsWaitingCount;
   const isKnownTab = tabs.some(t => t.key === activeKey);
 
   return (

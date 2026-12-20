@@ -301,6 +301,8 @@ export interface Conversation {
    */
   myLastMessageAt?: string | null;
   otherLastMessageAt?: string | null;
+  /** Title of the job it is about; null when it is about none, or it couldn't be read. */
+  jobTitle?: string | null;
 }
 
 export interface FullConversation extends Conversation {

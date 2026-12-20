@@ -88,6 +88,49 @@ describe('fetchConversations', () => {
     jest.clearAllMocks();
   });
 
+  describe('which job each one is about (#1201)', () => {
+    const JOB = '33333333-3333-4333-8333-333333333333';
+    const withJob = () => ({
+      ...baseTables(),
+      conversations: () =>
+        chain([
+          { id: CONV_A, is_group: false, bounty_id: JOB, created_at: 'x', updated_at: '2026-02-01T00:00:00Z' },
+          { id: CONV_B, is_group: false, bounty_id: null, created_at: 'x', updated_at: '2026-01-01T00:00:00Z' },
+        ]),
+    });
+    beforeEach(() => {
+      (supabase.rpc as jest.Mock).mockResolvedValue({ data: [], error: null });
+    });
+
+    it('reads every title at once', async () => {
+      const jobs = chain([{ id: JOB, title: ' Fix the garden fence ' }]);
+      mockTables({ ...withJob(), bounties: () => jobs });
+      const result = await fetchConversations(ME);
+      expect(result.map((c) => c.jobTitle)).toEqual(['Fix the garden fence', null]);
+      expect(jobs.in.mock.calls).toEqual([['id', [JOB]]]);
+    });
+
+    it('still lists the conversations when titles cannot be read', async () => {
+      mockTables({
+        ...withJob(),
+        bounties: () => {
+          throw new Error('offline');
+        },
+      });
+      const result = await fetchConversations(ME, { throwOnError: true });
+      expect(result.map((c) => c.jobTitle)).toEqual([null, null]);
+    });
+
+    it('asks for nothing when no conversation is about a job', async () => {
+      // baseTables has no bounties table, so any read of it would throw.
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      mockTables(baseTables());
+      await fetchConversations(ME);
+      expect(warn).not.toHaveBeenCalled();
+      warn.mockRestore();
+    });
+  });
+
   it('gets last message and unread counts from one RPC', async () => {
     (supabase.rpc as jest.Mock).mockResolvedValue({
       data: [

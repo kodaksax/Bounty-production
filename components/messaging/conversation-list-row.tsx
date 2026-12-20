@@ -21,6 +21,8 @@ export interface ConversationListRowProps {
   timeLabel?: string;
   preview: string;
   unread?: number;
+  /** What the conversation is about ("Fix the garden fence"), under the name. */
+  about?: string | null;
   /** Optional extra line under the preview. */
   meta?: React.ReactNode;
   onPress: () => void;
@@ -38,6 +40,7 @@ export function ConversationListRow({
   timeLabel,
   preview,
   unread = 0,
+  about,
   meta,
   onPress,
   onLongPress,
@@ -54,9 +57,13 @@ export function ConversationListRow({
       delayLongPress={350}
       activeOpacity={0.85}
       accessibilityRole="button"
-      accessibilityLabel={
-        hasUnread ? `${displayName}, ${unread} unread. ${preview}` : `${displayName}. ${preview}`
-      }
+      accessibilityLabel={[
+        hasUnread ? `${displayName}, ${unread} unread` : displayName,
+        about ? `About ${about}` : null,
+        preview,
+      ]
+        .filter(Boolean)
+        .join('. ')}
       accessibilityHint={accessibilityHint}
       style={{
         flexDirection: 'row',
@@ -114,6 +121,23 @@ export function ConversationListRow({
             </Text>
           )}
         </View>
+
+        {!!about && (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 }} testID="conversation-about">
+            <MaterialIcons name="work-outline" size={14} color={theme.primaryLight} />
+            <Text
+              numberOfLines={1}
+              style={{
+                flex: 1,
+                fontSize: theme.typography.fontSize.sm,
+                fontWeight: '600',
+                color: theme.primaryLight,
+              }}
+            >
+              {about}
+            </Text>
+          </View>
+        )}
 
         <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 2 }}>
           <Text
