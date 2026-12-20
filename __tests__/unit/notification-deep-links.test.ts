@@ -322,6 +322,44 @@ describe('resolveNotificationDeepLink: support_reply', () => {
   });
 });
 
+// #1235: read as a person's own notification, these opened a dispute screen
+// with no dispute, the operator's own wallet, or nothing. The payloads are what
+// the live senders write (fn_notify_admins adds adminAlert, type and severity).
+describe('resolveNotificationDeepLink: alerts for the operator', () => {
+  const BOUNTY = '23bd6e5d-4403-48f0-b659-81c27f7af2c5';
+  const CASES: [string, string, Record<string, unknown>, string, string][] = [
+    ['a flagged listing', 'moderation_alert', { adminAlert: true, alert_id: 'a', bounty_id: BOUNTY }, `/admin/moderation/${BOUNTY}`, 'moderation/[id].tsx'],
+    ['a flag with no listing', 'moderation_alert', { adminAlert: true, alert_id: 'a' }, '/admin/moderation', 'moderation.tsx'],
+    ['a report', 'moderation_alert', { adminAlert: true, report_id: 'r', bountyId: BOUNTY }, '/admin/reports', 'reports.tsx'],
+    ['an escalated dispute', 'dispute_escalated', { adminAlert: true, disputeId: 'd1', bountyId: BOUNTY }, '/admin/disputes/d1', 'disputes/[id].tsx'],
+    ['a release waiting on a decision', 'reconciliation_alert', { adminAlert: true, ops_alert: true, alertKey: `release-held:${BOUNTY}`, bountyId: BOUNTY }, '/admin/release-reviews', 'release-reviews.tsx'],
+    ['a large release', 'reconciliation_alert', { adminAlert: true, ops_alert: true, alertKey: `release-large:${BOUNTY}`, bountyId: BOUNTY }, '/admin/command-center', 'command-center.tsx'],
+    ['a failing job', 'reconciliation_alert', { adminAlert: true, ops_alert: true, alertKey: 'drain-notifications-outbox' }, '/admin/command-center', 'command-center.tsx'],
+    ['a stalled job or dispute', 'reconciliation_alert', { adminAlert: true, ops_alert: true, trust_review: true }, '/admin/review-actions', 'review-actions.tsx'],
+    ['a money finding', 'reconciliation_alert', { adminAlert: true, finding_id: 'f' }, '/admin/balance-reconciliation', 'balance-reconciliation.tsx'],
+    ['the daily money digest, which has no flag', 'reconciliation_digest', { digest: true, total: 4 }, '/admin/balance-reconciliation', 'balance-reconciliation.tsx'],
+    ['an alert from before the flag existed', 'reconciliation_alert', {}, '/admin/today', 'today.tsx'],
+    ['a kind this app does not know', 'something_new', { adminAlert: true, bountyId: BOUNTY }, '/admin/today', 'today.tsx'],
+  ];
+
+  test.each(CASES)('%s', (_name, type, data, path, file) => {
+    expect(resolveNotificationDeepLink({ type, data })).toEqual({ kind: 'route', path });
+    expect(supportsActionSheet({ type, data })).toBe(false);
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const fs = require('fs') as typeof import('fs');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const nodePath = require('path') as typeof import('path');
+    expect(fs.existsSync(nodePath.resolve(__dirname, '../../app/admin', file))).toBe(true);
+  });
+
+  test('a dispute a person is part of still opens their dispute', () => {
+    expect(resolveNotificationDeepLink({ type: 'dispute_escalated', data: { bountyId: BOUNTY, disputeId: 'd1' } })).toEqual({
+      kind: 'route',
+      path: `/bounty/${BOUNTY}/dispute`,
+    });
+  });
+});
+
 describe('resolveNotificationDeepLink: admin_nudge (operator reminder, OPS-03)', () => {
   // The outbox data admin_send_nudge wrote on staging on 2026-12-11 (push data
   // is this object verbatim), with the template swapped per case.

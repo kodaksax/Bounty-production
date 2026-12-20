@@ -32,6 +32,7 @@ import { ReportModal } from '../../components/ReportModal';
 import { TypingIndicator } from '../../components/TypingIndicator';
 import { KeyboardAvoidingScreen } from '../../components/ui/keyboard-avoiding';
 import { useAttachmentUpload } from '../../hooks/use-attachment-upload';
+import { useMarkChatRead } from '../../hooks/useMarkChatRead';
 import { useMessages } from '../../hooks/useMessages';
 import { useNormalizedProfile } from '../../hooks/useNormalizedProfile';
 import { useTypingIndicator } from '../../hooks/useSocketStub';
@@ -136,6 +137,11 @@ export function FullChatDetailScreen({
      ...newMessages.filter(m => !existingIds.has(m.id)),
    ];
  }, [conversation.messages, newMessages]);
+ useMarkChatRead({
+   conversationId: conversation.realConversationId,
+   messages: mergedMessages,
+   userId: currentUserId,
+ });
 
 
  const [selectedMessageId, setSelectedMessageId] = useState<string | null>(null);
