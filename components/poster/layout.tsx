@@ -15,7 +15,7 @@
  */
 import * as React from 'react';
 import { useMemo } from 'react';
-import { RefreshControl, StyleSheet, View } from 'react-native';
+import { RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLargeText } from '../../hooks/useLargeText';
 import type { IconName } from '../../lib/my-jobs/types';
@@ -45,7 +45,36 @@ interface StageActionsProps<K extends string> {
   disabledKeys?: readonly K[];
 }
 
-function renderStageAction<K extends string>(action: StageAction<K>, { onAction, busyKey, disabledKeys }: StageActionsProps<K>) {
+/** "—— or ——" between two buttons that are alternatives. */
+export function OrDivider({ testID = 'stage-or-divider' }: { testID?: string }) {
+  const { theme } = useAppThemeContext();
+  const p = theme.poster;
+  return (
+    <View style={orStyles.row} testID={testID}>
+      <View style={[orStyles.line, { backgroundColor: p.line }]} />
+      <Text style={[orStyles.word, { color: p.ink2 }]}>or</Text>
+      <View style={[orStyles.line, { backgroundColor: p.line }]} />
+    </View>
+  );
+}
+
+const orStyles = StyleSheet.create({
+  row: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  line: { flex: 1, height: StyleSheet.hairlineWidth },
+  word: { fontSize: 15, fontWeight: '600' },
+});
+
+function renderStageAction<K extends string>(action: StageAction<K>, actions: StageActionsProps<K>) {
+  if (!action.orBefore) return renderStageButton(action, actions);
+  return (
+    <React.Fragment key={action.key}>
+      <OrDivider />
+      {renderStageButton(action, actions)}
+    </React.Fragment>
+  );
+}
+
+function renderStageButton<K extends string>(action: StageAction<K>, { onAction, busyKey, disabledKeys }: StageActionsProps<K>) {
   return (
     <PosterButton
       key={action.key}

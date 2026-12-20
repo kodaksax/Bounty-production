@@ -4,16 +4,16 @@
  */
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { isSharedBountyVisible, loadSharedBounty, sharedBountyPreview } from '../../supabase/functions/_shared/shared-bounty';
+import { isSharedBountyVisible, loadSharedBounty, sharedBountyPreview, SharedBountyUnavailable } from '../../supabase/functions/_shared/shared-bounty';
 
 const JOB = { id: 'b1', title: ' Move a couch ', amount: '40.00', is_for_honor: false, category: 'moving', location: 'Austin, TX', status: 'open' };
 
-function admin(bounty: unknown, moderation: unknown = null, moderationError: unknown = null) {
+type Read = { data?: unknown; error?: { code: string } };
+function admin(reads: { bounties?: Read; bounty_moderation?: Read; profiles?: Read }) {
   const from = jest.fn((table: string) => ({
     select: () => ({
       eq: () => ({
-        maybeSingle: async () =>
-          table === 'bounties' ? { data: bounty, error: null } : { data: moderation, error: moderationError },
+        maybeSingle: async () => ({ data: null, error: null, ...reads[table as keyof typeof reads] }),
       }),
     }),
   }));
@@ -22,14 +22,18 @@ function admin(bounty: unknown, moderation: unknown = null, moderationError: unk
 
 describe('what a share link may show', () => {
   it('an ordinary job, open or finished', () => {
-    expect(isSharedBountyVisible({ status: 'open' }, null)).toBe(true);
-    expect(isSharedBountyVisible({ status: 'completed' }, 'clear')).toBe(true);
+    expect(isSharedBountyVisible({ status: 'open' }, null, 'active')).toBe(true);
+    expect(isSharedBountyVisible({ status: 'completed' }, 'clear', null)).toBe(true);
   });
 
   it('not one its poster deleted, nor one moderation hides in the app', () => {
-    expect(isSharedBountyVisible(null, null)).toBe(false);
-    expect(isSharedBountyVisible({ status: 'deleted' }, null)).toBe(false);
-    for (const state of ['flagged', 'under_review', 'hidden', 'removed']) expect(isSharedBountyVisible({ status: 'open' }, state)).toBe(false);
+    expect(isSharedBountyVisible(null, null, null)).toBe(false);
+    expect(isSharedBountyVisible({ status: 'deleted' }, null, 'active')).toBe(false);
+    for (const state of ['flagged', 'under_review', 'hidden', 'removed']) expect(isSharedBountyVisible({ status: 'open' }, state, 'active')).toBe(false);
+  });
+
+  it('nor one by a suspended or banned poster', () => {
+    for (const status of ['suspended', 'banned']) expect(isSharedBountyVisible({ status: 'open' }, 'approved', status)).toBe(false);
   });
 
   it('hides the same states the app does', () => {
@@ -42,15 +46,23 @@ describe('what a share link may show', () => {
       .pop()!;
     const states = /NOT IN \(([^)]*)\)/.exec(latest.slice(latest.search(/FUNCTION\s+public\.fn_bounty_moderation_visible/i)))![1];
     for (const state of states.match(/'([a-z_]+)'/g)!.map((s) => s.replace(/'/g, ''))) {
-      expect(isSharedBountyVisible({ status: 'open' }, state)).toBe(false);
+      expect(isSharedBountyVisible({ status: 'open' }, state, 'active')).toBe(false);
     }
   });
 
-  it('loads a job, and treats a failed moderation check as hidden', async () => {
-    expect(await loadSharedBounty(admin(JOB), 'b1', 'id, title')).toBe(JOB);
-    expect(await loadSharedBounty(admin(JOB, { state: 'removed' }), 'b1', 'id, title')).toBeNull();
+  it('loads a job unless it was taken down or its poster is suspended', async () => {
+    const load = (reads: Parameters<typeof admin>[0]) => loadSharedBounty(admin({ bounties: { data: JOB }, ...reads }), 'b1', 'id, title');
+    expect(await load({ profiles: { data: { account_status: 'active' } } })).toBe(JOB);
+    expect(await load({ bounty_moderation: { data: { state: 'removed' } } })).toBeNull();
+    expect(await load({ profiles: { data: { account_status: 'suspended' } } })).toBeNull();
+    expect(await load({ bounties: { data: null } })).toBeNull();
+    expect(await load({ bounties: { error: { code: '22P02' } } })).toBeNull();
+  });
+
+  it.each(['bounties', 'bounty_moderation', 'profiles'])('a failed %s read shows nothing and does not call it gone', async (table) => {
     const error = jest.spyOn(console, 'error').mockImplementation(() => {});
-    expect(await loadSharedBounty(admin(JOB, null, { code: '42P01' }), 'b1', 'id, title')).toBeNull();
+    const reads = { bounties: { data: JOB }, [table]: { error: { code: '57014' } } };
+    await expect(loadSharedBounty(admin(reads), 'b1', 'id, title')).rejects.toThrow(SharedBountyUnavailable);
     error.mockRestore();
   });
 
@@ -74,6 +86,13 @@ describe('both share functions go through it', () => {
     const src = read('share-bounty/index.ts');
     const gone = src.slice(src.indexOf('if (!bounty) {'), src.indexOf('const rewardLine'));
     expect(gone).toContain('await removeSharePage(supabaseAdmin, `bounty/${id}.html`)');
+  });
+
+  it('a failed read answers 503 and takes nothing down', () => {
+    const src = read('share-bounty/index.ts');
+    const failed = src.slice(src.indexOf('instanceof SharedBountyUnavailable'), src.indexOf("JSON.stringify(bounty ?"));
+    expect(failed.match(/status: 503/g)).toHaveLength(2);
+    expect(failed).not.toContain('removeSharePage');
   });
 
   it('answers with data before counting a page view', () => {

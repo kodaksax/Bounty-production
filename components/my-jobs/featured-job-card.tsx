@@ -24,6 +24,7 @@ import type { ManageAction } from '../../lib/my-jobs/manage-actions'
 import type { MyJob } from '../../lib/my-jobs/types'
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext'
 import { FOCUS, type PosterPalette } from '../../lib/themes/poster-palette'
+import { describeJobWhen } from '../../lib/utils/job-when'
 import type { AppTheme } from '../../lib/themes/types'
 import type { BountyLifecycleTone } from '../../lib/utils/bounty-lifecycle'
 import { PosterButton } from '../poster/poster-button'
@@ -90,6 +91,8 @@ export function FeaturedJobCard({ job, showSideLabel, manageActions, onPrimary, 
   const statusColor = toneColor(theme, job.status.tone)
   const flag = getFeaturedFlag(job)
   const side = job.side === 'posted' ? 'posted' : job.finished ? 'did' : 'doing'
+  // Once the job is over there is no time left to keep.
+  const when = job.finished ? null : describeJobWhen(job.bounty)
   // Everything under the photo is the words plus the buttons, measured apart.
   const heights = useRef({ info: 0, actions: 0 })
   const reportBodyHeight = (part: 'info' | 'actions', height: number) => {
@@ -104,7 +107,7 @@ export function FeaturedJobCard({ job, showSideLabel, manageActions, onPrimary, 
         onPress={onOpenCard}
         style={({ pressed }) => pressed && s.pressed}
         accessibilityRole="button"
-        accessibilityLabel={featuredCardOpenLabel(job, flag.text)}
+        accessibilityLabel={featuredCardOpenLabel(job, flag.text, when)}
         accessibilityHint={FEATURED_CARD_OPEN_HINT}
         testID="featured-job-body"
       >
@@ -137,6 +140,12 @@ export function FeaturedJobCard({ job, showSideLabel, manageActions, onPrimary, 
           <LiveText style={s.title} numberOfLines={3}>
             {job.title}
           </LiveText>
+          {when ? (
+            <View style={s.when} testID="featured-job-when">
+              <MaterialIcons name="schedule" size={18} color={p.ink2} />
+              <Text style={s.whenText}>{when}</Text>
+            </View>
+          ) : null}
 
           {/* Same card, new words: an offer arriving or a hire fades the line over. */}
           <ChangeFade value={`${job.bountyId}:${job.status.text}`}>
@@ -236,6 +245,8 @@ function makeStyles(t: AppTheme) {
     actions: { paddingTop: 16, paddingHorizontal: 22, paddingBottom: 24, gap: 10 },
     kicker: { color: p.ink2, fontSize: 15, fontWeight: '700' },
     title: { color: p.ink, fontSize: FOCUS.featureTitle, fontWeight: '800', lineHeight: 30, letterSpacing: -0.3 },
+    when: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
+    whenText: { flex: 1, color: p.ink2, fontSize: 15, lineHeight: 20 },
     statusRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingTop: 2 },
     status: { flex: 1, fontSize: FOCUS.featureStatus, fontWeight: '800', lineHeight: 26 },
     detail: { color: p.ink2, fontSize: FOCUS.body, lineHeight: 25 },

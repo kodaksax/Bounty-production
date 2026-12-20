@@ -31,6 +31,7 @@ import { useHunterHelp } from '../../../../components/hunter/use-hunter-help';
 import { useAuthContext } from '../../../../hooks/use-auth-context';
 import { useBountyLifecycle } from '../../../../hooks/useBountyLifecycle';
 import { usePayingSlow } from '../../../../hooks/usePayingSlow';
+import { useRefreshOnFocus } from '../../../../hooks/useRefreshOnFocus';
 import { firstName, formatJobAmount } from '../../../../lib/my-jobs/format';
 import { useWorksBothSides } from '../../../../lib/my-jobs/side-labels-store';
 import { bountyAppTabPath } from '../../../../lib/navigation/bounty-app-tab';
@@ -60,7 +61,6 @@ export default function HunterPayoutScreen() {
   const [request, setRequest] = useState<BountyRequest | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<AppError | null>(null);
-  const [isPaidOut, setIsPaidOut] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   // submitted_at of this hunter's submission while it waits on the poster.
   const [pendingSubmittedAt, setPendingSubmittedAt] = useState<string | null>(null);
@@ -77,11 +77,18 @@ export default function HunterPayoutScreen() {
   // The resolved lifecycle (shared with the poster and My Jobs) drives the copy.
   const { session } = useAuthContext();
   const lifecycle = useBountyLifecycle(routeBountyId, session?.user?.id ?? currentUserId ?? null);
+  useRefreshOnFocus(lifecycle.refresh);
   // "Add details" can change the job after hiring; the lifecycle hears about it.
   const bounty = React.useMemo(
     () => withLiveDetails(loadedBounty, lifecycle.bounty),
     [loadedBounty, lifecycle.bounty]
   );
+
+  // The poster finished it. From the live job, so the screen changes while it
+  // is open and the rating card appears without leaving and coming back.
+  const liveJob = lifecycle.bounty ?? loadedBounty;
+  const isPaidOut =
+    liveJob?.status === 'completed' || (liveJob?.status === 'archived' && !!(liveJob as any).completed_at);
 
   useEffect(() => {
     if (!routeBountyId) {
@@ -106,12 +113,6 @@ export default function HunterPayoutScreen() {
       }
 
       setBounty(bountyData);
-
-      // Check if bounty is completed (poster released payout)
-      setIsPaidOut(
-        bountyData.status === 'completed' ||
-          (bountyData.status === 'archived' && !!(bountyData as any).completed_at)
-      );
 
       // The review deadline is informational: never block the screen on it.
       completionService

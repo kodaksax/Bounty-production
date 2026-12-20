@@ -22,6 +22,8 @@ export type MissingField = 'title' | 'description' | 'contact' | 'location' | 'a
 
 export type ValidationRule =
   | 'min_length'
+  // Fewer than MIN_OWN_WORDS words across title and details (quick/taskDetails.ts).
+  | 'min_words'
   // The details are still exactly a template's example (quick/taskDetails.ts).
   | 'template_example'
   | 'contact_info'

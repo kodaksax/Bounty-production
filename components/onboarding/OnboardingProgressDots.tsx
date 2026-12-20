@@ -11,7 +11,8 @@ import { useAppThemeContext } from '../../lib/themes/AppThemeContext';
 /**
  * Steps in the onboarding funnel, and so the total every screen's dots show:
  * sign up (app/auth/sign-up-form.tsx, or app/onboarding/username.tsx) -> style
- * -> location -> role select -> payouts (hunters) or poster profile (posters).
+ * -> location -> role select -> how did you hear about us
+ * (app/onboarding/heard-about.tsx) -> payouts (hunters) or poster profile (posters).
  * The founder note
  * (app/onboarding/founder-note.tsx) closes the flow and is deliberately
  * unnumbered — it asks for nothing. Payouts renders no dots of its own, but
@@ -23,7 +24,7 @@ import { useAppThemeContext } from '../../lib/themes/AppThemeContext';
  * and the count was duplicated in four files that had to be kept in sync.
  * Every path is now the same length.
  */
-export const ONBOARDING_TOTAL_STEPS = 5;
+export const ONBOARDING_TOTAL_STEPS = 6;
 
 export interface OnboardingProgressDotsProps {
   /** Total number of steps in this branch of the flow (e.g. 3 for poster, 4 for hunter). */

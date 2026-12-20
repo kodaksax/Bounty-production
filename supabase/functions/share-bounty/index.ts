@@ -24,7 +24,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { notFoundOgPage, renderOgPage } from '../_shared/og-html.ts';
 import { logShareEvent } from '../_shared/share-log.ts';
 import { redirectToSharePage, removeSharePage } from '../_shared/share-page-storage.ts';
-import { loadSharedBounty, sharedBountyPreview } from '../_shared/shared-bounty.ts';
+import { loadSharedBounty, sharedBountyPreview, SharedBountyUnavailable } from '../_shared/shared-bounty.ts';
 
 const SITE_ORIGIN = 'https://bountyfinder.app';
 // TODO: fill in once the app is listed on the App Store (numeric app id).
@@ -81,11 +81,27 @@ Deno.serve(async (req: Request) => {
     `bounty/${id}`
   )}&landing=${encodeURIComponent(canonicalUrl)}`;
 
-  const bounty = await loadSharedBounty<any>(
-    supabaseAdmin,
-    id,
-    'id, title, description, amount, is_for_honor, category, location, username, attachments_json, created_at'
-  );
+  let bounty: any;
+  try {
+    bounty = await loadSharedBounty<any>(
+      supabaseAdmin,
+      id,
+      'id, title, description, amount, is_for_honor, category, location, username, attachments_json, created_at'
+    );
+  } catch (err) {
+    if (!(err instanceof SharedBountyUnavailable)) throw err;
+    // Not "gone": nothing is taken down, and the next try may work.
+    if (url.searchParams.get('format') === 'json') {
+      return new Response(JSON.stringify({ error: 'unavailable' }), {
+        status: 503,
+        headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' },
+      });
+    }
+    return new Response('This job could not be loaded. Please try again in a minute.', {
+      status: 503,
+      headers: { 'Retry-After': '30', 'Cache-Control': 'no-store' },
+    });
+  }
 
   if (url.searchParams.get('format') === 'json') {
     return new Response(JSON.stringify(bounty ? sharedBountyPreview(bounty) : { error: 'not_found' }), {

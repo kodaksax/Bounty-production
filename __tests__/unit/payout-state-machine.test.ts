@@ -201,6 +201,7 @@ describe('webhook decisions: duplicates, replays and out-of-order delivery', () 
       transactionId: 'tx_1',
       refundAmount: 25,
       outcome: 'failed',
+      wasSettled: false,
     });
   });
 
@@ -210,6 +211,7 @@ describe('webhook decisions: duplicates, replays and out-of-order delivery', () 
       transactionId: 'tx_1',
       refundAmount: 25,
       outcome: 'canceled',
+      wasSettled: false,
     });
   });
 
@@ -246,30 +248,39 @@ describe('webhook decisions: duplicates, replays and out-of-order delivery', () 
     stripePayoutStatus: 'paid',
   };
 
-  test('a late payout.failed cannot un-complete a settled withdrawal', () => {
-    // Out-of-order delivery: paid landed first, failed arrives afterwards.
-    expect(decidePayoutEventAction({ outcome: 'failed', row: settledRow })).toEqual({
-      kind: 'noop',
-      reason: 'already_terminal',
-    });
-  });
+  // Stripe: "Some payouts that fail might initially show as `paid`, then change
+  // to `failed`." Ignoring that cost a hunter $45 in production (2026-12-03).
+  test.each(['failed', 'canceled'] as const)(
+    'a payout that was paid and is then %s is refunded, once Stripe confirms it',
+    outcome => {
+      expect(decidePayoutEventAction({ outcome, row: settledRow })).toEqual({
+        kind: 'fail',
+        transactionId: settledRow.id,
+        refundAmount: Math.abs(settledRow.amount),
+        outcome,
+        wasSettled: true,
+      });
+    }
+  );
 
-  test('a late payout.failed cannot refund a settled withdrawal', () => {
-    const action = decidePayoutEventAction({ outcome: 'failed', row: settledRow });
-    expect(action.kind).not.toBe('fail');
-  });
-
-  test('settlement evidence in metadata alone is enough to absorb', () => {
+  test('settlement evidence in metadata alone also asks for that confirmation', () => {
     // The reconciliation path stamps metadata but not the column.
     const viaMetadata = {
       ...pendingRow,
       status: 'completed' as const,
       metadata: { payout_status: 'paid' },
     };
-    expect(decidePayoutEventAction({ outcome: 'failed', row: viaMetadata })).toEqual({
-      kind: 'noop',
-      reason: 'already_terminal',
+    expect(decidePayoutEventAction({ outcome: 'failed', row: viaMetadata })).toMatchObject({
+      kind: 'fail',
+      wasSettled: true,
     });
+  });
+
+  test('a late payout.paid cannot revive a withdrawal that failed after it was paid', () => {
+    const returned = { ...settledRow, status: 'failed' as const, metadata: { payout_status: 'failed' } };
+    for (const outcome of ['paid', 'failed', 'canceled'] as const) {
+      expect(decidePayoutEventAction({ outcome, row: returned }).kind).toBe('noop');
+    }
   });
 });
 
@@ -293,6 +304,7 @@ describe('prematurely-completed withdrawals still honour a failure', () => {
       transactionId: 'tx_premature',
       refundAmount: 10,
       outcome: 'failed',
+      wasSettled: false,
     });
   });
 
@@ -302,6 +314,7 @@ describe('prematurely-completed withdrawals still honour a failure', () => {
       transactionId: 'tx_premature',
       refundAmount: 10,
       outcome: 'canceled',
+      wasSettled: false,
     });
   });
 
@@ -341,8 +354,8 @@ describe('prematurely-completed withdrawals still honour a failure', () => {
 describe('stripePayoutStatus is required, not optional', () => {
   // A caller that queries a row but forgets to select stripe_payout_status
   // must not be able to pass `undefined` for it silently and have that read
-  // as "no evidence" — that would refund a withdrawal that already settled,
-  // crediting a balance that already received its money. TypeScript enforces
+  // as "no evidence" — that would refund a withdrawal recorded as paid without
+  // first confirming with Stripe that the payout really failed. TypeScript enforces
   // this at the call site (the field has no `?`); these tests document the
   // runtime consequence of the two values a caller can legitimately supply.
   const settledButOnlyInMetadata = {
@@ -356,10 +369,10 @@ describe('stripePayoutStatus is required, not optional', () => {
     stripePayoutStatus: null,
   };
 
-  test('metadata evidence alone is enough to protect a settled row even without the column', () => {
-    expect(decidePayoutEventAction({ outcome: 'failed', row: settledButOnlyInMetadata })).toEqual({
-      kind: 'noop',
-      reason: 'already_terminal',
+  test('metadata evidence alone is enough to require confirmation, even without the column', () => {
+    expect(decidePayoutEventAction({ outcome: 'failed', row: settledButOnlyInMetadata })).toMatchObject({
+      kind: 'fail',
+      wasSettled: true,
     });
   });
 

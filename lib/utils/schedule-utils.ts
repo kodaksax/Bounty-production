@@ -105,6 +105,46 @@ export function formatTimeOnly(iso: string): string {
     : `${displayHour}:${String(minutes).padStart(2, '0')} ${ampm}`;
 }
 
+// ─── What the poster chose ───────────────────────────────────────────────────
+
+const HOUR_MS = 3_600_000;
+const DAY_MS = 86_400_000;
+/** 9:00:00 AM to 11:59:59 PM, the hours a day choice is stored with (schedulePresetToDates). */
+const DAY_CHOICE_MS = 53_999_000;
+
+/**
+ * The days a poster chose, or null when both ends are times someone set.
+ *
+ * The composer asks for days, never hours: "Tomorrow", "This weekend", a date
+ * in the calendar. The hours stored with them are filler, 9 AM to 11:59:59 PM
+ * for the day choices and, for a calendar date (a start with no end), whatever
+ * the clock said when they tapped. Printed as times they told the helper
+ * "Starts Sun, Dec 20, 3:47 PM", which nobody had said. Only jobs from before
+ * August 2026, when the composer had a clock, hold two real times.
+ */
+function chosenDays(startDate: string, endDate?: string | null): { first: Date; last: Date } | null {
+  const first = new Date(startDate);
+  if (!endDate) return { first, last: first };
+  // Told apart by its length, not by the clock: on a phone three hours west
+  // the same window reads 6 AM to 8:59 PM. A clock change inside it moves it
+  // by an hour.
+  const span = new Date(endDate).getTime() - first.getTime();
+  const extraDays = Math.floor(span / DAY_MS);
+  const drift = Math.abs(span - extraDays * DAY_MS - DAY_CHOICE_MS);
+  if (!(span > 0) || (drift !== 0 && drift !== HOUR_MS)) return null;
+  const last = new Date(first);
+  last.setDate(last.getDate() + extraDays);
+  return { first, last };
+}
+
+/** "Today", "Tomorrow", "Sat, Dec 19", "Sat, Dec 19 to Sun, Dec 20". */
+function describeDays({ first, last }: { first: Date; last: Date }): string {
+  const name = (d: Date) => (isToday(d) ? 'Today' : isTomorrow(d) ? 'Tomorrow' : formatDateShort(d.toISOString()));
+  if (first.toDateString() === last.toDateString()) return name(first);
+  const until = name(last);
+  return `${name(first)} to ${isToday(last) || isTomorrow(last) ? until.toLowerCase() : until}`;
+}
+
 // ─── Deadline helpers ────────────────────────────────────────────────────────
 
 /**
@@ -192,7 +232,17 @@ export function getScheduleChip(
       const now = new Date();
       const minsUntilStart = (start.getTime() - now.getTime()) / 60000;
 
-      if (minsUntilStart > 0 && minsUntilStart < 60) {
+      // Days were chosen, not an hour, so once the first one comes there is
+      // no start time to count down to: say the day, or the last of them.
+      const days = chosenDays(startDate, endDate);
+      if (days && (isToday(days.first) || minsUntilStart < 0)) {
+        if (isToday(days.last)) return { label: 'Today', icon: '🟠', variant: 'warning' };
+        if (days.last.getTime() > now.getTime()) {
+          return { label: `By ${formatDateShort(days.last.toISOString())}`, icon: '📅', variant: 'normal' };
+        }
+      }
+
+      if (!days && minsUntilStart > 0 && minsUntilStart < 60) {
         return { label: 'Starting Soon', icon: '⚡', variant: 'warning' };
       }
       if (minsUntilStart >= 0) {
@@ -236,23 +286,29 @@ export function formatScheduleDescription(schedule: BountySchedule): string {
       parts.push('Flexible schedule');
       break;
     case 'scheduled': {
-      if (schedule.startDate) {
+      const days = schedule.startDate ? chosenDays(schedule.startDate, schedule.endDate) : null;
+      if (days) {
+        parts.push(describeDays(days));
+      } else if (schedule.startDate) {
         const start = new Date(schedule.startDate);
         if (isToday(start)) {
           parts.push(`Today at ${formatTimeOnly(schedule.startDate)}`);
         } else if (isTomorrow(start)) {
           parts.push(`Tomorrow at ${formatTimeOnly(schedule.startDate)}`);
         } else {
-          parts.push(`Starts ${formatDateShort(schedule.startDate, true)}`);
+          const when = formatDateShort(schedule.startDate, true);
+          parts.push(start.getTime() > Date.now() ? `Starts ${when}` : when);
         }
       }
 
-      if (schedule.endDate) {
+      if (schedule.endDate && !days) {
         const end = new Date(schedule.endDate);
         if (isToday(end) && !schedule.startDate) {
           parts.push(`Due today by ${formatTimeOnly(schedule.endDate)}`);
         } else if (schedule.startDate) {
-          parts.push(`until ${formatTimeOnly(schedule.endDate)}`);
+          // The day too, when it ends on another one.
+          const sameDay = end.toDateString() === new Date(schedule.startDate).toDateString();
+          parts.push(`until ${sameDay ? formatTimeOnly(schedule.endDate) : formatDateShort(schedule.endDate, true)}`);
         } else {
           parts.push(`Due by ${formatDateShort(schedule.endDate, true)}`);
         }
@@ -270,7 +326,7 @@ export function formatScheduleDescription(schedule: BountySchedule): string {
   }
 
   if (schedule.durationMinutes) {
-    parts.push(`~${formatDuration(schedule.durationMinutes)}`);
+    parts.push(formatDuration(schedule.durationMinutes));
   }
 
   return parts.join(' · ') || 'No schedule set';

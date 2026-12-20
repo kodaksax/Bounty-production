@@ -176,6 +176,6 @@ describe('webhooks call sites (source contract)', () => {
   test('payout.failed/canceled/closed send payout_failed only when this delivery failed the row', () => {
     expect(src).toContain('buildPayoutFailedEvent({');
     expect(src.match(/failedByThisCall = true;/g)?.length).toBe(2);
-    expect(src.match(/handleUndeliveredPayout\(supabase, payout, \w+, '(failed|canceled)', event\.created\)/g)?.length).toBe(3);
+    expect(src.match(/handleUndeliveredPayout\(supabase, stripe, payout, \w+, '(failed|canceled)', event\.created\)/g)?.length).toBe(3);
   });
 });

@@ -83,3 +83,22 @@ describe('StageFooter at large text', () => {
     expect(screen.getByTestId('stage-action-report_no_reply')).toBeTruthy();
   });
 });
+
+describe('"or" between alternatives', () => {
+  type K = 'repost' | 'repost_this';
+  const post: StageAction<K> = { key: 'repost', label: 'Post a new bounty', kind: 'primary' };
+  const again: StageAction<K> = { key: 'repost_this', label: 'Repost this bounty', kind: 'accent', orBefore: true };
+
+  it('draws "or" between the two buttons in the footer', () => {
+    render(<StageFooter primary={post} secondary={[again]} onAction={jest.fn()} />);
+    expect(screen.getByText('Post a new bounty')).toBeTruthy();
+    expect(screen.getByTestId('stage-or-divider')).toBeTruthy();
+    expect(screen.getByText('or')).toBeTruthy();
+    expect(screen.getByText('Repost this bounty')).toBeTruthy();
+  });
+
+  it('draws no "or" for actions that are not alternatives', () => {
+    render(<StageFooter primary={primary} secondary={secondary} onAction={jest.fn()} />);
+    expect(screen.queryByTestId('stage-or-divider')).toBeNull();
+  });
+});

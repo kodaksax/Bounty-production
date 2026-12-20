@@ -34,6 +34,7 @@ import {
     buildTransferIdempotencyKey,
     isRecoverableInstantPayoutError,
 } from '../_shared/payout-state.ts';
+import { settleOwedReversals, withoutPayoutOutcome } from '../_shared/failed-payout-reversal.ts';
 import type { Profile, WalletTransaction } from '../_shared/types.ts';
 import { writePayoutAudit } from '../_shared/payout-audit.ts';
 import {
@@ -467,6 +468,34 @@ async function findInFlightWithdrawal(
     return null;
   }
   return (data as { id: string; amount: number; created_at: string } | null) ?? null;
+}
+
+/**
+ * Takes back any transfer left behind by an earlier failed payout. Returns the
+ * response to send when one is still outstanding, or null to carry on.
+ */
+async function blockOnOwedReversal(
+  supabase: SupabaseClient,
+  stripe: Stripe,
+  userId: string
+): Promise<Response | null> {
+  const settled = await settleOwedReversals(supabase, stripe, userId);
+  if (settled.ok) return null;
+  logCritical('withdrawal blocked: the transfer behind an earlier failed payout is not reversed', {
+    userId,
+    transactionId: settled.transactionId,
+    code: settled.code,
+    error: settled.message,
+  });
+  return jsonResponse(
+    {
+      error:
+        'We are still finishing up an earlier withdrawal that did not reach your bank. Your balance has not been charged. Please try again later, or contact support if this continues.',
+      code: 'previous_withdrawal_settling',
+      stripeAttempted: false,
+    },
+    409
+  );
 }
 
 /**
@@ -1052,6 +1081,11 @@ async function handleConnectNativePayout(params: NativePayoutParams): Promise<Re
       return reply({ error: dailyLimitCheck.error, code: dailyLimitCheck.code }, 429);
     }
   }
+
+  // A failed payout whose transfer was never taken back: the money is in the
+  // connected account and in the wallet. Finish that before sending more.
+  const owedReversalBlock = await blockOnOwedReversal(supabase, stripe, userId);
+  if (owedReversalBlock) return owedReversalBlock;
 
   // Account state + live balance, in parallel — both are required before we
   // can decide whether this withdrawal is allowed.
@@ -2662,6 +2696,11 @@ async function handleConnectRequest(req: Request, guard: WithdrawalGuardContext)
         return inFlightWithdrawalResponse(transferInFlight);
       }
 
+      // A failed payout whose transfer was never taken back: the money is in the
+      // connected account and in the wallet. Finish that before sending more.
+      const owedReversalBlock = await blockOnOwedReversal(supabase, stripe, userId);
+      if (owedReversalBlock) return owedReversalBlock;
+
       const reservationMetadata = {
         account_operation_id: null as string | null,
         idempotency_key: idempotencyKey ?? null,
@@ -3128,6 +3167,11 @@ async function handleConnectRequest(req: Request, guard: WithdrawalGuardContext)
         return jsonResponse({ error: CASH_OUT_LIMIT_MESSAGE, code: 'insufficient_withdrawable' }, 400);
       }
 
+      // A failed payout whose transfer was never taken back: the money is in the
+      // connected account and in the wallet. Finish that before sending more.
+      const owedReversalBlock = await blockOnOwedReversal(supabase, stripe, userId);
+      if (owedReversalBlock) return owedReversalBlock;
+
       const accountOperation = await reserveAccountOperation(
         supabase, userId, p.stripe_connect_account_id, 'withdrawal_retry',
         `retry:${transactionId}:${retryCount + 1}:${requestId}`
@@ -3306,9 +3350,10 @@ async function handleConnectRequest(req: Request, guard: WithdrawalGuardContext)
         .update({
           stripe_transfer_id: transfer.id,
           stripe_payout_id: retryPayout?.id ?? null,
+          stripe_payout_status: null,
           status: 'pending',
           metadata: {
-            ...t.metadata,
+            ...withoutPayoutOutcome(t.metadata as Record<string, unknown> | null),
             retry_count: retryCount + 1,
             retried_at: new Date().toISOString(),
             payout_id: retryPayout?.id ?? null,
@@ -3901,6 +3946,11 @@ async function handleConnectRequest(req: Request, guard: WithdrawalGuardContext)
         });
         return inFlightWithdrawalResponse(instantInFlight);
       }
+
+      // A failed payout whose transfer was never taken back: the money is in the
+      // connected account and in the wallet. Finish that before sending more.
+      const owedReversalBlock = await blockOnOwedReversal(supabase, stripe, userId);
+      if (owedReversalBlock) return owedReversalBlock;
 
       const estimatedFeeCents = estimateInstantFeeCents(validation.amountCents);
       const instantReservationMetadata = {

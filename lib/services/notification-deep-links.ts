@@ -129,8 +129,8 @@ export function resolveNotificationDeepLink(ctx: NotificationDeepLinkContext): D
       if (ctx.type === 'rating_reminder' && bountyId) {
         return { kind: 'route', path: `/postings/${bountyId}?openReview=true` };
       }
-      // Hunter-facing "Please rate the poster" (completion / rating_prompt,
-      // enqueued on approval by handle_completion_review_notification): the
+      // Hunter-facing "How was working with Sam?" (completion / rating_prompt,
+      // sent an hour after approval by fn_remind_pending_hunter_ratings): the
       // hunter's payout screen carries the rate-the-poster card. It used to
       // fall through to the public bounty view, which has no rating UI.
       if (ctx.type === 'completion' && data.subtype === 'rating_prompt' && bountyId) {

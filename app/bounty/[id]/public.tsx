@@ -28,6 +28,7 @@ import { useAppThemeContext } from '../../../lib/themes/AppThemeContext';
 import type { AppTheme } from '../../../lib/themes/types';
 import { formatCategoryLabel } from '../../../lib/utils/data-utils';
 import { formatPublicLocation } from '../../../lib/utils/public-location';
+import { describeJobWhen } from '../../../lib/utils/job-when';
 import { LinearGradient } from 'expo-linear-gradient';
 import { BountyStatusPanel } from '../../../components/ui/bounty-status-panel';
 import {
@@ -298,6 +299,11 @@ export default function PublicBountyDetail() {
       requestExpiryPolicy,
     });
   }, [bounty, viewerRole, requestStatus, currentUserId, requestExpiryPolicy]);
+
+  // `deadline` is only on a few jobs from before the schedule columns.
+  const jobWhen = describeJobWhen(bounty) ?? formatDue((bounty as any)?.deadline);
+  // The facts list is for someone deciding whether to offer.
+  const showsJobFacts = !!lifecycle && viewerRole === 'visitor' && !isOwnBounty;
 
   // Poster's public profile, for account age + earned ID on the trust block.
   const posterId = bounty ? String(bounty.poster_id || bounty.user_id || '') || undefined : undefined;
@@ -645,7 +651,7 @@ export default function PublicBountyDetail() {
           {/* Focus-first H.1 / X.2: for someone deciding whether to offer, the
               job's state in a sentence and the facts that matter. Anyone with
               an application (or the poster) keeps the lifecycle banner. */}
-          {lifecycle && viewerRole === 'visitor' && !isOwnBounty ? (
+          {lifecycle && showsJobFacts ? (
             <>
               {lifecycle.status === 'open' ? (
                 <NoteBox
@@ -675,7 +681,7 @@ export default function PublicBountyDetail() {
                   isForHonor: bounty.is_for_honor,
                   online: bounty.work_type === 'online',
                   distanceText: formatDistanceWords((bounty as any).distance_miles ?? (bounty as any).distance_mi),
-                  dueText: formatDue((bounty as any).deadline ?? (bounty as any).end_date),
+                  dueText: jobWhen,
                 }).map((row) => ({ ...row, icon: row.icon as never }))}
               />
             </>
@@ -741,12 +747,13 @@ export default function PublicBountyDetail() {
               </View>
             ) : null}
 
-            {bounty.timeline ? (
-              <View style={s.timelineBox}>
+            {/* Anyone deciding whether to offer reads it in the facts above. */}
+            {jobWhen && !showsJobFacts ? (
+              <View style={s.whenBox} testID="job-when">
                 <MaterialIcons name="schedule" size={20} color={theme.textSecondary} />
-                <View>
-                  <Text style={s.infoBoxLabel}>Timeline</Text>
-                  <Text style={s.timelineValue}>{bounty.timeline}</Text>
+                <View style={s.whenText}>
+                  <Text style={s.infoBoxLabel}>When</Text>
+                  <LiveText style={s.whenValue}>{jobWhen}</LiveText>
                 </View>
               </View>
             ) : null}
@@ -1144,7 +1151,7 @@ function makeStyles(t: AppTheme) {
       fontSize: 14,
       fontWeight: '500',
     },
-    timelineBox: {
+    whenBox: {
       flexDirection: 'row',
       alignItems: 'center',
       backgroundColor: t.surfaceSecondary,
@@ -1152,7 +1159,8 @@ function makeStyles(t: AppTheme) {
       borderRadius: 16,
       gap: 16,
     },
-    timelineValue: {
+    whenText: { flex: 1 },
+    whenValue: {
       color: t.text,
       fontSize: 15,
       fontWeight: '600',
