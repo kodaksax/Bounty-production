@@ -689,6 +689,7 @@
       "admin_decide_report(uuid,text,text)",
       "admin_financial_anomalies(integer)",
       "admin_legacy_id_queue_summary()",
+      "admin_liquidity_board(integer,integer)",
       "admin_list_reconciliation_findings(text,text,integer)",
       "admin_marketplace_overview(timestamp with time zone)",
       "admin_moderation_alerts(boolean,integer)",
