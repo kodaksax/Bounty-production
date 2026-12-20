@@ -11,7 +11,6 @@ import { describeJobWhen } from 'lib/utils/job-when'
 import { shareBounty } from "lib/utils/share-utils"
 import { useEffect, useMemo, useRef, useState } from "react"
 import {
-  ActivityIndicator,
   Alert,
   Dimensions,
   Image,
@@ -48,6 +47,8 @@ import { useRealtimeRefresh } from '../hooks/useRealtimeRefresh'
 import { AppModal, type ModalOrigin } from './ui/app-modal'
 import { useKeyboardInset } from './ui/keyboard-avoiding'
 import { LiveScope, LiveText } from './ui/live-motion'
+import { BusyLabel, InlineLoader } from './ui/loading'
+import { Skeleton, SkeletonLine } from './ui/skeleton'
 import { TrustSafetyNotice } from './ui/trust-safety-notice'
 import { trustSafetyStrings } from '../lib/strings/trust-safety'
 import { getApplicationSafetyMessage } from '../lib/utils/bounty-lifecycle'
@@ -186,7 +187,7 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
   useMarkBountyDetailOpen()
 
   // Resolve poster identity - prefer poster_id, fall back to user_id for compatibility
-  const [displayUsername, setDisplayUsername] = useState<string>(bounty.username || 'Loading...')
+  const [displayUsername, setDisplayUsername] = useState<string>(bounty.username || '')
   const posterId = bounty.poster_id || bounty.user_id
   const { profile: normalizedPoster, loading: profileLoading } = useNormalizedProfile(posterId ? String(posterId) : undefined)
   // Everyone sees the neighborhood/city. Only the poster and the accepted
@@ -243,7 +244,7 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
   }
 
   useEffect(() => {
-    // Resolution priority: bounty.username -> normalizedPoster.username -> 'Loading...' -> 'Anonymous'
+    // Resolution priority: bounty.username -> normalizedPoster.username -> blank while looking -> 'Anonymous'
     // Never fall back to the current user's profile
     if (bounty.username) {
       setDisplayUsername(bounty.username)
@@ -262,7 +263,7 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
       }
       setDisplayUsername('Anonymous')
     } else {
-      setDisplayUsername('Loading...')
+      setDisplayUsername('')
     }
   }, [bounty.username, normalizedPoster?.username, profileLoading, bounty.user_id, normalizedPoster])
 
@@ -970,8 +971,11 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
                   >
                     {profileLoading ? (
                       <View style={styles.profileLoadingContainer}>
-                        <ActivityIndicator size="small" color={theme.textSecondary} />
-                        <Text style={styles.loadingText}>Loading profile...</Text>
+                        <Skeleton style={[styles.avatar, { borderRadius: 20 }]} />
+                        <View>
+                          <SkeletonLine lineHeight={20} width={120} />
+                          <SkeletonLine lineHeight={16} width={84} />
+                        </View>
                       </View>
                     ) : (
                       <>
@@ -1100,10 +1104,7 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
                     <View style={styles.attachmentsSection}>
                       <Text style={styles.sectionHeader}>Attachments</Text>
                       {isLoadingAttachments ? (
-                        <View style={styles.attachmentsLoadingContainer}>
-                          <ActivityIndicator size="small" color={theme.textSecondary} />
-                          <Text style={styles.attachmentsLoadingText}>Loading attachments...</Text>
-                        </View>
+                        <InlineLoader label="Loading attachments…" />
                       ) : (
                         <View style={styles.attachmentsContainer}>
                           {otherAttachments.map((attachment) => {
@@ -1153,7 +1154,7 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
                 disabled={hasApplied || isApplying}
               >
                 {isApplying ? (
-                  <ActivityIndicator size="small" color="#fff" />
+                  <BusyLabel label={OFFER_COPY.sending} color="#fff" textStyle={styles.acceptButtonText} />
                 ) : (
                   <Text style={styles.acceptButtonText}>
                     {hasApplied ? OFFER_COPY.offerSent : OFFER_COPY.offer}
@@ -1302,11 +1303,6 @@ function makeStyles(theme: AppTheme) {
     gap: 12,
     flex: 1,
   },
-  loadingText: {
-    color: theme.textSecondary,
-    fontSize: 14,
-    fontStyle: 'italic',
-  },
   userTextInfo: {
     flex: 1,
   },
@@ -1447,20 +1443,6 @@ function makeStyles(theme: AppTheme) {
   },
   attachmentsContainer: {
     gap: 8,
-  },
-  attachmentsLoadingContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 16,
-    backgroundColor: theme.surfaceSecondary,
-    borderRadius: 8,
-    gap: 12,
-  },
-  attachmentsLoadingText: {
-    color: theme.textSecondary,
-    fontSize: 14,
-    fontStyle: 'italic',
   },
   attachmentItem: {
     flexDirection: 'row',

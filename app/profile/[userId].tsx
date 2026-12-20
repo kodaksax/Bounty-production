@@ -127,7 +127,7 @@ export default function UserProfileScreen() {
   const [resendLoading, setResendLoading] = useState(false);
   const [resendMessage, setResendMessage] = useState<string | null>(null);
   const [skills, setSkills] = useState<{ id: string; icon: string; text: string; credentialUrl?: string }[]>([]);
-  const { stats: activityStats } = useProfileActivityStats(userId);
+  const { stats: activityStats, shown: shownStat } = useProfileActivityStats(userId);
 
   const isOwnProfile = userId === currentUserId;
   const isEmailVerified = Boolean(
@@ -514,8 +514,8 @@ export default function UserProfileScreen() {
           hideActions={true}
           hideFollowButton={true}
           activityStats={{
-            jobsCompleted: activityStats.hunterCompleted,
-            bountiesPosted: activityStats.bountiesPosted,
+            jobsCompleted: shownStat(activityStats.hunterCompleted),
+            bountiesPosted: shownStat(activityStats.bountiesPosted),
           }}
         />
 

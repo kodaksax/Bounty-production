@@ -4,7 +4,6 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { FEED_FALLBACK, useSafeBack } from '../../../hooks/useSafeBack';
 import { useEffect, useState } from 'react';
 import {
-    ActivityIndicator,
     Alert,
     ScrollView,
     StyleSheet,
@@ -50,6 +49,8 @@ import type { AppTheme } from '../../../lib/themes/types';
 import { withAlpha } from '../../../lib/utils';
 import { useMemo } from 'react';
 import { useSingleFlightCallback } from 'hooks/useSingleFlight';
+import { BusyLabel } from '../../../components/ui/loading';
+import { ScreenLoader } from '../../../components/ui/screen-loader';
 
 /** A release whose result we couldn't read: it may have gone through. */
 const PAYOUT_NOT_CONFIRMED =
@@ -74,7 +75,10 @@ export default function PayoutScreen() {
   const [bounty, setBounty] = useState<Bounty | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [isProcessing, setIsProcessing] = useState(false);
+  // Which action is running. One shared flag used to spin every button at once,
+  // so pressing Delete also read as the payment being released.
+  const [busyAction, setBusyAction] = useState<'release' | 'complete' | 'archive' | 'delete' | null>(null);
+  const isProcessing = busyAction !== null;
   const [confirmRelease, setConfirmRelease] = useState(false);
   const [showSuccessAnimation, setShowSuccessAnimation] = useState(false);
   const [showConfetti, setShowConfetti] = useState(false);
@@ -134,8 +138,11 @@ export default function PayoutScreen() {
     // Set once money has moved. From then on a failure is bookkeeping only and
     // must not read as "payout not finalized".
     let paymentReleased = false;
+    // Done: the button stays busy until this screen leaves. Clearing it at once
+    // put a live "Release payment" under the success animation for two seconds.
+    let finished = false;
     try {
-      setIsProcessing(true);
+      setBusyAction('release');
 
       const useV2 = isPhase2Bounty(bounty);
       const useV3 = isV3Bounty(bounty);
@@ -260,6 +267,7 @@ export default function PayoutScreen() {
       }
 
       // Show success animation with confetti
+      finished = true;
       setShowSuccessAnimation(true);
       setShowConfetti(true);
 
@@ -301,7 +309,7 @@ export default function PayoutScreen() {
         err instanceof Error ? err.message : 'Failed to release payout. Please try again.'
       );
     } finally {
-      setIsProcessing(false);
+      if (!finished) setBusyAction(null);
     }
   });
 
@@ -321,8 +329,9 @@ export default function PayoutScreen() {
           text: 'Confirm',
           style: 'destructive',
           onPress: async () => {
+            let finished = false;
             try {
-              setIsProcessing(true);
+              setBusyAction('complete');
 
               const updated = await bountyService.update(bountyId, {
                 status: 'completed',
@@ -366,6 +375,7 @@ export default function PayoutScreen() {
               }
 
               // Show success animation
+              finished = true;
               setShowSuccessAnimation(true);
 
               // After animation, show alert and navigate
@@ -384,7 +394,7 @@ export default function PayoutScreen() {
               console.error('Error marking as complete:', err);
               Alert.alert("Something went wrong", describeBountyUpdateError(err));
             } finally {
-              setIsProcessing(false);
+              if (!finished) setBusyAction(null);
             }
           },
         },
@@ -416,7 +426,7 @@ export default function PayoutScreen() {
           style: 'destructive',
           onPress: async () => {
             try {
-              setIsProcessing(true);
+              setBusyAction('delete');
 
               // Update bounty status to deleted
               const updated = await bountyService.update(bounty.id, {
@@ -443,7 +453,7 @@ export default function PayoutScreen() {
               console.error('Error deleting bounty:', err);
               Alert.alert("Something went wrong", describeBountyUpdateError(err));
             } finally {
-              setIsProcessing(false);
+              setBusyAction(null);
             }
           },
         },
@@ -464,7 +474,7 @@ export default function PayoutScreen() {
           style: 'default',
           onPress: async () => {
             try {
-              setIsProcessing(true);
+              setBusyAction('archive');
 
               const updated = await bountyService.update(bounty.id, {
                 status: 'archived',
@@ -486,7 +496,7 @@ export default function PayoutScreen() {
               console.error('Error archiving bounty:', err);
               Alert.alert("Something went wrong", describeBountyUpdateError(err));
             } finally {
-              setIsProcessing(false);
+              setBusyAction(null);
             }
           },
         },
@@ -496,10 +506,7 @@ export default function PayoutScreen() {
 
   if (isLoading) {
     return (
-      <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color={theme.primaryLight} />
-        <Text style={styles.loadingText}>Loading…</Text>
-      </View>
+      <ScreenLoader label="Loading your job…" />
     );
   }
 
@@ -619,12 +626,13 @@ export default function PayoutScreen() {
             {bounty.status === 'completed' && (
               <View style={styles.actionButtons}>
                 <TouchableOpacity accessibilityRole="button"
+                  accessibilityState={{ disabled: isProcessing, busy: busyAction === 'archive' }}
                   style={[styles.completeButton, isProcessing && styles.buttonDisabled]}
                   onPress={handleArchiveBounty}
                   disabled={isProcessing}
                 >
-                  {isProcessing ? (
-                    <ActivityIndicator size="small" color={theme.onPrimary} />
+                  {busyAction === 'archive' ? (
+                    <BusyLabel label="Archiving…" color={theme.onPrimary} textStyle={styles.completeButtonText} />
                   ) : (
                     <>
                       <MaterialIcons name="archive" size={20} color={theme.onPrimary} />
@@ -634,12 +642,13 @@ export default function PayoutScreen() {
                 </TouchableOpacity>
 
                 <TouchableOpacity accessibilityRole="button"
+                  accessibilityState={{ disabled: isProcessing, busy: busyAction === 'delete' }}
                   style={[styles.deleteButton, isProcessing && styles.buttonDisabled]}
                   onPress={handleDeleteBounty}
                   disabled={isProcessing}
                 >
-                  {isProcessing ? (
-                    <ActivityIndicator size="small" color={theme.onPrimary} />
+                  {busyAction === 'delete' ? (
+                    <BusyLabel label="Deleting…" color={theme.onPrimary} textStyle={styles.deleteButtonText} />
                   ) : (
                     <>
                       <MaterialIcons name="delete" size={20} color={theme.onPrimary} />
@@ -657,6 +666,7 @@ export default function PayoutScreen() {
           <View style={styles.actionButtons}>
             {!bounty.is_for_honor && (
               <TouchableOpacity accessibilityRole="button"
+                  accessibilityState={{ disabled: !confirmRelease || isProcessing, busy: busyAction === 'release' }}
                 style={[
                   styles.releaseButton,
                   (!confirmRelease || isProcessing) && styles.buttonDisabled,
@@ -664,8 +674,8 @@ export default function PayoutScreen() {
                 onPress={handleReleasePayout}
                 disabled={!confirmRelease || isProcessing}
               >
-                {isProcessing ? (
-                  <ActivityIndicator size="small" color={theme.onPrimary} />
+                {busyAction === 'release' ? (
+                  <BusyLabel label="Releasing payment…" color={theme.onPrimary} textStyle={styles.releaseButtonText} />
                 ) : (
                   <>
                     <MaterialIcons name="attach-money" size={24} color={theme.onPrimary} />
@@ -677,12 +687,13 @@ export default function PayoutScreen() {
 
             {bounty.is_for_honor === true && (
               <TouchableOpacity accessibilityRole="button"
+                  accessibilityState={{ disabled: isProcessing, busy: busyAction === 'complete' }}
                 style={[styles.completeButton, isProcessing && styles.buttonDisabled]}
                 onPress={handleMarkComplete}
                 disabled={isProcessing}
               >
-                {isProcessing ? (
-                  <ActivityIndicator size="small" color={theme.onPrimary} />
+                {busyAction === 'complete' ? (
+                  <BusyLabel label="Finishing…" color={theme.onPrimary} textStyle={styles.completeButtonText} />
                 ) : (
                   <>
                     <MaterialIcons name="check" size={24} color={theme.onPrimary} />
@@ -693,12 +704,13 @@ export default function PayoutScreen() {
             )}
 
             <TouchableOpacity accessibilityRole="button"
+                  accessibilityState={{ disabled: isProcessing, busy: busyAction === 'delete' }}
               style={[styles.deleteButton, isProcessing && styles.buttonDisabled]}
               onPress={handleDeleteBounty}
               disabled={isProcessing}
             >
-              {isProcessing ? (
-                <ActivityIndicator size="small" color={theme.onPrimary} />
+              {busyAction === 'delete' ? (
+                <BusyLabel label="Deleting…" color={theme.onPrimary} textStyle={styles.deleteButtonText} />
               ) : (
                 <>
                   <MaterialIcons name="delete" size={24} color={theme.onPrimary} />

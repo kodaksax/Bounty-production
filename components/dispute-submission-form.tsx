@@ -4,7 +4,6 @@ import {
   Text,
   TextInput,
   TouchableOpacity,
-  ActivityIndicator,
   Alert,
 } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
@@ -16,6 +15,7 @@ import { KeyboardAwareScrollView } from './ui/keyboard-avoiding';
 import { withAlpha } from '../lib/utils';
 import { useAppThemeContext } from '../lib/themes/AppThemeContext';
 import { useSingleFlightCallback } from 'hooks/useSingleFlight';
+import { BusyLabel } from './ui/loading';
 
 interface DisputeSubmissionFormProps {
   bountyTitle: string;
@@ -329,7 +329,11 @@ export function DisputeSubmissionForm({
           style={{ backgroundColor: isSubmitting || !reason.trim() ? theme.surfaceSecondary : theme.primary }}
         >
           {isSubmitting ? (
-            <ActivityIndicator color={theme.textSecondary} />
+            <BusyLabel
+              label="Sending report…"
+              color={theme.textSecondary}
+              textStyle={{ fontSize: 16, fontWeight: '600' }}
+            />
           ) : (
             <Text className="text-center font-semibold text-base" style={{ color: !reason.trim() ? theme.textSecondary : theme.onPrimary }}>
               Send report

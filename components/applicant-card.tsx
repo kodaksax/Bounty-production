@@ -17,6 +17,7 @@ import { Avatar, AvatarFallback, AvatarImage } from './ui/avatar';
 import TextGuard from './ui/TextGuard';
 import { IdCheckLine } from './poster/id-check';
 import { withAlpha } from '../lib/utils';
+import { BusyLabel } from './ui/loading';
 
 interface ApplicantCardProps {
   request: BountyRequestWithDetails;
@@ -372,7 +373,7 @@ export const ApplicantCard = memo(function ApplicantCard({
             accessibilityHint="Starts the bounty with this hunter and declines the others"
           >
             {isProcessing && actionType === 'accept' ? (
-              <ActivityIndicator size="small" color="#fff" />
+              <BusyLabel label="Choosing…" color="#fff" textStyle={s.primaryActionText} />
             ) : (
               <>
                 <MaterialIcons name="check-circle" size={18} color="#fff" />
@@ -409,7 +410,7 @@ export const ApplicantCard = memo(function ApplicantCard({
               accessibilityHint="Removes this application; your bounty stays open"
             >
               {isProcessing && actionType === 'reject' ? (
-                <ActivityIndicator size="small" color={theme.textSecondary} />
+                <BusyLabel label="Declining…" color={theme.textSecondary} textStyle={s.secondaryActionText} />
               ) : (
                 <>
                   <MaterialIcons name="close" size={16} color={theme.error} />

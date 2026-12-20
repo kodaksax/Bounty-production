@@ -93,7 +93,9 @@ function BountyFeaturedItemComponent({
   const [showDetail, setShowDetail] = useState(false)
   const { triggerHaptic } = useHapticFeedback()
   const { profile: posterProfile, loading: profileLoading } = useNormalizedProfile(user_id ?? undefined)
-  const [resolvedUsername, setResolvedUsername] = useState<string>(username || 'Loading...')
+  // Empty while the name is looked up. It is also handed to the detail sheet,
+  // which looks the poster up itself when it gets none.
+  const [resolvedUsername, setResolvedUsername] = useState<string>(username || '')
 
   // Derive time chip
   const scheduleChip = useMemo(() => {
@@ -113,7 +115,7 @@ function BountyFeaturedItemComponent({
   useEffect(() => {
     if (username) { setResolvedUsername(username); return }
     if (posterProfile?.username) { setResolvedUsername(posterProfile.username); return }
-    setResolvedUsername(profileLoading ? 'Loading...' : 'Anonymous')
+    setResolvedUsername(profileLoading ? '' : 'Anonymous')
   }, [username, posterProfile?.username, profileLoading])
 
   const { style: pressStyle, animatePressIn: handlePressIn, animatePressOut: handlePressOut } =
@@ -140,7 +142,7 @@ function BountyFeaturedItemComponent({
           onPressIn={handlePressIn}
           onPressOut={handlePressOut}
           accessibilityRole="button"
-          accessibilityLabel={`Featured: ${title} by ${resolvedUsername}`}
+          accessibilityLabel={`Featured: ${title} by ${resolvedUsername || 'a poster'}`}
           accessibilityHint="Tap to view bounty details"
         >
           {/* Cover — image or gradient placeholder */}
@@ -236,7 +238,7 @@ function BountyFeaturedItemComponent({
                 numberOfLines={1}
                 maxFontSizeMultiplier={CARD_MAX_FONT_SCALE}
               >
-                @{resolvedUsername}
+                {resolvedUsername ? `@${resolvedUsername}` : ' '}
               </LiveText>
             </View>
           </View>

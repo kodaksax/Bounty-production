@@ -25,7 +25,8 @@ import { StyleSheet, Text, TouchableOpacity } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { NotFoundScreen } from '../../../components/not-found-screen';
 import { SignedOutJob } from '../../../components/signed-out-job';
-import { ScreenLoader } from '../../../components/ui/screen-loader';
+import { BountyDetailHeader } from '../../../components/bounty-detail-header';
+import { BountyDetailSkeleton } from '../../../components/ui/skeleton-loaders';
 import { useAuthContext } from '../../../hooks/use-auth-context';
 import { ROUTES } from '../../../lib/routes';
 import { analyticsService } from '../../../lib/services/analytics-service';
@@ -78,6 +79,15 @@ export default function BountyDetailRouter() {
 
         // throwOnError: a failed read must reach the "Couldn't open" state
         // below, not "This bounty isn't available".
+        // Looked up alongside the job rather than after it: most people opening
+        // a job aren't its poster, and waiting for one read to start the other
+        // doubled how long this hand-off took. A failed lookup must not strand
+        // an accepted hunter on the public view, so it counts as "no offer"
+        // and the accepted_by check below decides.
+        const myOffers = currentUserId
+          ? bountyRequestService.getAll({ bountyId, userId: currentUserId }).catch(() => [])
+          : null;
+
         const bounty = await bountyService.getById(bountyId, { throwOnError: true });
         if (isStale()) return;
         if (!bounty) {
@@ -107,18 +117,10 @@ export default function BountyDetailRouter() {
 
         // Only a signed-in non-poster can have an application to look up.
         let requestStatus: string | null = null;
-        if (!isPoster && currentUserId) {
-          try {
-            const requests = await bountyRequestService.getAll({
-              bountyId,
-              userId: currentUserId,
-            });
-            if (isStale()) return;
-            requestStatus = requests.length > 0 ? (requests[0].status ?? 'pending') : null;
-          } catch {
-            // A failed lookup must not strand an accepted hunter on the public
-            // view: fall through to the accepted_by check below.
-          }
+        if (!isPoster && myOffers) {
+          const requests = await myOffers;
+          if (isStale()) return;
+          requestStatus = requests.length > 0 ? (requests[0].status ?? 'pending') : null;
         }
 
         const surface = getBountyDetailSurface({
@@ -211,7 +213,9 @@ export default function BountyDetailRouter() {
     );
   }
 
-  return <ScreenLoader label={isLoading ? 'Loading bounty…' : 'Opening bounty…'} />;
+  // The same placeholder the job's page starts with, so the hand-off from this
+  // route to that one can't be seen.
+  return <BountyDetailSkeleton header={<BountyDetailHeader onBack={goToFeed} />} />;
 }
 
 function makeStyles(t: AppTheme) {

@@ -1,5 +1,7 @@
 # Loading and Empty States Implementation
 
+> Superseded. The current standard is "Loading" in [MOTION_SYSTEM.md](../MOTION_SYSTEM.md); component names below may no longer exist.
+
 ## Overview
 This document describes the comprehensive implementation of loading and empty states across the BOUNTYExpo app, ensuring consistency with the emerald theme and providing excellent user experience.
 

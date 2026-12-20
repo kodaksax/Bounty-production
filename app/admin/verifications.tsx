@@ -32,6 +32,7 @@ import { errorMessage, useAdminSheet, type SheetTargetRow } from '../../componen
 import { adminDataClient } from '../../lib/admin/adminDataClient';
 import { supabase } from '../../lib/supabase';
 import { withAlpha } from '../../lib/utils';
+import { AdminLoading } from '../../components/admin/AdminUI';
 
 interface VerificationItem {
   id: string;
@@ -257,18 +258,15 @@ export default function AdminVerificationsScreen() {
     <View style={styles.container}>
       <AdminHeader title="ID Verifications (legacy)" />
 
-      {isLoading ? (
-        <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color={theme.primary} />
-          <Text style={styles.loadingText}>Loading queue…</Text>
-        </View>
+      {isLoading && items.length === 0 ? (
+        <AdminLoading shape="list" label="Loading the queue…" />
       ) : (
         <FlatList
           data={items}
           keyExtractor={(item) => item.id}
           renderItem={renderItem}
           contentContainerStyle={styles.scrollContent}
-          refreshControl={<RefreshControl refreshing={false} onRefresh={loadQueue} tintColor={theme.primary} />}
+          refreshControl={<RefreshControl refreshing={isLoading} onRefresh={loadQueue} tintColor={theme.primary} />}
           ListHeaderComponent={
             error ? (
               <View style={styles.errorBox}>
@@ -301,16 +299,6 @@ const makeStyles = (theme: AppTheme) =>
     padding: 16,
     paddingBottom: 100,
     gap: 16,
-  },
-  loadingContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    gap: 12,
-  },
-  loadingText: {
-    color: theme.textSecondary,
-    fontSize: 14,
   },
   emptyContainer: {
     alignItems: 'center',

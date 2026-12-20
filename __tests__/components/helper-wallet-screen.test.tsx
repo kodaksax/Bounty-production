@@ -23,7 +23,10 @@ jest.mock('../../components/payment-methods-modal', () => ({ PaymentMethodsModal
 jest.mock('../../components/transaction-history-screen', () => ({ TransactionHistoryScreen: () => null }));
 jest.mock('../../components/add-money-screen', () => ({ AddMoneyScreen: () => null }));
 jest.mock('../../components/ui/branding-logo', () => ({ BrandingLogo: () => null }));
-jest.mock('../../components/ui/skeleton-loaders', () => ({ PaymentMethodSkeleton: () => null }));
+jest.mock('../../components/ui/skeleton-loaders', () => ({
+  PaymentMethodSkeleton: () => null,
+  TransactionsListSkeleton: () => null,
+}));
 jest.mock('../../components/replay-mask', () => ({ withReplayMask: (c: unknown) => c }));
 jest.mock('../../components/instant-cash-out-screen', () => ({ InstantCashOutScreen: () => null }));
 jest.mock('../../components/payout-methods-screen', () => ({ PayoutMethodsScreen: () => null }));

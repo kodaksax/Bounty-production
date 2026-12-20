@@ -19,12 +19,12 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button } from '../components/ui/button';
 import { EmptyState } from '../components/ui/empty-state';
-import { SkeletonCard, SkeletonCardList } from '../components/ui/skeleton-card';
+import { BountyFeedSkeleton } from '../components/bounty-feed-skeleton';
 import { SuccessAnimation, ConfettiAnimation } from '../components/ui/success-animation';
 import { usePressAnimation } from '../hooks/use-accessible-animation';
 import { press } from '../lib/motion';
 import { MaterialIcons } from '@expo/vector-icons';
-import { PostingsListSkeleton } from '../components/ui/skeleton-loaders';
+import { JobRecordsSkeleton } from '../components/ui/skeleton-loaders';
 
 /** A custom surface with the app's press feedback (see docs/MOTION_SYSTEM.md). */
 function PressableCard({ onPress }: { onPress: () => void }) {
@@ -146,10 +146,10 @@ export default function AnimationShowcaseScreen() {
           {showSkeletons && (
             <View style={styles.skeletonsContainer}>
               <Text style={styles.label}>Bounty Card Skeleton:</Text>
-              <SkeletonCard />
+              <BountyFeedSkeleton format="card" />
               
               <Text style={styles.label}>Multiple Skeletons:</Text>
-              <PostingsListSkeleton count={2} />
+              <JobRecordsSkeleton count={2} />
             </View>
           )}
         </View>

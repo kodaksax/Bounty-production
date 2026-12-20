@@ -10,6 +10,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { RateCounterpartyCard } from '../../../../components/rate-counterparty-card';
 import { ErrorState } from '../../../../components/ui/error-state';
+import { WorkspaceTopBar } from '../../../../components/poster/workspace-header';
 import { HunterDashboardSkeleton } from '../../../../components/ui/skeleton-loaders';
 import { TrustSafetyNotice } from '../../../../components/ui/trust-safety-notice';
 import { trustSafetyStrings } from '../../../../lib/strings/trust-safety';
@@ -355,9 +356,7 @@ export default function HunterPayoutScreen() {
 
   if (isLoading || lifecycle.isLoading) {
     return (
-      <View style={[styles.loadingContainer, { paddingTop: insets.top }]}>
-        <HunterDashboardSkeleton />
-      </View>
+      <HunterDashboardSkeleton topBar={<WorkspaceTopBar onBack={goBack} />} />
     );
   }
 
@@ -382,9 +381,7 @@ export default function HunterPayoutScreen() {
   if (!bounty || !request || !view) {
     // On the way to the step that fits this job (see loadData).
     return (
-      <View style={[styles.loadingContainer, { paddingTop: insets.top }]}>
-        <HunterDashboardSkeleton />
-      </View>
+      <HunterDashboardSkeleton topBar={<WorkspaceTopBar onBack={goBack} />} />
     );
   }
 
@@ -427,10 +424,6 @@ export default function HunterPayoutScreen() {
 function makeStyles(theme: AppTheme) {
   return StyleSheet.create({
   container: {
-    flex: 1,
-    backgroundColor: theme.background,
-  },
-  loadingContainer: {
     flex: 1,
     backgroundColor: theme.background,
   },

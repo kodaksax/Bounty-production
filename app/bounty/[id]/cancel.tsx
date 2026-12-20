@@ -12,7 +12,6 @@ import type { AppTheme } from 'lib/themes/types';
 import { AlertCircle, ArrowLeft, HelpCircle, Mail, MessageCircle, Phone } from 'lucide-react-native';
 import { useEffect, useMemo, useState } from 'react';
 import {
-  ActivityIndicator,
   Alert,
   Linking,
   StyleSheet,
@@ -30,6 +29,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { KeyboardAwareScrollView } from '../../../components/ui/keyboard-avoiding';
 import { withReplayMask } from '../../../components/replay-mask';
 import { useSingleFlightCallback } from 'hooks/useSingleFlight';
+import { BusyLabel } from '../../../components/ui/loading';
 
 const CANCELLATION_REASON_OPTIONS: { label: string; value: CancellationReasonCategory }[] = [
   { label: 'Changed my mind', value: 'changed_mind' },
@@ -386,7 +386,11 @@ function CancellationRequestScreen() {
             style={[s.submitButton, submitDisabled && s.submitButtonDisabled]}
           >
             {submitting ? (
-              <ActivityIndicator color={ON_ACCENT_TEXT} />
+              <BusyLabel
+                label={bounty.is_for_honor ? 'Cancelling…' : 'Sending request…'}
+                color={ON_ACCENT_TEXT}
+                textStyle={s.submitButtonText}
+              />
             ) : (
               <Text style={[s.submitButtonText, submitDisabled && s.submitButtonTextDisabled]}>
                 {bounty.is_for_honor ? 'Cancel For Honor Bounty' : 'Submit Cancellation Request'}

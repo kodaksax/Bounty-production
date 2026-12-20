@@ -76,13 +76,15 @@ function BountyCompactItemComponent({
     // both username and avatar state from the feed JOIN, including null avatars.
     { enabled: !hasJoinedPosterIdentity }
   )
-  const [resolvedUsername, setResolvedUsername] = useState<string>(username || 'Loading...')
+  // Empty while the name is looked up. It is also handed to the detail sheet,
+  // which looks the poster up itself when it gets none.
+  const [resolvedUsername, setResolvedUsername] = useState<string>(username || '')
   const avatarUrl = poster_avatar || posterProfile?.avatar
 
   useEffect(() => {
     if (username) { setResolvedUsername(username); return }
     if (posterProfile?.username) { setResolvedUsername(posterProfile.username); return }
-    setResolvedUsername(profileLoading ? 'Loading...' : 'Anonymous')
+    setResolvedUsername(profileLoading ? '' : 'Anonymous')
   }, [username, posterProfile?.username, profileLoading])
 
   const handleAvatarPress = useCallback((e: any) => {
@@ -100,7 +102,7 @@ function BountyCompactItemComponent({
     openFrom(() => setShowDetail(true))
   }, [triggerHaptic, openFrom, onPress])
 
-  const accessibilityLabel = `Bounty: ${title} by ${resolvedUsername}${isForHonor ? ', for honor' : `, $${price}`}${work_type === 'online' ? ', online work' : `, ${formatBountyWhere(distance, location) ?? 'location to be determined'}`}${incomplete ? `, limited details${missingSummary ? `, ${missingSummary}` : ''}` : ''}`
+  const accessibilityLabel = `Bounty: ${title} by ${resolvedUsername || 'a poster'}${isForHonor ? ', for honor' : `, $${price}`}${work_type === 'online' ? ', online work' : `, ${formatBountyWhere(distance, location) ?? 'location to be determined'}`}${incomplete ? `, limited details${missingSummary ? `, ${missingSummary}` : ''}` : ''}`
 
   return (
     <>
@@ -119,7 +121,7 @@ function BountyCompactItemComponent({
           disabled={!user_id}
           style={s.leadingAvatarWrap}
           accessibilityRole="button"
-          accessibilityLabel={`View ${resolvedUsername}'s profile`}
+          accessibilityLabel={`View ${resolvedUsername || 'the poster'}'s profile`}
         >
           <Avatar style={s.avatar}>
             <AvatarImage src={avatarUrl || "/placeholder.svg?height=36&width=36"} alt={resolvedUsername} />
@@ -140,7 +142,7 @@ function BountyCompactItemComponent({
           )}
           <LiveText style={s.title} numberOfLines={2}>{title}</LiveText>
           <View style={s.metaRow}>
-            <LiveText style={s.username}>{resolvedUsername}</LiveText>
+            <LiveText style={s.username}>{resolvedUsername || ' '}</LiveText>
             <View style={s.dot} />
             {work_type === 'online' ? (
               <View style={s.onlineBadge}>

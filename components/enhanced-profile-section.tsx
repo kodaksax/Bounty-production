@@ -40,38 +40,34 @@ import { detectOffPlatformRisk } from '../lib/utils/off-platform-risk';
 import { TrustSafetyNotice } from './ui/trust-safety-notice';
 import { withAlpha } from '../lib/utils';
 import { showToast } from '../lib/toast';
+import { InlineLoader } from './ui/loading';
+import { SkeletonLine } from './ui/skeleton';
 
 /**
- * Progress bar component for upload progress
+ * An upload is running. No bar and no percentage: the storage client reports
+ * stages, not bytes, so any number here would be made up.
  */
-function UploadProgressBar({ progress, message }: { progress: number; message?: string | null }) {
+function UploadStatus({ message }: { message?: string | null }) {
   const { theme } = useAppThemeContext();
-  const [showBar, setShowBar] = useState(false);
-  useEffect(() => {
-    if (progress > 0 && progress < 1) {
-      setShowBar(true);
-    } else if (progress >= 1) {
-      setShowBar(true);
-      const timeout = setTimeout(() => setShowBar(false), 800);
-      return () => clearTimeout(timeout);
-    } else {
-      setShowBar(false);
-    }
-  }, [progress]);
-  if (!showBar) return null;
   return (
-    <View className="rounded-lg p-3 mb-3" style={{ backgroundColor: theme.surface, borderWidth: 1, borderColor: theme.border }}>
-      <View className="flex-row items-center justify-between mb-2">
-        <Text className="text-sm" style={{ color: theme.textSecondary }}>{message || 'Uploading…'}</Text>
-        <Text className="text-sm font-medium" style={{ color: theme.primaryLight }}>{Math.round(progress * 100)}%</Text>
-      </View>
-      <View className="h-2 rounded-full overflow-hidden" style={{ backgroundColor: theme.surfaceSecondary }}>
-        <View
-          className="h-full rounded-full"
-          style={{ width: `${Math.round(progress * 100)}%`, backgroundColor: theme.primary }}
-        />
-      </View>
+    <View className="rounded-lg mb-3" style={{ backgroundColor: theme.surface, borderWidth: 1, borderColor: theme.border }}>
+      <InlineLoader label={message || 'Uploading…'} />
     </View>
+  );
+}
+
+/** A count on the profile card, or what stands in for one we don't have. */
+function ProfileStat({ value }: { value: number | null | undefined }) {
+  const { theme } = useAppThemeContext();
+  if (value === undefined) return <SkeletonLine lineHeight={32} width={32} />;
+  return (
+    <Text
+      className="text-2xl font-bold"
+      style={{ color: theme.text }}
+      accessibilityLabel={value === null ? "Couldn't load" : undefined}
+    >
+      {value ?? '–'}
+    </Text>
   );
 }
 
@@ -80,10 +76,12 @@ interface EnhancedProfileSectionProps {
   isOwnProfile?: boolean;
   showPortfolio?: boolean;
   activityStats?: {
+    // undefined while a count loads, null when it couldn't be read. Never 0 for
+    // either: "0 Jobs Completed" is a claim about a person.
     /** Bounties completed AS THE HUNTER (get_profile_activity_stats.hunter_completed). This is what "Jobs Completed" shows. */
-    jobsCompleted?: number;
+    jobsCompleted?: number | null;
     /** Bounties this profile POSTED (any status open/in_progress/completed) — shown separately as "Bounties Posted". */
-    bountiesPosted?: number;
+    bountiesPosted?: number | null;
   };
   hideActions?: boolean;
   // Set by callers (e.g. app/profile/[userId].tsx) that already render their
@@ -669,13 +667,11 @@ export function EnhancedProfileSection({
         )}
         <View className="flex-row justify-around mt-4 pt-3 border-t" style={{ borderTopColor: theme.surfaceSecondary }}>
           <View className="items-center">
-            <Text className="text-2xl font-bold" style={{ color: theme.text }}>
-              {activityStats?.jobsCompleted ?? 0}
-            </Text>
+            <ProfileStat value={activityStats?.jobsCompleted} />
             <Text className="text-xs mt-1" style={{ color: theme.textSecondary }}>Jobs Completed</Text>
           </View>
           <View className="items-center">
-            <Text className="text-2xl font-bold" style={{ color: theme.text }}>{activityStats?.bountiesPosted ?? 0}</Text>
+            <ProfileStat value={activityStats?.bountiesPosted} />
             <Text className="text-xs mt-1" style={{ color: theme.textSecondary }}>Bounties Posted</Text>
           </View>
           {FOLLOW_FEATURE_ENABLED && (
@@ -742,11 +738,11 @@ export function EnhancedProfileSection({
                   onPress={pickAndUpload}
                   disabled={isPicking || isUploading || items.length >= MAX_PORTFOLIO_ITEMS}
                   accessibilityRole="button"
-                  accessibilityLabel={isUploading ? `Uploading ${Math.round((progress || 0) * 100)}%` : 'Add portfolio item'}
+                  accessibilityLabel={isUploading ? 'Uploading' : 'Add portfolio item'}
                   accessibilityState={{ disabled: isPicking || isUploading || items.length >= MAX_PORTFOLIO_ITEMS }}
                 >
                   <Text className="text-xs text-white">
-                    {isUploading ? `${Math.round((progress || 0) * 100)}%` : 'Add Item'}
+                    {isUploading ? 'Uploading…' : 'Add Item'}
                   </Text>
                 </TouchableOpacity>
               </View>
@@ -756,12 +752,10 @@ export function EnhancedProfileSection({
             Work samples — provided by hunter. Not verified by Bounty.
           </Text>
           {(isPicking || isUploading) && (
-            <UploadProgressBar progress={progress} message={uploadMessage} />
+            <UploadStatus message={uploadMessage} />
           )}
           {portfolioLoading ? (
-            <View className="items-center py-4">
-              <ActivityIndicator size="small" color={theme.primary} />
-            </View>
+            <PortfolioSkeleton count={3} />
           ) : items.length === 0 && !lastPicked ? (
             <View className="p-4 rounded-lg" style={{ backgroundColor: theme.surface, borderWidth: 1, borderColor: theme.border }}>
               <Text className="text-center text-sm" style={{ color: theme.textSecondary }}>
@@ -1102,7 +1096,7 @@ export function PortfolioSection({
               disabled={isPicking || isUploading || items.length >= MAX_PORTFOLIO_ITEMS}
             >
               <Text className="text-xs text-white">
-                {isUploading ? `${Math.round((progress || 0) * 100)}%` : 'Add Item'}
+                {isUploading ? 'Uploading…' : 'Add Item'}
               </Text>
             </TouchableOpacity>
           </View>
@@ -1112,7 +1106,7 @@ export function PortfolioSection({
         Work samples — provided by hunter. Not verified by Bounty.
       </Text>
       {(isPicking || isUploading) && (
-        <UploadProgressBar progress={progress} message={uploadMessage} />
+        <UploadStatus message={uploadMessage} />
       )}
       {portfolioLoading ? (
         <PortfolioSkeleton count={3} />

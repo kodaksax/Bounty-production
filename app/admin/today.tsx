@@ -310,7 +310,7 @@ export function TodayInbox({
       {error && data ? <AdminErrorBanner message={error} onRetry={refetch} /> : null}
 
       {isLoading && !data ? (
-        <AdminLoading label="Checking what's waiting…" />
+        <AdminLoading shape="list" label="Checking what's waiting…" />
       ) : (
         <SectionList<AttentionItem, UrgencyGroup & { data: AttentionItem[] }>
           sections={groups.map((g) => ({ ...g, data: g.items }))}

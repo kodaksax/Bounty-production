@@ -69,7 +69,7 @@ export interface Transaction {
 export function TransactionHistoryScreen({ onBack }: { onBack: () => void }) {
   const insets = useSafeAreaInsets()
   // Local view of transactions (sourced from wallet context for now)
-  const { transactions: walletTransactions, refresh, refreshFromApi, isLoading: walletLoading } = useWallet()
+  const { transactions: walletTransactions, refresh, refreshFromApi, isLoading: walletLoading, syncFailed } = useWallet()
   const { session } = useAuthContext()
   const [isLoading, setIsLoading] = useState(true)
   const [isRefreshing, setIsRefreshing] = useState(false)
@@ -430,6 +430,15 @@ export function TransactionHistoryScreen({ onBack }: { onBack: () => void }) {
           <View style={s.loadingContainer}>
             <TransactionsListSkeleton count={5} />
           </View>
+        ) : walletTransactions.length === 0 && syncFailed ? (
+          <EmptyState
+            icon="cloud-off"
+            tone="info"
+            title="We couldn't load your transactions"
+            description="Your money is safe. Check your connection and try again."
+            actionLabel="Try again"
+            onAction={() => void handleRefresh()}
+          />
         ) : filteredTransactions.length === 0 ? (
           <EmptyState
             icon="receipt-long"

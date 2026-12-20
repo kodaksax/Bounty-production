@@ -38,6 +38,7 @@ import type { AppTheme } from '../../lib/themes/types';
 import { KeyboardAvoidingScreen } from '../ui/keyboard-avoiding';
 import { MediaImage } from '../ui/media-image';
 import { withAlpha } from '../../lib/utils';
+import { BusyLabel } from '../ui/loading';
 
 type ProofItem = {
   id: string;
@@ -351,7 +352,7 @@ export function SubmitWorkSheet({
               accessibilityLabel="Send for review"
             >
               {submitting ? (
-                <ActivityIndicator color="#fff" />
+                <BusyLabel label="Sending…" color="#fff" textStyle={s.submitText} />
               ) : (
                 <>
                   <Text style={s.submitText}>{hasDispute ? 'Locked (dispute open)' : busyUploading ? 'Uploading photo…' : 'Send for review'}</Text>

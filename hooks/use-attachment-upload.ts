@@ -44,7 +44,14 @@ export interface AttachmentUploadOptions {
 export interface AttachmentUploadState {
   isUploading: boolean
   isPicking: boolean
+  /**
+   * Stage marks from the storage client (0.1, 0.3, 0.5…), not bytes sent. Never
+   * show it as a percentage; `filesDone` of `filesTotal` is real.
+   */
   progress: number
+  /** Files finished, of the batch being uploaded. */
+  filesDone: number
+  filesTotal: number
   error: string | null
   lastUploaded: Attachment | null
 }
@@ -78,6 +85,8 @@ export function useAttachmentUpload(options: AttachmentUploadOptions = {}) {
     isUploading: false,
     isPicking: false,
     progress: 0,
+    filesDone: 0,
+    filesTotal: 0,
     error: null,
     lastUploaded: null,
   })
@@ -363,6 +372,8 @@ export function useAttachmentUpload(options: AttachmentUploadOptions = {}) {
       isUploading: false,
       isPicking: false,
       progress: 0,
+      filesDone: 0,
+      filesTotal: 0,
       error: null,
       lastUploaded: null,
     })

@@ -120,6 +120,12 @@ interface WalletContextValue {
    */
   balanceSplit: WalletBalanceSplit;
   isLoading: boolean;
+  /**
+   * The last read of the balance or transactions from the server failed. With
+   * nothing saved on the phone, an empty list then means "couldn't load", not
+   * "none".
+   */
+  syncFailed: boolean;
   secureStoreAvailable: boolean;
   payoutFailed: boolean;
   payoutFailureCode: string | null;
@@ -230,6 +236,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [secureStoreAvailable, setSecureStoreAvailable] = useState<boolean>(true);
   const balanceRef = useRef<number>(INITIAL_BALANCE);
   const [isLoading, setIsLoading] = useState(true);
+  const [syncFailed, setSyncFailed] = useState(false);
   const [transactions, setTransactions] = useState<WalletTransactionRecord[]>([]);
   const [payoutFailed, setPayoutFailed] = useState<boolean>(false);
   const [payoutFailureCode, setPayoutFailureCode] = useState<string | null>(null);
@@ -517,7 +524,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         // Fall back to local data
         refreshFailure = error;
       } finally {
-        if (!silent && mountedRef.current) setIsLoading(false);
+        if (mountedRef.current) {
+          setSyncFailed(refreshFailure != null);
+          if (!silent) setIsLoading(false);
+        }
       }
       if (refreshFailure && options?.throwOnError) throw refreshFailure;
     },
@@ -1472,6 +1482,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       balance,
       balanceSplit,
       isLoading,
+      syncFailed,
       secureStoreAvailable,
       payoutFailed,
       payoutFailureCode,
@@ -1498,6 +1509,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       balance,
       balanceSplit,
       isLoading,
+      syncFailed,
       secureStoreAvailable,
       payoutFailed,
       payoutFailureCode,

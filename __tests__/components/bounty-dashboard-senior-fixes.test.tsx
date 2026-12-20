@@ -310,7 +310,7 @@ describe('E2E-01: the stage waits for every read it depends on', () => {
   const ACTIONS = /See each person|See this person|Done|Add a photo or details|Send rating|Review the completed work/;
 
   function expectOnlyLoader() {
-    expect(screen.getByText('Loading your job…')).toBeTruthy();
+    expect(screen.getByLabelText('Loading your job')).toBeTruthy();
     expect(screen.queryByTestId('poster-workspace')).toBeNull();
     expect(screen.queryByText(ACTIONS)).toBeNull();
   }
@@ -359,7 +359,7 @@ describe('E2E-01: the stage waits for every read it depends on', () => {
     mockApplicantsReady = false;
     view.rerender(<BountyDashboard />);
     expect(screen.getByText('3 people want to help.')).toBeTruthy();
-    expect(screen.queryByText('Loading your job…')).toBeNull();
+    expect(screen.queryByLabelText('Loading your job')).toBeNull();
   });
 });
 
@@ -407,7 +407,7 @@ describe('E2E-05: the hire moment and the hired stage', () => {
     hired();
     mockHireLoaded = false;
     const view = render(<BountyDashboard />);
-    expect(screen.getByText('Loading your job…')).toBeTruthy();
+    expect(screen.getByLabelText('Loading your job')).toBeTruthy();
     expect(screen.queryByText(/your helper|working on your job/)).toBeNull();
     mockHireLoaded = true;
     view.rerender(<BountyDashboard />);
@@ -448,7 +448,7 @@ describe('E2E-05: the hire moment and the hired stage', () => {
     hired();
     mockConversationLoaded = false;
     render(<BountyDashboard />);
-    expect(screen.getByText('Loading your job…')).toBeTruthy();
+    expect(screen.getByLabelText('Loading your job')).toBeTruthy();
   });
 });
 
@@ -950,7 +950,7 @@ describe('The story so far, from the event log', () => {
     hired();
     mockStoryStatus = 'loading';
     const view = render(<BountyDashboard />);
-    expect(screen.getByText('Loading your job…')).toBeTruthy();
+    expect(screen.getByLabelText('Loading your job')).toBeTruthy();
     expect(screen.queryByTestId('story-so-far')).toBeNull();
     mockStoryStatus = 'ready';
     mockStoryRows = [row('posted', 3, { actor: 'you' }), row('offer', 2, { actor: 'helper' })];

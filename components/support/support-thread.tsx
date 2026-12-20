@@ -39,6 +39,8 @@ import {
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext';
 import type { AppTheme } from '../../lib/themes/types';
 import { KeyboardAvoidingScreen } from '../ui/keyboard-avoiding';
+import { InlineLoader } from '../ui/loading';
+import { ChatMessagesListSkeleton } from '../ui/skeleton-loaders';
 
 const POLL_MS = 15_000;
 const CONTEXT_DIVIDER = '\n\n---\n';
@@ -308,7 +310,7 @@ export function SupportThread({
       <View style={s.screen}>
         <SettingsScreenHeader icon="support-agent" title="Bounty support" onBack={onBack} />
         <View style={s.center} testID="support-thread-checking">
-          <ActivityIndicator color={theme.primary} />
+          <InlineLoader />
         </View>
       </View>
     );
@@ -370,8 +372,8 @@ export function SupportThread({
     <KeyboardAvoidingScreen style={s.screen} offset={insets.bottom}>
       <SettingsScreenHeader icon="support-agent" title="Bounty support" onBack={onBack} />
       {loading ? (
-        <View style={s.center} testID="support-thread-loading">
-          <ActivityIndicator color={theme.primary} />
+        <View style={{ flex: 1 }} testID="support-thread-loading">
+          <ChatMessagesListSkeleton count={4} />
         </View>
       ) : loadError && messages.length === 0 ? (
         <View style={s.center} testID="support-thread-error">

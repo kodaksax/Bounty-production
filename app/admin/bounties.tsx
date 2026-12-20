@@ -154,7 +154,7 @@ export default function AdminBountiesScreen() {
           onRetry={refetch}
         />
       ) : isLoading && bounties.length === 0 ? (
-        <AdminLoading label="Loading bounties…" />
+        <AdminLoading shape="list" label="Loading bounties…" />
       ) : (
         <FlatList
           data={bounties}

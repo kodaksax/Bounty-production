@@ -40,6 +40,10 @@ import { withAlpha } from '../../../lib/utils';
 import type { AppTheme } from '../../../lib/themes/types';
 import { useMemo } from 'react';
 import { showToast } from '../../../lib/toast';
+import { ErrorState } from '../../../components/ui/error-state';
+import { ScreenLoader } from '../../../components/ui/screen-loader';
+import type { AppError } from '../../../lib/utils/app-error';
+import { normalizeReadError } from '../../../lib/utils/read-error';
 
 function DisputeScreen() {
   const { theme } = useAppThemeContext();
@@ -58,6 +62,7 @@ function DisputeScreen() {
   const [cancellation, setCancellation] = useState<BountyCancellation | null>(null);
   const [dispute, setDispute] = useState<BountyDispute | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<AppError | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [evidence, setEvidence] = useState<DisputeEvidence[]>([]);
   const [showEvidenceModal, setShowEvidenceModal] = useState(false);
@@ -73,8 +78,9 @@ function DisputeScreen() {
   const loadData = async () => {
     try {
       setLoading(true);
+      setLoadError(null);
       const [bountyData, cancellationData, latestSubmission] = await Promise.all([
-        bountyService.getById(id),
+        bountyService.getById(id, { throwOnError: true }),
         cancellationService.getCancellationByBountyId(id),
         completionService.getSubmission(id).catch(() => null),
       ]);
@@ -98,7 +104,7 @@ function DisputeScreen() {
       setEvidence(existingDispute ? await disputeService.loadDisputeEvidence(existingDispute.id).catch(() => []) : []);
     } catch (error) {
       console.error('Error loading data:', error);
-      Alert.alert("Couldn't load this job", "Please try again.");
+      setLoadError(normalizeReadError(error, { operation: 'dispute.load_job', workflow: 'dispute' }));
     } finally {
       setLoading(false);
     }
@@ -321,9 +327,7 @@ function DisputeScreen() {
   
   if (loading) {
     return (
-      <View className="flex-1 items-center justify-center" style={{ backgroundColor: theme.background }}>
-        <ActivityIndicator size="large" color={theme.primaryLight} />
-      </View>
+      <ScreenLoader label="Loading the job…" />
     );
   }
   
@@ -345,6 +349,20 @@ function DisputeScreen() {
 
     router.back();
   };
+
+  if (loadError) {
+    return (
+      <View className="flex-1 justify-center p-6" style={{ backgroundColor: theme.background }}>
+        <ErrorState
+          error={loadError}
+          title="We couldn't load this job"
+          onRetry={() => void loadData()}
+          secondaryActionLabel="Go back"
+          onSecondaryAction={handleGoBack}
+        />
+      </View>
+    );
+  }
 
   if (!bounty || (!dispute && !cancellation && !canOpenWorkflowDispute)) {
     return (

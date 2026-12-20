@@ -4,7 +4,6 @@ import {
   Text,
   TextInput,
   TouchableOpacity,
-  ActivityIndicator,
   Alert,
   Linking,
 } from 'react-native';
@@ -36,6 +35,8 @@ import { withReplayMask } from '../../../components/replay-mask';
 import { useAppThemeContext } from '../../../lib/themes/AppThemeContext';
 import { withAlpha } from '../../../lib/utils';
 import { showToast } from '../../../lib/toast';
+import { BusyLabel } from '../../../components/ui/loading';
+import { ScreenLoader } from '../../../components/ui/screen-loader';
 
 const SCREEN = 'bounty/[id]/cancellation-response';
 
@@ -456,9 +457,7 @@ function CancellationResponseScreen() {
   
   if (loading) {
     return (
-      <View className="flex-1 items-center justify-center" style={{ backgroundColor: theme.background }}>
-        <ActivityIndicator size="large" color={theme.primaryLight} />
-      </View>
+      <ScreenLoader label="Loading the request…" />
     );
   }
 
@@ -669,7 +668,7 @@ function CancellationResponseScreen() {
               style={{ backgroundColor: submitting ? theme.surfaceSecondary : theme.primary }}
             >
               {submitting && action === 'accept' ? (
-                <ActivityIndicator color={acceptForeground} />
+                <BusyLabel label="Accepting…" color={acceptForeground} textStyle={busyText} />
               ) : (
                 <>
                   <CheckCircle size={20} color={acceptForeground} />
@@ -691,7 +690,7 @@ function CancellationResponseScreen() {
                 }}
               >
                 {submitting && action === 'reopen' ? (
-                  <ActivityIndicator color={theme.primaryLight} />
+                  <BusyLabel label="Reopening…" color={theme.primaryLight} textStyle={busyText} />
                 ) : (
                   <>
                     <RotateCcw size={20} color={theme.primaryLight} />
@@ -713,7 +712,7 @@ function CancellationResponseScreen() {
               }}
             >
               {submitting && action === 'reject' ? (
-                <ActivityIndicator color={theme.errorText} />
+                <BusyLabel label="Rejecting…" color={theme.errorText} textStyle={busyText} />
               ) : (
                 <>
                   <XCircle size={20} color={theme.errorText} />
@@ -775,3 +774,6 @@ function CancellationResponseScreen() {
 }
 
 export default withReplayMask(CancellationResponseScreen);
+
+/** The buttons' own text size (text-base, font-semibold). */
+const busyText = { fontSize: 16, fontWeight: '600' } as const;

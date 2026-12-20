@@ -659,7 +659,11 @@ export const disputeService = {
   /**
    * Get dispute by ID
    */
-  async getDisputeById(disputeId: string): Promise<BountyDispute | null> {
+  async getDisputeById(
+    disputeId: string,
+    /** Reject on a failed read, so "not found" is only ever said of a missing row. */
+    opts: { throwOnError?: boolean } = {}
+  ): Promise<BountyDispute | null> {
     try {
       if (!isSupabaseConfigured) {
         throw new Error('Supabase not configured');
@@ -673,6 +677,8 @@ export const disputeService = {
 
       if (error) {
         logger.error('Error fetching dispute', { error, disputeId });
+        // PGRST116: the read worked and there is no such row.
+        if (opts.throwOnError && error.code !== 'PGRST116') throw error;
         return null;
       }
 
@@ -698,6 +704,7 @@ export const disputeService = {
     } catch (err) {
       const error = err instanceof Error ? err : new Error('Unknown error');
       logger.error('Error in getDisputeById', { disputeId, error: { message: error.message } });
+      if (opts.throwOnError) throw error;
       return null;
     }
   },

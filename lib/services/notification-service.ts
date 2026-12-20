@@ -614,7 +614,15 @@ export class NotificationService {
     }
   }
 
-  async fetchNotifications(limit: number = 50, offset: number = 0): Promise<Notification[]> {
+  async fetchNotifications(
+    limit: number = 50,
+    offset: number = 0,
+    /**
+     * Reject when the server couldn't be read and nothing is saved on this
+     * phone, instead of resolving `[]`: "you're all caught up" has to be true.
+     */
+    options: { throwOnError?: boolean } = {}
+  ): Promise<Notification[]> {
     let userId: string | undefined;
     try {
       const {
@@ -672,7 +680,11 @@ export class NotificationService {
           );
         }
         // Return cached notifications instead of throwing
-        return this.getCachedNotifications(userId);
+        const saved = await this.getCachedNotifications(userId);
+        if (options.throwOnError && saved.length === 0) {
+          throw Object.assign(new Error('Notifications request failed'), { status: response.status });
+        }
+        return saved;
       }
 
       const data = await response.json();
@@ -693,7 +705,9 @@ export class NotificationService {
         console.error('Error fetching notifications:', error);
       }
       // Return cached notifications on error
-      return this.getCachedNotifications(userId);
+      const saved = await this.getCachedNotifications(userId);
+      if (options.throwOnError && saved.length === 0) throw error;
+      return saved;
     }
   }
 

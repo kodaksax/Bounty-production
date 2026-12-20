@@ -41,6 +41,7 @@ import { useChatSendProtection, useChatSendScope } from "../../hooks/use-chat-se
 import { detectOffPlatformRisk, latestIncomingRisk } from "../../lib/utils/off-platform-risk"
 import { withAlpha } from '../../lib/utils';
 import { showToast } from '../../lib/toast';
+import { ChatMessagesListSkeleton } from '../../components/ui/skeleton-loaders';
  
 /**
  * A non-message row interleaved into the thread by time — the bounty inbox
@@ -587,9 +588,7 @@ export function ChatDetailScreen({
           keyboard's overlap while it is open -- never both. */}
       <KeyboardAvoidingScreen style={s.keyboardAvoidingContainer} offset={insets.bottom}>
         {loading ? (
-          <View style={s.loadingContainer}>
-            <ActivityIndicator size="large" color={theme.primary} />
-          </View>
+          <ChatMessagesListSkeleton />
         ) : (
           <View style={{ flex: 1 }}>
             {loadError && listData.length === 0 ? (

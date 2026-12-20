@@ -88,7 +88,7 @@ function AnalyticsDashboardInner() {
       {error && analytics ? <AdminErrorBanner message={error} onRetry={() => load()} /> : null}
 
       {isLoading && !analytics ? (
-        <AdminLoading label="Counting platform activity…" />
+        <AdminLoading shape="dashboard" label="Counting platform activity…" />
       ) : analytics ? (
         <ScrollView
           contentContainerStyle={{ padding: theme.spacing.lg, paddingBottom: 48 }}

@@ -170,7 +170,7 @@ export default function AdminReleaseReviewsScreen() {
         error ? (
           <AdminError message={error} onRetry={load} />
         ) : (
-          <AdminLoading label="Loading the queue…" />
+          <AdminLoading shape="list" label="Loading the queue…" />
         )
       ) : (
         <ScrollView

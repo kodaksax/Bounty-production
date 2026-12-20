@@ -143,7 +143,7 @@ export default function AdminAnomaliesScreen() {
         }
       >
         {isLoading && anomalies.length === 0 ? (
-          <AdminLoading label="Running anomaly detection…" />
+          <AdminLoading shape="list" label="Running anomaly detection…" />
         ) : groups.length === 0 ? (
           <AdminEmpty
             icon="verified"

@@ -240,7 +240,7 @@ export default function AdminAppErrorsScreen() {
         ) : null}
 
         {isLoading && groups.length === 0 ? (
-          <AdminLoading label="Loading app errors…" />
+          <AdminLoading shape="list" label="Loading app errors…" />
         ) : visible.length === 0 ? (
           <AdminEmpty
             icon="verified"

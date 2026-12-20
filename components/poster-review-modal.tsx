@@ -36,6 +36,7 @@ import { AttachmentViewerModal } from './attachment-viewer-modal';
 import { RatingStars } from './ui/rating-stars';
 import { KeyboardAwareScrollView } from './ui/keyboard-avoiding';
 import { withAlpha } from '../lib/utils';
+import { BusyLabel } from './ui/loading';
 
 const EMERALD_SHADOW = {
   shadowColor: '#008E2A',
@@ -591,7 +592,7 @@ export function PosterReviewModal({
           accessibilityState={{ disabled: isProcessing || rating === 0, busy: isProcessing }}
         >
           {isProcessing ? (
-            <ActivityIndicator size="small" color="#fff" />
+            <BusyLabel label="Sending your review…" color="#fff" textStyle={s.buttonText} />
           ) : (
             <Text style={s.buttonText}>Submit review</Text>
           )}
@@ -723,7 +724,7 @@ export function PosterReviewModal({
                     testID="revision-send"
                   >
                     {isProcessing ? (
-                      <ActivityIndicator size="small" color="#fff" />
+                      <BusyLabel label="Sending…" color="#fff" textStyle={s.buttonText} />
                     ) : (
                       <Text style={s.buttonText} numberOfLines={1}>{`Send to ${helperFirst}`}</Text>
                     )}
@@ -816,7 +817,7 @@ export function PosterReviewModal({
                 testID="approve-pay-button"
               >
                 {isProcessing ? (
-                  <ActivityIndicator size="small" color="#fff" />
+                  <BusyLabel label={`${payBusyLabel}…`} color="#fff" textStyle={s.buttonText} />
                 ) : (
                   <>
                     <MaterialIcons name="check-circle" size={20} color="#fff" />

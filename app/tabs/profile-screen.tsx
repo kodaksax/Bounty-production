@@ -71,7 +71,7 @@ export function ProfileScreen({ onBack }: { onBack?: () => void } = {}) {
 
   // Marketplace activity stats — bounties posted/completed (poster-side) and
   // hunter_completed ("Jobs Completed", hunter-side) via the RPC-backed hook.
-  const { stats: activityStats } = useProfileActivityStats(profileUuid)
+  const { stats: activityStats, shown: shownStat } = useProfileActivityStats(profileUuid)
 
   // Hunter checklist: everyone except poster-only accounts (null role
   // included -- 32 of prod's applicants have none). It owns the ID
@@ -309,8 +309,8 @@ export function ProfileScreen({ onBack }: { onBack?: () => void } = {}) {
             key={profileUuid}
             showPortfolio={false}
             activityStats={{
-              jobsCompleted: activityStats.hunterCompleted,
-              bountiesPosted: activityStats.bountiesPosted,
+              jobsCompleted: shownStat(activityStats.hunterCompleted),
+              bountiesPosted: shownStat(activityStats.bountiesPosted),
             }}
           />
         ) : (

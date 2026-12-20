@@ -16,6 +16,7 @@ import { SettingsScreenHeader } from '../ui/settings-screen-header';
 import { SettingsSection } from '../ui/settings-section';
 import { notificationService } from '../../lib/services/notification-service';
 import { capture as posthogCapture } from '../../lib/posthog';
+import { InlineLoader } from '../ui/loading';
 
 interface NotificationsCenterScreenProps { onBack: () => void }
 
@@ -98,8 +99,7 @@ export const NotificationsCenterScreen: React.FC<NotificationsCenterScreenProps>
 
       {!loaded ? (
         <View style={s.loadingContainer}>
-          <ActivityIndicator size="large" color={theme.primary} />
-          <Text style={s.loadingText}>Loading preferences...</Text>
+          <InlineLoader label="Loading preferences…" />
         </View>
       ) : (
         <ScrollView
@@ -158,11 +158,6 @@ function makeStyles(t: AppTheme) {
       flex: 1,
       alignItems: 'center',
       justifyContent: 'center',
-    },
-    loadingText: {
-      color: t.textSecondary,
-      marginTop: 12,
-      fontSize: 14,
     },
   });
 }

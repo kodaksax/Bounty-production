@@ -69,8 +69,8 @@ jest.mock('../../lib/services/analytics-service', () => ({ analyticsService: { t
 jest.mock('../../lib/analytics/lifecycle', () => ({ markHunterActivated: jest.fn() }));
 jest.mock('../../lib/services/monitoring', () => ({ reportError: jest.fn() }));
 jest.mock('../../lib/toast', () => ({ showToast: jest.fn() }));
-jest.mock('../../components/ui/screen-loader', () => ({
-  ScreenLoader: () => require('react').createElement('Text', { testID: 'screen-loader' }, 'loading'),
+jest.mock('../../components/ui/skeleton-loaders', () => ({
+  BountyDetailSkeleton: () => require('react').createElement('Text', { testID: 'screen-loader' }, 'loading'),
 }));
 jest.mock('../../components/bounty-trust-signals', () => ({ BountyTrustSignals: () => null }));
 jest.mock('../../components/bounty-requirements-summary', () => ({ BountyRequirementsSummary: () => null }));

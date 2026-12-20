@@ -2,7 +2,6 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useState, useMemo } from 'react';
 import {
-  ActivityIndicator,
   Alert,
   FlatList,
   StyleSheet,
@@ -20,6 +19,7 @@ import { searchService } from '../../lib/services/search-service';
 import type { SavedSearch } from '../../lib/types';
 import { KeyboardAvoidingScreen } from '../../components/ui/keyboard-avoiding';
 import { withAlpha } from '../../lib/utils';
+import { InlineLoader } from '../../components/ui/loading';
 
 export default function SavedSearchesScreen() {
   const router = useRouter();
@@ -187,7 +187,7 @@ export default function SavedSearchesScreen() {
 
         {isLoading ? (
           <View style={styles.loadingContainer}>
-            <ActivityIndicator color={theme.primaryLight} size="large" />
+            <InlineLoader />
           </View>
         ) : savedSearches.length === 0 ? (
           <View style={styles.emptyContainer}>

@@ -18,9 +18,15 @@
  *
  * Design decisions
  * ----------------
- * - Only /auth/v1/* URLs are bounded. PostgREST/Storage requests keep the
- *   platform default: a hard 8 s cap would break legitimately long operations
- *   like image uploads, and those requests do not hold the auth lock.
+ * - /auth/v1/* URLs get the short budget above. PostgREST reads (GET/HEAD on
+ *   /rest/v1/*) get a long one, READ_FETCH_TIMEOUT_MS: React Native's Android
+ *   client sets its connect/read/write timeouts to 0, so a read on a stalled
+ *   connection never settled and the screen kept its skeleton for good. The
+ *   budget is well past the database's own statement timeout, so it only ends
+ *   requests that were never going to answer.
+ * - Writes, RPCs (POST), Storage and Edge Functions keep the platform
+ *   default: they can be legitimately long, and giving up on a write says
+ *   nothing about whether the server did it.
  * - One 6 s retry gives a transient network stall a second chance without
  *   trapping the auth lock behind the former 15 s request budget.
  * - A caller-supplied signal is forwarded so auth-js's own cancellations are
@@ -43,6 +49,8 @@ import { logger } from './error-logger';
 /** Milliseconds before a GoTrue (/auth/v1/*) fetch is aborted. */
 export const AUTH_FETCH_TIMEOUT_MS = 6_000;
 export const AUTH_FETCH_MAX_ATTEMPTS = 2;
+/** Milliseconds before a PostgREST read (GET/HEAD /rest/v1/*) is given up on. */
+export const READ_FETCH_TIMEOUT_MS = 20_000;
 
 /**
  * Returns true when `url` targets the Supabase GoTrue service.
@@ -50,6 +58,48 @@ export const AUTH_FETCH_MAX_ATTEMPTS = 2;
  */
 export function isAuthUrl(url: unknown): boolean {
   return typeof url === 'string' && url.includes('/auth/v1/');
+}
+
+/** True for a PostgREST read: safe to abandon, because it changes nothing. */
+export function isRestRead(url: unknown, method: string): boolean {
+  return (
+    typeof url === 'string' &&
+    url.includes('/rest/v1/') &&
+    (method === 'GET' || method === 'HEAD')
+  );
+}
+
+/**
+ * One attempt, bounded by READ_FETCH_TIMEOUT_MS. The caller gets an ordinary
+ * network error ("timed out"), which the read-error copy already explains and
+ * offers to retry. No automatic resend: the screen owns the retry.
+ */
+async function fetchReadWithTimeout(
+  input: RequestInfo | URL,
+  init: RequestInit
+): Promise<Response> {
+  const controller = new AbortController();
+  const callerSignal = init.signal as AbortSignal | undefined;
+  let timedOut = false;
+  const timeoutId = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, READ_FETCH_TIMEOUT_MS);
+  const onCallerAbort = () => controller.abort();
+  if (callerSignal?.aborted) controller.abort();
+  else callerSignal?.addEventListener?.('abort', onCallerAbort);
+
+  try {
+    return await fetch(input as any, { ...init, signal: controller.signal });
+  } catch (err) {
+    if (timedOut && !callerSignal?.aborted) {
+      throw Object.assign(new Error('Network request timed out'), { name: 'NetworkError' });
+    }
+    throw err;
+  } finally {
+    clearTimeout(timeoutId);
+    callerSignal?.removeEventListener?.('abort', onCallerAbort);
+  }
 }
 
 /** Emit a structured local diagnostic trace (best-effort — never throws). */
@@ -73,8 +123,9 @@ function safeUrlPath(url: unknown): string {
 
 /**
  * Drop-in replacement for `fetch` that adds an AbortController-backed timeout
- * to every GoTrue (/auth/v1/*) request. Non-auth requests are forwarded
- * unchanged so long-running operations like image uploads are unaffected.
+ * to every GoTrue (/auth/v1/*) request and, with a longer budget, to every
+ * PostgREST read. Everything else is forwarded unchanged so long-running
+ * operations like image uploads are unaffected.
  *
  * Pass this as the `global.fetch` option when calling `createClient`.
  */
@@ -84,8 +135,11 @@ export function authFetchWithTimeout(
 ): Promise<Response> {
   const url = typeof input === 'string' ? input : (input as Request)?.url;
 
+  const method = String(init?.method ?? (input as Request)?.method ?? 'GET').toUpperCase();
+
   if (!isAuthUrl(url)) {
-    // Non-auth request — pass through without modification.
+    if (isRestRead(url, method)) return fetchReadWithTimeout(input, init);
+    // Pass through without modification.
     return fetch(input as any, init);
   }
 
@@ -106,7 +160,6 @@ export function authFetchWithTimeout(
   // /verify, /recover or a password grant may already have been handled, and
   // resending it invalidates the first code, re-sends mail, or fails a verify
   // that succeeded.
-  const method = String(init?.method ?? (input as Request)?.method ?? 'GET').toUpperCase();
   const safeToRetry = method === 'GET' || method === 'HEAD' || isRefreshGrant;
 
   const attemptFetch = async (attempt: number): Promise<Response> => {

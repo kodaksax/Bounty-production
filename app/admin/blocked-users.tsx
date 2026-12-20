@@ -1,11 +1,10 @@
 // app/admin/blocked-users.tsx - Admin Blocked Users Management
 import { MaterialIcons } from '@expo/vector-icons';
-import { withAlpha } from '../../components/admin/AdminUI';
+import { AdminLoading, withAlpha } from '../../components/admin/AdminUI';
 import { useAppTheme } from '../../hooks/use-app-theme';
 import type { AppTheme } from '../../lib/themes/types';
 import React, { useEffect, useState, useMemo } from 'react';
 import {
-  ActivityIndicator,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -162,14 +161,11 @@ export default function AdminBlockedUsersScreen() {
         style={styles.scrollView}
         contentContainerStyle={styles.content}
         refreshControl={
-          <RefreshControl refreshing={isLoading} onRefresh={fetchBlockedUsers} tintColor={theme.success} />
+          <RefreshControl refreshing={isLoading && blocks.length > 0} onRefresh={fetchBlockedUsers} tintColor={theme.success} />
         }
       >
         {isLoading && blocks.length === 0 ? (
-          <View style={styles.loadingContainer}>
-            <ActivityIndicator size="large" color={theme.success} />
-            <Text style={styles.loadingText}>Loading blocked users...</Text>
-          </View>
+          <AdminLoading shape="list" label="Loading blocked users…" />
         ) : blocks.length === 0 ? (
           <View style={styles.emptyContainer}>
             <MaterialIcons name="check-circle" size={64} color={theme.success} />
@@ -263,17 +259,6 @@ const makeStyles = (theme: AppTheme) =>
   content: {
     padding: 16,
     gap: 12,
-  },
-  loadingContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingVertical: 48,
-  },
-  loadingText: {
-    marginTop: 12,
-    fontSize: 16,
-    color: theme.primaryLight,
   },
   errorContainer: {
     flex: 1,

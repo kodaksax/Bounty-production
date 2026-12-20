@@ -44,6 +44,8 @@ interface NotificationContextType {
   notifications: Notification[];
   unreadCount: number;
   loading: boolean;
+  /** The last read failed and there was nothing saved to show instead. */
+  loadError: unknown;
   fetchNotifications: () => Promise<void>;
   markAsRead: (notificationIds: string[]) => Promise<void>;
   markAllAsRead: () => Promise<void>;
@@ -56,6 +58,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<unknown>(null);
   const router = useRouter();
   const isMountedRef = useRef(true);
   // Tracks the signed-in user id so the realtime subscription below can
@@ -85,8 +88,11 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
   const fetchNotifications = useCallback(async () => {
     try {
       setLoading(true);
-      const fetchedNotifications = await notificationService.fetchNotifications(PAGE_SIZE);
+      const fetchedNotifications = await notificationService.fetchNotifications(PAGE_SIZE, 0, {
+        throwOnError: true,
+      });
       if (!isMountedRef.current) return;
+      setLoadError(null);
       setNotifications(fetchedNotifications);
 
       // A full page is not all of them: only the server has that number.
@@ -97,6 +103,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
       }
     } catch (error) {
       console.error('Error fetching notifications:', error);
+      if (isMountedRef.current) setLoadError(error);
     } finally {
       if (isMountedRef.current) setLoading(false);
     }
@@ -467,6 +474,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
       notifications,
       unreadCount,
       loading,
+      loadError,
       fetchNotifications,
       markAsRead,
       markAllAsRead,
@@ -476,6 +484,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
       notifications,
       unreadCount,
       loading,
+      loadError,
       fetchNotifications,
       markAsRead,
       markAllAsRead,

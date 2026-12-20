@@ -110,7 +110,9 @@ function BountyListItemComponent({
     // including rows where the avatar is explicitly null.
     { enabled: !hasJoinedPosterIdentity }
   );
-  const [resolvedUsername, setResolvedUsername] = useState<string>(username || 'Loading...');
+  // Empty while the name is looked up. It is also handed to the detail sheet,
+  // which looks the poster up itself when it gets none.
+  const [resolvedUsername, setResolvedUsername] = useState<string>(username || '');
   const avatarUrl = poster_avatar || posterProfile?.avatar;
 
   // Derive time chip — prefer structured schedule fields, fall back to is_time_sensitive
@@ -133,7 +135,7 @@ function BountyListItemComponent({
       setResolvedUsername(posterProfile.username);
       return;
     }
-    setResolvedUsername(profileLoading ? 'Loading...' : 'Anonymous');
+    setResolvedUsername(profileLoading ? '' : 'Anonymous');
   }, [username, posterProfile?.username, profileLoading]);
 
   const handleAvatarPress = useCallback(
@@ -163,7 +165,7 @@ function BountyListItemComponent({
             disabled={!user_id}
             style={s.avatarWrap}
             accessibilityRole="button"
-            accessibilityLabel={`View ${resolvedUsername}'s profile`}
+            accessibilityLabel={`View ${resolvedUsername || 'the poster'}'s profile`}
           >
             <Avatar style={s.avatar}>
               <AvatarImage
@@ -176,7 +178,7 @@ function BountyListItemComponent({
             </Avatar>
           </TouchableOpacity>
           <View>
-            <LiveText style={s.posterName}>{resolvedUsername}</LiveText>
+            <LiveText style={s.posterName}>{resolvedUsername || ' '}</LiveText>
             <Text style={s.posterLabel}>{OFFER_COPY.postedAJob}</Text>
           </View>
           <View style={s.workTypeBadge}>

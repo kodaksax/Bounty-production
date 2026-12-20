@@ -3,7 +3,6 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import {
-    ActivityIndicator,
     Alert,
     FlatList,
     StyleSheet,
@@ -44,6 +43,8 @@ import type { AppTheme } from '../../../lib/themes/types';
 import { withAlpha } from '../../../lib/utils';
 import { useMemo } from 'react';
 import { useSingleFlightCallback } from 'hooks/useSingleFlight';
+import { BusyLabel, InlineLoader } from '../../../components/ui/loading';
+import { ScreenLoader } from '../../../components/ui/screen-loader';
 
 interface ProofItem {
   id: string;
@@ -535,10 +536,7 @@ export default function ReviewAndVerifyScreen() {
 
   if (isLoading) {
     return (
-      <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color={theme.primaryLight} />
-        <Text style={styles.loadingText}>Loading…</Text>
-      </View>
+      <ScreenLoader label="Loading your job…" />
     );
   }
 
@@ -649,8 +647,7 @@ export default function ReviewAndVerifyScreen() {
           </Text>
           {isLoadingProof ? (
             <View style={styles.emptyProof}>
-              <ActivityIndicator size="small" color={theme.primaryLight} />
-              <Text style={styles.emptyProofText}>Loading proof of work…</Text>
+              <InlineLoader label="Loading proof of work…" />
             </View>
           ) : proofLoadError ? (
             <View style={styles.emptyProof}>
@@ -753,7 +750,7 @@ export default function ReviewAndVerifyScreen() {
             }
           >
             {isRequestingRevision ? (
-              <ActivityIndicator size="small" color={theme.text} />
+              <BusyLabel label="Sending…" color={theme.text} textStyle={styles.revisionButtonText} />
             ) : (
               <>
                 <MaterialIcons name="edit" size={20} color={theme.text} />

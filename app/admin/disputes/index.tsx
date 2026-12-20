@@ -5,7 +5,6 @@ import type { AppTheme } from '../../../lib/themes/types';
 import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-    ActivityIndicator,
     RefreshControl,
     ScrollView,
     StyleSheet,
@@ -21,6 +20,7 @@ import { bountyService } from '../../../lib/services/bounty-service';
 import { disputeService } from '../../../lib/services/dispute-service';
 import type { BountyDispute } from '../../../lib/types';
 import { getDisputeStatusColor, getDisputeStatusIcon } from '../../../lib/utils/dispute-helpers';
+import { AdminLoading } from '../../../components/admin/AdminUI';
 
 interface DisputeWithBounty extends BountyDispute {
   bountyTitle?: string;
@@ -120,10 +120,7 @@ export default function AdminDisputesScreen() {
     return (
       <View style={styles.container}>
         <AdminHeader title="Dispute Resolution" backFallback={ROUTES.ADMIN.INDEX} />
-        <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color={theme.primary} />
-          <Text style={styles.loadingText}>Loading disputes...</Text>
-        </View>
+        <AdminLoading shape="list" label="Loading disputes…" />
       </View>
     );
   }
@@ -332,16 +329,6 @@ const makeStyles = (theme: AppTheme) =>
   },
   content: {
     padding: 16,
-  },
-  loadingContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    gap: 16,
-  },
-  loadingText: {
-    color: theme.textSecondary,
-    fontSize: 14,
   },
   statsContainer: {
     marginBottom: 16,

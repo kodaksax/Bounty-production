@@ -30,6 +30,7 @@ import { disputeService, type DisputeSettlement } from '../../../lib/services/di
 import type { BountyCancellation, BountyDispute, DisputeEvidence } from '../../../lib/types';
 import { getDisputeStatusColor, getDisputeStatusIcon } from '../../../lib/utils/dispute-helpers';
 import { KeyboardAwareScrollView } from '../../../components/ui/keyboard-avoiding';
+import { AdminLoading } from '../../../components/admin/AdminUI';
 
 /**
  * Admin-facing copy for what happened to the money. Never claims funds moved
@@ -398,10 +399,7 @@ export default function AdminDisputeDetailScreen() {
     return (
       <View style={styles.container}>
         <AdminHeader title="Dispute Details" showBack backFallback={ROUTES.ADMIN.DISPUTES} />
-        <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color={theme.primary} />
-          <Text style={styles.loadingText}>Checking permissions...</Text>
-        </View>
+        <AdminLoading label="Checking permissions…" />
       </View>
     );
   }
@@ -422,10 +420,7 @@ export default function AdminDisputeDetailScreen() {
     return (
       <View style={styles.container}>
         <AdminHeader title="Dispute Details" showBack backFallback={ROUTES.ADMIN.DISPUTES} />
-        <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color={theme.primary} />
-          <Text style={styles.loadingText}>Loading dispute...</Text>
-        </View>
+        <AdminLoading label="Loading dispute…" />
       </View>
     );
   }
@@ -828,16 +823,6 @@ const makeStyles = (theme: AppTheme) =>
   },
   content: {
     padding: 16,
-  },
-  loadingContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    gap: 16,
-  },
-  loadingText: {
-    color: theme.textSecondary,
-    fontSize: 14,
   },
   errorContainer: {
     flex: 1,

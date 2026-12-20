@@ -9,9 +9,10 @@
  */
 import { MaterialIcons } from '@expo/vector-icons';
 import React, { useMemo } from 'react';
-import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { formatJobAmount } from '../../lib/my-jobs/format';
 import type { PastJobRow, PastJobs, RatingFact } from '../../lib/my-jobs/past-jobs';
+import { JobRecordsSkeleton } from '../ui/skeleton-loaders';
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext';
 import type { PosterPalette } from '../../lib/themes/poster-palette';
 import { FactsList, FlowNav, FlowTitle, NoteBox, SectionLabel, type FactRow } from '../poster/blocks';
@@ -74,9 +75,7 @@ export function PastJobsView({ work, posted, earned, rating, loading, failed, on
       ) : null}
 
       {firstLoad ? (
-        <View style={s.loading} accessible accessibilityLabel="Loading your past jobs">
-          <ActivityIndicator color={p.gt} />
-        </View>
+        <JobRecordsSkeleton count={3} label="Loading your past jobs" />
       ) : null}
 
       {facts.length > 0 ? <FactsList rows={facts} testID="past-jobs-facts" /> : null}

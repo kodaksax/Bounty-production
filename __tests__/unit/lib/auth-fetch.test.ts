@@ -14,7 +14,8 @@
  * budget.
  *
  * Tests here:
- *  - Non-auth URLs are forwarded without a timeout (no regression on other calls)
+ *  - Writes, RPCs, Storage and Edge Functions are forwarded without a timeout
+ *  - PostgREST reads are given up on after READ_FETCH_TIMEOUT_MS
  *  - Auth URLs get a 6 s AbortController timeout with one retry
  *  - A timed-out fetch is aborted (AbortError)
  *  - The timeout is cleared if the fetch completes before the deadline
@@ -34,9 +35,11 @@ jest.mock('../../../lib/posthog', () => ({
 import {
     AUTH_FETCH_MAX_ATTEMPTS,
     AUTH_FETCH_TIMEOUT_MS,
+    READ_FETCH_TIMEOUT_MS,
     authFetchWithTimeout,
     isAuthUrl,
 } from '../../../lib/utils/auth-fetch';
+import { isTransportFailure } from '../../../lib/utils/app-error';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -90,7 +93,7 @@ describe('authFetchWithTimeout — non-auth URLs', () => {
     const mockFetch = jest.fn().mockResolvedValue(fakeResponse(200));
     global.fetch = mockFetch;
 
-    const url = 'https://abcdef.supabase.co/rest/v1/bounties';
+    const url = 'https://abcdef.supabase.co/storage/v1/object/photos/a.jpg';
     const init = { method: 'GET' };
     await authFetchWithTimeout(url, init);
 
@@ -103,7 +106,7 @@ describe('authFetchWithTimeout — non-auth URLs', () => {
     const mockFetch = jest.fn().mockResolvedValue(fakeResponse(200));
     global.fetch = mockFetch;
 
-    const req = { url: 'https://example.com/rest/v1/users' } as Request;
+    const req = { url: 'https://example.com/functions/v1/wallet' } as Request;
     await authFetchWithTimeout(req);
 
     expect(mockFetch).toHaveBeenCalledTimes(1);
@@ -255,7 +258,7 @@ describe('authFetchWithTimeout — auth URLs (timeout path)', () => {
     const mockFetch = jest.fn().mockResolvedValue(fakeResponse(200));
     global.fetch = mockFetch;
 
-    const promise = authFetchWithTimeout('https://abcdef.supabase.co/rest/v1/bounties');
+    const promise = authFetchWithTimeout('https://abcdef.supabase.co/storage/v1/object/photos/a.jpg');
     jest.advanceTimersByTime(AUTH_FETCH_TIMEOUT_MS + 100);
 
     const result = await promise;
@@ -448,5 +451,72 @@ describe('authFetchWithTimeout — concurrent requests are independent', () => {
 
     // The refresh should now reject with AbortError.
     await refreshRejection;
+  });
+});
+
+// ---------------------------------------------------------------------------
+// authFetchWithTimeout — PostgREST reads
+// ---------------------------------------------------------------------------
+
+describe('authFetchWithTimeout — PostgREST reads', () => {
+  const READ_URL = 'https://abcdef.supabase.co/rest/v1/bounties?select=*';
+  let originalFetch: typeof fetch;
+
+  beforeEach(() => {
+    originalFetch = global.fetch;
+  });
+  afterEach(() => {
+    global.fetch = originalFetch;
+  });
+
+  /** A connection that stalls: settles only when it is aborted. */
+  const stalledFetch = () =>
+    jest.fn(
+      (_url: unknown, init: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init.signal?.addEventListener('abort', () =>
+            reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }))
+          );
+        })
+    );
+
+  it('ends a stalled read with a network error the read copy understands, and sends it once', async () => {
+    const mockFetch = stalledFetch();
+    global.fetch = mockFetch as any;
+
+    const result = authFetchWithTimeout(READ_URL).catch((e) => e);
+    jest.advanceTimersByTime(READ_FETCH_TIMEOUT_MS + 1);
+
+    const error = await result;
+    expect(error.message).toBe('Network request timed out');
+    expect(isTransportFailure(error)).toBe(true);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not give up early', async () => {
+    global.fetch = stalledFetch() as any;
+    const settled = jest.fn();
+    void authFetchWithTimeout(READ_URL).then(settled, settled);
+
+    jest.advanceTimersByTime(READ_FETCH_TIMEOUT_MS - 1);
+    await Promise.resolve();
+    expect(settled).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(2);
+  });
+
+  it("passes a caller's own cancellation through as a cancellation", async () => {
+    global.fetch = stalledFetch() as any;
+    const controller = new AbortController();
+    const result = authFetchWithTimeout(READ_URL, { signal: controller.signal }).catch((e) => e);
+    controller.abort();
+    expect((await result).name).toBe('AbortError');
+  });
+
+  it.each(['POST', 'PATCH', 'DELETE'])('never gives up on a %s: it may have been done', async (method) => {
+    const mockFetch = jest.fn().mockResolvedValue(fakeResponse(200));
+    global.fetch = mockFetch;
+    const init = { method };
+    await authFetchWithTimeout(READ_URL, init);
+    expect(mockFetch).toHaveBeenCalledWith(READ_URL, init);
   });
 });
