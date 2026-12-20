@@ -615,21 +615,6 @@ export default function PayoutScreen() {
               </Text>
             </View>
 
-            {/* Receipt Download */}
-            <TouchableOpacity accessibilityRole="button"
-              style={styles.receiptButton}
-              onPress={() => {
-                // TODO (Post-Launch): Implement actual receipt generation and download
-                Alert.alert(
-                  'Receipt',
-                  `Transaction Receipt\n\nBounty: ${bounty.title}\nAmount: ${bounty.is_for_honor ? 'For Honor' : '$' + bounty.amount.toFixed(2)}\nStatus: Completed\nDate: ${bounty.created_at}\n\nReceipt download feature coming soon!`
-                );
-              }}
-            >
-              <MaterialIcons name="receipt" size={20} color={theme.primaryLight} />
-              <Text style={styles.receiptButtonText}>Download receipt</Text>
-            </TouchableOpacity>
-
             {/* Completed actions: allow archive or delete after completion */}
             {bounty.status === 'completed' && (
               <View style={styles.actionButtons}>
@@ -967,23 +952,6 @@ function makeStyles(theme: AppTheme) {
     color: theme.primaryLight,
     fontSize: 14,
     textAlign: 'center',
-  },
-  receiptButton: {
-    backgroundColor: theme.surfaceSecondary,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 14,
-    borderRadius: 12,
-    gap: 8,
-    marginBottom: 16,
-    borderWidth: 1,
-    borderColor: theme.primary,
-  },
-  receiptButtonText: {
-    color: theme.primaryLight,
-    fontSize: 15,
-    fontWeight: '600',
   },
   actionButtons: {
     gap: 12,

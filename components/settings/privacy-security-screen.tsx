@@ -10,13 +10,13 @@ import { useAppThemeContext } from 'lib/themes/AppThemeContext';
 import { switchColors } from 'lib/themes/switch-colors';
 import type { AppTheme } from 'lib/themes/types';
 import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, ScrollView, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CallSettingsSection } from '../calls/call-settings-section';
 import { isAuthNetworkError } from '../../lib/auth/auth-network-error';
 import { exportAndShareUserData } from '../../lib/services/data-export-service';
 import { deviceService, UserDevice } from '../../lib/services/device-service';
-import { loadPrivacySettings, savePrivacySettings } from '../../lib/storage/privacy-settings';
+import { clearStoredPrivacySettings } from '../../lib/storage/privacy-settings';
 import { supabase } from '../../lib/supabase';
 import { parseAuthError } from '../../lib/utils/auth-errors';
 import { validateNewPassword } from '../../lib/utils/password-validation';
@@ -27,24 +27,20 @@ interface PrivacySecurityScreenProps { onBack: () => void }
 // Password fields are deliberately not part of this state: they live in their
 // own component state below and are never written to storage.
 interface PrivacyState {
-  showProfilePublic: boolean;
-  showCompletedBounties: boolean;
   sessions: UserDevice[];
   exporting: boolean;
 }
 
-// Use SecureStore for privacy settings as they contain sensitive security preferences
 export const PrivacySecurityScreen: React.FC<PrivacySecurityScreenProps> = ({ onBack }) => {
   const { theme } = useAppThemeContext();
   const insets = useSafeAreaInsets();
   const s = useMemo(() => makeStyles(theme), [theme]);
 
   const [state, setState] = useState<PrivacyState>({
-    showProfilePublic: true,
-    showCompletedBounties: true,
     sessions: [],
     exporting: false,
   });
+  const [signingOutOthers, setSigningOutOthers] = useState(false);
   const [passwordCurrent, setPasswordCurrent] = useState('');
   const [passwordNew, setPasswordNew] = useState('');
   const [passwordConfirm, setPasswordConfirm] = useState('');
@@ -66,12 +62,10 @@ export const PrivacySecurityScreen: React.FC<PrivacySecurityScreenProps> = ({ on
   useEffect(() => {
     (async () => {
       try {
-        // Also removes anything other than the visibility switches that an
-        // earlier version stored under this key.
-        const stored = await loadPrivacySettings();
-        setState(s => ({ ...s, ...stored }));
+        // Passwords an earlier version left on the device, among others.
+        await clearStoredPrivacySettings();
       } catch (e) {
-        console.error('Failed to load privacy settings', e);
+        console.error('Failed to clear old privacy settings', e);
       }
 
       try {
@@ -98,20 +92,7 @@ export const PrivacySecurityScreen: React.FC<PrivacySecurityScreenProps> = ({ on
     })();
   }, []);
 
-  const persist = async (patch: Partial<PrivacyState>) => {
-    setState(prev => {
-      const next = { ...prev, ...patch };
-      // Only the visibility switches are stored; device sessions and the
-      // export flag are screen state.
-      if ('showProfilePublic' in patch || 'showCompletedBounties' in patch) {
-        savePrivacySettings({
-          showProfilePublic: next.showProfilePublic,
-          showCompletedBounties: next.showCompletedBounties,
-        }).catch(err => console.error('persist failed', err));
-      }
-      return next;
-    });
-  };
+  const setExporting = (exporting: boolean) => setState(prev => ({ ...prev, exporting }));
 
   const changePassword = async () => {
     // Validate strong password using shared utility
@@ -191,31 +172,53 @@ export const PrivacySecurityScreen: React.FC<PrivacySecurityScreenProps> = ({ on
     }
   };
 
-  const revokeSession = async (id: string) => {
-    const success = await deviceService.revokeDevice(id);
-    if (success) {
-      setState(s => ({
-        ...s,
-        sessions: s.sessions.map(d => d.id === id ? { ...d, is_active: false } : d)
-      }));
-      Alert.alert('Device Revoked', 'The session has been revoked successfully.');
-    } else {
-      Alert.alert("Couldn't revoke session", "Please try again.");
-    }
+  // Every other device at once: the auth server can't end just one of them.
+  const signOutOthers = () => {
+    Alert.alert(
+      'Sign out everywhere else?',
+      'You stay signed in here. Every other phone and browser will have to sign in again.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Sign out the others',
+          style: 'destructive',
+          onPress: async () => {
+            setSigningOutOthers(true);
+            try {
+              if (!(await deviceService.signOutOtherDevices())) {
+                Alert.alert(
+                  "Couldn't sign out your other devices",
+                  'They are still signed in. Check your connection and try again.'
+                );
+                return;
+              }
+              const sessions = await deviceService.getDevices();
+              setState(s => ({ ...s, sessions }));
+              Alert.alert(
+                'Signed out everywhere else',
+                'Your other phones and browsers can no longer stay signed in. One that is open right now can keep working for up to an hour.'
+              );
+            } finally {
+              setSigningOutOthers(false);
+            }
+          },
+        },
+      ]
+    );
   };
 
   const exportData = async () => {
     if (state.exporting) return;
 
     try {
-      persist({ exporting: true });
+      setExporting(true);
 
       // Get current user ID
       const { data: { user }, error: userError } = await supabase.auth.getUser();
 
       if (userError || !user) {
         Alert.alert("Couldn't verify user. Please sign in again", "Please try again.");
-        persist({ exporting: false });
+        setExporting(false);
         return;
       }
 
@@ -235,7 +238,7 @@ export const PrivacySecurityScreen: React.FC<PrivacySecurityScreenProps> = ({ on
       console.error('Data export error:', err);
       Alert.alert("Something went wrong", "We couldn't export your data. Please try again.");
     } finally {
-      persist({ exporting: false });
+      setExporting(false);
     }
   };
 
@@ -456,46 +459,38 @@ export const PrivacySecurityScreen: React.FC<PrivacySecurityScreenProps> = ({ on
           />
         </SettingsSection>
 
-        <SettingsSection title="Profile Visibility">
+        <SettingsSection title="Who can see your profile">
           <SettingsRow
             icon="visibility"
-            label="Public profile"
-            description="Let other users view your profile."
-            right={<Switch {...switchProps(state.showProfilePublic, v => persist({ showProfilePublic: v }), 'Public profile visible')} />}
-          />
-          <SettingsRow
-            icon="task-alt"
-            label="Show completed bounties"
-            description="Display your completed bounty history."
-            right={<Switch {...switchProps(state.showCompletedBounties, v => persist({ showCompletedBounties: v }), 'Show completed bounties')} />}
+            label="Anyone on Bounty, and anyone with your profile link"
+            // public_profiles and the share-profile page: keep in step with them.
+            description="They see your name, photo, area, about, skills, portfolio, ratings and how many jobs you've done. Never your email, phone number or payments."
           />
         </SettingsSection>
 
         <CallSettingsSection />
 
-        <SettingsSection title="Session Management" description="Active devices signed in to your account.">
+        <SettingsSection
+          title="Where you're signed in"
+          description="Lost a phone, or used one that isn't yours? Sign out everywhere but here."
+        >
           {state.sessions.map(session => (
             <SettingsRow
               key={session.id}
               icon="devices"
-              label={session.is_current ? `${session.device_name} · Current` : session.device_name}
-              description={`${session.device_type} • ${new Date(session.last_active).toLocaleDateString()}`}
-              right={
-                session.is_active ? (
-                  <TouchableOpacity
-                    onPress={() => revokeSession(session.id)}
-                    style={s.revokeButton}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Revoke ${session.device_name}`}
-                  >
-                    <Text style={s.revokeButtonText}>Revoke</Text>
-                  </TouchableOpacity>
-                ) : (
-                  <Text style={s.revokedText}>Revoked</Text>
-                )
-              }
+              label={session.is_current ? `${session.device_name} · This one` : session.device_name}
+              description={`${session.device_type} · last sign-in ${new Date(session.last_active).toLocaleDateString()}`}
             />
           ))}
+          <View style={s.formBlock}>
+            <ThemedButton
+              variant="secondary"
+              label="Sign out everywhere else"
+              loading={signingOutOthers}
+              disabled={signingOutOthers}
+              onPress={signOutOthers}
+            />
+          </View>
         </SettingsSection>
 
         <SettingsSection
@@ -538,25 +533,6 @@ function makeStyles(t: AppTheme) {
     },
     fieldSpacing: {
       marginBottom: 14,
-    },
-    revokeButton: {
-      backgroundColor: t.surfaceSecondary,
-      borderWidth: 1,
-      borderColor: t.border,
-      paddingHorizontal: 12,
-      paddingVertical: 8,
-      borderRadius: 8,
-      minHeight: 32,
-      justifyContent: 'center',
-    },
-    revokeButtonText: {
-      color: t.error,
-      fontSize: 12,
-      fontWeight: '600',
-    },
-    revokedText: {
-      color: t.textDisabled,
-      fontSize: 12,
     },
   });
 }

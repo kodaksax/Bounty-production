@@ -108,48 +108,54 @@ export const deviceService = {
     },
 
     /**
-     * Revoke a specific device
+     * Ends every other session on the account. This device stays signed in.
+     *
+     * The others can't renew from that moment; one that is open keeps working
+     * until its current token runs out (jwt_expiry, one hour). It replaced
+     * "Revoke", which only set `is_active` on a row of this list: nothing ever
+     * read it, so a lost phone stayed signed in while its owner was told
+     * otherwise. The list is per phone model, so it can't name one session.
+     *
+     * Pushes go by the phone's address, not its session, so those addresses are
+     * removed too: a lost phone would go on showing messages. This phone then
+     * adds its own back.
+     *
+     * False when the server didn't confirm it.
      */
-    async revokeDevice(deviceId: string): Promise<boolean> {
+    async signOutOtherDevices(): Promise<boolean> {
         try {
-            const { error } = await supabase
-                .from('user_devices')
-                .update({ is_active: false })
-                .eq('id', deviceId);
-
+            const { error } = await supabase.auth.signOut({ scope: 'others' });
             if (error) throw error;
-            return true;
         } catch (error) {
-            console.error('[DeviceService] Error revoking device:', error);
+            console.error('[DeviceService] Error signing out other devices:', error);
             return false;
         }
-    },
-
-    /**
-     * Check if current device is still active (not revoked)
-     * Should be called periodically or on app resume
-     */
-    async checkDeviceStatus(): Promise<boolean> {
         try {
             const { data: { user } } = await supabase.auth.getUser();
-            if (!user) return false;
-
-            const currentDeviceName = Device.modelName || `Unknown ${Platform.OS} Device`;
-
-            const { data } = await supabase
-                .from('user_devices')
-                .select('is_active')
-                .eq('user_id', user.id)
-                .eq('device_name', currentDeviceName)
-                .eq('is_active', true)
-                .single();
-
-            // If no active record found, return false (revoked)
-            return !!data;
+            if (user) {
+                const { error } = await supabase.from('push_tokens').delete().eq('profile_id', user.id);
+                if (error) throw error;
+            }
+            const { notificationService } = await import('./notification-service');
+            await notificationService.requestPermissionsAndRegisterToken({ prompt: false });
         } catch (error) {
-            // If network error, default to true to avoid locking out user unnecessarily
-            return true;
+            console.warn('[DeviceService] Could not stop pushes to the other devices:', error);
         }
+        try {
+            // Only tidies the list; the sessions above are what counted.
+            const { data: { user } } = await supabase.auth.getUser();
+            const currentDeviceName = Device.modelName || `Unknown ${Platform.OS} Device`;
+            if (user) {
+                await supabase
+                    .from('user_devices')
+                    .update({ is_active: false })
+                    .eq('user_id', user.id)
+                    .neq('device_name', currentDeviceName);
+            }
+        } catch (error) {
+            console.warn('[DeviceService] Could not update the device list:', error);
+        }
+        return true;
     }
 };
 

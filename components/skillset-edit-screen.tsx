@@ -144,18 +144,10 @@ export function SkillsetEditScreen({ onBack, onSave }: SkillsetEditScreenProps) 
     if (onBack) onBack()
   }
 
-  // Disabled: this only ever stored a local file:// URI in this device's
-  // AsyncStorage/React state and was dropped entirely from handleSave's
-  // payload to updateProfile (only skill text is sent) -- no other user or
-  // device could ever see an attached credential, so the button implied an
-  // upload that never happened. Re-enable only once credentials actually
-  // upload to Supabase Storage and persist server-side (see
-  // hooks/use-portfolio-upload.ts for the pattern to reuse).
-  const attachCredential = async (_skillId: string) => {
-    setBanner('Credential uploads are coming soon')
-    setTimeout(()=>setBanner(null), 1500)
-  }
-
+  // Attaching one is gone: it only ever kept a file path on this device, which
+  // nobody else could open. One attached back then can still be removed. If it
+  // returns, it has to upload and be saved on the server first (see
+  // hooks/use-portfolio-upload.ts).
   const removeCredential = (skillId: string) => {
     if (!profileReady) return
     editState.current.skillsDirty = true
@@ -314,16 +306,6 @@ export function SkillsetEditScreen({ onBack, onSave }: SkillsetEditScreenProps) 
                     ))}
                   </View>
                   <View className="flex-row">
-                    <TouchableOpacity
-                      onPress={() => attachCredential(skill.id)}
-                      className={`flex-1 ${skill.credentialUrl ? 'mr-2' : ''} px-3 py-2 rounded-lg flex-row items-center justify-center opacity-60`}
-                      style={{ backgroundColor: theme.surfaceSecondary }}
-                      accessibilityRole="button"
-                      accessibilityLabel="Attach credential file, coming soon"
-                    >
-                      <MaterialIcons name="attach-file" size={18} color={theme.primaryLight} accessibilityElementsHidden />
-                      <Text className="text-sm ml-1" style={{ color: theme.primaryLight }}>Attach Credential (Coming soon)</Text>
-                    </TouchableOpacity>
                     {skill.credentialUrl && (
                       <TouchableOpacity
                         onPress={() => removeCredential(skill.id)}
