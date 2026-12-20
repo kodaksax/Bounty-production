@@ -5,7 +5,7 @@
  * Regression: Withdraw said "Stripe Connect Required · Complete Onboarding"
  * and "Pending $0.00" for a helper with $70 held across two jobs.
  */
-import { fireEvent, render } from '@testing-library/react-native';
+import { act, fireEvent, render } from '@testing-library/react-native';
 import * as React from 'react';
 import { JARGON } from '../helpers/jargon';
 
@@ -123,6 +123,7 @@ mockRN.FlatList = function FlatList(props: any) {
 
 // eslint-disable-next-line import/first
 import { WalletScreen } from '../../app/tabs/wallet-screen';
+import { closeInnermost } from '../../hooks/useTabInnerBack';
 // eslint-disable-next-line import/first
 import { WithdrawWithBankScreen } from '../../components/withdraw-with-bank-screen';
 
@@ -257,6 +258,22 @@ describe('Withdraw', () => {
     const words = allWords(render(<WithdrawWithBankScreen onBack={jest.fn()} balance={23.75} />));
     expect(words).toContain('Arrives in 1–3 business days. No fee.');
     expect(words).not.toMatch(JARGON);
+  });
+});
+
+describe('Android back (#1170)', () => {
+  it('from the middle of a withdrawal returns to the Wallet, not the feed', () => {
+    const screen = render(<WalletScreen />);
+    // Nothing open: the tab shell goes to the feed, as before.
+    expect(closeInnermost('wallet')).toBe(false);
+    fireEvent.press(screen.getByText('Withdraw'));
+    expect(screen.getAllByText('Move to my bank').length).toBeGreaterThan(0);
+    act(() => {
+      expect(closeInnermost('wallet')).toBe(true);
+    });
+    expect(screen.queryByText('Move to my bank')).toBeNull();
+    expect(screen.getByText('Withdraw')).toBeTruthy();
+    expect(closeInnermost('wallet')).toBe(false);
   });
 });
 
