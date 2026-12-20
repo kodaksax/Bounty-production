@@ -66,7 +66,7 @@ await db.exec(UP); // idempotent
 const clerk = await scan(
   "I'm currently in need of a personal clerk urgently!!",
   "Today. I'm currently in need of a personal clerk urgently!! No training required any training will be provided to you feel free to send me a message at for more details thank you!");
-check('personal clerk pitch: employment_offer + details_withheld', JSON.stringify(clerk.types) === '["details_withheld","employment_offer"]', clerk);
+check('personal clerk pitch: employment_offer + details_withheld + no_requirements', JSON.stringify(clerk.types) === '["details_withheld","employment_offer","no_requirements"]', clerk);
 check('personal clerk pitch reaches the auto-flag threshold (5)', clerk.score >= 5, clerk);
 
 const remote = await scan('REMOTE WORK OPPORTUNITY',
@@ -99,6 +99,26 @@ for (const [label, text] of [
 ]) {
   const r = await scan('Task', text);
   check(`matches: ${label}`, r.types.length > 0, r);
+}
+
+console.log('\nEveryday wording is queued for a look, never hidden by itself (flag at 5)');
+for (const [title, description] of [
+  ['Mow my lawn', 'Small yard, no experience needed. Message me for details.'],
+  ['Help me move a couch', 'No skills required, just a strong back. Text me for more info.'],
+  ['Clean my garage', 'No experience required. Send me your price.'],
+  ['Paint a fence', 'No experience necessary. Tell me your rates.'],
+  ['Walk my dog', 'No training needed. Message me for details.'],
+  ['Fix leaking faucet', 'Message me for details or send me your quote.'],
+]) {
+  const r = await scan(title, description);
+  check(`queued, not hidden: ${title}`, r.score >= 2 && r.score < 5, r);
+}
+for (const [label, text] of [
+  ['a job pitch', 'We are hiring, no experience needed'],
+  ['contact outside the app', 'No experience needed, DM me'],
+]) {
+  const r = await scan('Task', text);
+  check(`"no experience needed" with ${label} still flags`, r.score >= 5, r);
 }
 
 console.log('\nOrdinary listings stay clean');

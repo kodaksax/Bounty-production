@@ -11,8 +11,13 @@
 --
 -- Change: moderation_scan_content only.
 --   * employment_offer (weight 3) also matches "remote work", "work
---     opportunity", "personal/private/virtual/office clerk or secretary", "no
---     training/experience/skills required" and "training provided".
+--     opportunity", "personal/private/virtual/office clerk or secretary" and
+--     "training provided".
+--   * New family no_requirements (weight 2): "no training/experience/skills
+--     required". "No experience needed" moves here from employment_offer
+--     (was 3). People also write it on ordinary jobs, so with one other soft
+--     phrase ("message me for details") it queues the listing (4) instead of
+--     hiding it (5). With a job pitch or a contact rule it still flags.
 --   * details_withheld (weight 2) also matches "check out my portfolio/profile
 --     for details" and "send me a message / message me for more details".
 --   * New family quote_request (weight 2): "dm me with your rates", "send me
@@ -112,12 +117,15 @@ BEGIN
         || '\ypart[- ]?time\y|\yfull[- ]?time\y|\ydata entry\y|'
         || '\y(personal|virtual|executive|administrative) assistant\y|'
         || '\yremote (job|position|role|opportunity)\y|\ywork[- ]from[- ]home\y|\ysalary\y|'
-        || '\yjob (opening|opportunity|position|offer)\y|\yapply now\y|\yno experience (needed|required)\y|'
+        || '\yjob (opening|opportunity|position|offer)\y|\yapply now\y|'
         -- 2026-12-16: the open job pitches that slipped through on Dec 12-15.
         || '\yremote (work|opportunities)\y|\ywork opportunit(y|ies)\y|'
         || '\y(personal|private|virtual|office) (clerk|secretary)\y|'
-        || '\yno (prior )?(training|experience|skills?) (is )?(required|needed|necessary)\y|'
         || '\ytraining (will be |is )?provided\y)'),
+      -- No requirements (2026-12-20): common in job pitches, but also how someone
+      -- describes an easy job, so it only queues unless another family agrees.
+      ('no_requirements', 'medium', 2.0,
+        '(\yno (prior )?(training|experience|skills?) (is |are )?(required|needed|necessary)\y)'),
       -- Recurring pay rate: a real one-off job can quote an hourly rate, so
       -- this only corroborates (weight 1 stays below every threshold alone).
       ('recurring_pay_rate', 'low', 1.0,
