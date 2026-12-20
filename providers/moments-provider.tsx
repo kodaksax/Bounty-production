@@ -35,6 +35,7 @@ import { momentsService } from '../lib/moments/momentsService';
 import { referralService } from '../lib/moments/referral-service';
 import { hasPublishedThisRuntime, onBountyPublished } from '../lib/moments/publishSignal';
 import { FIRST_POST_MOMENT, isUnpublishedPoster, MOMENT_REGISTRY } from '../lib/moments/registry';
+import { momentRoute } from '../lib/moments/route';
 import {
     effectiveLastSessionAt,
     evaluateReturningUser,
@@ -872,7 +873,7 @@ export function MomentsProvider({
     setActiveMoment(null);
     setActiveContent(null);
 
-    const action = (eligibilityFixEnabled && def.flaggedAction) || def.action;
+    const { action } = def;
     if (action.type !== 'inline') {
       // Not resolved yet — the user still has to finish the destination
       // flow (e.g. Stripe Connect onboarding). Record that they actively
@@ -899,7 +900,8 @@ export function MomentsProvider({
       if (action.type === 'composer') {
         onOpenComposerRef.current?.(action.entryPoint);
       } else {
-        router.push(action.route as any);
+        // A moment about one bounty opens that bounty, not a generic tab.
+        router.push(momentRoute(def, action, states.get(def.type)?.metadata) as any);
       }
       return;
     }
@@ -928,7 +930,7 @@ export function MomentsProvider({
     refresh,
     patchState,
     isPresentationTooRecent,
-    eligibilityFixEnabled,
+    states,
   ]);
 
   const value = useMemo<MomentsContextValue>(
