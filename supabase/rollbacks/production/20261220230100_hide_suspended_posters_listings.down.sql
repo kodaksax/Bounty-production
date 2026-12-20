@@ -1,4 +1,4 @@
--- Rollback for 20261216230100_hide_suspended_posters_listings.sql: production's
+-- Rollback for 20261220230100_hide_suspended_posters_listings.sql: production's
 -- fn_bounty_moderation_visible and public_bounties as of 2026-12-16.
 
 BEGIN;

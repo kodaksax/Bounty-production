@@ -19,7 +19,7 @@
 --      These checks don't depend on who is asking, because the view is public.
 --
 -- No data changes. Rollback:
--- supabase/rollbacks/production/20261216230100_hide_suspended_posters_listings.down.sql
+-- supabase/rollbacks/production/20261220230100_hide_suspended_posters_listings.down.sql
 -- restores both definitions exactly as production had them on 2026-12-16.
 
 BEGIN;

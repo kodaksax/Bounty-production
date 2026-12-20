@@ -1,7 +1,7 @@
 /* scripts/verify-hide-suspended-posters-pglite.mjs
  *
  * Functional checks for
- *   supabase/migrations/20261216230100_hide_suspended_posters_listings.sql
+ *   supabase/migrations/20261220230100_hide_suspended_posters_listings.sql
  * on an in-process PostgreSQL (PGlite).
  *
  * The schema is a minimal stand-in with production's columns for the rows
@@ -22,8 +22,8 @@ const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const req = createRequire(process.env.PGLITE_DIR ? path.join(process.env.PGLITE_DIR, 'noop.js') : import.meta.url);
 const { PGlite } = await import(pathToFileURL(req.resolve('@electric-sql/pglite')).href);
 
-const UP = fs.readFileSync(`${REPO}/supabase/migrations/20261216230100_hide_suspended_posters_listings.sql`, 'utf8');
-const DOWN = fs.readFileSync(`${REPO}/supabase/rollbacks/production/20261216230100_hide_suspended_posters_listings.down.sql`, 'utf8');
+const UP = fs.readFileSync(`${REPO}/supabase/migrations/20261220230100_hide_suspended_posters_listings.sql`, 'utf8');
+const DOWN = fs.readFileSync(`${REPO}/supabase/rollbacks/production/20261220230100_hide_suspended_posters_listings.down.sql`, 'utf8');
 
 const db = await PGlite.create();
 const q = (sql, params) => db.query(sql, params);
