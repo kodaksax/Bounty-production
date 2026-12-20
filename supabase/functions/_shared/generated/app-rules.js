@@ -183,6 +183,40 @@ function getFeaturedFlag(job) {
   return { kind: "ok", text: "Nothing to do yet", icon: "hourglass-empty" };
 }
 
+// lib/utils/shared-job-copy.ts
+function cancellationReasonText(reason) {
+  return reason?.replace(/^\s*\[category:[a-z_]*\]\s*/i, "").trim() || null;
+}
+var SHARED_THREAD_CARD = {
+  postedLabel: "Job posted",
+  offerLabel: "Offer",
+  /** An offer that closed without a decision (expired, the job closed). */
+  offerClosed: "This offer closed",
+  /** Matches the job page's "Step 3 of 5 · Hired"; sentences say "chose". */
+  hiredLabel: "Hired",
+  /** Over a second (or later) "it's done" card. Matches the helper's button. */
+  resubmittedLabel: "Sent updated work",
+  /** Released only once the server confirms it; before that, as the job page's "Paying Ana…". */
+  releasedLabel: "Released",
+  payingLabel: "Approved, paying",
+  honorLabel: "Finished",
+  honorTitle: "Finished, for honor",
+  cancelLabel: "Cancellation",
+  cancelRespond: "Answer the request",
+  cancelViewRequest: "See the request",
+  /** No refund sentence: where the money goes is the job page's to say. */
+  cancelApprovedTitle: "The job was cancelled",
+  cancelDeclinedTitle: "The job carries on",
+  cancelDeclinedSubtitle: "The request to cancel was turned down",
+  disputeLabel: "Problem reported",
+  disputeMine: "You reported a problem",
+  disputeTheirs: (name) => `${name} reported a problem`,
+  disputeLive: "Paused while Bounty looks into it",
+  disputeClosed: "Closed",
+  disputeCta: "See the report",
+  update: "Update"
+};
+
 // lib/utils/bounty-thread-events.ts
 var ACTIVE_DISPUTE = /* @__PURE__ */ new Set(["open", "under_review"]);
 var ZONELESS_TIMESTAMP = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/;
@@ -301,7 +335,7 @@ function buildBountyThreadEvents(input) {
       action: pending ? viewerIsRequester ? "view_cancellation" : "respond_cancellation" : null,
       yourTurn: pending && !viewerIsRequester,
       live: pending,
-      note: cancellation.reason ?? null
+      note: cancellationReasonText(cancellation.reason)
     });
     if (!pending) {
       push({
@@ -597,37 +631,6 @@ function getReviewDeadlineStatus(submittedAt, viewer, now = /* @__PURE__ */ new 
   return { deadline, overdue, message };
 }
 
-// lib/utils/shared-job-copy.ts
-var SHARED_THREAD_CARD = {
-  postedLabel: "Job posted",
-  offerLabel: "Offer",
-  /** An offer that closed without a decision (expired, the job closed). */
-  offerClosed: "This offer closed",
-  /** Matches the job page's "Step 3 of 5 · Hired"; sentences say "chose". */
-  hiredLabel: "Hired",
-  /** Over a second (or later) "it's done" card. Matches the helper's button. */
-  resubmittedLabel: "Sent updated work",
-  /** Released only once the server confirms it; before that, as the job page's "Paying Ana…". */
-  releasedLabel: "Released",
-  payingLabel: "Approved, paying",
-  honorLabel: "Finished",
-  honorTitle: "Finished, for honor",
-  cancelLabel: "Cancellation",
-  cancelRespond: "Answer the request",
-  cancelViewRequest: "See the request",
-  /** No refund sentence: where the money goes is the job page's to say. */
-  cancelApprovedTitle: "The job was cancelled",
-  cancelDeclinedTitle: "The job carries on",
-  cancelDeclinedSubtitle: "The request to cancel was turned down",
-  disputeLabel: "Problem reported",
-  disputeMine: "You reported a problem",
-  disputeTheirs: (name) => `${name} reported a problem`,
-  disputeLive: "Paused while Bounty looks into it",
-  disputeClosed: "Closed",
-  disputeCta: "See the report",
-  update: "Update"
-};
-
 // lib/utils/poster-stage-copy.ts
 var POSTER_UNPAID = "You haven't paid anything yet. You only pay when you choose someone.";
 function posterHeldLine(amount) {
@@ -742,7 +745,7 @@ function describePosterStage(input) {
     const refund = typeof input.cancellation.refundAmount === "number" && Number.isFinite(input.cancellation.refundAmount) ? input.cancellation.refundAmount : null;
     const full = refund !== null && Number(bounty.amount) > 0 && refund >= Number(bounty.amount);
     const refundText = refund === null ? null : full ? `all ${amount}` : formatJobAmount(refund);
-    const reason = input.cancellation.reason?.trim();
+    const reason = cancellationReasonText(input.cancellation.reason);
     const offer = refundText ? `${Helper} offers to return ${refundText} to your Bounty balance. If you accept, the job ends.` : "If you accept, the job ends.";
     return {
       ...base,
