@@ -38,7 +38,7 @@ describe('display', () => {
   it.each([
     ['components/MessageBubble.tsx', /<MediaImage\s+uri=\{mediaUrl\}/],
     ['components/poster/media.tsx', /<MediaImage uri=\{photo\.uri\}/],
-    ['components/bounty-inbox/submit-work-sheet.tsx', /<MediaImage uri=\{p\.uri \|\| p\.remoteUri\}/],
+    ['components/bounty-inbox/submit-work-sheet.tsx', /<MediaImage uri=\{p\.uri \|\| p\.url\}/],
     ['components/attachment-viewer-modal.tsx', /useMediaLink\(visible \? storedUri : null\)/],
     ['components/admin/bounty-case/WorkTab.tsx', /await mediaLink\(url\)/],
   ])('%s asks for a current link', (file, pattern) => {

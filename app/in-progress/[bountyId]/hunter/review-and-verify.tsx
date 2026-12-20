@@ -14,7 +14,8 @@ import { ErrorState } from '../../../../components/ui/error-state';
 import { HunterDashboardSkeleton } from '../../../../components/ui/skeleton-loaders';
 import { WorkflowDisputeModal } from '../../../../components/workflow-dispute-modal';
 import { useAttachmentUpload } from '../../../../hooks/use-attachment-upload';
-import { useSingleFlight } from '../../../../hooks/useSingleFlight';
+import { useSendWork } from '../../../../hooks/useSendWork';
+import { useWorkDraft } from '../../../../hooks/useWorkDraft';
 import { bountyRequestService } from '../../../../lib/services/bounty-request-service';
 import { bountyService } from '../../../../lib/services/bounty-service';
 import { completionService, type ProofItem } from '../../../../lib/services/completion-service';
@@ -23,18 +24,12 @@ import { disputeService } from '../../../../lib/services/dispute-service';
 import { reportError } from '../../../../lib/services/monitoring';
 import { PRIVATE_MEDIA_BUCKET, privateMediaFolder } from '../../../../lib/services/private-media';
 import { normalizeError, type AppError } from '../../../../lib/utils/app-error';
-import { presentError } from '../../../../lib/utils/present-error';
-import {
-  describeSubmissionRefusal,
-  notUploadedProofCopy,
-  partialUploadCopy,
-  proofItemsNotUploaded,
-} from '../../../../lib/utils/work-submission';
+import { partialUploadCopy, restoredWorkCopy } from '../../../../lib/utils/work-submission';
 import { getCurrentUserId } from '../../../../lib/utils/data-utils';
 import { useAppThemeContext } from '../../../../lib/themes/AppThemeContext';
 import type { AppTheme } from '../../../../lib/themes/types';
 import { withAlpha } from '../../../../lib/utils';
-import { ConsequenceList, FlowNav, FlowTitle, OtherOptions, PinnedFooter, PosterButton, ProofPhotos, WorkspaceLayout } from '../../../../components/poster';
+import { ConsequenceList, FlowNav, FlowTitle, NoteBox, OtherOptions, PinnedFooter, PosterButton, ProofPhotos, WorkspaceLayout } from '../../../../components/poster';
 import { useAuthContext } from '../../../../hooks/use-auth-context';
 import { useBountyLifecycle } from '../../../../hooks/useBountyLifecycle';
 import { useRefreshOnFocus } from '../../../../hooks/useRefreshOnFocus';
@@ -57,15 +52,29 @@ export default function HunterReviewAndVerifyScreen() {
   const insets = useSafeAreaInsets();
   const currentUserId = getCurrentUserId();
 
+  const routeBountyId = React.useMemo(() => {
+    const raw = Array.isArray(bountyId) ? bountyId[0] : bountyId;
+    return raw && String(raw).trim().length > 0 ? String(raw) : null;
+  }, [bountyId]);
+
+  // The note and photos, kept on the device until they are sent. Sending again
+  // after a requested change (M.3 → H.8) starts from the version that was sent
+  // back, the same as the chat's sheet.
+  const draft = useWorkDraft({
+    bountyId: routeBountyId,
+    hunterId: currentUserId,
+    loadSentBack: async () => {
+      const sub = routeBountyId ? await completionService.getSubmission(routeBountyId) : null;
+      if (!sub || sub.status !== 'revision_requested' || String(sub.hunter_id) !== String(currentUserId)) return null;
+      return { message: sub.message ?? '', proofItems: Array.isArray(sub.proof_items) ? sub.proof_items : [], sentAt: sub.submitted_at };
+    },
+  });
+  const { proofItems, setProofItems } = draft;
+
   const [loadedBounty, setBounty] = useState<Bounty | null>(null);
   const [request, setRequest] = useState<BountyRequest | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<AppError | null>(null);
-  const [messageText, setMessageText] = useState('');
-  const [proofItems, setProofItems] = useState<ProofItem[]>([]);
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  // The send itself runs once however many times it's tapped or confirmed.
-  const submitFlight = useSingleFlight();
   const [timeElapsed, setTimeElapsed] = useState(0); // in seconds
   const [startTime] = useState(Date.now());
   const [showDisputeModal, setShowDisputeModal] = useState(false);
@@ -75,11 +84,6 @@ export default function HunterReviewAndVerifyScreen() {
   // itself when nothing in a pick uploaded, so this screen speaks only when
   // some files made it and some didn't: one message, not one per file.
   const uploadFailuresRef = React.useRef(0);
-
-  const routeBountyId = React.useMemo(() => {
-    const raw = Array.isArray(bountyId) ? bountyId[0] : bountyId;
-    return raw && String(raw).trim().length > 0 ? String(raw) : null;
-  }, [bountyId]);
 
   // Attachment upload hook. requireRemote: a photo that only reached this
   // device's cache is a failed upload, never proof the poster can't open.
@@ -125,28 +129,6 @@ export default function HunterReviewAndVerifyScreen() {
     [loadedBounty, lifecycle.bounty]
   );
 
-  // Sending again after a requested change (M.3 → H.8): start from the
-  // submission that was sent back, the same contract the job thread's
-  // SubmitWorkSheet uses (its message and proof_items).
-  const prefilledRef = React.useRef(false);
-  useEffect(() => {
-    if (!routeBountyId || prefilledRef.current) return;
-    let active = true;
-    completionService
-      .getSubmission(routeBountyId)
-      .then((sub) => {
-        if (!active || !sub || prefilledRef.current) return;
-        if (sub.status !== 'revision_requested' || String(sub.hunter_id) !== String(currentUserId)) return;
-        prefilledRef.current = true;
-        setMessageText((current) => (current.trim() ? current : sub.message ?? ''));
-        setProofItems((current) => (current.length > 0 ? current : (Array.isArray(sub.proof_items) ? (sub.proof_items as ProofItem[]) : [])));
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [routeBountyId, currentUserId]);
-
   useEffect(() => {
     if (!routeBountyId) {
       setError(normalizeError(new Error('Invalid bounty id'), LOAD_CONTEXT));
@@ -154,7 +136,6 @@ export default function HunterReviewAndVerifyScreen() {
       return;
     }
     loadData(routeBountyId);
-    loadProofItems();
     loadActiveDispute(routeBountyId);
 
     // Start timer
@@ -234,34 +215,6 @@ export default function HunterReviewAndVerifyScreen() {
     }
   };
 
-  const loadProofItems = async () => {
-    try {
-      // If bounty includes attachments_json, parse and populate
-      const attachmentsJson = (bounty as any)?.attachments_json
-      if (attachmentsJson) {
-        let parsed: any[] = []
-        try { parsed = JSON.parse(attachmentsJson) } catch { parsed = [] }
-        const items: ProofItem[] = parsed.map((a: any) => ({
-          id: a.id || String(Date.now()),
-          type: a.mimeType?.startsWith('image/') ? 'image' : 'file',
-          name: a.name || (a.remoteUri ? a.remoteUri.split('/').pop() : 'attachment'),
-          url: a.remoteUri,
-          uri: a.uri,
-          size: a.size,
-          mimeType: a.mimeType,
-        }))
-        setProofItems(items)
-        return
-      }
-
-      // Default to empty
-      setProofItems([])
-    } catch (err) {
-      console.error('Error loading proof items:', err);
-      setProofItems([])
-    }
-  };
-
   const handleAddProof = async () => {
     uploadFailuresRef.current = 0;
     const uploaded = await pickAttachment();
@@ -283,137 +236,6 @@ export default function HunterReviewAndVerifyScreen() {
     router.replace({ pathname: '/in-progress/[bountyId]/hunter', params: { bountyId: routeBountyId } });
   };
 
-  const handleRequestReview = async () => {
-    if (submitFlight.busy) return;
-    if (hasActiveDispute) {
-      Alert.alert(
-        'Submission Locked',
-        'A dispute is currently open for this bounty. Submissions are paused until the dispute is resolved by an admin.'
-      );
-      return;
-    }
-
-    // `proofItems` is only appended to inside the upload hook's `onUploaded`
-    // callback, which fires after the file finishes uploading. Without this
-    // guard, tapping Submit right after picking a photo would submit the
-    // completion before that callback ran — the just-picked proof file
-    // would silently be left out, with no error and no indication anything
-    // was wrong.
-    if (isUploadingProof || isPickingProof) {
-      Alert.alert(
-        'Upload in Progress',
-        'Please wait for your proof file to finish uploading before submitting.'
-      );
-      return;
-    }
-
-    if (!messageText.trim()) {
-      Alert.alert(
-        'Completion Message Required',
-        'Please add a message describing your completed work.',
-        [{ text: 'OK' }]
-      );
-      return;
-    }
-
-    // Proof the poster couldn't open (only on this device, e.g. carried over
-    // from an earlier send) is never sent as if it were uploaded.
-    const notUploaded = proofItemsNotUploaded(proofItems);
-    if (notUploaded.length > 0) {
-      const copy = notUploadedProofCopy(notUploaded.length, Poster);
-      Alert.alert(copy.title, copy.message, [
-        { text: 'Keep editing', style: 'cancel' },
-        {
-          text: notUploaded.length === 1 ? 'Remove it' : 'Remove them',
-          style: 'destructive',
-          onPress: () => setProofItems((prev) => prev.filter((item) => !notUploaded.includes(item))),
-        },
-      ]);
-      return;
-    }
-
-    // Helper for pluralization
-    const proofCount = proofItems.length;
-    const proofLabel = proofCount === 1 ? '1 proof item' : `${proofCount} proof items`;
-
-    // Define the actual submission logic
-    const performSubmission: () => Promise<void> = () => submitFlight.run(async () => {
-      try {
-        setIsSubmitting(true);
-
-        // Submit completion via service
-        await completionService.submitCompletion({
-          bounty_id: String(bounty?.id),
-          hunter_id: currentUserId,
-          message: messageText.trim(),
-          proof_items: proofItems,
-        });
-
-        // Update bounty status to indicate submission pending review
-        // (In real implementation, backend should handle this)
-
-        // Straight to the waiting step (H.9), which says "Sent to {Poster}."
-        if (routeBountyId) {
-          router.replace({
-            pathname: '/in-progress/[bountyId]/hunter/payout',
-            params: { bountyId: routeBountyId, sent: 'work' },
-          });
-        }
-      } catch (err) {
-        console.error('Error requesting review:', err);
-        // Refused for a reason sending again won't fix (the job was
-        // cancelled, or isn't theirs any more): say which, and read the job
-        // again. The note and photos stay unless they leave.
-        const refusal = describeSubmissionRefusal(err);
-        if (refusal) {
-          void lifecycle.refresh();
-          Alert.alert(refusal.title, refusal.message, [
-            { text: 'OK', style: 'cancel' },
-            { text: 'See the job', onPress: openJob },
-          ]);
-          return;
-        }
-        // A retry is safe: an existing pending submission is returned, not duplicated.
-        presentError(
-          normalizeError(err, {
-            operation: 'completion.submit',
-            workflow: 'bounty',
-            kind: 'write',
-            idempotent: true,
-            userMessage: "Your work wasn't sent. Please try again.",
-            unknownOutcomeMessage: "We couldn't confirm your work was sent. Check the job before sending it again.",
-          }),
-          { screen: 'hunter/review-and-verify', onRetry: () => void performSubmission(), onCheckStatus: openJob }
-        );
-      } finally {
-        setIsSubmitting(false);
-      }
-    });
-
-    // Show different confirmation dialogs based on whether proof is attached
-    if (proofItems.length === 0) {
-      // No proof attached - show warning
-      Alert.alert(
-        'No Proof Attached',
-        'You are submitting without any proof of completion. The poster may request revisions. Are you sure you want to continue?',
-        [
-          { text: 'Cancel', style: 'cancel' },
-          { text: 'Submit Anyway', style: 'destructive', onPress: performSubmission },
-        ]
-      );
-    } else {
-      // Proof attached - show confirmation
-      Alert.alert(
-        'Confirm Submission',
-        `You have attached ${proofLabel}. Are you ready to submit your work for review?`,
-        [
-          { text: 'Cancel', style: 'cancel' },
-          { text: 'Submit', onPress: performSubmission },
-        ]
-      );
-    }
-  };
-
   const formatTime = (seconds: number): string => {
     if (seconds < 60) return `${seconds}s`;
     const minutes = Math.floor(seconds / 60);
@@ -429,6 +251,28 @@ export default function HunterReviewAndVerifyScreen() {
   const Poster = posterFirst ?? 'The poster';
   const poster = posterFirst ?? 'the poster';
   const uploading = isUploadingProof || isPickingProof;
+  const { send, sending } = useSendWork({
+    bountyId: routeBountyId,
+    hunterId: currentUserId,
+    posterFirst,
+    message: draft.message,
+    proofItems,
+    uploading,
+    reportOpen: hasActiveDispute,
+    addPhoto: () => void handleAddProof(),
+    removePhotos: (items) => setProofItems((prev) => prev.filter((item) => !items.includes(item))),
+    onSent: () => {
+      void draft.clear();
+      // Straight to the waiting step (H.9), which says "Sent to {Poster}."
+      router.replace({
+        pathname: '/in-progress/[bountyId]/hunter/payout',
+        params: { bountyId: routeBountyId!, sent: 'work' },
+      });
+    },
+    onRefused: () => void lifecycle.refresh(),
+    seeJob: openJob,
+    screen: 'hunter/review-and-verify',
+  });
   const money = bounty ? hunterMoney(bounty.amount) : null;
 
   const askRemoveProof = (item: ProofItem) => {
@@ -485,10 +329,10 @@ export default function HunterReviewAndVerifyScreen() {
         <PinnedFooter>
           <PosterButton
             label={primaryLabel}
-            loading={isSubmitting}
+            loading={sending}
             loadingLabel="Sending your work"
             disabled={hasActiveDispute || uploading}
-            onPress={handleRequestReview}
+            onPress={send}
             testID="send-work"
           />
         </PinnedFooter>
@@ -496,6 +340,9 @@ export default function HunterReviewAndVerifyScreen() {
     >
       <FlowNav label="Back to the job" onBack={goBack} />
       <FlowTitle title={`Tell ${poster} it's done`} />
+      {draft.restored ? (
+        <NoteBox tone="n" icon="history" text={restoredWorkCopy(!!draft.message.trim(), proofItems.length)} testID="work-draft-kept" />
+      ) : null}
 
       <View style={styles.focusField}>
         <Text style={styles.focusLabel}>{`Note for ${poster}`}</Text>
@@ -503,8 +350,8 @@ export default function HunterReviewAndVerifyScreen() {
           style={styles.messageTextArea}
           placeholder="What you did, and anything they should check"
           placeholderTextColor={withAlpha(theme.text, 0.4)}
-          value={messageText}
-          onChangeText={setMessageText}
+          value={draft.message}
+          onChangeText={draft.setMessage}
           multiline
           numberOfLines={4}
           maxLength={1000}
