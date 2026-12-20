@@ -12,11 +12,11 @@
 //       curl -X POST https://<project>.supabase.co/functions/v1/expire-bounties \
 //         -H "Authorization: ******"
 //
-// Authentication: this function requires the service role key (verify_jwt is
-// disabled in config.toml so the Supabase gateway won't reject the key, and
-// the function itself checks the Authorization header is present).
+// Authentication: only the service role key. verify_jwt is disabled in
+// config.toml so the gateway won't reject it, and the check is below.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { bearerMatchesSecret } from '../_shared/secret-compare.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -46,6 +46,10 @@ Deno.serve(async (req: Request) => {
   if (!supabaseUrl || !serviceRoleKey) {
     console.error('[expire-bounties] Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY');
     return jsonResponse({ error: 'Server misconfiguration' }, 500);
+  }
+
+  if (!bearerMatchesSecret(req.headers.get('Authorization'), serviceRoleKey)) {
+    return jsonResponse({ error: 'Unauthorized' }, 401);
   }
 
   const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey, {
