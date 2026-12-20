@@ -1,6 +1,7 @@
 import { DisputeSubmissionForm } from 'components/dispute-submission-form';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useAuthContext } from 'hooks/use-auth-context';
+import { useSafeBack } from 'hooks/useSafeBack';
 import { SUPPORT_PHONE, SUPPORT_RESPONSE_TIMES, createSupportTel } from 'lib/constants/support';
 import { supportContactHref } from 'lib/navigation/support';
 import { attachmentService } from 'lib/services/attachment-service';
@@ -51,6 +52,9 @@ function DisputeScreen() {
     reason?: string;
   }>();
   const router = useRouter();
+  // A link can open this with nothing under it, where a bare router.back()
+  // does nothing. This route sends each person to their own page for the job.
+  const safeBack = useSafeBack({ pathname: '/bounty/[id]', params: { id } });
   const { session } = useAuthContext();
   const userId = session?.user?.id;
   
@@ -343,7 +347,7 @@ function DisputeScreen() {
       // ignore and fallback to back
     }
 
-    router.back();
+    safeBack();
   };
 
   if (!bounty || (!dispute && !cancellation && !canOpenWorkflowDispute)) {
@@ -383,7 +387,7 @@ function DisputeScreen() {
       <KeyboardAwareScrollView className="flex-1">
         {/* Header */}
         <View className="px-4 py-6 pt-12" style={{ backgroundColor: theme.surface }}>
-          <TouchableOpacity accessibilityRole="button"
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel="Go back"
             onPress={handleGoBack}
             className="mb-4"
           >

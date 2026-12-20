@@ -8,6 +8,7 @@
 
 import { MaterialIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
+import { useRedirectIfVerified } from '../../hooks/use-redirect-if-verified';
 import { PROFILE_FALLBACK, useSafeBack } from '../../hooks/useSafeBack';
 import { useEffect, useMemo } from 'react';
 import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
@@ -44,6 +45,7 @@ export default function VerificationOnboardingExplainerScreen() {
   const insets = useSafeAreaInsets();
   const { theme } = useAppThemeContext();
   const styles = useMemo(() => makeStyles(theme), [theme]);
+  useRedirectIfVerified();
 
   useEffect(() => {
     trackTrustContentViewed('verification', consumeTrustContentSurface());

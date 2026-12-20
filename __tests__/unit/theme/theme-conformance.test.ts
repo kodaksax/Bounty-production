@@ -96,8 +96,6 @@ describe('consumer screens', () => {
     const DARK_CLASS = /\bbg-\[#(1b1e24|22262c|2a2e35)\]/i;
     // Existing uses that sit on a fixed fill or are unreachable. Don't add to this.
     const KNOWN = new Set([
-      'app/tabs/choose-people-screen.tsx',
-      'app/tabs/messenger/index.tsx',
       'components/MessageBubble.tsx',
       'components/bounty-confirmation-card.tsx',
       'components/chat-detail-screen.tsx',

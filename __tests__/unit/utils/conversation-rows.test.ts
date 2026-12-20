@@ -1,6 +1,7 @@
 import {
   buildConversationRows,
   buildVisibleConversationRows,
+  conversationJobLine,
   formatConversationTime,
 } from '../../../lib/utils/conversation-rows';
 import type { Conversation } from '../../../lib/types';
@@ -109,6 +110,55 @@ describe('buildVisibleConversationRows', () => {
     expect(rows[0]).toMatchObject({ lastMessage: 'newer', backingConversationIds: ['b1', 'b2'] });
     // The empty conversation still belongs to a's row so read/delete reach it.
     expect(rows[1].backingConversationIds).toEqual(['a-empty', 'a-old']);
+  });
+});
+
+describe('which job a chat is about (#1201)', () => {
+  const fence = { bountyId: 'b1', jobTitle: 'Fix the garden fence' };
+  const couch = { bountyId: 'b2', jobTitle: 'Move a couch' };
+
+  it('names the job of the message shown, and how many others there are', () => {
+    const [row] = buildConversationRows(
+      [
+        conv({ id: 'old', lastMessage: 'Thanks', updatedAt: '2026-09-01T10:00:00Z', ...couch }),
+        conv({ id: 'now', lastMessage: 'On my way', updatedAt: '2026-09-10T10:00:00Z', ...fence }),
+      ],
+      me
+    );
+    expect(conversationJobLine(row)).toBe('Fix the garden fence and 1 more job');
+  });
+
+  it('an empty newer chat does not put its job on an older message', () => {
+    const [row] = buildConversationRows(
+      [
+        conv({ id: 'empty', updatedAt: '2026-09-27T10:00:00Z', ...couch }),
+        conv({ id: 'said', lastMessage: 'See you then', updatedAt: '2026-09-10T10:00:00Z', ...fence }),
+      ],
+      me
+    );
+    expect(row.jobTitle).toBe('Fix the garden fence');
+  });
+
+  it('a message about no job says none, rather than borrowing one', () => {
+    const [row] = buildConversationRows(
+      [
+        conv({ id: 'dm', lastMessage: 'Hello!', updatedAt: '2026-09-10T10:00:00Z' }),
+        conv({ id: 'job', lastMessage: 'Done', updatedAt: '2026-09-01T10:00:00Z', ...fence }),
+      ],
+      me
+    );
+    expect(conversationJobLine(row)).toBeNull();
+  });
+
+  it('two chats about one job are one job', () => {
+    const [row] = buildConversationRows(
+      [
+        conv({ id: 'a', lastMessage: 'x', updatedAt: '2026-09-10T10:00:00Z', ...fence }),
+        conv({ id: 'b', lastMessage: 'y', updatedAt: '2026-09-01T10:00:00Z', ...fence }),
+      ],
+      me
+    );
+    expect(conversationJobLine(row)).toBe('Fix the garden fence');
   });
 });
 

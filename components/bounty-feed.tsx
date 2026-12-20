@@ -20,6 +20,7 @@ import {
     SearchBarRow,
 } from 'components/ui/search-bar-row';
 import { EmptyState } from 'components/ui/empty-state';
+import { NearbyAlertsNote } from 'components/nearby-alerts-note';
 import { FilterChip, type FilterChipIconName } from 'components/ui/filter-chip';
 import { FilterChipSelect, type FilterChipOption } from 'components/ui/filter-chip-select';
 import { PostingsListSkeleton } from 'components/ui/skeleton-loaders';
@@ -1987,6 +1988,7 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
 
   const ItemSeparator = useCallback(() => null, []);
 
+  const alertsUserId = validUserId ?? null;
   const EmptyListComponent = useCallback(() => {
     if (isLoadingBounties || !applicationsLoaded) {
       return (
@@ -2036,6 +2038,7 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
           >
             <Text style={{ color: theme.text, fontWeight: '700' }}>Show any distance</Text>
           </TouchableOpacity>
+          <NearbyAlertsNote userId={alertsUserId} />
         </View>
       );
     }
@@ -2079,16 +2082,19 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
       );
     }
     return (
-      <EmptyState
-        icon="search-off"
-        title="No bounties yet"
-        description="Be the first to post one near you."
-        actionLabel="Post a bounty"
-        // Switch to the Post tab rather than pushing the composer as its own
-        // route: that route mounts CreateBountyFlow with no onCancel/onComplete,
-        // so neither exiting nor finishing after publish could leave it.
-        onAction={() => setActiveScreen('postings')}
-      />
+      <View style={{ width: '100%' }}>
+        <EmptyState
+          icon="search-off"
+          title="No bounties yet"
+          description="Be the first to post one near you."
+          actionLabel="Post a bounty"
+          // Switch to the Post tab rather than pushing the composer as its own
+          // route: that route mounts CreateBountyFlow with no onCancel/onComplete,
+          // so neither exiting nor finishing after publish could leave it.
+          onAction={() => setActiveScreen('postings')}
+        />
+        <NearbyAlertsNote userId={alertsUserId} />
+      </View>
     );
   }, [
     isLoadingBounties,
@@ -2104,6 +2110,7 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
     pickDistance,
     theme,
     setActiveScreen,
+    alertsUserId,
   ]);
 
   const ListFooterComponent = useCallback(

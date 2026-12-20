@@ -1,10 +1,12 @@
 /**
  * Every job, both sides, one tap away (design S.1).
  *
- * Group headings appear only when the account has jobs on both sides, so a
- * poster-only account sees the same flat list as before. Offers collapse into
- * one "Your offers" row; finished jobs sit in a closed group at the end. Each
- * row's ⋯ opens that job's manage actions in place — no second sheet.
+ * The job on the page behind comes first, in green, wherever it would
+ * otherwise sit: a finished one was buried in the closed group at the end
+ * (#1148). Side headings appear only when the account has jobs on both sides.
+ * Offers collapse into one "Your offers" row; finished jobs sit in a closed
+ * group at the end. Each row's ⋯ opens that job's manage actions in place, and
+ * the sheet stays open after one, so several jobs can be tidied up in a row.
  */
 import { MaterialIcons } from '@expo/vector-icons'
 import * as React from 'react'
@@ -33,6 +35,8 @@ export interface JobSwitcherSheetProps {
   onOpenOffers: () => void
   onPostJob: () => void
   onManageAction: (action: ManageAction, job: MyJob) => void
+  /** A confirmation about one of the jobs, drawn over the list. */
+  overlay?: React.ReactNode
 }
 
 export function JobSwitcherSheet({
@@ -47,6 +51,7 @@ export function JobSwitcherSheet({
   onOpenOffers,
   onPostJob,
   onManageAction,
+  overlay,
 }: JobSwitcherSheetProps) {
   const { theme } = useAppThemeContext()
   const s = useMemo(() => makeStyles(theme), [theme])
@@ -54,10 +59,12 @@ export function JobSwitcherSheet({
   const [menuKey, setMenuKey] = useState<string | null>(null)
   const [finishedOpen, setFinishedOpen] = useState(false)
 
-  const live = jobs.filter((j) => !j.finished)
+  const viewing = jobs.find((j) => j.key === showingKey) ?? null
+  const others = jobs.filter((j) => j !== viewing)
+  const live = others.filter((j) => !j.finished)
   const posted = live.filter((j) => j.side === 'posted')
   const doing = live.filter((j) => j.side === 'doing')
-  const finished = jobs.filter((j) => j.finished)
+  const finished = others.filter((j) => j.finished)
 
   const renderRow = (job: MyJob) => {
     const showing = job.key === showingKey
@@ -73,7 +80,7 @@ export function JobSwitcherSheet({
             onLongPress={actions.length > 0 ? () => setMenuKey(job.key) : undefined}
             accessibilityRole="button"
             accessibilityState={{ selected: showing }}
-            accessibilityLabel={`${job.title}. ${job.status.text}${newPeople > 0 ? `, ${newPeople} new` : ''}${job.needsYou ? '. Needs you' : ''}${showing ? '. Showing' : ''}`}
+            accessibilityLabel={`${job.title}. ${job.status.text}${newPeople > 0 ? `, ${newPeople} new` : ''}${job.needsYou ? '. Needs you' : ''}${showing ? '. Currently viewing' : ''}`}
           >
             <JobThumb coverUri={job.coverUri} icon={job.icon} size={50} />
             <View style={{ flex: 1 }}>
@@ -95,7 +102,7 @@ export function JobSwitcherSheet({
             {showing ? (
               <View style={s.showing}>
                 <MaterialIcons name="check" size={16} color={theme.primaryLight} />
-                <Text style={s.showingText}>Showing</Text>
+                <Text style={s.showingText}>Viewing</Text>
               </View>
             ) : (
               <MaterialIcons name="chevron-right" size={22} color={theme.textSecondary} />
@@ -132,9 +139,13 @@ export function JobSwitcherSheet({
 
   return (
     <MyJobsSheet visible={visible} title="Your jobs" onClose={onClose} testID="job-switcher-sheet">
-      {live.length > 0 ? (
-        <Text style={s.hint}>Showing the job that needs you most. Pick another to see it instead.</Text>
+      {viewing ? (
+        <>
+          <SheetSectionLabel>Currently viewing</SheetSectionLabel>
+          {renderRow(viewing)}
+        </>
       ) : null}
+      {others.length > 0 ? <Text style={s.hint}>Pick another to see it instead.</Text> : null}
 
       {showGroups && posted.length > 0 ? <SheetSectionLabel>Jobs you posted</SheetSectionLabel> : null}
       {posted.map(renderRow)}
@@ -175,6 +186,7 @@ export function JobSwitcherSheet({
       ) : null}
 
       <PosterButton kind="secondary" icon="add" label="Post another job" onPress={onPostJob} testID="switcher-post-job" />
+      {overlay}
     </MyJobsSheet>
   )
 }

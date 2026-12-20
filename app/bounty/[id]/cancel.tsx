@@ -1,47 +1,54 @@
+/**
+ * "I can't do this job any more": the hired helper asks to be let off.
+ *
+ * Only the helper can send this. Approving it returns the poster's money in
+ * full. A poster whose job nobody has taken just takes it down; once a helper
+ * is on it, the poster's way out is a report, which can settle the money either
+ * way. Anyone else who lands here (a stale link, an older build) is shown the
+ * page that fits.
+ *
+ * Words: lib/utils/cancel-request-copy.ts.
+ */
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useAuthContext } from 'hooks/use-auth-context';
+import { useSafeBack } from 'hooks/useSafeBack';
+import { useSingleFlightCallback } from 'hooks/useSingleFlight';
 import { createSupportTel } from 'lib/constants/support';
+import { firstName, formatJobAmount } from 'lib/my-jobs/format';
+import type { IconName } from 'lib/my-jobs/types';
+import { bountyAppTabPath } from 'lib/navigation/bounty-app-tab';
 import { supportContactHref } from 'lib/navigation/support';
-import { getBottomNavContentGap, getBottomNavOccludedHeight } from 'lib/constants/navigation';
 import { bountyService } from 'lib/services/bounty-service';
-import type { CancellationReasonCategory } from 'lib/services/cancellation-service';
 import { cancellationService } from 'lib/services/cancellation-service';
 import type { Bounty } from 'lib/services/database.types';
 import { useAppThemeContext } from 'lib/themes/AppThemeContext';
-import type { AppTheme } from 'lib/themes/types';
-import { AlertCircle, ArrowLeft, HelpCircle, Mail, MessageCircle, Phone } from 'lucide-react-native';
-import { useEffect, useMemo, useState } from 'react';
+import { FOCUS, type PosterPalette } from 'lib/themes/poster-palette';
 import {
-  ActivityIndicator,
-  Alert,
-  Linking,
-  StyleSheet,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  useWindowDimensions,
-  View,
-} from 'react-native';
-import { ScreenLoader } from '../../../components/ui/screen-loader';
+  cancelReasons,
+  cancelReasonToSend,
+  cancelRequestCopy,
+  type CancelReasonKey,
+} from 'lib/utils/cancel-request-copy';
+import { usableName } from 'lib/utils/placeholder-name';
+import { useEffect, useMemo, useState } from 'react';
+import { Alert, Linking, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import {
+  EmptyHero,
+  FlowNav,
+  FlowTitle,
+  NoteBox,
+  OtherOptions,
+  PinnedFooter,
+  PosterButton,
+  WorkspaceLayout,
+} from '../../../components/poster';
+import { withReplayMask } from '../../../components/replay-mask';
 import { ErrorState } from '../../../components/ui/error-state';
+import { ScreenLoader } from '../../../components/ui/screen-loader';
 import type { AppError } from '../../../lib/utils/app-error';
 import { normalizeReadError } from '../../../lib/utils/read-error';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { KeyboardAwareScrollView } from '../../../components/ui/keyboard-avoiding';
-import { withReplayMask } from '../../../components/replay-mask';
-import { useSingleFlightCallback } from 'hooks/useSingleFlight';
 
-const CANCELLATION_REASON_OPTIONS: { label: string; value: CancellationReasonCategory }[] = [
-  { label: 'Changed my mind', value: 'changed_mind' },
-  { label: 'Posted by mistake', value: 'posted_by_mistake' },
-  { label: 'No longer needed', value: 'no_longer_needed' },
-  { label: 'Timeline issue', value: 'timeline_issue' },
-  { label: 'Communication issue', value: 'communication_issue' },
-  { label: 'Other', value: 'other' },
-];
-
-/** Text on the brand-green CTA / on the blue support buttons, in both themes. */
-const ON_ACCENT_TEXT = '#ffffff';
+const MAX_NOTE = 500;
 
 function CancellationRequestScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -49,38 +56,36 @@ function CancellationRequestScreen() {
   const { session } = useAuthContext();
   const userId = session?.user?.id;
   const { theme } = useAppThemeContext();
-  const insets = useSafeAreaInsets();
-  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
-  const s = useMemo(() => makeStyles(theme), [theme]);
-
-  // The floating BottomNav overlays this route, so the scroll tail has to clear
-  // the bar plus the crosshair that overhangs it — derived from the live
-  // viewport, same as the wallet/funding screens.
-  const bottomClearance =
-    getBottomNavOccludedHeight(insets.bottom, windowWidth) + getBottomNavContentGap(windowHeight);
+  const p = theme.poster;
+  const s = useMemo(() => makeStyles(p), [p]);
 
   const [bounty, setBounty] = useState<Bounty | null>(null);
   const [loading, setLoading] = useState(true);
   // A read that failed: shown as "couldn't load" with Try again, never as
-  // "Bounty not found".
+  // "not found".
   const [loadError, setLoadError] = useState<AppError | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [reason, setReason] = useState('');
-  const [reasonCategory, setReasonCategory] = useState<CancellationReasonCategory>('other');
+  const [reasonKey, setReasonKey] = useState<CancelReasonKey | null>(null);
+  const [note, setNote] = useState('');
+  /** Set once the server has answered: the poster was asked, or the job ended on the spot. */
+  const [sent, setSent] = useState<'asked' | 'ended' | null>(null);
 
-  /**
-   * A cancellation request is the HUNTER's exit from work they've taken on and
-   * can't finish — it asks the poster (or support) for release, and approving
-   * it returns the poster's escrow in full.
-   *
-   * It is deliberately not available to posters. A poster whose bounty nobody
-   * has accepted deletes it outright and is refunded on the spot; once a hunter
-   * is on the clock, the poster's route is a dispute, which is the flow that
-   * can settle escrow in either direction. Letting a poster file a request
-   * here made them both requester and beneficiary of a flow whose whole point
-   * is the other party's consent.
-   */
   const isAcceptedHunter = !!bounty && !!userId && bounty.accepted_by === userId;
+  const isPoster = !!bounty && !!userId && [bounty.poster_id, bounty.user_id].includes(userId);
+
+  // A link can open this with nothing under it, where a bare router.back()
+  // does nothing. This route sends each person to their own page for the job.
+  const goBack = useSafeBack({ pathname: '/bounty/[id]', params: { id } });
+
+  const poster = firstName(usableName(bounty?.username)) ?? 'the poster';
+  const copy = cancelRequestCopy({
+    poster,
+    amount: formatJobAmount(bounty?.amount),
+    isForHonor: !!bounty?.is_for_honor,
+  });
+  const reasons = cancelReasons(poster);
+  const reason = reasons.find((r) => r.key === reasonKey) ?? null;
+  const toSend = cancelReasonToSend(reason, note);
 
   useEffect(() => {
     loadBounty();
@@ -102,72 +107,47 @@ function CancellationRequestScreen() {
     }
   };
 
-  // Single-flight: a double tap files one cancellation request, not two.
-  const handleSubmitCancellation = useSingleFlightCallback(async () => {
-    if (!reason.trim()) {
-      Alert.alert("Something went wrong", 'Please provide a reason for cancellation');
-      return;
-    }
-
-    if (!userId || !bounty) {
-      Alert.alert("Couldn't submit cancellation request", "Please try again.");
-      return;
-    }
-
+  // Single-flight: a double tap files one request, not two.
+  const submit = useSingleFlightCallback(async () => {
+    if (!reason || !toSend || !userId || !bounty) return;
+    setSubmitting(true);
     try {
-      setSubmitting(true);
-
-      // The server decides the rest: it re-checks that this user really is the
-      // accepted hunter, flips the bounty status (which the hunter cannot do
-      // through RLS), and files the request at a full refund.
-      const result = await cancellationService.createCancellationRequest(
-        id,
-        userId,
-        reason,
-        reasonCategory
-      );
-
+      // The server decides the rest: that this really is the hired helper, and
+      // whether the job ends now (for honor, with no money held) or waits for
+      // the poster.
+      const result = await cancellationService.createCancellationRequest(id, userId, toSend, reason.key);
       if (result) {
-        // request_bounty_cancellation already settles a for-honor bounty
-        // server-side (status -> cancelled, request auto-accepted; no money is
-        // held). This screen used to follow up with bountyService.delete() —
-        // the HUNTER deleting the POSTER's listing — which RLS always refused
-        // (delete is poster-only), then told the hunter it was "removed from
-        // your postings". The poster keeps their listing and can repost it.
-        const isForHonorAutoCancel = result.status === 'accepted' || !!bounty.is_for_honor;
-
-        Alert.alert(
-          isForHonorAutoCancel ? 'Bounty cancelled' : 'Request sent',
-          isForHonorAutoCancel
-            ? "You've been released from this bounty and it's now cancelled. No money was held, so there's nothing to refund."
-            : `Your request is waiting for the poster to approve it. If they do, the full $${Number(bounty.amount).toFixed(2)} goes back to them. Message them to let them know.`,
-          [
-            {
-              text: 'OK',
-              onPress: () => router.back(),
-            },
-          ]
-        );
-      } else {
-        Alert.alert("Couldn't submit cancellation request", "Please try again.");
+        setSent(result.status === 'accepted' ? 'ended' : 'asked');
+        return;
       }
+      // No answer doesn't mean it didn't arrive. Look before saying so.
+      const now = await bountyService.getById(id, { throwOnError: true });
+      if (now?.status === 'cancellation_requested' || now?.status === 'cancelled') {
+        setBounty(now);
+        setSent(now.status === 'cancelled' ? 'ended' : 'asked');
+        return;
+      }
+      Alert.alert(copy.failedTitle, copy.failedText);
     } catch (error) {
       console.error('Error submitting cancellation:', error);
-      Alert.alert("Something went wrong", 'An unexpected error occurred');
+      Alert.alert(copy.unknownTitle, copy.unknownText);
     } finally {
       setSubmitting(false);
     }
   });
 
+  const openThread = () =>
+    router.push({ pathname: '/tabs/bounty-thread/[bountyId]', params: { bountyId: id, role: 'hunter' } } as never);
+
   // The support chat with this job attached, instead of handing off to a mail
   // app; Back returns here. The chat falls back to the email form itself.
-  const handleContactSupport = () => {
-    router.push(supportContactHref({ entry: 'cancel', bountyId: bounty?.id != null ? String(bounty.id) : id ?? null, bountyTitle: bounty?.title ?? null }) as never);
-  };
+  const contactSupport = () =>
+    router.push(supportContactHref({ entry: 'cancel', bountyId: id ?? null, bountyTitle: bounty?.title ?? null }) as never);
 
-  const handleCallSupport = () => {
-    Linking.openURL(createSupportTel());
-  };
+  const supportOptions = [
+    { key: 'support', label: 'Message Bounty support', icon: 'support-agent' as IconName, onPress: contactSupport },
+    { key: 'call', label: 'Call Bounty support', icon: 'phone' as IconName, onPress: () => void Linking.openURL(createSupportTel()) },
+  ];
 
   if (loading) {
     return <ScreenLoader />;
@@ -175,516 +155,238 @@ function CancellationRequestScreen() {
 
   if (!bounty && loadError) {
     return (
-      <View style={[s.screen, s.centered, s.centeredPad]}>
+      <View style={s.centered}>
         <ErrorState
           error={loadError}
           title="We couldn't load this bounty"
           onRetry={() => void loadBounty()}
           secondaryActionLabel="Go back"
-          onSecondaryAction={() => router.back()}
+          onSecondaryAction={goBack}
         />
       </View>
     );
   }
 
+  /** A page with one thing to say and one thing to do. */
+  const panel = (args: {
+    icon: IconName;
+    title: string;
+    text: string;
+    primary?: { label: string; onPress: () => void; icon?: IconName };
+    secondary?: { label: string; onPress: () => void };
+    testID: string;
+  }) => (
+    <WorkspaceLayout
+      testID={args.testID}
+      footer={
+        <PinnedFooter>
+          {args.primary ? (
+            <PosterButton label={args.primary.label} icon={args.primary.icon} onPress={args.primary.onPress} testID="panel-primary" />
+          ) : null}
+          <PosterButton
+            kind={args.primary ? 'text' : 'primary'}
+            label={args.secondary?.label ?? 'Go back'}
+            onPress={args.secondary?.onPress ?? goBack}
+            testID="panel-secondary"
+          />
+        </PinnedFooter>
+      }
+    >
+      <FlowNav label="Back" onBack={goBack} />
+      <EmptyHero icon={args.icon} title={args.title} body={args.text} />
+      <OtherOptions label="More" items={supportOptions} />
+    </WorkspaceLayout>
+  );
+
   if (!bounty) {
-    return (
-      <View style={[s.screen, s.centered, s.centeredPad]}>
-        <AlertCircle size={48} color={theme.error} />
-        <Text style={s.stateTitle}>Bounty not found</Text>
-        <TouchableOpacity accessibilityRole="button" onPress={() => router.back()} style={[s.primaryButton, s.stateButton]}>
-          <Text style={s.primaryButtonText}>Go back</Text>
-        </TouchableOpacity>
-      </View>
-    );
+    return panel({
+      icon: 'search-off',
+      title: "We can't find this bounty",
+      text: 'It may have been taken down.',
+      testID: 'cancel-not-found',
+    });
   }
 
-  // Edge case: Bounty already completed - cannot cancel
-  if (bounty.status === 'completed') {
-    return (
-      <View style={[s.screen, s.centered, s.centeredPad]}>
-        <AlertCircle size={48} color={theme.warning} />
-        <Text style={s.stateTitle}>Can’t cancel this bounty</Text>
-        <Text style={s.stateBody}>
-          This bounty has already been completed. If you have an issue, please contact support for
-          dispute resolution.
-        </Text>
-        <View style={s.stateActions}>
-          <TouchableOpacity accessibilityRole="button" onPress={handleContactSupport} style={[s.primaryButton, s.rowButton]}>
-            <Mail size={18} color={ON_ACCENT_TEXT} />
-            <Text style={[s.primaryButtonText, s.rowButtonText]}>Email support</Text>
-          </TouchableOpacity>
-          <TouchableOpacity accessibilityRole="button" onPress={handleCallSupport} style={[s.primaryButton, s.rowButton]}>
-            <Phone size={18} color={ON_ACCENT_TEXT} />
-            <Text style={[s.primaryButtonText, s.rowButtonText]}>Call support</Text>
-          </TouchableOpacity>
-          <TouchableOpacity accessibilityRole="button" onPress={() => router.back()} style={s.linkButton}>
-            <Text style={s.linkButtonText}>Go back</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
-    );
+  if (sent === 'ended') {
+    return panel({
+      icon: 'check',
+      title: copy.endedTitle,
+      text: copy.endedText,
+      primary: { label: copy.message, icon: 'chat-bubble-outline', onPress: openThread },
+      secondary: {
+        label: 'Back to My jobs',
+        onPress: () => router.replace(bountyAppTabPath('messages', 'inProgress') as never),
+      },
+      testID: 'cancel-ended',
+    });
   }
 
-  // Edge case: Bounty already cancelled
+  if (isAcceptedHunter && (sent === 'asked' || bounty.status === 'cancellation_requested')) {
+    return panel({
+      icon: 'hourglass-empty',
+      title: sent === 'asked' ? copy.sentTitle : copy.waitingTitle,
+      text: copy.waitingText,
+      primary: { label: copy.message, icon: 'chat-bubble-outline', onPress: openThread },
+      secondary: { label: 'Back to the bounty', onPress: goBack },
+      testID: 'cancel-waiting',
+    });
+  }
+
+  // The request is the poster's to answer, not theirs to wait for.
+  if (isPoster && bounty.status === 'cancellation_requested') {
+    return panel({
+      icon: 'event-busy',
+      title: 'Your hunter asked to cancel',
+      text: 'The bounty goes on until you answer.',
+      primary: {
+        label: 'Answer the request',
+        onPress: () => router.replace({ pathname: '/bounty/[id]/cancellation-response', params: { id } } as never),
+      },
+      testID: 'cancel-answer',
+    });
+  }
+
   if (bounty.status === 'cancelled') {
-    return (
-      <View style={[s.screen, s.centered, s.centeredPad]}>
-        <AlertCircle size={48} color={theme.textSecondary} />
-        <Text style={s.stateTitle}>Already cancelled</Text>
-        <Text style={s.stateBody}>This bounty has already been cancelled.</Text>
-        <TouchableOpacity accessibilityRole="button" onPress={() => router.back()} style={[s.primaryButton, s.stateButton]}>
-          <Text style={s.primaryButtonText}>Go back</Text>
-        </TouchableOpacity>
-      </View>
-    );
+    return panel({
+      icon: 'event-busy',
+      title: 'This bounty was already cancelled',
+      text: 'There is nothing left to do here.',
+      testID: 'cancel-already',
+    });
   }
 
-  // Edge case: Bounty already has pending cancellation request
-  if (bounty.status === 'cancellation_requested') {
-    return (
-      <View style={[s.screen, s.centered, s.centeredPad]}>
-        <AlertCircle size={48} color={theme.warning} />
-        <Text style={s.stateTitle}>Cancellation pending</Text>
-        <Text style={s.stateBody}>
-          A cancellation request is already pending for this bounty. Please wait for the other party
-          to respond.
-        </Text>
-        <View style={s.stateActions}>
-          <TouchableOpacity accessibilityRole="button" onPress={handleContactSupport} style={[s.primaryButton, s.rowButton]}>
-            <HelpCircle size={18} color={ON_ACCENT_TEXT} />
-            <Text style={[s.primaryButtonText, s.rowButtonText]}>Contact support</Text>
-          </TouchableOpacity>
-          <TouchableOpacity accessibilityRole="button" onPress={() => router.back()} style={s.linkButton}>
-            <Text style={s.linkButtonText}>Go back</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
-    );
+  if (bounty.status === 'completed' || bounty.status === 'archived') {
+    return panel({
+      icon: 'task-alt',
+      title: 'This bounty is already finished',
+      text: "It can't be cancelled now. If something went wrong, tell Bounty.",
+      primary: { label: 'Message Bounty support', icon: 'support-agent', onPress: contactSupport },
+      testID: 'cancel-finished',
+    });
   }
 
-  // Only the hunter working the bounty can ask to cancel it. Posters land here
-  // from a stale link or an older build; send them to the flow that actually
-  // fits rather than filing a request the settlement path doesn't expect.
   if (!isAcceptedHunter) {
-    return (
-      <View style={[s.screen, s.centered, s.centeredPad]}>
-        <AlertCircle size={48} color={theme.warning} />
-        <Text style={s.stateTitle}>Report a problem instead</Text>
-        <Text style={s.stateBody}>
-          Once a hunter is working on your bounty, you can&apos;t cancel it yourself. If the hunter has
-          gone quiet or the work isn&apos;t right, report it. Bounty support follows up with both of you
-          and decides what happens to the escrow.
-        </Text>
-        <View style={s.stateActions}>
-          <TouchableOpacity accessibilityRole="button"
-            onPress={() =>
-              router.replace({ pathname: '/bounty/[id]/dispute', params: { id: String(id) } } as never)
-            }
-            style={[s.primaryButton, s.rowButton]}
-          >
-            <AlertCircle size={18} color={ON_ACCENT_TEXT} />
-            <Text style={[s.primaryButtonText, s.rowButtonText]}>Report a problem</Text>
-          </TouchableOpacity>
-          <TouchableOpacity accessibilityRole="button" onPress={handleContactSupport} style={s.linkButton}>
-            <Text style={s.linkButtonText}>Contact support</Text>
-          </TouchableOpacity>
-          <TouchableOpacity accessibilityRole="button" onPress={() => router.back()} style={s.linkButton}>
-            <Text style={s.linkButtonText}>Go back</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
-    );
+    return panel({
+      icon: 'report-problem',
+      title: 'Report a problem instead',
+      text: "Once a hunter is on your bounty, you can't cancel it yourself. If they've gone quiet or the work isn't right, tell us. Bounty hears from both of you and decides where the money goes.",
+      primary: {
+        label: 'Report a problem',
+        onPress: () => router.replace({ pathname: '/bounty/[id]/dispute', params: { id: String(id) } } as never),
+      },
+      testID: 'cancel-not-yours',
+    });
   }
-
-  const submitDisabled = submitting || !reason.trim();
 
   return (
-    <View style={s.screen}>
-      <KeyboardAwareScrollView
-        style={s.scroll}
-        contentContainerStyle={{ paddingBottom: bottomClearance }}
-        showsVerticalScrollIndicator={false}
-      >
-        {/* Header */}
-        <View style={[s.header, { paddingTop: insets.top + 16 }]}>
-          <TouchableOpacity accessibilityRole="button" onPress={() => router.back()} style={s.backButton}>
-            <ArrowLeft size={24} color={theme.text} />
-          </TouchableOpacity>
-          <Text style={s.headerTitle}>Request cancellation</Text>
-          <Text style={s.headerSubtitle}>{bounty.title}</Text>
+    <WorkspaceLayout
+      testID="cancel-request"
+      footer={
+        <PinnedFooter>
+          <PosterButton
+            label={copy.send}
+            loading={submitting}
+            loadingLabel={copy.sending}
+            disabled={!toSend}
+            onPress={() => void submit()}
+            testID="cancel-send"
+          />
+          <PosterButton kind="text" label={copy.keep} onPress={goBack} disabled={submitting} testID="cancel-keep" />
+        </PinnedFooter>
+      }
+    >
+      <FlowNav label="Back to the bounty" onBack={goBack} />
+      <FlowTitle title={copy.title} meta={bounty.title} />
+      <NoteBox tone="w" icon="info-outline" text={copy.whatHappens} testID="cancel-what-happens" />
+
+      <View style={s.group} accessibilityRole="radiogroup">
+        <Text style={s.label}>{copy.why}</Text>
+        {reasons.map((option) => {
+          const selected = option.key === reasonKey;
+          return (
+            <TouchableOpacity
+              key={option.key}
+              onPress={() => setReasonKey(option.key)}
+              disabled={submitting}
+              accessibilityRole="radio"
+              accessibilityLabel={option.label}
+              accessibilityState={{ checked: selected }}
+              style={[s.option, selected && s.optionOn]}
+              testID={`cancel-reason-${option.key}`}
+            >
+              <View style={[s.dot, selected && s.dotOn]}>{selected ? <View style={s.dotFill} /> : null}</View>
+              <Text style={s.optionText}>{option.label}</Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+
+      {reasonKey === 'safety_concern' ? (
+        <View style={s.group}>
+          <NoteBox tone="e" icon="health-and-safety" title={copy.safetyTitle} text={copy.safetyText} testID="cancel-safety" />
+          <PosterButton kind="quiet" icon="support-agent" label={copy.safetyButton} onPress={contactSupport} testID="cancel-tell-bounty" />
         </View>
+      ) : null}
 
-        {/* Content */}
-        <View style={s.content}>
-          {/* Info Box */}
-          <View style={[s.calloutBox, s.warningBox]}>
-            <AlertCircle size={20} color={theme.warning} />
-            <View style={s.calloutBody}>
-              <Text style={[s.calloutTitle, s.warningText]}>Cancellation policy</Text>
-              <Text style={[s.calloutText, s.warningText]}>
-                {bounty.is_for_honor
-                  ? 'For honor bounties are automatically cancelled after submission. We still collect your reason to improve matching and quality metrics.'
-                  : `You're asking to step off this bounty. If the poster or support approves, the full $${Number(
-                      bounty.amount
-                    ).toFixed(2)} returns to their wallet and you won't be paid for it. They can also decline, or raise a dispute.`}
-              </Text>
-            </View>
-          </View>
+      <View style={s.group}>
+        <Text style={s.label}>{reasonKey === 'other' ? copy.note : `${copy.note} (optional)`}</Text>
+        <TextInput
+          value={note}
+          onChangeText={setNote}
+          placeholder={copy.noteHint}
+          placeholderTextColor={p.ink2}
+          multiline
+          maxLength={MAX_NOTE}
+          editable={!submitting}
+          textAlignVertical="top"
+          accessibilityLabel={copy.note}
+          accessibilityHint={copy.noteHint}
+          style={s.input}
+          testID="cancel-note"
+        />
+      </View>
 
-          {/* Bounty Details */}
-          <View style={s.detailsCard}>
-            <Text style={s.detailLabel}>Bounty amount</Text>
-            <Text style={s.detailAmount}>${bounty.amount.toFixed(2)}</Text>
-            <Text style={s.detailLabel}>Status</Text>
-            <Text style={s.detailValue}>{bounty.status.replace('_', ' ')}</Text>
-          </View>
-
-          {/* Reason Input */}
-          <View style={s.section}>
-            <Text style={s.sectionTitle}>Why are you cancelling? *</Text>
-            <View style={s.chipRow}>
-              {CANCELLATION_REASON_OPTIONS.map(option => {
-                const selected = reasonCategory === option.value;
-                return (
-                  <TouchableOpacity
-                    key={option.value}
-                    onPress={() => setReasonCategory(option.value)}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected }}
-                    style={[s.chip, selected ? s.chipSelected : s.chipUnselected]}
-                  >
-                    <Text style={[s.chipText, selected ? s.chipTextSelected : s.chipTextUnselected]}>
-                      {option.label}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-            <Text style={s.helperText}>
-              Please explain why you want to cancel this bounty. This will be shared with the other
-              party.
-            </Text>
-            <TextInput
-              value={reason}
-              onChangeText={setReason}
-              placeholder="Enter your reason..."
-              placeholderTextColor={theme.textDisabled}
-              multiline
-              numberOfLines={6}
-              textAlignVertical="top"
-              style={s.textInput}
-            />
-          </View>
-
-          {/* Submit Button */}
-          <TouchableOpacity
-            onPress={handleSubmitCancellation}
-            disabled={submitDisabled}
-            accessibilityRole="button"
-            accessibilityState={{ disabled: submitDisabled, busy: submitting }}
-            style={[s.submitButton, submitDisabled && s.submitButtonDisabled]}
-          >
-            {submitting ? (
-              <ActivityIndicator color={ON_ACCENT_TEXT} />
-            ) : (
-              <Text style={[s.submitButtonText, submitDisabled && s.submitButtonTextDisabled]}>
-                {bounty.is_for_honor ? 'Cancel For Honor Bounty' : 'Submit Cancellation Request'}
-              </Text>
-            )}
-          </TouchableOpacity>
-
-          {/* Support Contact Section */}
-          <View style={[s.calloutBox, s.infoBox]}>
-            <HelpCircle size={20} color={theme.info} />
-            <View style={s.calloutBody}>
-              <Text style={[s.calloutTitle, s.infoText]}>Need help?</Text>
-              <Text style={[s.calloutText, s.infoText, s.calloutTextSpaced]}>
-                If you have questions about the cancellation process or need assistance with a
-                dispute, our support team is here to help.
-              </Text>
-              <View style={s.supportRow}>
-                <TouchableOpacity accessibilityRole="button" onPress={handleContactSupport} style={s.supportButton}>
-                  <MessageCircle size={14} color={ON_ACCENT_TEXT} />
-                  <Text style={s.supportButtonText}>Message</Text>
-                </TouchableOpacity>
-                <TouchableOpacity accessibilityRole="button" onPress={handleCallSupport} style={s.supportButton}>
-                  <Phone size={14} color={ON_ACCENT_TEXT} />
-                  <Text style={s.supportButtonText}>Call</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-          </View>
-
-          <TouchableOpacity accessibilityRole="button" onPress={() => router.back()} disabled={submitting} style={s.linkButton}>
-            <Text style={s.linkButtonText}>Cancel</Text>
-          </TouchableOpacity>
-        </View>
-      </KeyboardAwareScrollView>
-    </View>
+      <OtherOptions
+        label="More"
+        items={[{ key: 'message', label: copy.message, icon: 'chat-bubble-outline', onPress: openThread }, ...supportOptions]}
+      />
+    </WorkspaceLayout>
   );
 }
 
-/**
- * Every color comes from the active AppTheme — the screen was previously
- * hardcoded to the dark palette (#1B1E24 page, white text) with two stray
- * light-mode callouts (amber-50 / blue-50), so it read as a dark screen in
- * light mode and had unreadable amber-900-on-cream / gray-700-on-#2A2E35 text
- * in dark mode. Callout tints are the semantic color at low alpha, which works
- * on both a white and a near-black page.
- */
-function makeStyles(theme: AppTheme) {
-  const warningTint = theme.isDark ? 'rgba(251,191,36,0.14)' : 'rgba(251,191,36,0.16)';
-  const warningBorder = theme.isDark ? 'rgba(251,191,36,0.34)' : 'rgba(180,83,9,0.28)';
-  const infoTint = theme.isDark ? 'rgba(96,165,250,0.14)' : 'rgba(59,130,246,0.10)';
-  const infoBorder = theme.isDark ? 'rgba(96,165,250,0.34)' : 'rgba(59,130,246,0.28)';
-
+function makeStyles(p: PosterPalette) {
   return StyleSheet.create({
-    screen: {
-      flex: 1,
-      backgroundColor: theme.background,
-    },
-    scroll: {
-      flex: 1,
-    },
-    centered: {
+    centered: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, backgroundColor: p.bg },
+    group: { gap: 10 },
+    label: { color: p.ink, fontSize: 17, fontWeight: '800' },
+    option: {
+      flexDirection: 'row',
       alignItems: 'center',
-      justifyContent: 'center',
-    },
-    centeredPad: {
-      padding: 24,
-    },
-    stateTitle: {
-      fontSize: 18,
-      fontWeight: '600',
-      color: theme.text,
-      marginTop: 16,
-      textAlign: 'center',
-    },
-    stateBody: {
-      color: theme.textSecondary,
-      textAlign: 'center',
-      marginTop: 8,
-      lineHeight: 20,
-    },
-    stateActions: {
-      marginTop: 24,
-      width: '100%',
-      maxWidth: 320,
       gap: 12,
+      minHeight: FOCUS.minTouch + 8,
+      paddingVertical: 10,
+      paddingHorizontal: 14,
+      borderRadius: 14,
+      borderWidth: 1.5,
+      borderColor: p.line,
+      backgroundColor: p.card,
     },
-    stateButton: {
-      marginTop: 24,
-      paddingHorizontal: 24,
-    },
-    header: {
-      backgroundColor: theme.surface,
-      borderBottomWidth: StyleSheet.hairlineWidth,
-      borderBottomColor: theme.border,
-      paddingHorizontal: 16,
-      paddingBottom: 24,
-    },
-    backButton: {
-      marginBottom: 16,
-      alignSelf: 'flex-start',
-      padding: 4,
-    },
-    headerTitle: {
-      fontSize: 24,
-      fontWeight: 'bold',
-      color: theme.text,
-    },
-    headerSubtitle: {
-      color: theme.textSecondary,
-      marginTop: 4,
-    },
-    content: {
-      padding: 24,
-    },
-    calloutBox: {
-      flexDirection: 'row',
-      alignItems: 'flex-start',
-      borderWidth: 1,
-      borderRadius: 8,
-      padding: 16,
-    },
-    warningBox: {
-      backgroundColor: warningTint,
-      borderColor: warningBorder,
-      marginBottom: 24,
-    },
-    infoBox: {
-      backgroundColor: infoTint,
-      borderColor: infoBorder,
-      marginTop: 24,
-    },
-    calloutBody: {
-      flex: 1,
-      marginLeft: 12,
-    },
-    calloutTitle: {
-      fontWeight: '600',
-      marginBottom: 4,
-    },
-    calloutText: {
-      fontSize: 13,
-      lineHeight: 19,
-    },
-    calloutTextSpaced: {
-      marginBottom: 12,
-    },
-    // Amber/blue body copy that stays legible on the tint in both themes: the
-    // bright semantic color on dark, a deep shade of the same hue on light.
-    warningText: {
-      color: theme.warningText,
-    },
-    infoText: {
-      color: theme.isDark ? theme.infoText : '#1E3A8A',
-    },
-    detailsCard: {
-      backgroundColor: theme.surface,
-      borderWidth: 1,
-      ...theme.insetBorder, // pressed-in edge: dark top → light bottom
-      borderRadius: 8,
-      padding: 16,
-      marginBottom: 24,
-    },
-    detailLabel: {
-      fontSize: 13,
-      color: theme.textSecondary,
-      marginBottom: 4,
-    },
-    detailAmount: {
-      fontSize: 24,
-      fontWeight: 'bold',
-      color: theme.text,
-      marginBottom: 12,
-    },
-    detailValue: {
-      fontSize: 16,
-      fontWeight: '500',
-      color: theme.text,
-      textTransform: 'capitalize',
-    },
-    section: {
-      marginBottom: 24,
-    },
-    sectionTitle: {
-      fontSize: 16,
-      fontWeight: '600',
-      color: theme.text,
-      marginBottom: 8,
-    },
-    chipRow: {
-      flexDirection: 'row',
-      flexWrap: 'wrap',
-      gap: 8,
-      marginBottom: 12,
-    },
-    chip: {
-      paddingHorizontal: 12,
-      paddingVertical: 8,
-      borderRadius: 999,
-      borderWidth: 1,
-    },
-    chipSelected: {
-      backgroundColor: theme.primary,
-      borderColor: theme.primary,
-    },
-    chipUnselected: {
-      backgroundColor: theme.surfaceSecondary,
-      borderColor: theme.border,
-    },
-    chipText: {
-      fontSize: 13,
-    },
-    chipTextSelected: {
-      color: ON_ACCENT_TEXT,
-      fontWeight: '600',
-    },
-    chipTextUnselected: {
-      color: theme.text,
-    },
-    helperText: {
-      fontSize: 13,
-      color: theme.textSecondary,
-      marginBottom: 12,
-    },
-    textInput: {
-      borderWidth: 1,
-      borderColor: theme.border,
-      backgroundColor: theme.surfaceSecondary,
-      borderRadius: 8,
-      padding: 12,
-      fontSize: 16,
-      color: theme.text,
-      minHeight: 120,
-    },
-    submitButton: {
-      backgroundColor: theme.primary,
-      borderRadius: 8,
-      paddingVertical: 16,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    submitButtonDisabled: {
-      backgroundColor: theme.surfaceSecondary,
-    },
-    submitButtonText: {
-      color: ON_ACCENT_TEXT,
-      fontSize: 16,
-      fontWeight: '600',
-      textAlign: 'center',
-    },
-    submitButtonTextDisabled: {
-      color: theme.textDisabled,
-    },
-    supportRow: {
-      flexDirection: 'row',
-      flexWrap: 'wrap',
-      gap: 8,
-    },
-    supportButton: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      backgroundColor: '#1D4ED8',
-      paddingHorizontal: 12,
-      paddingVertical: 8,
-      borderRadius: 8,
-    },
-    supportButtonText: {
-      color: ON_ACCENT_TEXT,
-      fontSize: 13,
-      fontWeight: '500',
-      marginLeft: 4,
-    },
-    primaryButton: {
-      backgroundColor: theme.primary,
-      paddingHorizontal: 24,
+    optionOn: { borderColor: p.g },
+    optionText: { flex: 1, color: p.ink, fontSize: 17, lineHeight: 23 },
+    dot: { width: 22, height: 22, borderRadius: 11, borderWidth: 2, borderColor: p.ink2, alignItems: 'center', justifyContent: 'center' },
+    dotOn: { borderColor: p.g },
+    dotFill: { width: 12, height: 12, borderRadius: 6, backgroundColor: p.g },
+    input: {
+      minHeight: 110,
+      borderWidth: 1.5,
+      borderColor: p.line,
+      borderRadius: 14,
+      backgroundColor: p.card,
       paddingVertical: 12,
-      borderRadius: 8,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    primaryButtonText: {
-      color: ON_ACCENT_TEXT,
-      fontWeight: '600',
-    },
-    rowButton: {
-      flexDirection: 'row',
-    },
-    rowButtonText: {
-      marginLeft: 8,
-    },
-    linkButton: {
-      marginTop: 16,
-      paddingVertical: 16,
-      paddingHorizontal: 24,
-    },
-    linkButtonText: {
-      color: theme.textSecondary,
-      fontWeight: '500',
-      textAlign: 'center',
+      paddingHorizontal: 14,
+      color: p.ink,
+      fontSize: 17,
+      lineHeight: 24,
     },
   });
 }

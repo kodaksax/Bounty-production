@@ -814,14 +814,16 @@ function BountyThreadScreen() {
           bountyId={String(bounty.id)}
           bountyTitle={bounty.title}
           hunterId={viewerId ?? null}
-          alreadyReady={!!thread.readyAt}
+          posterFirst={firstName(otherName)}
           hasDispute={hasActiveDispute}
-          isResubmission={submission?.status === 'revision_requested'}
-          initialMessage={submission?.status === 'revision_requested' ? submission.message : undefined}
-          initialProofs={
-            submission?.status === 'revision_requested' && Array.isArray(submission.proof_items)
-              ? (submission.proof_items as any)
-              : undefined
+          sentBack={
+            submission?.status === 'revision_requested'
+              ? {
+                  message: submission.message ?? '',
+                  proofItems: Array.isArray(submission.proof_items) ? submission.proof_items : [],
+                  sentAt: submission.submitted_at,
+                }
+              : null
           }
           onClose={() => setShowSubmit(false)}
           onSubmitted={reload}

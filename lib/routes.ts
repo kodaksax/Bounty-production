@@ -15,7 +15,6 @@ export const ROUTES = {
   TABS: {
     BOUNTY_APP: '/tabs/bounty-app', // entry wrapper if directly navigated
     MESSENGER: '/tabs/messenger-screen',
-    POSTINGS: '/tabs/postings-screen',
     WALLET: '/tabs/wallet-screen',
     PROFILE: '/tabs/profile-screen',
     SEARCH: '/tabs/search',

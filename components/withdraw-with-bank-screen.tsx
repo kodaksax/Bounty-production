@@ -35,6 +35,7 @@ import { WithdrawNowCard } from './withdraw-now-card';
 import { describePayoutSetup, payoutSetupAmount, READY_TO_MOVE } from '../lib/wallet/helper-wallet';
 import { KeyboardAwareScrollView, KeyboardAvoidingScreen } from './ui/keyboard-avoiding';
 import { withAlpha } from '../lib/utils';
+import { useTabInnerBack } from '../hooks/useTabInnerBack';
 import { EMPTY_BALANCE_SPLIT, cashOutExplanation, withdrawableAfterProps } from '../lib/services/wallet-balance-split';
 
 interface WithdrawWithBankScreenProps {
@@ -538,6 +539,23 @@ export function WithdrawWithBankScreen({
     }
   };
 
+  const closePayoutMethods = () => {
+    setShowPayoutMethods(false);
+    eligibility.refresh();
+  };
+  const closeResult = () => {
+    const wasSuccess = withdrawalResult?.status === 'success';
+    setWithdrawalResult(null);
+    if (wasSuccess) {
+      setWithdrawalAmount('');
+      onBack?.();
+    }
+  };
+  // Android back does what each one's own button does.
+  useTabInnerBack('wallet', () => setShowInstantCashOut(false), showInstantCashOut);
+  useTabInnerBack('wallet', closePayoutMethods, showPayoutMethods);
+  useTabInnerBack('wallet', closeResult, !!withdrawalResult);
+
   if (showInstantCashOut) {
     return (
       <InstantCashOutScreen
@@ -553,10 +571,7 @@ export function WithdrawWithBankScreen({
   if (showPayoutMethods) {
     return (
       <PayoutMethodsScreen
-        onBack={() => {
-          setShowPayoutMethods(false);
-          eligibility.refresh();
-        }}
+        onBack={closePayoutMethods}
         payoutMethods={payoutMethods}
         eligibility={eligibility}
       />
@@ -570,7 +585,7 @@ export function WithdrawWithBankScreen({
         amount={submittedAmount}
         destinationLabel={submittedDestinationLabel}
         onCheckStatus={() => performWithdraw(submittedAmount)}
-        onDismiss={() => setWithdrawalResult(null)}
+        onDismiss={closeResult}
       />
     );
   }
@@ -586,14 +601,7 @@ export function WithdrawWithBankScreen({
         transferId={withdrawalResult.transferId}
         errorCode={withdrawalResult.errorCode}
         errorMessage={withdrawalResult.errorMessage}
-        onDismiss={() => {
-          const wasSuccess = withdrawalResult.status === 'success';
-          setWithdrawalResult(null);
-          if (wasSuccess) {
-            setWithdrawalAmount('');
-            onBack?.();
-          }
-        }}
+        onDismiss={closeResult}
         onRetry={
           withdrawalResult.status === 'failure' ? () => performWithdraw(submittedAmount) : undefined
         }

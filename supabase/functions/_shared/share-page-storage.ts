@@ -31,6 +31,16 @@ export async function publishSharePage(
   return data.publicUrl;
 }
 
+/** Takes a published page down. Best effort: the share link itself already says "not found". */
+export async function removeSharePage(supabaseAdmin: SupabaseClient, path: string): Promise<void> {
+  try {
+    const { error } = await supabaseAdmin.storage.from(BUCKET).remove([path]);
+    if (error) console.error('[share-page-storage] could not remove page', { path, message: error.message });
+  } catch (err) {
+    console.error('[share-page-storage] could not remove page', { path, err: String(err) });
+  }
+}
+
 /** Redirects to the published page, or straight to the app deep link if publishing itself fails. */
 export async function redirectToSharePage(
   supabaseAdmin: SupabaseClient,

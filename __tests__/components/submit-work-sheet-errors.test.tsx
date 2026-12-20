@@ -18,7 +18,6 @@ import { Alert } from 'react-native';
 const mockPick = jest.fn();
 const mockSubmit = jest.fn();
 const mockGetSubmission = jest.fn();
-const mockMarkReady = jest.fn();
 let mockUploading = false;
 let mockUploadOptions: any = null;
 
@@ -36,10 +35,9 @@ jest.mock('../../hooks/use-attachment-upload', () => ({
     return { pickAttachment: () => mockPick(options), isUploading: mockUploading, isPicking: false };
   },
 }));
-jest.mock('lib/services/completion-service', () => ({
+jest.mock('../../lib/services/completion-service', () => ({
   completionService: {
     getSubmission: (...a: unknown[]) => mockGetSubmission(...a),
-    markReady: (...a: unknown[]) => mockMarkReady(...a),
     submitCompletion: (...a: unknown[]) => mockSubmit(...a),
   },
 }));
@@ -56,7 +54,6 @@ function sheet(props: Partial<React.ComponentProps<typeof SubmitWorkSheet>> = {}
       bountyId="b1"
       bountyTitle="Paint the fence"
       hunterId="hunter-1"
-      alreadyReady
       hasDispute={false}
       onClose={onClose}
       onSubmitted={onSubmitted}
@@ -87,7 +84,6 @@ beforeEach(() => {
   mockUploadOptions = null;
   mockPick.mockReset().mockResolvedValue(null);
   mockGetSubmission.mockReset().mockResolvedValue(null);
-  mockMarkReady.mockReset().mockResolvedValue(true);
   mockSubmit.mockReset().mockResolvedValue({ id: 's1', status: 'pending' });
 });
 
@@ -100,15 +96,19 @@ describe('the draft (HUN-11)', () => {
     expect(note().props.value).toBe('Two coats, edges done');
   });
 
-  it('starts over from the initial values after the work was sent', async () => {
-    const view = render(sheet({ initialMessage: 'Earlier note' }));
+  it('starts from the version the poster sent back, and again after the work was sent', async () => {
+    const sentBack = { message: 'Earlier note', proofItems: [], sentAt: '2026-12-01T10:00:00Z' };
+    const view = render(sheet({ sentBack }));
+    await act(async () => {});
+    expect(note().props.value).toBe('Earlier note');
     fireEvent.changeText(note(), 'Fixed the corner');
     await act(async () => fireEvent.press(screen.getByLabelText('Send for review')));
-    await act(async () => press(lastAlert(), 'Submit Anyway'));
+    await act(async () => press(lastAlert(), 'Send without photos'));
     expect(mockSubmit).toHaveBeenCalledWith(expect.objectContaining({ message: 'Fixed the corner' }));
     expect(onSubmitted).toHaveBeenCalledTimes(1);
-    view.rerender(sheet({ visible: false, initialMessage: 'Earlier note' }));
-    view.rerender(sheet({ visible: true, initialMessage: 'Earlier note' }));
+    view.rerender(sheet({ visible: false, sentBack }));
+    view.rerender(sheet({ visible: true, sentBack }));
+    await act(async () => {});
     expect(note().props.value).toBe('Earlier note');
   });
 
@@ -118,7 +118,7 @@ describe('the draft (HUN-11)', () => {
     render(sheet());
     fireEvent.changeText(note(), 'Done');
     await act(async () => fireEvent.press(screen.getByLabelText('Send for review')));
-    await act(async () => { void press(lastAlert(), 'Submit Anyway'); });
+    await act(async () => { void press(lastAlert(), 'Send without photos'); });
 
     for (const close of screen.getAllByLabelText('Close')) fireEvent.press(close);
     act(() => screen.UNSAFE_getByType('Modal' as any).props.onRequestClose());
@@ -161,9 +161,12 @@ describe('uploads (HUN-10 / HUN-04)', () => {
 
   it('does not send proof that only exists on this device', async () => {
     render(sheet({
-      initialMessage: 'Again',
-      initialProofs: [{ id: 'old', type: 'image', name: 'old.jpg', remoteUri: 'attachment-cache-bounties/b1/proofs/old.jpg' }],
+      sentBack: {
+        message: 'Again',
+        proofItems: [{ id: 'old', type: 'image', name: 'old.jpg', url: 'attachment-cache-bounties/b1/proofs/old.jpg' }],
+      },
     }));
+    await act(async () => {});
     await act(async () => fireEvent.press(screen.getByLabelText('Send for review')));
     expect(lastAlert().title).toBe("A photo didn't upload");
     expect(mockSubmit).not.toHaveBeenCalled();
@@ -178,7 +181,7 @@ describe('a refused send (HUN-09)', () => {
     const view = render(sheet());
     fireEvent.changeText(note(), 'All painted');
     await act(async () => fireEvent.press(screen.getByLabelText('Send for review')));
-    await act(async () => press(lastAlert(), 'Submit Anyway'));
+    await act(async () => press(lastAlert(), 'Send without photos'));
 
     expect(lastAlert().title).toBe('This job was cancelled');
     expect(onSubmitted).not.toHaveBeenCalled();
@@ -195,8 +198,8 @@ describe('a refused send (HUN-09)', () => {
     render(sheet());
     fireEvent.changeText(note(), 'All painted');
     await act(async () => fireEvent.press(screen.getByLabelText('Send for review')));
-    await act(async () => press(lastAlert(), 'Submit Anyway'));
-    expect(lastAlert().title).toBe("Couldn't submit your work");
+    await act(async () => press(lastAlert(), 'Send without photos'));
+    expect(lastAlert().title).toBe("That didn't send");
     expect(onSubmitted).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
     expect(note().props.value).toBe('All painted');

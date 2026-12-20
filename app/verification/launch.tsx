@@ -53,6 +53,8 @@ export default function VerificationLaunchScreen() {
     const { data, error } = await supabase.functions.invoke('identity-create-session', {
       headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
     });
+    // 409: the profile is already verified, so there is no session to start.
+    if ((error as { context?: { status?: number } } | null)?.context?.status === 409) return null;
     if (error || !data?.sessionId || !data?.ephemeralKeySecret) {
       throw new Error(error?.message ?? 'Failed to start verification');
     }
@@ -72,7 +74,12 @@ export default function VerificationLaunchScreen() {
     // flow that dies inside present() is visible as a start with no submission.
     void analyticsService.trackEvent('identity_onboarding_started', { source: IDENTITY_SOURCE });
     try {
-      const result = await presentIdentityVerificationSheet(await optionsProvider());
+      const options = await optionsProvider();
+      if (!options) {
+        router.replace('/verification/verified');
+        return;
+      }
+      const result = await presentIdentityVerificationSheet(options);
       // The sheet's own result says whether anything was submitted. It is not
       // the verification outcome -- Stripe's webhook is, via identity-status
       // on pending.tsx -- but a sheet the user closed, or one that failed

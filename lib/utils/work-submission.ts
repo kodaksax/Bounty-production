@@ -22,6 +22,40 @@ const PROOF_NOT_UPLOADED_REFUSAL: SubmissionRefusal = {
   message: "Remove the photos that didn't upload, add them again, then send your work.",
 };
 
+/**
+ * What can stop a send before it leaves the phone, said the same way on the
+ * job page and in the chat. `Poster` starts a sentence ("Lee", "The poster").
+ */
+export const SEND_WORK_COPY = {
+  signedOut: { title: 'Sign in to send your work', message: 'Your session ended. Copy your note first: signing in again can clear it.' },
+  reportOpen: {
+    title: 'Sending is paused',
+    message: "There's an open report on this job. Work can't be sent until Bounty settles it.",
+  },
+  uploading: { title: 'A photo is still uploading', message: 'Send once it has finished.' },
+  noteNeeded: (Poster: string) => ({
+    title: 'Add a short note',
+    message: `${Poster} needs to know what you did. A sentence is enough.`,
+  }),
+  noPhotos: (Poster: string) => ({
+    title: 'Send without photos?',
+    message: `A photo lets ${Poster === 'The poster' ? 'the poster' : Poster} see the work, and it's your proof if anyone asks later.`,
+    add: 'Add a photo',
+    send: 'Send without photos',
+  }),
+  alreadySent: (Poster: string) => ({
+    title: 'Already sent',
+    message: `${Poster} already has your work for this job and will check it.`,
+  }),
+  notSent: "That didn't send",
+};
+
+/** Shown when a draft is picked up again, so nobody wonders where it came from. */
+export function restoredWorkCopy(hasNote: boolean, photos: number): string {
+  const parts = [hasNote ? 'your note' : null, photos === 1 ? 'your photo' : photos > 1 ? `your ${photos} photos` : null].filter(Boolean);
+  return `We kept ${parts.join(' and ') || 'what you had'} from last time.`;
+}
+
 /** Before sending: `count` attached photos only exist on this device. */
 export function notUploadedProofCopy(count: number, posterName: string): SubmissionRefusal {
   const one = count === 1;
