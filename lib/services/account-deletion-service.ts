@@ -1,22 +1,17 @@
 /**
- * Account Deletion Service
- * Handles secure account deletion and data cleanup
- * 
- * NOTE: As of migration 20251117_safe_user_deletion.sql, the database automatically
- * handles cleanup via a trigger function that:
- * - Archives active bounties
- * - Refunds escrowed funds
- * - Releases hunter assignments
- * - Rejects pending applications
- * - Cleans up notifications
- * 
- * This means users can be safely deleted even with active bounties, escrow, etc.
+ * Account deletion, from the app's side.
+ *
+ * The server decides whether an account can go (#1163): not while a job is in
+ * progress, a dispute is open, or money is held, on its way or in the wallet.
+ * checkAccountDeletion() asks; deleteUserAccount() deletes, and the server
+ * checks again. Nothing is ever deleted from here.
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { signOutOnThisDevice } from '../auth/sign-out';
 import { getApiBaseUrl } from '../config/api';
 import { storageKeyFor as onboardingDraftKeyFor } from '../context/onboarding-context';
+import { ACQUISITION_QUESTION_KEY_PREFIX } from '../onboarding/acquisition-question';
 import {
   getOnboardingCompleteKey,
   HAS_SIGNED_IN_BEFORE_KEY,
@@ -24,6 +19,7 @@ import {
 } from '../storage/onboarding';
 import { WORK_DRAFT_KEY_PREFIX } from '../storage/work-draft';
 import { supabase } from '../supabase';
+import type { DeletionCheck, DeletionReason } from '../utils/account-deletion-copy';
 
 /**
  * What the user is told when deletion does not complete. Fixed copy: server
@@ -41,6 +37,8 @@ export const ACCOUNT_DELETION_COPY = {
   server:
     'Something went wrong on our side and your account was not deleted. Please try again, or contact support if this keeps happening.',
   unexpected: 'Something went wrong and your account was not deleted. Please try again.',
+  notChecked:
+    "We couldn't check whether you have a job or money on Bounty, so your account was not deleted. Please try again.",
 } as const;
 
 /** Copy for a non-2xx answer from the delete-account endpoint. */
@@ -79,6 +77,7 @@ async function clearLocalUserData(userId: string): Promise<void> {
     const keysToRemove = [
       getOnboardingCompleteKey(userId),
       onboardingDraftKeyFor(userId),
+      `${ACQUISITION_QUESTION_KEY_PREFIX}${userId}`,
       onboardingDraftKeyFor(null), // anon pre-auth draft, in case it never migrated
       HAS_SIGNED_IN_BEFORE_KEY,
       // Legacy / non-onboarding local caches.
@@ -111,261 +110,145 @@ async function clearLocalUserData(userId: string): Promise<void> {
   }
 }
 
+const REQUEST_TIMEOUT_MS = 30000;
+
+type Answer =
+  | { kind: 'response'; response: Response; body: any }
+  | { kind: 'failed'; message: string; retryable: boolean };
+
+/** One request to the delete-account endpoint as the signed-in person. */
+async function callDeleteAccount(method: 'GET' | 'DELETE', accessToken: string): Promise<Answer> {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    const response = await fetch(`${getApiBaseUrl(3001)}/auth/delete-account`, {
+      method,
+      headers: { Authorization: `Bearer ${accessToken}` },
+      signal: controller.signal,
+    });
+    const body = await response.json().catch(() => null);
+    return { kind: 'response', response, body };
+  } catch (error: any) {
+    const timedOut = error?.name === 'AbortError';
+    console.error(`[AccountDeletion] ${method} failed:`, timedOut ? 'timeout' : 'network');
+    if (method === 'GET') return { kind: 'failed', message: ACCOUNT_DELETION_COPY.notChecked, retryable: true };
+    return {
+      kind: 'failed',
+      message: timedOut ? ACCOUNT_DELETION_COPY.timeout : ACCOUNT_DELETION_COPY.unreachable,
+      retryable: true,
+    };
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+/** The signed-in person, or the copy to show when there is none. */
+async function currentSession(): Promise<{ userId: string; accessToken: string } | { message: string }> {
+  const { data, error } = await supabase.auth.getSession();
+  if (error || !data.session) {
+    if (error) console.error('[AccountDeletion] Session error:', error);
+    return { message: ACCOUNT_DELETION_COPY.sessionEnded };
+  }
+  return { userId: data.session.user.id, accessToken: data.session.access_token };
+}
+
+function reasonsIn(body: any): DeletionReason[] | null {
+  return Array.isArray(body?.reasons) ? (body.reasons as DeletionReason[]) : null;
+}
+
 /**
- * Get information about what will happen when user deletes their account
- * This provides transparency to users about the cleanup process
+ * What has to be settled before this account can be deleted, and what deleting
+ * would take with it. Changes nothing.
  */
-async function getAccountDeletionInfo(userId: string): Promise<{
-  activeBounties: number;
-  workingOnBounties: number;
-  escrowAmount: number;
-  pendingApplications: number;
-}> {
-  let activeBounties = 0;
-  let workingOnBounties = 0;
-  let escrowAmount = 0;
-  let pendingApplications = 0;
+export async function checkAccountDeletion(): Promise<
+  { ok: true; check: DeletionCheck } | { ok: false; message: string; retryable: boolean }
+> {
+  const session = await currentSession();
+  if ('message' in session) return { ok: false, message: session.message, retryable: false };
 
-  // Count active bounties created by user
-  try {
-    const { count, error } = await supabase
-      .from('bounties')
-      .select('id', { count: 'exact', head: true })
-      .eq('user_id', userId)
-      .in('status', ['open', 'in_progress']);
-    
-    if (!error && count !== null) {
-      activeBounties = count;
-    }
-  } catch (e) {
-    console.error('[AccountDeletion] Failed to count created bounties:', e);
+  const answer = await callDeleteAccount('GET', session.accessToken);
+  if (answer.kind === 'failed') return { ok: false, message: answer.message, retryable: answer.retryable };
+
+  const { response, body } = answer;
+  if (response.status === 401 || response.status === 403 || response.status === 429) {
+    return { ok: false, ...messageForStatus(response.status) };
   }
-
-  // Count bounties user is working on
-  try {
-    const { count, error } = await supabase
-      .from('bounties')
-      .select('id', { count: 'exact', head: true })
-      .eq('accepted_by', userId)
-      .eq('status', 'in_progress');
-    
-    if (!error && count !== null) {
-      workingOnBounties = count;
-    }
-  } catch (e) {
-    console.error('[AccountDeletion] Failed to count accepted bounties:', e);
+  const reasons = reasonsIn(body);
+  // Anything that isn't a clear answer is "we don't know", never "go ahead".
+  if (!response.ok || !reasons) {
+    console.error('[AccountDeletion] Check not answered:', { status: response.status });
+    return { ok: false, message: ACCOUNT_DELETION_COPY.notChecked, retryable: true };
   }
-
-  // Calculate escrow amount
-  try {
-    const { data: transactions, error } = await supabase
-      .from('wallet_transactions')
-      .select('amount')
-      .eq('user_id', userId)
-      .eq('type', 'escrow')
-      .eq('status', 'pending');
-    
-    if (!error && transactions) {
-      escrowAmount = transactions.reduce((sum: number, tx: any) => sum + (tx.amount || 0), 0);
-    }
-  } catch (e) {
-    console.error('[AccountDeletion] Failed to calculate escrow:', e);
-  }
-
-  // Count pending applications
-  try {
-    const { count, error } = await supabase
-      .from('bounty_requests')
-      .select('id', { count: 'exact', head: true })
-      .eq('user_id', userId)
-      .eq('status', 'pending');
-    
-    if (!error && count !== null) {
-      pendingApplications = count;
-    }
-  } catch (e) {
-    console.error('[AccountDeletion] Failed to count applications:', e);
-  }
-
   return {
-    activeBounties,
-    workingOnBounties,
-    escrowAmount,
-    pendingApplications,
+    ok: true,
+    check: {
+      reasons,
+      openJobs: Number(body.open_jobs) || 0,
+      pendingOffers: Number(body.pending_offers) || 0,
+      givenUp: Number(body.given_up) || 0,
+    },
   };
 }
 
 /**
- * Delete user account and all associated data
- * 
- * The database trigger (handle_user_deletion_cleanup) automatically handles:
- * - Archiving active bounties
- * - Refunding escrowed funds
- * - Releasing hunter assignments
- * - Rejecting pending applications
- * - Cleaning up notifications and personal data
- * 
- * Deletion is performed only by the server endpoint. When it can't be
- * reached or doesn't confirm, the result is `success: false` with fixed copy
- * and `retryable` set when trying again makes sense; nothing is deleted from
- * the client.
+ * Deletes the account on the server and, once it confirms, signs this device
+ * out and clears what it stored for the account. If the server doesn't
+ * confirm, nothing is removed here either.
  *
- * @returns Promise that resolves when deletion completes
+ * `reasons` is set when something has to be settled first: it came up after
+ * checkAccountDeletion(), for example being hired a moment ago.
  */
 export async function deleteUserAccount(): Promise<{
   success: boolean;
   message: string;
-  /** The user can try again (network, timeout, server error). */
+  /** The person can try again (network, timeout, server error). */
   retryable?: boolean;
-  info?: {
-    activeBounties: number;
-    workingOnBounties: number;
-    escrowAmount: number;
-    pendingApplications: number;
-  };
+  reasons?: DeletionReason[];
 }> {
   try {
-    // First try to get the session which includes user info
-    const { data: { session }, error: sessionError } = await supabase.auth.getSession();
-    
-    if (sessionError) {
-      console.error('[AccountDeletion] Session error:', sessionError);
-      return {
-        success: false,
-        message: 'Failed to verify authentication. Please try signing out and signing in again.',
-      };
-    }
-    
-    if (!session) {
-      return {
-        success: false,
-        message: 'No active session found. Please sign in again to delete your account.',
-      };
-    }
+    const session = await currentSession();
+    if ('message' in session) return { success: false, retryable: false, message: session.message };
 
-    const userId = session.user.id;
-    const accessToken = session.access_token;
+    const answer = await callDeleteAccount('DELETE', session.accessToken);
+    if (answer.kind === 'failed') return { success: false, message: answer.message, retryable: answer.retryable };
 
-    // Get information about what will be cleaned up
-    const info = await getAccountDeletionInfo(userId);
-
-    // Build informative message about what will happen
-    const cleanupDetails: string[] = [];
-    if (info.activeBounties > 0) {
-      cleanupDetails.push(`${info.activeBounties} active bounty/bounties will be archived`);
+    const { response, body } = answer;
+    if (response.status === 409) {
+      const reasons = reasonsIn(body);
+      if (reasons?.length) return { success: false, retryable: false, message: ACCOUNT_DELETION_COPY.server, reasons };
     }
-    if (info.workingOnBounties > 0) {
-      cleanupDetails.push(`${info.workingOnBounties} bounty/bounties you're working on will be reopened`);
-    }
-    if (info.escrowAmount > 0) {
-      cleanupDetails.push(`$${info.escrowAmount.toFixed(2)} in escrow will be refunded`);
-    }
-    if (info.pendingApplications > 0) {
-      cleanupDetails.push(`${info.pendingApplications} pending application(s) will be rejected`);
-    }
-
-    // Call the backend API to delete the user
-    // The backend has the service role key to properly delete from auth.users
-    const apiBaseUrl = getApiBaseUrl(3001); // Use port 3001 for the api server (matches server.js)
-    
-    
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => {
-      try {
-        controller.abort();
-      } catch (abortErr) {
-        console.error('[AccountDeletion] AbortController abort failed:', abortErr);
-      }
-    }, 30000);
-
-    // Deletion happens only on the server. If the request fails, nothing is
-    // deleted from this device either: the user is told what happened and can
-    // try again.
-    let response: Response;
-    try {
-      response = await fetch(`${apiBaseUrl}/auth/delete-account`, {
-        method: 'DELETE',
-        headers: {
-          'Authorization': `Bearer ${accessToken}`,
-          // Omit Content-Type to prevent Fastify empty JSON body error when no body is sent
-        },
-        // No body needed; server only relies on auth token. If you later need meta, send body: '{}'
-        signal: controller.signal,
-      });
-    } catch (fetchError: any) {
-      const timedOut = fetchError?.name === 'AbortError';
-      console.error('[AccountDeletion] Delete request failed:', timedOut ? 'timeout' : 'network');
-      return {
-        success: false,
-        retryable: true,
-        message: timedOut ? ACCOUNT_DELETION_COPY.timeout : ACCOUNT_DELETION_COPY.unreachable,
-        info,
-      };
-    } finally {
-      clearTimeout(timeoutId);
-    }
-
     if (!response.ok) {
       console.error('[AccountDeletion] API deletion failed:', { status: response.status });
-      return { success: false, ...messageForStatus(response.status), info };
-    }
-
-    let result: any = null;
-    try {
-      result = await response.json();
-    } catch {
-      result = null;
+      return { success: false, ...messageForStatus(response.status) };
     }
 
     // Only an explicit success from the server counts. A 2xx without it (an
-    // unreadable body, e.g. a captive portal page) is not a confirmation.
-    if (!result || result.success !== true) {
-      console.error('[AccountDeletion] API deletion not confirmed:', { status: response.status });
+    // unreadable body, e.g. a captive portal page) is not a confirmation. A
+    // warning means only part of the account went (older servers), which is
+    // not a deletion: the sign-in still exists.
+    if (body?.success !== true || body.warning) {
+      console.error('[AccountDeletion] API deletion not confirmed:', {
+        status: response.status,
+        warning: body?.warning ?? null,
+      });
       return {
         success: false,
-        retryable: true,
-        message: result ? ACCOUNT_DELETION_COPY.server : ACCOUNT_DELETION_COPY.notConfirmed,
-        info,
+        retryable: !body?.warning,
+        message: body && !body.warning ? ACCOUNT_DELETION_COPY.server : ACCOUNT_DELETION_COPY.notConfirmed,
       };
     }
 
-    // The backend's admin.deleteUser can itself fail and fall back to a
-    // profile-only deletion (supabase/functions/auth/index.ts) — the auth
-    // identity survives, so this email can never be re-registered and,
-    // more importantly, the account can still authenticate. Surface this
-    // loudly instead of reporting a silent full success: this is what a
-    // later "email already registered" on an email the user believes was
-    // deleted traces back to.
-    if (result.warning === 'partial_deletion_auth_identity_retained') {
-      console.error(
-        '[AccountDeletion] PARTIAL DELETION: profile removed but auth identity retained for user',
-        userId
-      );
-    }
-
     // Clear all local user data before signing out
-    await clearLocalUserData(userId);
+    await clearLocalUserData(session.userId);
 
     // Sign out after the server confirmed the deletion. If the sign-out
     // request itself fails, the session is still removed from this device.
     await signOutOnThisDevice({ scope: 'global' });
 
-    return {
-      success: true,
-      message: 'Account deleted successfully.\n\n' +
-               (cleanupDetails.length > 0 ? 'The following actions were taken:\n- ' + cleanupDetails.join('\n- ') : '') +
-               (result.warning === 'partial_deletion_auth_identity_retained'
-                 ? '\n\nNote: some account data could not be fully removed. Contact support if you plan to sign up again with the same email.'
-                 : ''),
-      info,
-    };
+    return { success: true, message: 'Your account has been deleted.' };
   } catch (error: any) {
     // Reached only before the delete request was sent.
     console.error('[AccountDeletion] Unexpected error:', error);
-    return {
-      success: false,
-      retryable: true,
-      message: ACCOUNT_DELETION_COPY.unexpected,
-    };
+    return { success: false, retryable: true, message: ACCOUNT_DELETION_COPY.unexpected };
   }
 }

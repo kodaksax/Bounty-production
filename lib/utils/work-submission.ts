@@ -27,7 +27,7 @@ const PROOF_NOT_UPLOADED_REFUSAL: SubmissionRefusal = {
  * job page and in the chat. `Poster` starts a sentence ("Lee", "The poster").
  */
 export const SEND_WORK_COPY = {
-  signedOut: { title: 'Sign in to send your work', message: 'What you wrote is kept for when you are back.' },
+  signedOut: { title: 'Sign in to send your work', message: 'Your session ended. Copy your note first: signing in again can clear it.' },
   reportOpen: {
     title: 'Sending is paused',
     message: "There's an open report on this job. Work can't be sent until Bounty settles it.",

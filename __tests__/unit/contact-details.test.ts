@@ -1,0 +1,263 @@
+import { SUPPORT_EMAIL, SUPPORT_PHONE } from '../../lib/constants/support';
+import { detectOffPlatformRisk } from '../../lib/utils/off-platform-risk';
+import {
+  findContactDetails,
+  OFFICIAL_SUPPORT_EMAIL,
+  OFFICIAL_SUPPORT_PHONE_DIGITS,
+} from '../../supabase/functions/_shared/contact-details';
+import {
+  buildChatContactAlerts,
+  raiseChatContactAlerts,
+  type ChatContactAlertRow,
+  type ChatContactAlertsClient,
+  type ChatMessageRow,
+} from '../../supabase/functions/_shared/chat-contact-alerts';
+
+describe('findContactDetails', () => {
+  it('keeps its support exemptions equal to lib/constants/support', () => {
+    expect(OFFICIAL_SUPPORT_EMAIL).toBe(SUPPORT_EMAIL);
+    expect(OFFICIAL_SUPPORT_PHONE_DIGITS).toBe(SUPPORT_PHONE.replace(/\D/g, ''));
+  });
+
+  // Shapes seen in production chat on 2026-12-15 (handle and number made up).
+  it.each([
+    'janedoe57@gmail. com \n\nwill be expecting your text',
+    'janedoe57@gmail . com\n\ni will be expecting your message',
+    'janedoe57 @ gmail.com',
+    'janedoe57 at gmail dot com',
+    'janedoe57 (at) yahoo (dot) com',
+    'janedoe57[at]hotmail[dot]com',
+    'reach me janedoe57@gmail',
+    'worker@example.com',
+    'jane.doe at example dot org',
+    'Check my profile name and add(@gmail.com) if you want to chat me via mail.',
+    '@gmail.com',
+    'My zoom email; janedoe57@gmail.com',
+  ])('finds an email: %s', text => {
+    expect(findContactDetails(text)).toContain('email');
+  });
+
+  it.each([
+    'four one zero 5 five five 01 23 \n\nmessage me',
+    'Four one zero five five five zero one two three',
+    '410 555 0123',
+    '(410) 555-0123',
+    '+1 410.555.0123',
+    '4one0 5five5 0one23',
+    'call 4 1 0 5 5 5 0 1 2 3',
+    'four 1 zero - 555 - oh 1 2 3',
+    'Six four six 2 four 1 77 03 \n\nMessage me',
+    '646.241.770three',
+    'WhatsApp me on +447700900123.. I have lots of work',
+    'please feel free to reach out. (646) 241-7703',
+  ])('finds a phone number: %s', text => {
+    expect(findContactDetails(text)).toContain('phone');
+  });
+
+  it.each([
+    'i see, then why have you not messaged me on g mail',
+    'Message me on Gmail',
+    'Just email me at my yahoo',
+    'my gmail is the same as my username',
+  ])('finds a webmail account named as the place to talk: %s', text => {
+    expect(findContactDetails(text)).toContain('webmail');
+  });
+
+  it.each([
+    '',
+    'Hi',
+    'I can do it tomorrow at 10',
+    'The job is $150 for a 3 bedroom house',
+    'I need one or two people for four hours',
+    'I will be there for one hour',
+    "I'll be at home. Me and my wife can help",
+    'Meet at the park. Come by at 3',
+    'Can you help me set up my Gmail account?',
+    'I need help fixing my gmail password on my laptop',
+    'Send it to me when you are done',
+    'I live in Irvine',
+    'Due on 2026-10-04',
+    'Job reference: https://example.com/2025/1234567890',
+    `Email support at ${SUPPORT_EMAIL}`,
+    `Call us at ${SUPPORT_PHONE}`,
+    'Call us at 949 370 0909',
+    'One, two, three, go!',
+    'Order #12345 arrived',
+    'The address is 412 E Glendale Ave, Apt 3, Alexandria, VA 22301.',
+    'Meet me at 4410 Brodie Ln, Sunset Valley, TX at 5 pm',
+    'You will receive $400 weekly',
+    'adjusting 12 male and female watches for 40$?',
+    'My venmo information is @Tye1234',
+  ])('leaves ordinary text alone: %s', text => {
+    expect(findContactDetails(text)).toEqual([]);
+  });
+});
+
+describe('detectOffPlatformRisk with disguised contact details', () => {
+  it.each([
+    'janedoe57@gmail. com \n\nwill be expecting your text',
+    'janedoe57 at gmail dot com',
+    'four one zero 5 five five 01 23 \n\nmessage me',
+    'i see, then why have you not messaged me on g mail',
+  ])('warns about: %s', text => {
+    expect(detectOffPlatformRisk(text)).toBe('contact');
+  });
+
+  it.each([
+    'Do not share janedoe57 at gmail dot com',
+    "Don't send your number four one zero 555 0123 to anyone",
+    'Can you help me set up my Gmail account?',
+  ])('still respects safety advice and ordinary requests: %s', text => {
+    expect(detectOffPlatformRisk(text)).toBeNull();
+  });
+
+  it('still lets payment instructions win over contact details', () => {
+    expect(detectOffPlatformRisk('Zelle me at janedoe57 at gmail dot com')).toBe('payment');
+  });
+});
+
+const POSTER = 'poster-1';
+const HELPER = 'helper-1';
+const APPLICANT = 'applicant-1';
+
+function msg(id: string, sender: string, conversation: string, text: string, at = '2026-12-15T22:00:00.000Z'): ChatMessageRow {
+  return { id, sender_id: sender, conversation_id: conversation, text, created_at: at };
+}
+
+const conversations = [
+  { id: 'c1', bounty_id: 'b1' },
+  { id: 'c2', bounty_id: 'b1' },
+  { id: 'c3', bounty_id: 'b2' },
+];
+const bounties = [
+  { id: 'b1', poster_id: POSTER, accepted_by: null },
+  { id: 'b2', poster_id: POSTER, accepted_by: HELPER },
+];
+const profiles = [
+  { id: POSTER, username: 'posterx', is_internal: false },
+  { id: HELPER, username: 'helpery', is_internal: null },
+  { id: 'staff', username: 'bountysupport', is_internal: true },
+];
+
+describe('buildChatContactAlerts', () => {
+  it('raises one high alert when a sender spreads contact details across chats, without copying the text', () => {
+    const rows = buildChatContactAlerts(
+      [
+        msg('m1', POSTER, 'c1', 'janedoe57@gmail . com', '2026-12-15T08:35:00.000Z'),
+        msg('m2', POSTER, 'c2', 'janedoe57@gmail . com', '2026-12-15T08:36:00.000Z'),
+        msg('m3', POSTER, 'c2', 'four one zero 5 five five 01 23 message me', '2026-12-15T22:00:00.000Z'),
+        msg('m4', POSTER, 'c2', 'thanks', '2026-12-15T22:01:00.000Z'),
+      ],
+      conversations, bounties, profiles,
+    );
+    expect(rows).toHaveLength(1);
+    const [row] = rows;
+    expect(row.alert_key).toBe(`chat_contact:${POSTER}:2026-12-15`);
+    expect(row.severity).toBe('high');
+    expect(row.bounty_id).toBe('b1');
+    expect(row.poster_id).toBe(POSTER);
+    expect(row.detail).toEqual({
+      sender_id: POSTER,
+      sender_role: 'poster',
+      kinds: ['email', 'phone'],
+      conversation_ids: ['c1', 'c2'],
+      message_ids: ['m1', 'm2', 'm3'],
+      bounty_ids: ['b1'],
+      first_seen_at: '2026-12-15T08:35:00.000Z',
+    });
+    expect(row.summary).toBe('@posterx (poster) shared an email address and a phone number in 2 chats.');
+    expect(JSON.stringify(row)).not.toContain('janedoe57');
+  });
+
+  it('raises a medium alert for one chat and names the helper role', () => {
+    const [row] = buildChatContactAlerts([msg('m1', HELPER, 'c3', '410 555 0123')], conversations, bounties, profiles);
+    expect(row.severity).toBe('medium');
+    expect(row.detail.sender_role).toBe('helper');
+    expect(row.summary).toBe('@helpery (helper) shared a phone number in one chat.');
+  });
+
+  it('keys alerts by sender and day, and handles applicants and unknown senders', () => {
+    const rows = buildChatContactAlerts(
+      [
+        msg('m1', APPLICANT, 'c1', 'text me 410 555 0123', '2026-12-15T23:59:00.000Z'),
+        msg('m2', APPLICANT, 'c1', 'text me 410 555 0123', '2026-12-16T00:01:00.000Z'),
+        msg('m3', 'stranger', 'c-missing', 'me@example.com'),
+      ],
+      conversations, bounties, profiles,
+    );
+    expect(rows.map(r => r.alert_key).sort()).toEqual([
+      `chat_contact:${APPLICANT}:2026-12-15`,
+      `chat_contact:${APPLICANT}:2026-12-16`,
+      'chat_contact:stranger:2026-12-15',
+    ]);
+    expect(rows.find(r => r.detail.sender_id === APPLICANT)?.detail.sender_role).toBe('applicant');
+    const stranger = rows.find(r => r.detail.sender_id === 'stranger');
+    expect(stranger?.detail.sender_role).toBe('unknown');
+    expect(stranger?.bounty_id).toBeNull();
+    expect(stranger?.summary).toBe('A user shared an email address in one chat.');
+  });
+
+  it('skips Bounty staff, whose concierge messages pass on a client number on purpose', () => {
+    expect(buildChatContactAlerts([msg('m1', 'staff', 'c1', 'Her phone number is 410-555-0123.')], conversations, bounties, profiles)).toEqual([]);
+  });
+
+  it('ignores messages with no contact details or missing ids', () => {
+    expect(buildChatContactAlerts([
+      msg('m1', POSTER, 'c1', 'See you at 3'),
+      { id: 'm2', sender_id: null, conversation_id: 'c1', text: '410 555 0123', created_at: '2026-12-15T00:00:00Z' },
+    ], conversations, bounties, profiles)).toEqual([]);
+  });
+});
+
+function fakeClient(messages: ChatMessageRow[], overrides: Partial<ChatContactAlertsClient> = {}) {
+  const inserted: ChatContactAlertRow[][] = [];
+  const calls: string[] = [];
+  const client: ChatContactAlertsClient = {
+    recentMessages: async (since, limit) => { calls.push(`messages:${since}:${limit}`); return { data: messages, error: null }; },
+    conversations: async ids => { calls.push(`conversations:${ids.join(',')}`); return { data: conversations, error: null }; },
+    bounties: async ids => { calls.push(`bounties:${ids.join(',')}`); return { data: bounties, error: null }; },
+    profiles: async ids => { calls.push(`profiles:${ids.join(',')}`); return { data: profiles, error: null }; },
+    insertAlerts: async rows => { inserted.push(rows); return { data: null, error: null }; },
+    ...overrides,
+  };
+  return { client, inserted, calls };
+}
+
+describe('raiseChatContactAlerts', () => {
+  const now = new Date('2026-12-15T22:30:00.000Z');
+
+  it('reads the last 30 minutes and inserts alerts', async () => {
+    const { client, inserted, calls } = fakeClient([
+      msg('m1', POSTER, 'c1', 'janedoe57 at gmail dot com'),
+      msg('m2', HELPER, 'c3', 'on my way'),
+    ]);
+    const outcome = await raiseChatContactAlerts(client, { now });
+    expect(calls[0]).toBe('messages:2026-12-15T22:00:00.000Z:2000');
+    expect(calls).toContain('conversations:c1');
+    expect(calls).toContain(`profiles:${POSTER}`);
+    expect(outcome).toEqual({ scanned: 2, flagged_messages: 1, alerts: 1 });
+    expect(inserted[0][0].alert_key).toBe(`chat_contact:${POSTER}:2026-12-15`);
+  });
+
+  it('does nothing further when no message has contact details', async () => {
+    const { client, inserted, calls } = fakeClient([msg('m1', POSTER, 'c1', 'hello')]);
+    expect(await raiseChatContactAlerts(client, { now })).toEqual({ scanned: 1, flagged_messages: 0, alerts: 0 });
+    expect(inserted).toHaveLength(0);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('reports read and insert failures instead of throwing', async () => {
+    const readFail = fakeClient([], { recentMessages: async () => ({ data: null, error: { message: 'boom' } }) });
+    expect(await raiseChatContactAlerts(readFail.client, { now })).toEqual({
+      scanned: 0, flagged_messages: 0, alerts: 0, error: 'messages: boom',
+    });
+    const insertFail = fakeClient([msg('m1', POSTER, 'c1', '410 555 0123')], {
+      insertAlerts: async () => ({ data: null, error: { message: 'denied' } }),
+    });
+    expect((await raiseChatContactAlerts(insertFail.client, { now })).error).toBe('insert: denied');
+    const thrown = fakeClient([msg('m1', POSTER, 'c1', '410 555 0123')], {
+      conversations: async () => { throw new Error('network'); },
+    });
+    expect((await raiseChatContactAlerts(thrown.client, { now })).error).toContain('network');
+  });
+});

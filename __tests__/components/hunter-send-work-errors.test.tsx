@@ -20,6 +20,7 @@ const mockPick = jest.fn();
 let mockUploadOptions: any = null;
 
 jest.mock('expo-router', () => ({
+  useFocusEffect: jest.fn(),
   useLocalSearchParams: () => ({ bountyId: 'b1' }),
   useRouter: () => ({ push: jest.fn(), replace: mockReplace, back: jest.fn() }),
 }));

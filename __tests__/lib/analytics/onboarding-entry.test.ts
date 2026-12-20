@@ -195,6 +195,7 @@ describe('onboardingStepFromPath', () => {
     ['/onboarding/welcome', 'welcome'],
     ['/onboarding/style', 'style'],
     ['/onboarding/role-select', 'role-select'],
+    ['/onboarding/heard-about', 'heard-about'],
     ['/onboarding/poster-profile/', 'poster-profile'],
   ])('%s -> %s', (pathname, step) => {
     expect(onboardingStepFromPath(pathname)).toBe(step);

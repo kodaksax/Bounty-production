@@ -6,7 +6,6 @@
  * so what was started in one can be finished in the other.
  */
 import { MaterialIcons } from '@expo/vector-icons';
-import { Image } from 'expo-image';
 import React, { useMemo, useRef } from 'react';
 import {
   ActivityIndicator,
@@ -21,6 +20,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { PRIVATE_MEDIA_BUCKET, privateMediaFolder } from 'lib/services/private-media';
 import { partialUploadCopy, restoredWorkCopy } from 'lib/utils/work-submission';
 import { useAttachmentUpload } from '../../hooks/use-attachment-upload';
 import { useSendWork } from '../../hooks/useSendWork';
@@ -28,6 +28,7 @@ import { useWorkDraft, type SentBackWork } from '../../hooks/useWorkDraft';
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext';
 import type { AppTheme } from '../../lib/themes/types';
 import { KeyboardAvoidingScreen } from '../ui/keyboard-avoiding';
+import { MediaImage } from '../ui/media-image';
 import { withAlpha } from '../../lib/utils';
 
 interface Props {
@@ -68,8 +69,9 @@ export function SubmitWorkSheet({
   // requireRemote: a photo that only reached this device's cache is a failed
   // upload, never proof the poster can't open.
   const { pickAttachment, isUploading, isPicking } = useAttachmentUpload({
-    bucket: 'bounty-attachments',
-    folder: `bounties/${bountyId}/proofs`,
+    // Often taken inside somebody's home: only the poster may open it.
+    bucket: PRIVATE_MEDIA_BUCKET,
+    folder: privateMediaFolder('proofs', bountyId, hunterId),
     maxSizeMB: 20,
     allowsMultiple: true,
     requireRemote: true,
@@ -187,7 +189,7 @@ export function SubmitWorkSheet({
                 {proofs.map(p => (
                   <View key={p.id} style={s.proofTile}>
                     {p.type === 'image' && (p.url || p.uri) ? (
-                      <Image source={{ uri: p.uri || p.url }} style={s.proofImage} contentFit="cover" />
+                      <MediaImage uri={p.uri || p.url} style={s.proofImage} contentFit="cover" />
                     ) : (
                       <View style={s.proofFile}>
                         <MaterialIcons name="insert-drive-file" size={26} color={theme.textSecondary} />

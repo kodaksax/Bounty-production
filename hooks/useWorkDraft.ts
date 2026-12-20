@@ -17,6 +17,14 @@ interface Work {
 }
 
 const EMPTY: Work = { message: '', proofItems: [] };
+
+/**
+ * Work sent from the chat used to keep a photo's shared address as `remoteUri`,
+ * and installed versions still do. Without this the draft, which keeps photos by
+ * `url`, would show none of them and save none of them.
+ */
+const withSharedAddress = (item: ProofItem & { remoteUri?: string }): ProofItem =>
+  item.url || !item.remoteUri ? item : { ...item, url: item.remoteUri };
 const SAVE_AFTER_MS = 400;
 
 /**
@@ -118,7 +126,7 @@ export function useWorkDraft({
       if (!start) return;
       show({
         message: edited.current.message ? workRef.current.message : start.message,
-        proofItems: edited.current.proofItems ? workRef.current.proofItems : start.proofItems,
+        proofItems: edited.current.proofItems ? workRef.current.proofItems : start.proofItems.map(withSharedAddress),
       });
       setRestored(!!kept);
     })();

@@ -1,16 +1,20 @@
-// Pure decision logic for poster-web. No I/O and no imports, so every rule
-// here is unit-tested directly (__tests__/unit/poster-web-logic.test.ts) and
-// index.ts only does the reading and writing.
+// Pure decision logic for poster-web. No I/O, so every rule here is
+// unit-tested directly (__tests__/unit/poster-web-logic.test.ts) and index.ts
+// only does the reading and writing.
 //
 // Copy is written for someone using Bounty for the first time in a web
 // browser: plain words, one next step, no "open the app". Every money
 // statement must stay true to the backend:
-//   - web-posted bounties are paid up front (funding_mode at_post) and the
-//     charge sits in bounty_payments as `captured`;
-//   - only the poster can release it (bounty-payments/release checks
-//     bp.poster_id === caller, with no admin override);
+//   - a bounty paid for up front on the website has its charge in
+//     bounty_payments as `captured`; one paid for when the poster hires is held
+//     in the wallet ledger (wallet_transactions, type escrow) and has no
+//     bounty_payments row;
+//   - only the poster can release it (both release endpoints check the caller
+//     owns the bounty);
 //   - nothing auto-releases (the 72h review window is reminders and human
 //     review only, and is not deployed as of 2026-10-08).
+
+import { interpretWalletRelease } from '../_shared/web-release.ts'
 
 // ── Bounty status ─────────────────────────────────────────────────────────
 
@@ -65,8 +69,25 @@ export interface PaymentExplanation {
   explanation: string
 }
 
+/** A wallet-funded bounty's payment, in the words bounty_payments uses. */
+export interface WalletPayment {
+  status: 'captured' | 'released' | 'refunded'
+  amount: number
+  wallet: true
+}
+
+/** From the bounty's completed ledger rows. Null when nothing was held yet. */
+export function walletPayment(rows: Array<{ type?: unknown; amount?: unknown }>): WalletPayment | null {
+  const total = (type: string) =>
+    rows.filter((r) => r.type === type).reduce((sum, r) => sum + Math.abs(Number(r.amount) || 0), 0)
+  const held = total('escrow')
+  if (rows.some((r) => r.type === 'release')) return { status: 'released', amount: held || total('release'), wallet: true }
+  if (rows.some((r) => r.type === 'refund')) return { status: 'refunded', amount: total('refund'), wallet: true }
+  return held > 0 ? { status: 'captured', amount: held, wallet: true } : null
+}
+
 export function explainPayment(
-  payment: { status?: string | null; amount?: number | string | null } | null,
+  payment: { status?: string | null; amount?: number | string | null; wallet?: boolean } | null,
   bounty: { amount?: number | string | null; funding_mode?: string | null; is_for_honor?: boolean | null; status?: string | null },
   poster: { hasSavedCard?: boolean } = {}
 ): PaymentExplanation {
@@ -111,7 +132,11 @@ export function explainPayment(
     case 'release_pending':
       return { state: 'releasing', label: 'Payment on its way', explanation: `You confirmed the job. ${amount} is on its way to your hunter.` }
     case 'released':
-      return { state: 'paid_out', label: 'Paid to your hunter', explanation: `${amount} was sent to your hunter.` }
+      return {
+        state: 'paid_out',
+        label: 'Paid to your hunter',
+        explanation: payment.wallet ? `You paid ${amount}, and your hunter has been paid.` : `${amount} was sent to your hunter.`,
+      }
     case 'failed':
       return {
         state: 'held',
@@ -121,7 +146,11 @@ export function explainPayment(
     case 'refund_pending':
       return { state: 'refunding', label: 'Refund on its way', explanation: `${amount} is being refunded to your card. Banks usually take 5–10 business days.` }
     case 'refunded':
-      return { state: 'refunded', label: 'Refunded', explanation: `${amount} was refunded to your card.` }
+      return {
+        state: 'refunded',
+        label: 'Refunded',
+        explanation: payment.wallet ? `${amount} went back to your Bounty balance.` : `${amount} was refunded to your card.`,
+      }
     case 'pending_payment':
     case 'canceled':
       return { state: 'not_paid', label: 'Not paid', explanation: 'No payment was taken for this bounty.' }
@@ -340,9 +369,40 @@ export interface CompletionResult {
   needsSupport: boolean
 }
 
+/** The money has left for the hunter, so the work may be marked approved. */
+export function releaseWasSent(result: CompletionResult): boolean {
+  return result.outcome === 'paid' || result.outcome === 'payment_on_its_way'
+}
+
+/** The confirmation didn't save and nothing was paid. */
+export const CONFIRMATION_NOT_SAVED: CompletionResult = {
+  ok: false,
+  outcome: 'retry',
+  httpStatus: 503,
+  needsSupport: false,
+  message: 'We couldn’t save your confirmation. Nothing changed — please try again.',
+}
+
+/** Paid, but the job couldn't be marked done. Pressing the button again finishes it. */
+export const PAID_NOT_SAVED: CompletionResult = {
+  ok: false,
+  outcome: 'retry',
+  httpStatus: 503,
+  needsSupport: false,
+  message: 'Your hunter has been paid, but we couldn’t finish marking the job done. Please press the button again. Nothing will be paid twice.',
+}
+
+/** The same answers for a wallet-funded bounty, from wallet/release. */
+export function classifyWalletRelease(httpStatus: number, body: Record<string, unknown> | null): CompletionResult {
+  return interpretWalletRelease(httpStatus, body).ok
+    ? classifyRelease(200, { released: true, status: 'released' })
+    : classifyRelease(httpStatus, body)
+}
+
 /**
  * Maps the unchanged bounty-payments/release response to what the poster is
- * told. Their confirmation is recorded either way; only the payout differs.
+ * told. The work is marked approved only for the two outcomes releaseWasSent
+ * accepts; every other one leaves it waiting for review.
  */
 export function classifyRelease(httpStatus: number, body: Record<string, unknown> | null): CompletionResult {
   const code = typeof body?.code === 'string' ? body.code : ''
@@ -378,7 +438,7 @@ export function classifyRelease(httpStatus: number, body: Record<string, unknown
       outcome: 'retry',
       httpStatus: 503,
       needsSupport: false,
-      message: 'You confirmed the job, but we couldn’t start the payment just now. Your money is still held. Please try again in a moment.',
+      message: 'We couldn’t start the payment just now. Your money is still held. Please try again in a moment.',
     }
   }
   return {

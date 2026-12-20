@@ -22,6 +22,7 @@ import { completionService, type ProofItem } from '../../../../lib/services/comp
 import type { Bounty, BountyRequest } from '../../../../lib/services/database.types';
 import { disputeService } from '../../../../lib/services/dispute-service';
 import { reportError } from '../../../../lib/services/monitoring';
+import { PRIVATE_MEDIA_BUCKET, privateMediaFolder } from '../../../../lib/services/private-media';
 import { normalizeError, type AppError } from '../../../../lib/utils/app-error';
 import { partialUploadCopy, restoredWorkCopy } from '../../../../lib/utils/work-submission';
 import { getCurrentUserId } from '../../../../lib/utils/data-utils';
@@ -31,6 +32,7 @@ import { withAlpha } from '../../../../lib/utils';
 import { ConsequenceList, FlowNav, FlowTitle, NoteBox, OtherOptions, PinnedFooter, PosterButton, ProofPhotos, WorkspaceLayout } from '../../../../components/poster';
 import { useAuthContext } from '../../../../hooks/use-auth-context';
 import { useBountyLifecycle } from '../../../../hooks/useBountyLifecycle';
+import { useRefreshOnFocus } from '../../../../hooks/useRefreshOnFocus';
 import { firstName } from '../../../../lib/my-jobs/format';
 import { hunterMoney } from '../../../../lib/utils/hunter-stage-copy';
 import { withLiveDetails } from '../../../../lib/utils/live-bounty';
@@ -90,8 +92,9 @@ export default function HunterReviewAndVerifyScreen() {
     isUploading: isUploadingProof,
     isPicking: isPickingProof,
   } = useAttachmentUpload({
-    bucket: 'bounty-attachments',
-    folder: 'proofs',
+    // Often taken inside somebody's home: only the poster may open it.
+    bucket: PRIVATE_MEDIA_BUCKET,
+    folder: privateMediaFolder('proofs', routeBountyId, currentUserId),
     maxSizeMB: 10,
     allowsMultiple: true,
     requireRemote: true,
@@ -115,6 +118,11 @@ export default function HunterReviewAndVerifyScreen() {
   // For the poster's name in the copy (the same lifecycle every job screen reads).
   const { session } = useAuthContext();
   const lifecycle = useBountyLifecycle(routeBountyId, session?.user?.id ?? currentUserId ?? null);
+  useRefreshOnFocus(() => {
+    void lifecycle.refresh();
+    // Opening or settling a dispute is why people leave this screen and return.
+    if (routeBountyId) void loadActiveDispute(routeBountyId, { quiet: true });
+  });
   // "Add details" can change the job after hiring; the lifecycle hears about it.
   const bounty = React.useMemo(
     () => withLiveDetails(loadedBounty, lifecycle.bounty),
@@ -138,17 +146,18 @@ export default function HunterReviewAndVerifyScreen() {
     return () => clearInterval(interval);
   }, [routeBountyId, startTime]);
 
-  const loadActiveDispute = async (id: string) => {
-    // Always reset first so this works correctly if the screen is reused
-    // for a different bountyId or refreshed after an admin resolved the dispute.
-    setHasActiveDispute(false);
-    setActiveDisputeId(null);
+  const loadActiveDispute = async (id: string, { quiet = false }: { quiet?: boolean } = {}) => {
+    // Reset first so this works correctly if the screen is reused for a
+    // different bountyId. A quiet re-read keeps what is shown until it knows.
+    if (!quiet) {
+      setHasActiveDispute(false);
+      setActiveDisputeId(null);
+    }
     try {
       const workflowDispute = await disputeService.getDisputeByBountyId(id);
-      if (workflowDispute && (workflowDispute.status === 'open' || workflowDispute.status === 'under_review')) {
-        setHasActiveDispute(true);
-        setActiveDisputeId(workflowDispute.id);
-      }
+      const open = workflowDispute?.status === 'open' || workflowDispute?.status === 'under_review';
+      setHasActiveDispute(open);
+      setActiveDisputeId(open && workflowDispute ? workflowDispute.id : null);
     } catch (err) {
       console.error('Error loading active dispute:', err);
     }

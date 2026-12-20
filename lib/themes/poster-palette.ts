@@ -58,6 +58,10 @@ export interface PosterPalette {
   photoInk: string;
   /** Text and icons on a green or red fill. */
   onFill: string;
+  /** A second fill, for an alternative to the main green action (the theme's info blue). */
+  alt: string;
+  /** Text on `alt`, readable in light and dark. */
+  onAlt: string;
   /** The five-step bar: done, current and not-yet segments. */
   stepDone: string;
   stepNow: string;
@@ -66,6 +70,20 @@ export interface PosterPalette {
 
 /** The app colours a theme provides, before its Focus-first roles are added. */
 export type PosterPaletteSource = Omit<AppTheme, 'poster'>;
+
+/** White, or near-black when white would be too faint on `hex` (WCAG relative luminance). */
+function textOn(hex: string): string {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return '#FFFFFF';
+  const n = parseInt(m[1], 16);
+  const lin = (c: number) => {
+    const v = c / 255;
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  };
+  const l = 0.2126 * lin((n >> 16) & 255) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255);
+  // White's contrast is 1.05 / (l + 0.05); keep it at 4.5:1 or better.
+  return 1.05 / (l + 0.05) >= 4.5 ? '#FFFFFF' : '#1B1E24';
+}
 
 /** Maps each Focus-first role onto the theme's existing colour. */
 export function derivePosterPalette(t: PosterPaletteSource): PosterPalette {
@@ -95,6 +113,8 @@ export function derivePosterPalette(t: PosterPaletteSource): PosterPalette {
     photo: t.surfaceSecondary,
     photoInk: t.text,
     onFill: t.onPrimary,
+    alt: t.info,
+    onAlt: textOn(t.info),
     stepDone: t.primaryLight,
     stepNow: t.primary,
     stepTodo: t.border,

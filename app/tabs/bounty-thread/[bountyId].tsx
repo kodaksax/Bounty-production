@@ -43,6 +43,7 @@ import { FOCUS_POLICY } from '../../../lib/constants/focus-policy';
 import { lastPersonMessageAt, resolveHiredPhase } from '../../../lib/utils/hired-phase';
 import { HUNTER_THREAD_COPY, hunterThreadPoster } from '../../../lib/utils/hunter-stage-copy';
 import { jobStage } from '../../../lib/utils/job-stage';
+import { describeJobWhen } from '../../../lib/utils/job-when';
 import { POSTER_THREAD_COPY, posterThreadHelper } from '../../../lib/utils/poster-stage-copy';
 import { SHARED_THREAD_SCREEN } from '../../../lib/utils/shared-job-copy';
 import { useRejectRequest } from '../../../hooks/useRejectRequest';
@@ -672,6 +673,8 @@ function BountyThreadScreen() {
           paymentState,
           moneyKind: stageView?.money?.kind ?? null,
         }}
+        // Once the job is over there is no time left to keep.
+        when={bounty.status === 'open' || isWorking ? describeJobWhen(bounty) : null}
         onOpenJob={openWorkspace}
       />
       {thread.otherJobs.length > 0 && counterpart ? (

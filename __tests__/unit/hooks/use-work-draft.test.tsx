@@ -52,6 +52,17 @@ describe('coming back to it', () => {
     expect(again.result.current.restored).toBe(true);
   });
 
+  it('photos the chat sent under their old field name are kept too', async () => {
+    const { url, ...old } = PHOTO;
+    const sentBack = { message: 'First try', proofItems: [{ ...old, remoteUri: url }], sentAt: '2026-12-15T12:00:00Z' };
+    const first = await open({ sentBack });
+    expect(first.result.current.proofItems[0].url).toBe(url);
+    act(() => first.result.current.setMessage('Second try'));
+    await settle();
+    first.unmount();
+    expect((await open({ sentBack })).result.current.proofItems[0]).toMatchObject({ id: 'p1', url });
+  });
+
   it('leaving straight after the last word still saves it', async () => {
     const first = await open();
     act(() => first.result.current.setMessage('Done, key under the mat'));

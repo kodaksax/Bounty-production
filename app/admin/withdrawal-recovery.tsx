@@ -566,9 +566,10 @@ export default function AdminWithdrawalRecoveryScreen() {
           <Text style={styles.hint}>
             Pulls the funds back from the hunter&apos;s connected-account Stripe balance to the
             platform, so Stripe&apos;s automatic payout schedule can never sweep it to their bank.
-            Only works on a transaction already &apos;manually_paid&apos; — always use &quot;Mark
-            Withdrawal as Externally Settled&quot; first. Doing this out of order risks resurrecting
-            the balance via the transfer.reversed webhook.
+            Works on a withdrawal whose payout failed, where the balance was already refunded, or on
+            one already &apos;manually_paid&apos;. For anything else, use &quot;Mark Withdrawal as
+            Externally Settled&quot; first: out of order, the transfer.reversed webhook would put the
+            balance back.
           </Text>
           <TextInput
             style={styles.input}
