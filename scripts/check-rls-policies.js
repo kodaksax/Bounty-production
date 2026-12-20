@@ -15,6 +15,11 @@
  *   ... --print-protected   emit live policy/grant definitions for the
  *                           manifest's protected tables (after a reviewed migration)
  *   ... --print-findings    emit the current ratchet findings (baseline candidates)
+ *   ... --print-functions   emit every elevated function clients can call, in the
+ *                           manifest's client_functions shape
+ *
+ * This repository is public, so its CI logs are too: for production they say how
+ * many functions are open and not which. Run it locally for the names.
  *
  * With DATABASE_URL, set RLS_CHECK_ENV=staging|production to pick the baseline.
  *
@@ -23,7 +28,7 @@
 const fs = require('fs');
 const path = require('path');
 const { Client } = require('pg');
-const { analyze } = require('./rls-policy-check/rules');
+const { analyze, report } = require('./rls-policy-check/rules');
 
 const ROOT = path.resolve(__dirname, '..');
 // RLS_MANIFEST overrides the manifest path. CI uses it to check a PR's base
@@ -119,7 +124,12 @@ async function snapshot(client) {
                      FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) x
                     WHERE x.privilege_type = 'EXECUTE' AND x.grantee <> 0) AS grantees,
              EXISTS (SELECT 1 FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) x
-                      WHERE x.privilege_type = 'EXECUTE' AND x.grantee = 0) AS public_execute
+                      WHERE x.privilege_type = 'EXECUTE' AND x.grantee = 0) AS public_execute,
+             -- Runs with its owner's rights, and can be called by name.
+             p.prosecdef AND p.prorettype <> 'trigger'::regtype AND NOT EXISTS (
+               SELECT 1 FROM pg_depend d
+                WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e') AS elevated,
+             p.prosrc ~* 'auth\\.uid|auth\\.role|is_admin|admin_assert_role|request\\.jwt' AS checks_caller
         FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
        WHERE n.nspname = 'public'`);
     // A PUBLIC execute grant reaches anon and authenticated too.
@@ -171,6 +181,18 @@ async function snapshot(client) {
     return;
   }
 
+  if (flag('--print-functions')) {
+    const open = snap.functions.filter((f) => f.elevated);
+    const callable = (role) => open.filter((f) => f.grantees.includes(role)).map((f) => f.signature).sort();
+    const unchecked = open.filter((f) => !f.checks_caller && f.grantees.some((g) => g === 'anon' || g === 'authenticated'));
+    console.log(JSON.stringify({
+      anon: callable('anon'),
+      authenticated: callable('authenticated'),
+      no_caller_check: Object.fromEntries(unchecked.map((f) => [f.signature, 'why it is safe']).sort()),
+    }, null, 2));
+    return;
+  }
+
   // The ratchet baseline is per environment: staging and production have
   // drifted differently, and a shared list would hide one behind the other.
   const envName = opt('--env') || process.env.RLS_CHECK_ENV;
@@ -182,7 +204,8 @@ async function snapshot(client) {
     manifest.baseline = manifest.baseline[envName];
   }
 
-  const { errors, warnings, findings } = analyze(snap, manifest);
+  const result = analyze(snap, manifest);
+  const { findings } = result;
   if (flag('--print-findings')) {
     console.log(JSON.stringify(findings, null, 2));
     return;
@@ -191,6 +214,10 @@ async function snapshot(client) {
   console.log(`rls-policy-check against ${snap.db}`);
   console.log(`  ${snap.policies.length} policies, ${Object.keys(manifest.protected).length} protected tables, ${findings.length} ratchet findings (${(manifest.baseline || []).length} baselined)`);
   console.log(`  ${snap.storage.buckets.length} storage buckets, ${snap.storage.policies.length} file policies`);
+  const { errors, warnings } = report(result, {
+    production: envName === 'production',
+    publicLog: Boolean(process.env.GITHUB_ACTIONS),
+  });
   for (const w of warnings) console.log(`  warn  ${w}`);
   for (const e of errors) console.log(`  FAIL  ${e}`);
   if (errors.length) {

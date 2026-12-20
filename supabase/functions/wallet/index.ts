@@ -1088,56 +1088,26 @@ Deno.serve(async (req: Request) => {
         // Clamp to (0, 100]; default to 100 (full refund) when not provided.
         const rawRefundPct =
           typeof body.refundPercentage === 'number' ? body.refundPercentage : 100;
-        let refundPercentage = Math.min(100, Math.max(0, rawRefundPct));
+        const refundPercentage = Math.min(100, Math.max(0, rawRefundPct));
 
         if (!bountyId)
           return jsonResponse(errorPayload('bountyId is required', 'bounty_id_required'), 400);
 
-        // Authorize the caller. The poster owns the escrow, but they are not
-        // always the one who triggers the refund: when the POSTER requests a
-        // cancellation, the accepted hunter is the party who accepts it, and
-        // bounty_cancellations' RLS requires the responder to be someone other
-        // than the requester. Gating on ownership alone made every
-        // poster-initiated cancellation unrefundable (403 not_bounty_owner),
-        // which stranded the escrow while the bounty went to `cancelled`.
+        // Authorize the caller: the poster, whose money it is. Only a hunter can
+        // ask to cancel a job under way and the poster answers, so nobody else
+        // has a refund to start. (A hunter could once refund a request the
+        // poster had filed. Those can't be filed any more, and the bounty could
+        // not be closed afterwards, so the refund left the job stuck: #1220.)
         const { data: bountyRow, error: bountyErr } = await supabase
           .from('bounties')
-          .select('user_id, accepted_by')
+          .select('user_id')
           .eq('id', bountyId)
           .single();
         if (bountyErr || !bountyRow)
           return jsonResponse(errorPayload('Bounty not found', 'bounty_not_found'), 404);
 
-        const bounty = bountyRow as { user_id: string; accepted_by: string | null };
-        const isOwner = bounty.user_id === userId;
-        let isRespondingHunter = false;
-        if (!isOwner && bounty.accepted_by === userId) {
-          // Only while an open cancellation request exists — the hunter has no
-          // standing to refund a bounty nobody asked to cancel.
-          const { data: pendingCancellation } = await supabase
-            .from('bounty_cancellations')
-            .select('id, requester_id, refund_percentage')
-            .eq('bounty_id', bountyId)
-            .eq('status', 'pending')
-            .eq('requester_id', bounty.user_id)
-            .limit(1)
-            .maybeSingle();
-          isRespondingHunter = !!pendingCancellation;
-          if (pendingCancellation) {
-            // The hunter never gets to choose the refund split, and neither
-            // does the stored recommendation: granting a cancellation returns
-            // the FULL escrow to the poster.
-            //
-            // This used to clamp to bounty_cancellations.refund_percentage,
-            // which calculateRecommendedRefund() sets to 50 for an in-progress
-            // bounty. But no flow ever pays the hunter the other half, so a
-            // partial refund left the remainder stranded in escrow behind a
-            // bounty that was already cancelled. Full refund until a real
-            // split-settlement path exists.
-            refundPercentage = 100;
-          }
-        }
-        if (!isOwner && !isRespondingHunter) {
+        const bounty = bountyRow as { user_id: string };
+        if (bounty.user_id !== userId) {
           return jsonResponse(
             errorPayload('Unauthorized to refund funds', 'not_bounty_owner'),
             403
@@ -1155,15 +1125,11 @@ Deno.serve(async (req: Request) => {
         // Escrow commitment: once a hunter is accepted the owner cannot pull
         // the escrow back unilaterally. Only a never-accepted bounty or the
         // accepted hunter's own cancellation request releases it to the poster.
-        // (A responding hunter consenting to the poster's request is the other
-        // party's own decision and is not gated.) The gate also claims the
-        // bounty under its row lock, so the poster can't accept a hunter between
-        // this check and the refund below (#883).
-        if (isOwner) {
-          const gate = await checkOwnerRefundGate(supabase, bountyId, userId);
-          if (!gate.ok) {
-            return jsonResponse(errorPayload(gate.error, gate.code, gate.retryable), gate.status);
-          }
+        // The gate also claims the bounty under its row lock, so the poster can't
+        // accept a hunter between this check and the refund below (#883).
+        const gate = await checkOwnerRefundGate(supabase, bountyId, userId);
+        if (!gate.ok) {
+          return jsonResponse(errorPayload(gate.error, gate.code, gate.retryable), gate.status);
         }
 
         // Prevent double-refund / double-release.
