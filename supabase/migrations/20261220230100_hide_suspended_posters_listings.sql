@@ -86,6 +86,12 @@ CREATE OR REPLACE VIEW public.public_bounties AS
       SELECT 1 FROM public.profiles p
       WHERE p.id = COALESCE(b.poster_id, b.user_id) AND p.account_status IN ('suspended', 'banned'));
 
+-- As on production. The view runs as its owner and Postgres lets a simple view
+-- be written through, so an environment that gets it new must not fall back to
+-- the default grants.
+REVOKE ALL ON public.public_bounties FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON public.public_bounties TO anon;
+
 CREATE OR REPLACE FUNCTION public.search_bounties_nearby(
   p_lat double precision DEFAULT NULL,
   p_lng double precision DEFAULT NULL,

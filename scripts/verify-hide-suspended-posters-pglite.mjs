@@ -90,7 +90,7 @@ await db.exec(`
 // Production's definitions before this change (the rollback file holds them verbatim).
 await db.exec(DOWN);
 await db.exec(`
-  GRANT SELECT ON public.public_bounties TO anon;
+  GRANT ALL ON public.public_bounties TO anon, authenticated; -- what default grants would give a new view
   ALTER TABLE public.bounties ENABLE ROW LEVEL SECURITY;
   CREATE POLICY bounties_select_authenticated ON public.bounties FOR SELECT TO authenticated USING (true);
   CREATE POLICY bounties_select_anon ON public.bounties FOR SELECT TO anon USING (true);
@@ -163,6 +163,11 @@ check('nearby search: the poster still finds their own held listing', (await nea
 check('nearby search: an existing applicant still finds it', (await nearby('authenticated', ID.applicant)).includes(ID.bSuspended));
 check('nearby search: an admin finds everything', (await nearby('admin', ID.admin)).length === 6);
 check('nearby search keeps its signature, columns and settings', JSON.stringify(await functionFacts()) === factsBefore);
+
+const grants = (await q(`
+  SELECT r || ':' || p AS g FROM unnest(ARRAY['anon','authenticated']) r, unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE']) p
+   WHERE has_table_privilege(r, 'public.public_bounties', p)`)).rows.map(x => x.g);
+check('public view: signed-out visitors may read it, and nobody may write through it', JSON.stringify(grants) === '["anon:SELECT"]', grants);
 
 await q(`UPDATE profiles SET account_status = 'active' WHERE id = $1`, [ID.suspended]);
 check('lifting the suspension returns it to nearby search', (await nearby('authenticated', ID.hunter)).includes(ID.bSuspended));
