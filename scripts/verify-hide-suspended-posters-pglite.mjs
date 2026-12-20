@@ -10,7 +10,7 @@
  * production so the checks run through RLS as real roles.
  *
  * Usage:
- *   npm i --no-save @electric-sql/pglite   (or set PGLITE_DIR)
+ *   npm i --no-save @electric-sql/pglite @electric-sql/pglite-postgis   (or set PGLITE_DIR)
  *   node scripts/verify-hide-suspended-posters-pglite.mjs
  */
 import fs from 'node:fs';
@@ -21,11 +21,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const req = createRequire(process.env.PGLITE_DIR ? path.join(process.env.PGLITE_DIR, 'noop.js') : import.meta.url);
 const { PGlite } = await import(pathToFileURL(req.resolve('@electric-sql/pglite')).href);
+const { postgis } = await import(pathToFileURL(req.resolve('@electric-sql/pglite-postgis')).href);
 
 const UP = fs.readFileSync(`${REPO}/supabase/migrations/20261220230100_hide_suspended_posters_listings.sql`, 'utf8');
 const DOWN = fs.readFileSync(`${REPO}/supabase/rollbacks/production/20261220230100_hide_suspended_posters_listings.down.sql`, 'utf8');
 
-const db = await PGlite.create();
+const db = await PGlite.create({ extensions: { postgis } });
 const q = (sql, params) => db.query(sql, params);
 let pass = 0, fail = 0;
 function check(name, cond, detail) {
@@ -56,6 +57,9 @@ const ID = {
 };
 
 await db.exec(`
+  CREATE SCHEMA extensions;
+  CREATE EXTENSION postgis SCHEMA extensions;
+  SET search_path TO public, extensions;
   CREATE ROLE anon; CREATE ROLE authenticated;
   CREATE SCHEMA auth;
   CREATE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql STABLE AS
@@ -67,12 +71,15 @@ await db.exec(`
 
   CREATE TYPE bounty_status_enum AS ENUM ('open','in_progress','completed','archived','cancelled','deleted');
   CREATE TYPE work_type_enum AS ENUM ('online','in_person');
-  CREATE TABLE public.profiles (id uuid PRIMARY KEY, account_status text NOT NULL DEFAULT 'active');
+  CREATE TABLE public.profiles (id uuid PRIMARY KEY, account_status text NOT NULL DEFAULT 'active', is_internal boolean DEFAULT false);
   CREATE TABLE public.bounties (
     id uuid PRIMARY KEY, title text, description text, amount numeric, category text,
     work_type work_type_enum, neighborhood text, zip_code text, created_at timestamptz DEFAULT now(),
     status bounty_status_enum, completed_at timestamptz, is_stale boolean,
-    poster_id uuid, user_id uuid, accepted_by uuid);
+    poster_id uuid, user_id uuid, accepted_by uuid,
+    is_test boolean NOT NULL DEFAULT false, is_for_honor boolean DEFAULT false, username text, avatar text,
+    deadline timestamptz, approx_latitude double precision, approx_longitude double precision,
+    geom extensions.geography(Point, 4326));
   CREATE TABLE public.bounty_moderation (bounty_id uuid PRIMARY KEY, state text);
   CREATE TABLE public.bounty_requests (id serial PRIMARY KEY, bounty_id uuid, hunter_id uuid);
   CREATE FUNCTION public.is_admin() RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER AS
@@ -102,15 +109,24 @@ await q(ins, [ID.bBanned, 'Mow the lawn', ID.banned, null, null]);
 await q(ins, [ID.bFlagged, 'Remote work opportunity', ID.active, null, null]);
 await q(ins, [ID.bApproved, 'Paint a fence', ID.active, null, null]);
 await q(ins, [ID.bSuspendedLegacy, 'Legacy listing', null, ID.suspended, null]);
+// Every listing is in the same spot, so distance never explains a missing row.
+await q(`UPDATE bounties SET geom = ST_SetSRID(ST_MakePoint(-118.24, 34.05), 4326)::geography`);
 await q(`INSERT INTO bounty_moderation VALUES ($1,'flagged'),($2,'approved')`, [ID.bFlagged, ID.bApproved]);
 await q(`INSERT INTO bounty_requests (bounty_id, hunter_id) VALUES ($1,$2)`, [ID.bSuspended, ID.applicant]);
 
 const visible = async (role, sub) => (await as(role, sub, () => q(`SELECT id FROM bounties ORDER BY id`))).rows.map(r => r.id);
 const publicIds = async () => (await as('anon', null, () => q(`SELECT id FROM public_bounties ORDER BY id`))).rows.map(r => r.id);
+const nearby = async (role, sub, radius = 25) => (await as(role, sub, () =>
+  q(`SELECT id FROM search_bounties_nearby(34.05, -118.24, $1, NULL, 50, 0, false, true) ORDER BY id`, [radius]))).rows.map(r => r.id);
+const functionFacts = async () => (await q(`
+  SELECT p.prosecdef, p.provolatile, p.proconfig::text AS config, pg_get_function_arguments(p.oid) AS args, pg_get_function_result(p.oid) AS result
+    FROM pg_proc p WHERE p.proname = 'search_bounties_nearby'`)).rows;
 
 console.log('\nBefore (production today)');
 check('a hunter sees the suspended poster\'s listing', (await visible('authenticated', ID.hunter)).includes(ID.bSuspended));
 check('the public view lists the flagged listing', (await publicIds()).includes(ID.bFlagged));
+check('nearby search returns held listings, signed out too', (await nearby('anon', null)).length === 6);
+const factsBefore = JSON.stringify(await functionFacts());
 
 console.log('\nAfter');
 await db.exec(UP);
@@ -136,7 +152,20 @@ check('public view: only clean and approved listings', JSON.stringify(pub) === J
 const cols = (await q(`SELECT column_name FROM information_schema.columns WHERE table_name = 'public_bounties' ORDER BY ordinal_position`)).rows.map(r => r.column_name);
 check('public view keeps its columns', JSON.stringify(cols) === JSON.stringify(['id','title','description','amount','category','work_type','generalized_location','created_at','status','completed_at']), cols);
 
+const clean = JSON.stringify([ID.bClean, ID.bApproved].sort());
+for (const [who, role, sub] of [['signed out', 'anon', null], ['hunter', 'authenticated', ID.hunter]]) {
+  for (const radius of [25, null]) {
+    const ids = await nearby(role, sub, radius);
+    check(`nearby search, ${who}, ${radius ? radius + ' miles' : 'any distance'}: only clean and approved listings`, JSON.stringify(ids) === clean, ids);
+  }
+}
+check('nearby search: the poster still finds their own held listing', (await nearby('authenticated', ID.suspended)).includes(ID.bSuspended));
+check('nearby search: an existing applicant still finds it', (await nearby('authenticated', ID.applicant)).includes(ID.bSuspended));
+check('nearby search: an admin finds everything', (await nearby('admin', ID.admin)).length === 6);
+check('nearby search keeps its signature, columns and settings', JSON.stringify(await functionFacts()) === factsBefore);
+
 await q(`UPDATE profiles SET account_status = 'active' WHERE id = $1`, [ID.suspended]);
+check('lifting the suspension returns it to nearby search', (await nearby('authenticated', ID.hunter)).includes(ID.bSuspended));
 check('lifting the suspension shows the listing again', (await visible('authenticated', ID.hunter)).includes(ID.bSuspended));
 await q(`UPDATE profiles SET account_status = 'suspended' WHERE id = $1`, [ID.suspended]);
 
@@ -144,6 +173,7 @@ console.log('\nRollback');
 await db.exec(DOWN);
 check('rollback: suspended poster\'s listing visible again (previous behaviour)', (await visible('authenticated', ID.hunter)).includes(ID.bSuspended));
 check('rollback: public view lists the flagged listing again', (await publicIds()).includes(ID.bFlagged));
+check('rollback: nearby search returns everything again', (await nearby('anon', null)).length === 6);
 
 console.log(`\n${pass} passed, ${fail} failed`);
 await db.close();

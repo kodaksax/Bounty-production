@@ -1,5 +1,6 @@
 -- Rollback for 20261220230100_hide_suspended_posters_listings.sql: production's
--- fn_bounty_moderation_visible and public_bounties as of 2026-12-16.
+-- fn_bounty_moderation_visible, public_bounties and search_bounties_nearby as of
+-- 2026-12-20.
 
 BEGIN;
 
@@ -50,5 +51,82 @@ CREATE OR REPLACE VIEW public.public_bounties AS
     b.completed_at
    FROM bounties b
   WHERE (b.status = ANY (ARRAY['open'::bounty_status_enum, 'completed'::bounty_status_enum])) AND COALESCE(b.amount, 0::numeric) >= 5::numeric AND COALESCE(b.is_stale, false) = false AND b.title !~~* '%@%'::text AND b.title !~~* '%http%'::text AND b.title !~~* '%www.%'::text AND length(TRIM(BOTH FROM b.title)) >= 4 AND b.title ~ '[A-Za-z]'::text AND (lower(TRIM(BOTH FROM b.title)) <> ALL (ARRAY['test it'::text, 'testing payout'::text, 'testing notifications'::text, 'testing notifications pt 2'::text, 'suggestions for the bounty app'::text, 'extent'::text, 'hunter view'::text])) AND lower(TRIM(BOTH FROM b.title)) !~~ 'test %'::text AND lower(TRIM(BOTH FROM b.title)) !~~ 'testing %'::text AND lower(TRIM(BOTH FROM b.title)) !~~ '%invite a skilled person%'::text AND lower(TRIM(BOTH FROM b.title)) !~~ '%recruit a side hustler%'::text AND lower(TRIM(BOTH FROM b.title)) !~~ '%find 10 organizations%'::text AND lower(TRIM(BOTH FROM b.title)) !~~ '%bad life advice contest%'::text AND lower(TRIM(BOTH FROM b.title)) !~~ '%brand ambassadors%'::text;
+
+CREATE OR REPLACE FUNCTION public.search_bounties_nearby(
+  p_lat double precision DEFAULT NULL,
+  p_lng double precision DEFAULT NULL,
+  p_radius_miles double precision DEFAULT NULL,
+  p_category text DEFAULT NULL,
+  p_limit integer DEFAULT 50,
+  p_offset integer DEFAULT 0,
+  p_include_test boolean DEFAULT false,
+  p_include_online boolean DEFAULT false
+)
+RETURNS TABLE(
+  id uuid,
+  title text,
+  description text,
+  amount numeric,
+  is_for_honor boolean,
+  category text,
+  status bounty_status_enum,
+  neighborhood text,
+  approx_latitude double precision,
+  approx_longitude double precision,
+  poster_id uuid,
+  username text,
+  avatar text,
+  created_at timestamp with time zone,
+  deadline timestamp with time zone,
+  distance_miles double precision,
+  work_type text
+)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path TO 'public', 'extensions'
+AS $function$
+  SELECT
+    b.id, b.title, b.description, b.amount, b.is_for_honor, b.category, b.status,
+    b.neighborhood, b.approx_latitude, b.approx_longitude, b.poster_id, b.username, b.avatar,
+    b.created_at, b.deadline,
+    CASE
+      WHEN b.geom IS NOT NULL AND p_lat IS NOT NULL AND p_lng IS NOT NULL
+      THEN ST_Distance(b.geom, ST_SetSRID(ST_MakePoint(p_lng, p_lat), 4326)::geography) / 1609.344
+      ELSE NULL
+    END AS distance_miles,
+    b.work_type::text
+  FROM public.bounties b
+  WHERE b.status = 'open'
+    AND (p_category IS NULL OR b.category = p_category)
+    AND (
+      b.is_test = false
+      OR (
+        p_include_test
+        AND EXISTS (SELECT 1 FROM public.profiles ip WHERE ip.id = auth.uid() AND ip.is_internal)
+      )
+    )
+    AND (
+      p_radius_miles IS NULL
+      OR (
+        b.geom IS NOT NULL AND p_lat IS NOT NULL AND p_lng IS NOT NULL
+        AND ST_DWithin(
+          b.geom,
+          ST_SetSRID(ST_MakePoint(p_lng, p_lat), 4326)::geography,
+          p_radius_miles * 1609.344
+        )
+      )
+      -- SBA-02: a radius limits in-person work only.
+      OR (p_include_online AND b.work_type = 'online')
+    )
+  ORDER BY
+    (CASE
+      WHEN p_lat IS NOT NULL AND p_lng IS NOT NULL AND b.geom IS NOT NULL
+      THEN ST_Distance(b.geom, ST_SetSRID(ST_MakePoint(p_lng, p_lat), 4326)::geography)
+    END) ASC NULLS LAST,
+    b.created_at DESC
+  LIMIT LEAST(GREATEST(p_limit, 1), 100)
+  OFFSET GREATEST(p_offset, 0);
+$function$;
 
 COMMIT;

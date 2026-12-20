@@ -1,9 +1,7 @@
 -- Hold the listings of suspended and banned posters (2026-12-16).
 --
 -- Why: suspending an account stopped its sign-in and money-in, but its open
--- listings stayed in the feed. donald7765 (one of the "7765" accounts behind
--- 19 fraud-declined top-ups) was suspended on 2026-12-11, and its Atlanta
--- babysitting job was still open and visible to every hunter on 2026-12-16.
+-- listings stayed in the feed, visible to every hunter.
 -- Separately, the anon-readable view public_bounties runs as its owner, so it
 -- ignored the moderation hold entirely: flagged and removed listings, and
 -- suspended posters' listings, were still listed there (2 open rows today).
@@ -17,10 +15,14 @@
 --   2. public_bounties keeps its columns and filters and also leaves out
 --      listings in a held moderation state or by a suspended or banned poster.
 --      These checks don't depend on who is asking, because the view is public.
+--   3. search_bounties_nearby (the feed for anyone with a saved location) runs
+--      as its owner and skipped the hold too, signed in or out. It now applies
+--      fn_bounty_moderation_visible to each row. Everything else in it is as in
+--      20261019210000.
 --
 -- No data changes. Rollback:
 -- supabase/rollbacks/production/20261220230100_hide_suspended_posters_listings.down.sql
--- restores both definitions exactly as production had them on 2026-12-16.
+-- restores all three definitions exactly as production had them on 2026-12-20.
 
 BEGIN;
 
@@ -36,9 +38,7 @@ DECLARE
   v_uid     uuid := auth.uid();
 BEGIN
   SELECT state INTO v_state FROM public.bounty_moderation WHERE bounty_id = p_bounty_id;
-  -- 2026-12-16: a suspended or banned poster's listings are held like a
-  -- flagged listing. Before this, donald7765's babysitting job stayed open
-  -- and visible to every hunter for six days after the account was suspended.
+  -- A suspended or banned poster's listings are held like a flagged listing.
   SELECT EXISTS (
     SELECT 1 FROM public.profiles p
     WHERE p.id = COALESCE(p_poster_id, p_user_id)
@@ -85,5 +85,84 @@ CREATE OR REPLACE VIEW public.public_bounties AS
     AND NOT EXISTS (
       SELECT 1 FROM public.profiles p
       WHERE p.id = COALESCE(b.poster_id, b.user_id) AND p.account_status IN ('suspended', 'banned'));
+
+CREATE OR REPLACE FUNCTION public.search_bounties_nearby(
+  p_lat double precision DEFAULT NULL,
+  p_lng double precision DEFAULT NULL,
+  p_radius_miles double precision DEFAULT NULL,
+  p_category text DEFAULT NULL,
+  p_limit integer DEFAULT 50,
+  p_offset integer DEFAULT 0,
+  p_include_test boolean DEFAULT false,
+  p_include_online boolean DEFAULT false
+)
+RETURNS TABLE(
+  id uuid,
+  title text,
+  description text,
+  amount numeric,
+  is_for_honor boolean,
+  category text,
+  status bounty_status_enum,
+  neighborhood text,
+  approx_latitude double precision,
+  approx_longitude double precision,
+  poster_id uuid,
+  username text,
+  avatar text,
+  created_at timestamp with time zone,
+  deadline timestamp with time zone,
+  distance_miles double precision,
+  work_type text
+)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path TO 'public', 'extensions'
+AS $function$
+  SELECT
+    b.id, b.title, b.description, b.amount, b.is_for_honor, b.category, b.status,
+    b.neighborhood, b.approx_latitude, b.approx_longitude, b.poster_id, b.username, b.avatar,
+    b.created_at, b.deadline,
+    CASE
+      WHEN b.geom IS NOT NULL AND p_lat IS NOT NULL AND p_lng IS NOT NULL
+      THEN ST_Distance(b.geom, ST_SetSRID(ST_MakePoint(p_lng, p_lat), 4326)::geography) / 1609.344
+      ELSE NULL
+    END AS distance_miles,
+    b.work_type::text
+  FROM public.bounties b
+  WHERE b.status = 'open'
+    AND (p_category IS NULL OR b.category = p_category)
+    AND (
+      b.is_test = false
+      OR (
+        p_include_test
+        AND EXISTS (SELECT 1 FROM public.profiles ip WHERE ip.id = auth.uid() AND ip.is_internal)
+      )
+    )
+    AND (
+      p_radius_miles IS NULL
+      OR (
+        b.geom IS NOT NULL AND p_lat IS NOT NULL AND p_lng IS NOT NULL
+        AND ST_DWithin(
+          b.geom,
+          ST_SetSRID(ST_MakePoint(p_lng, p_lat), 4326)::geography,
+          p_radius_miles * 1609.344
+        )
+      )
+      -- SBA-02: a radius limits in-person work only.
+      OR (p_include_online AND b.work_type = 'online')
+    )
+    -- This function skips row security, so it applies the same rule itself.
+    AND public.fn_bounty_moderation_visible(b.id, b.poster_id, b.user_id, b.accepted_by)
+  ORDER BY
+    (CASE
+      WHEN p_lat IS NOT NULL AND p_lng IS NOT NULL AND b.geom IS NOT NULL
+      THEN ST_Distance(b.geom, ST_SetSRID(ST_MakePoint(p_lng, p_lat), 4326)::geography)
+    END) ASC NULLS LAST,
+    b.created_at DESC
+  LIMIT LEAST(GREATEST(p_limit, 1), 100)
+  OFFSET GREATEST(p_offset, 0);
+$function$;
 
 COMMIT;
