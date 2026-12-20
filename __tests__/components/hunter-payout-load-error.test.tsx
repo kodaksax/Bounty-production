@@ -14,6 +14,7 @@ const mockRefresh = jest.fn();
 let mockLifecycle: Record<string, unknown> = {};
 
 jest.mock('expo-router', () => ({
+  useFocusEffect: jest.fn(),
   useLocalSearchParams: () => ({ bountyId: 'b1' }),
   useRouter: () => ({ replace: mockReplace, push: jest.fn() }),
 }));
@@ -37,7 +38,10 @@ jest.mock('../../hooks/use-auth-context', () => ({ useAuthContext: () => ({ sess
 jest.mock('../../hooks/usePayingSlow', () => ({ usePayingSlow: () => false }));
 jest.mock('../../lib/my-jobs/side-labels-store', () => ({ useWorksBothSides: () => false }));
 jest.mock('../../lib/services/focus-analytics', () => ({ trackWorkspacePrimaryTapped: jest.fn() }));
-jest.mock('../../components/rate-counterparty-card', () => ({ RateCounterpartyCard: () => null }));
+jest.mock('../../components/rate-counterparty-card', () => {
+  const { Text } = require('react-native');
+  return { RateCounterpartyCard: () => <Text>rate the poster</Text> };
+});
 jest.mock('../../components/wallet/payout-setup-card', () => ({ HelperPayoutSetup: () => null }));
 jest.mock('../../components/ui/skeleton-loaders', () => ({ HunterDashboardSkeleton: () => null }));
 jest.mock('expo-image', () => ({ Image: () => null }));
@@ -102,5 +106,26 @@ describe('payout step after a failed load (HUN-03)', () => {
     await waitFor(() => expect(screen.getByText("We couldn't load this job")).toBeTruthy());
     expect(mockGetAll).toHaveBeenCalledWith(expect.objectContaining({ throwOnError: true }));
     expect(mockReplace).not.toHaveBeenCalled();
+  });
+});
+
+describe('paid while the screen is open (#1178)', () => {
+  it('the rating card appears as soon as the poster finishes the job, without reopening', async () => {
+    const screen = render(<HunterPayoutScreen />);
+    await waitFor(() => expect(mockGetAll).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByText('rate the poster')).toBeNull());
+
+    // Only the live job changes; this screen's own copy was read before.
+    const { resolveBountyLifecycle } = jest.requireActual('../../lib/utils/bounty-lifecycle');
+    const done = { ...BOUNTY, status: 'completed', completed_at: '2026-10-06T00:00:00Z' };
+    mockLifecycle = lifecycleFor({
+      bounty: done,
+      state: resolveBountyLifecycle({
+        bounty: done, role: 'hunter', viewerId: 'hunter', requestStatus: 'accepted', submissionStatus: 'approved', submissionIsMine: true,
+      }),
+    });
+    screen.rerender(<HunterPayoutScreen />);
+    await waitFor(() => expect(screen.getByText('rate the poster')).toBeTruthy());
+    expect(mockGetById).toHaveBeenCalledTimes(1);
   });
 });

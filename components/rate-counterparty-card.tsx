@@ -12,8 +12,8 @@ import { useSingleFlight } from '../hooks/useSingleFlight';
 
 /**
  * Inline "rate the other side of this job" card. Used on the hunter's payout
- * screen, which is where the existing "Please rate the poster" notification
- * (completion / rating_prompt, sent on approval) now lands.
+ * screen, which is where the rating ask (completion / rating_prompt, sent an
+ * hour after approval) lands.
  *
  * Same pipeline as the poster's rating step in poster-review-modal.tsx --
  * completionService.submitRating into `ratings`, the same analytics events

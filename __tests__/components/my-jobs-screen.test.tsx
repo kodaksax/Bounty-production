@@ -234,6 +234,44 @@ describe('My Jobs — the featured job', () => {
   });
 });
 
+// #1166: the job's time was on the feed card and then nowhere else.
+describe('My Jobs — when the job is', () => {
+  const TV = { id: 'b-tv', title: 'Mount a TV', amount: 80, poster_id: 'jordan', username: 'Jordan K.', accepted_by: 'me', created_at: now, schedule_type: 'asap', timeline: '' };
+
+  it('poster: the card says it, and a screen reader hears it with the job', async () => {
+    mockGetByUserId.mockResolvedValue([{ ...GARAGE, schedule_type: 'flexible', timeline: '' }]);
+    await renderMyJobs();
+    const card = await screen.findByTestId('featured-job-card');
+    expect(within(card).getByText('Flexible schedule')).toBeTruthy();
+    expect(within(card).getByTestId('featured-job-body').props.accessibilityLabel).toContain(
+      'Clear the garage. Flexible schedule.'
+    );
+  });
+
+  it('helper: the card says it on the job they are doing', async () => {
+    mockGetByUserId.mockResolvedValue([]);
+    mockBatch.mockResolvedValue([]);
+    mockHunterRequests.mockResolvedValue([{ id: 'r-tv', bounty_id: 'b-tv', hunter_id: 'me', status: 'accepted', created_at: now, bounty: { ...TV, status: 'in_progress' } }]);
+    await renderMyJobs();
+    const card = await screen.findByTestId('featured-job-card');
+    await waitFor(() => expect(within(card).getByText('Needed ASAP')).toBeTruthy());
+  });
+
+  it('a finished job is not "needed ASAP"', async () => {
+    mockGetByUserId.mockResolvedValue([{ ...GARAGE, status: 'completed', accepted_by: 'ada', completed_at: now, schedule_type: 'asap', timeline: '' }]);
+    mockBatch.mockResolvedValue([]);
+    await renderMyJobs();
+    await waitFor(() => expect(screen.getByText('Clear the garage')).toBeTruthy());
+    expect(screen.queryByText('Needed ASAP')).toBeNull();
+  });
+
+  it('a job with no time given gets no empty row', async () => {
+    await renderMyJobs();
+    const card = await screen.findByTestId('featured-job-card');
+    expect(within(card).queryByTestId('featured-job-when')).toBeNull();
+  });
+});
+
 describe('My Jobs — the card itself opens the job (E2E-15)', () => {
   const TV = { id: 'b-tv', status: 'in_progress', title: 'Mount a TV', amount: 80, poster_id: 'jordan', username: 'Jordan K.', accepted_by: 'me', created_at: now };
 

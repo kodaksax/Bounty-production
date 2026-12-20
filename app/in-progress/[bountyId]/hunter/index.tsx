@@ -23,6 +23,7 @@ import { HunterDashboardSkeleton } from '../../../../components/ui/skeleton-load
 import { useAuthContext } from '../../../../hooks/use-auth-context';
 import { useBountyLifecycle } from '../../../../hooks/useBountyLifecycle';
 import { usePayingSlow } from '../../../../hooks/usePayingSlow';
+import { useRefreshOnFocus } from '../../../../hooks/useRefreshOnFocus';
 import { firstName } from '../../../../lib/my-jobs/format';
 import { useWorksBothSides } from '../../../../lib/my-jobs/side-labels-store';
 import { bountyAppTabPath } from '../../../../lib/navigation/bounty-app-tab';
@@ -71,6 +72,7 @@ export default function HunterFlowIndex() {
     notFound,
     refresh,
   } = useBountyLifecycle(routeBountyId, currentUserId);
+  useRefreshOnFocus(refresh);
 
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [busyAction, setBusyAction] = useState<HunterActionKey | null>(null);

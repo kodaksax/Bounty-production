@@ -26,6 +26,7 @@ const mockLifecycleRefresh = jest.fn();
 let mockThreadId: string | null = null;
 
 jest.mock('expo-router', () => ({
+  useFocusEffect: jest.fn(),
   useLocalSearchParams: () => ({ bountyId: 'b1' }),
   useRouter: () => ({ replace: mockReplace, push: jest.fn() }),
 }));

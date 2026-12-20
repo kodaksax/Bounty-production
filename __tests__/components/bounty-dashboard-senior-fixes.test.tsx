@@ -287,6 +287,25 @@ describe('Fix 1: Contact support', () => {
   });
 });
 
+describe("#1166: the job's time in the poster's own job details", () => {
+  const openDetails = () => {
+    render(<BountyDashboard />);
+    fireEvent.press(screen.getByTestId('job-details-toggle'));
+  };
+
+  it('shows the schedule the composer stored, not only the old free text', () => {
+    mockBounty = { ...OPEN_AT_ACCEPT, schedule_type: 'flexible', timeline: '' };
+    openDetails();
+    expect(screen.getByText('Flexible schedule')).toBeTruthy();
+  });
+
+  it('still shows the free text on a job from before the schedule existed', () => {
+    mockBounty = { ...OPEN_AT_ACCEPT, timeline: 'Saturday morning' };
+    openDetails();
+    expect(screen.getByText('Saturday morning')).toBeTruthy();
+  });
+});
+
 describe('E2E-01: the stage waits for every read it depends on', () => {
   const ACTIONS = /See each person|See this person|Done|Add a photo or details|Send rating|Review the completed work/;
 
