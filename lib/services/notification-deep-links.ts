@@ -2,6 +2,7 @@ import type { Notification, NotificationCategory, NotificationType } from '../ty
 import { categoryForNotificationType } from '../config/notification-taxonomy';
 import { isBundled } from '../config/notification-taxonomy';
 import { bountyAppTabPath } from '../navigation/bounty-app-tab';
+import { ROUTES } from '../routes';
 
 /** Inbox → My Bounties, where a poster accepts or declines applications. */
 export const POSTER_REQUESTS_PATH = bountyAppTabPath('messages', 'requests');
@@ -34,6 +35,40 @@ export function adminNudgePath(template: unknown, bountyId: string): string {
     default:
       return `/bounty/${bountyId}?source=notification`;
   }
+}
+
+/** Sent to the operator and nobody else, with or without the adminAlert flag. */
+const OPERATOR_TYPES = new Set(['reconciliation_alert', 'reconciliation_digest', 'moderation_alert']);
+
+function isOperatorAlert(ctx: { type: string; data?: Notification['data'] }): boolean {
+  return ctx.data?.adminAlert === true || OPERATOR_TYPES.has(ctx.type);
+}
+
+/**
+ * Where an operator's alert opens: the admin screen where that kind of thing is
+ * handled. Read as a person's own notification, an alert that names a job
+ * opened that job's dispute screen (there was no dispute), the money digest
+ * opened the operator's own wallet, and an alert with no job did nothing.
+ * Anything new opens Today, which lists whatever is waiting.
+ */
+export function operatorAlertPath(type: string, data: Record<string, unknown>): string {
+  const id = (value: unknown) => (typeof value === 'string' && value ? value : null);
+  const bountyId = id(data.bountyId) ?? id(data.bounty_id);
+  const disputeId = id(data.disputeId);
+
+  if (disputeId) return ROUTES.ADMIN.DISPUTE_DETAIL(disputeId);
+  if (type === 'moderation_alert') {
+    if (data.report_id) return ROUTES.ADMIN.REPORTS;
+    return bountyId ? ROUTES.ADMIN.MODERATION_DETAIL(bountyId) : ROUTES.ADMIN.MODERATION;
+  }
+  if (type === 'reconciliation_digest' || data.finding_id) return ROUTES.ADMIN.BALANCE_RECONCILIATION;
+  if (data.trust_review === true) return ROUTES.ADMIN.REVIEW_ACTIONS;
+  if (data.ops_alert === true) {
+    return String(data.alertKey ?? '').startsWith('release-held:')
+      ? ROUTES.ADMIN.RELEASE_REVIEWS
+      : ROUTES.ADMIN.COMMAND_CENTER;
+  }
+  return ROUTES.ADMIN.TODAY;
 }
 
 /**
@@ -72,6 +107,7 @@ export function supportsActionSheet(ctx: NotificationDeepLinkContext, notificati
     // applicant/conversation to act on — fall back to plain navigation.
     return false;
   }
+  if (isOperatorAlert(ctx)) return false;
   if (ctx.type === 'payout_setup_required' || ctx.type === 'release_waiting_on_hunter') {
     return false;
   }
@@ -96,6 +132,10 @@ export function resolveNotificationDeepLink(ctx: NotificationDeepLinkContext): D
   const data = ctx.data ?? {};
   // Accept both nearby-bounty payload keys.
   const bountyId = getNotificationBountyId(data);
+
+  if (isOperatorAlert(ctx)) {
+    return { kind: 'route', path: operatorAlertPath(ctx.type, data as Record<string, unknown>) };
+  }
 
   switch (category) {
     case 'marketplace': {
@@ -129,8 +169,8 @@ export function resolveNotificationDeepLink(ctx: NotificationDeepLinkContext): D
       if (ctx.type === 'rating_reminder' && bountyId) {
         return { kind: 'route', path: `/postings/${bountyId}?openReview=true` };
       }
-      // Hunter-facing "Please rate the poster" (completion / rating_prompt,
-      // enqueued on approval by handle_completion_review_notification): the
+      // Hunter-facing "How was working with Sam?" (completion / rating_prompt,
+      // sent an hour after approval by fn_remind_pending_hunter_ratings): the
       // hunter's payout screen carries the rate-the-poster card. It used to
       // fall through to the public bounty view, which has no rating UI.
       if (ctx.type === 'completion' && data.subtype === 'rating_prompt' && bountyId) {

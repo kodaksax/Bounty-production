@@ -10,6 +10,8 @@
 // Store after a short timeout.
 //
 // Route shape: GET /share-bounty/:id
+//   ?format=json  — the same facts as data, for the app's signed-out screen. Not
+//     logged: the app counts its own views.
 //   ?log=app_redirect|store_redirect  — beacon from the client-side redirect
 //     script (see _shared/og-html.ts); logs to share_link_events and returns
 //     204 without re-rendering the page.
@@ -21,7 +23,8 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { notFoundOgPage, renderOgPage } from '../_shared/og-html.ts';
 import { logShareEvent } from '../_shared/share-log.ts';
-import { redirectToSharePage } from '../_shared/share-page-storage.ts';
+import { redirectToSharePage, removeSharePage } from '../_shared/share-page-storage.ts';
+import { loadSharedBounty, sharedBountyPreview, SharedBountyUnavailable } from '../_shared/shared-bounty.ts';
 
 const SITE_ORIGIN = 'https://bountyfinder.app';
 // TODO: fill in once the app is listed on the App Store (numeric app id).
@@ -78,19 +81,43 @@ Deno.serve(async (req: Request) => {
     `bounty/${id}`
   )}&landing=${encodeURIComponent(canonicalUrl)}`;
 
-  const { data: bounty, error } = await supabaseAdmin
-    .from('bounties')
-    .select(
-      'id, title, description, amount, is_for_honor, category, location, username, attachments_json, status, created_at'
-    )
-    .eq('id', id)
-    .maybeSingle();
+  let bounty: any;
+  try {
+    bounty = await loadSharedBounty<any>(
+      supabaseAdmin,
+      id,
+      'id, title, description, amount, is_for_honor, category, location, username, attachments_json, created_at'
+    );
+  } catch (err) {
+    if (!(err instanceof SharedBountyUnavailable)) throw err;
+    // Not "gone": nothing is taken down, and the next try may work.
+    if (url.searchParams.get('format') === 'json') {
+      return new Response(JSON.stringify({ error: 'unavailable' }), {
+        status: 503,
+        headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' },
+      });
+    }
+    return new Response('This job could not be loaded. Please try again in a minute.', {
+      status: 503,
+      headers: { 'Retry-After': '30', 'Cache-Control': 'no-store' },
+    });
+  }
 
-  if (error) {
-    console.error('[share-bounty] fetch error', error);
+  if (url.searchParams.get('format') === 'json') {
+    return new Response(JSON.stringify(bounty ? sharedBountyPreview(bounty) : { error: 'not_found' }), {
+      status: bounty ? 200 : 404,
+      headers: {
+        'Content-Type': 'application/json',
+        'Access-Control-Allow-Origin': '*',
+        'Cache-Control': 'public, max-age=60',
+      },
+    });
   }
 
   if (!bounty) {
+    // A page published while the job was still up would stay reachable at its
+    // storage address.
+    await removeSharePage(supabaseAdmin, `bounty/${id}.html`);
     // Log the view even for a missing/removed bounty — still useful signal
     // that a share link was clicked.
     await logShareEvent(supabaseAdmin, {

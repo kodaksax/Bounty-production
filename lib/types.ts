@@ -301,6 +301,8 @@ export interface Conversation {
    */
   myLastMessageAt?: string | null;
   otherLastMessageAt?: string | null;
+  /** Title of the job it is about; null when it is about none, or it couldn't be read. */
+  jobTitle?: string | null;
 }
 
 export interface FullConversation extends Conversation {
@@ -515,7 +517,10 @@ export interface BountyDispute {
   initiatorId: string;
   respondentId?: string; // The other party in the dispute
   reason: string;
+  /** From the legacy evidence_json column, which nothing writes any more. Use disputeService.loadDisputeEvidence. */
   evidence?: DisputeEvidence[];
+  /** Rows in dispute_evidence; undefined when they couldn't be counted. */
+  evidenceCount?: number;
   status:
     | 'open'
     | 'under_review'

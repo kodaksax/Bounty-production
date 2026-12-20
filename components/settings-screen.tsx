@@ -7,6 +7,7 @@ import { useMemo, useState } from 'react';
 import { Alert, ScrollView, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuthProfile } from '../hooks/useAuthProfile';
+import { useDeleteAccount } from '../hooks/useDeleteAccount';
 import { useNormalizedProfile } from '../hooks/useNormalizedProfile';
 import { useShowTestBounties } from '../hooks/useShowTestBounties';
 import { useAdmin } from '../lib/admin-context';
@@ -16,7 +17,6 @@ import { analyticsService } from '../lib/services/analytics-service';
 import { useAppThemeContext } from '../lib/themes/AppThemeContext';
 import { switchColors } from '../lib/themes/switch-colors';
 import type { AppTheme, ThemeMode } from '../lib/themes/types';
-import { clearIntentionalSignOut, markIntentionalSignOut } from '../lib/utils/session-handler';
 import { SettingsRow } from './ui/settings-row';
 import { SettingsScreenHeader } from './ui/settings-screen-header';
 import { SettingsSection } from './ui/settings-section';
@@ -24,6 +24,7 @@ import { CommunityGuidelinesScreen } from './settings/community-guidelines-scree
 import { FAQScreen } from './settings/faq-screen';
 import { FeedbackSupportScreen } from './settings/feedback-support-screen';
 import { HelpSupportScreen } from './settings/help-support-screen';
+import { useTabInnerBack } from '../hooks/useTabInnerBack';
 import { LocationSettingsScreen } from './settings/location-settings-screen';
 import { NotificationsCenterScreen } from './settings/notifications-center-screen';
 import { PrivacySecurityScreen } from './settings/privacy-security-screen';
@@ -97,81 +98,10 @@ export function SettingsScreen({ onBack }: SettingsScreenProps = {}) {
     }
   };
 
-  const handleDeleteAccount = () => {
-    Alert.alert(
-      'Delete Account',
-      'Are you sure you want to delete your account? This will permanently delete:\n\n• Your profile and personal information\n• All your bounties (posted and accepted)\n• Your wallet transactions and balance\n• All messages and conversations\n• All notifications and settings\n\nThis action cannot be undone.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            const SecureStore = require('expo-secure-store');
-            const { authProfileService } = require('../lib/services/auth-profile-service');
-            const { deleteUserAccount } = require('../lib/services/account-deletion-service');
-            const currentUserId = authProfile?.id;
-            if (!currentUserId) {
-              Alert.alert("Something went wrong", 'Unable to identify user account. Please sign in again.');
-              return;
-            }
-            const runDeletion = async () => {
-              try {
-                markIntentionalSignOut();
-                const result = await deleteUserAccount();
-                if (!result.success) {
-                  // Nothing was signed out, so the next sign-out is not this one.
-                  clearIntentionalSignOut();
-                  Alert.alert(
-                    "Couldn't delete your account",
-                    result.message,
-                    result.retryable
-                      ? [
-                          { text: 'Cancel', style: 'cancel' },
-                          { text: 'Try again', onPress: () => void runDeletion() },
-                        ]
-                      : [{ text: 'OK' }]
-                  );
-                  return;
-                }
-                try {
-                  await authProfileService.clearUserDraftData(currentUserId);
-                } catch {}
-                try {
-                  await SecureStore.deleteItemAsync('sb-access-token');
-                  await SecureStore.deleteItemAsync('sb-refresh-token');
-                } catch {}
-                // deleteUserAccount() has already signed this device out.
-                try {
-                  const { router: r } = require('expo-router');
-                  r?.replace?.('/auth/sign-in-form');
-                } catch {}
-                Alert.alert(
-                  'Account Deleted',
-                  result.message || 'Your account has been permanently deleted.'
-                );
-              } catch (e) {
-                clearIntentionalSignOut();
-                Alert.alert("Something went wrong", 'Your account was not deleted. Please try again or contact support.');
-              }
-            };
-            Alert.alert(
-              'Final Confirmation',
-              'This will permanently delete your account. Are you absolutely sure?',
-              [
-                { text: 'Cancel', style: 'cancel' },
-                {
-                  text: 'Yes, Delete',
-                  style: 'destructive',
-                  onPress: () => void runDeletion(),
-                },
-              ]
-            );
-          },
-        },
-      ]
-    );
-  };
+  const deleteAccount = useDeleteAccount(authProfile?.id);
+
+  // Android back follows the same steps as each panel's own arrow.
+  useTabInnerBack('profile', () => setPanel(panel === 'terms' || panel === 'faq' ? 'help' : 'root'), panel !== 'root');
 
   // Panel routing
   if (panel === 'privacy') return <PrivacySecurityScreen onBack={() => setPanel('root')} />;
@@ -369,14 +299,16 @@ export function SettingsScreen({ onBack }: SettingsScreenProps = {}) {
 
         <SettingsSection
           title="Danger Zone"
-          footer="Deleting your account permanently removes your profile, bounties, wallet history, and messages. This cannot be undone."
+          footer="Deleting your account removes your profile, messages and wallet history, and can't be undone. Finish your jobs and withdraw your money first."
         >
           <SettingsRow
             icon="delete-forever"
             label="Delete Account"
-            description="Permanently delete your account and all data."
+            description="Remove your account and everything in it."
             tone="destructive"
-            onPress={handleDeleteAccount}
+            onPress={deleteAccount.start}
+            loading={deleteAccount.busy}
+            disabled={deleteAccount.busy}
           />
         </SettingsSection>
       </ScrollView>

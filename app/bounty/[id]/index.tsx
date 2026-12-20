@@ -15,12 +15,16 @@
 // to. The routing decision now lives in getBountyDetailSurface, where it is
 // unit-tested, and the failure states below are real screens rather than an
 // alert.
+//
+// Signed out, none of that applies: the app can't read a job without an
+// account, so the visitor gets SignedOutJob, which brings them back here.
 import { MaterialIcons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, TouchableOpacity } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { NotFoundScreen } from '../../../components/not-found-screen';
+import { SignedOutJob } from '../../../components/signed-out-job';
 import { ScreenLoader } from '../../../components/ui/screen-loader';
 import { useAuthContext } from '../../../hooks/use-auth-context';
 import { ROUTES } from '../../../lib/routes';
@@ -40,8 +44,11 @@ export default function BountyDetailRouter() {
   // before it resolves would send a poster (or an accepted hunter) to the
   // public read-only view, which is exactly the mis-route this screen exists
   // to prevent.
-  const { session, isLoading: isAuthLoading } = useAuthContext();
+  const { session, isLoading: isAuthLoading, isAuthStale, attemptRefresh } = useAuthContext();
   const currentUserId = session?.user?.id ?? null;
+  // A session that couldn't be restored yet is a connection problem, not a
+  // signed-out visitor.
+  const signedOut = !isAuthLoading && !currentUserId && !isAuthStale;
   const { theme } = useAppThemeContext();
   const s = useMemo(() => makeStyles(theme), [theme]);
 
@@ -148,8 +155,19 @@ export default function BountyDetailRouter() {
       setIsLoading(false);
       return;
     }
+    if (signedOut) return;
+    if (isAuthStale && !currentUserId) {
+      setError('load_failed');
+      setIsLoading(false);
+      return;
+    }
     routeToSurface(routeBountyId);
-  }, [isAuthLoading, routeBountyId, routeToSurface]);
+  }, [isAuthLoading, isAuthStale, signedOut, currentUserId, routeBountyId, routeToSurface]);
+
+  const retry = () => {
+    if (isAuthStale && !currentUserId) void attemptRefresh?.();
+    else if (routeBountyId) void routeToSurface(routeBountyId);
+  };
 
   const goToFeed = useCallback(() => {
     if (router.canGoBack()) router.back();
@@ -168,6 +186,8 @@ export default function BountyDetailRouter() {
     );
   }
 
+  if (signedOut && routeBountyId) return <SignedOutJob bountyId={routeBountyId} />;
+
   if (error) {
     return (
       <SafeAreaView style={s.centered}>
@@ -178,7 +198,7 @@ export default function BountyDetailRouter() {
         </Text>
         <TouchableOpacity
           style={s.primaryBtn}
-          onPress={() => routeBountyId && routeToSurface(routeBountyId)}
+          onPress={retry}
           accessibilityRole="button"
           accessibilityLabel="Try again"
         >

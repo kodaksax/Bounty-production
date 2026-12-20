@@ -168,6 +168,15 @@ export type AnalyticsEvent =
   | 'onboarding_resumed'
   // Canonical: the user picked poster / hunter intent (was `onboarding_role_selected`).
   | 'role_selected'
+  // "How did you hear about Bounty?" (hooks/useAcquisitionQuestion.ts). All
+  // carry `surface`: 'onboarding' (app/onboarding/heard-about.tsx) or
+  // 'first_post' (the post-publish confirmation, a second chance for someone
+  // who gave no answer in onboarding). `answered` also carries `source`, the
+  // self-reported value, and fires on the tap: the saved row is in
+  // public.acquisition_self_reports. Never a stand-in for install_source.
+  | 'acquisition_question_shown'
+  | 'acquisition_question_answered'
+  | 'acquisition_question_skipped'
   // Fired by app/onboarding/welcome.tsx. `variant` was 'poster_first' for the
   // role-CTA design (formerly the 'test' arm of the now-concluded
   // 'welcome-page-redesign' PostHog experiment — the 'control' layout it was
@@ -855,6 +864,11 @@ export type AnalyticsEvent =
   | 'share_cancelled'
   | 'share_link_copied'
   | 'deep_link_opened'
+  // A shared job link opened signed out, through to the job itself after
+  // signing in or up (components/signed-out-job.tsx, pending-job-link-opener).
+  | 'shared_job_viewed'
+  | 'shared_job_sign_in_tapped'
+  | 'shared_job_opened'
   | 'email_link_opened'
   // Dispute events. Canonical `dispute_started` (was `dispute_opened`) covers
   // BOTH the cancellation-derived dispute and the workflow-stage dispute

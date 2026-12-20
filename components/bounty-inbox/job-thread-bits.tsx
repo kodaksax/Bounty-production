@@ -18,7 +18,7 @@ import { sideColors } from '../poster/side-label';
 
 export { describeJobStrip, type JobStripInput } from '../../lib/my-jobs/job-strip';
 
-export function JobStrip({ input, onOpenJob }: { input: JobStripInput; onOpenJob: () => void }) {
+export function JobStrip({ input, when, onOpenJob }: { input: JobStripInput; when?: string | null; onOpenJob: () => void }) {
   const { theme } = useAppThemeContext();
   const p = theme.poster;
   const s = useMemo(() => makeStyles(p), [p]);
@@ -27,7 +27,14 @@ export function JobStrip({ input, onOpenJob }: { input: JobStripInput; onOpenJob
   return (
     <View style={[s.strip, { backgroundColor: bg }]} testID="job-strip">
       <MaterialIcons name={strip.icon} size={18} color={fg} />
-      <Text style={s.stripText}>{strip.text}</Text>
+      <View style={s.stripWords}>
+        <Text style={s.stripText}>{strip.text}</Text>
+        {when ? (
+          <Text style={s.stripWhen} accessibilityLabel={`When: ${when}`} testID="job-strip-when">
+            {when}
+          </Text>
+        ) : null}
+      </View>
       <TouchableOpacity
         onPress={onOpenJob}
         style={s.stripLink}
@@ -94,7 +101,9 @@ function makeStyles(p: PosterPalette) {
       borderBottomWidth: 1,
       borderBottomColor: p.line,
     },
-    stripText: { flex: 1, color: p.ink, fontSize: 15 },
+    stripWords: { flex: 1, gap: 2 },
+    stripText: { color: p.ink, fontSize: 15 },
+    stripWhen: { color: p.ink2, fontSize: 14, lineHeight: 19 },
     stripLink: { flexDirection: 'row', alignItems: 'center', minHeight: FOCUS.minTouch, paddingLeft: 8 },
     stripLinkText: { color: p.gt, fontSize: 15, fontWeight: '800' },
     card: { backgroundColor: p.card, borderRadius: 18, paddingVertical: 14, paddingHorizontal: 16, gap: 8, marginHorizontal: 12, marginBottom: 8 },

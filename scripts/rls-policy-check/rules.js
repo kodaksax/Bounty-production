@@ -24,6 +24,15 @@
  *                                        declared guard trigger
  *       dangerous_grant:<table>:<role>:<priv>  TRUNCATE/TRIGGER/REFERENCES to
  *                                        anon/authenticated (TRUNCATE bypasses RLS)
+ *
+ * Elevated functions (manifest.client_functions) work the other way round: the
+ * manifest lists every one the app's roles may call, and any other that is open
+ * is reported. See openFunctions().
+ *
+ * File storage (manifest.storage) is checked separately, see analyzeStorage().
+ * The policies there live in another schema and were made in the dashboard, so
+ * until 2026-12 this check could not see that every chat photo, dispute file
+ * and completion photo could be listed with the public key (#1161).
  */
 
 const COMMANDS = ['SELECT', 'INSERT', 'UPDATE', 'DELETE'];
@@ -107,6 +116,83 @@ function overlappingPermissive(policies, cmd) {
   return [...sets.values()];
 }
 
+/**
+ * What a policy on a restricted bucket may be conditioned on. Matched against
+ * the expression Postgres prints back, so both spellings of auth.uid() count.
+ */
+const STORAGE_CONDITIONS = {
+  // The row's uploader is the caller.
+  uploader: /\bowner(_id)?\b/,
+  // The file sits in a folder named after the caller.
+  own_folder: /storage\.foldername\(name\)\)\[1\]/,
+  admin: /\bis_admin\(\)/,
+  // The caller has a part in the conversation, job or dispute in the path.
+  private_media: /\bcan_read_private_media\(name\)/,
+};
+
+/**
+ * File storage. Two rules:
+ *   buckets             a bucket is public or private as the manifest says.
+ *                       A live bucket the manifest does not know is a warning:
+ *                       buckets are made in the dashboard, on one environment
+ *                       at a time.
+ *   restricted_buckets  a policy that lets a client role read object rows
+ *                       (which is what listing a bucket is, even a public one)
+ *                       must carry one of the named conditions. A policy with
+ *                       no bucket condition reaches every bucket, so it is
+ *                       judged against all of them.
+ */
+function analyzeStorage(storage, spec) {
+  const errors = [];
+  const warnings = [];
+  if (!spec) return { errors, warnings };
+  if (!storage) {
+    errors.push('storage: the snapshot has no storage section, so buckets and file policies were NOT checked');
+    return { errors, warnings };
+  }
+
+  const live = new Map((storage.buckets || []).map((b) => [b.id, b]));
+  for (const [bucket, want] of Object.entries(spec.buckets || {})) {
+    const have = live.get(bucket);
+    if (!have) {
+      if (!want.optional) errors.push(`storage: bucket ${bucket} is missing`);
+    } else if (Boolean(have.public) !== Boolean(want.public)) {
+      errors.push(`storage: bucket ${bucket} is ${have.public ? 'PUBLIC' : 'private'}, expected ${want.public ? 'public' : 'private'}`);
+    }
+  }
+  for (const bucket of live.keys()) {
+    if (!(spec.buckets || {})[bucket]) {
+      warnings.push(`storage: bucket ${bucket} is not in the manifest; add it with the visibility it should have`);
+    }
+  }
+
+  const readable = (storage.policies || []).filter((p) => {
+    const roles = normRoles(p.roles);
+    return (
+      p.permissive === 'PERMISSIVE' &&
+      expandCommands(p.cmd).includes('SELECT') &&
+      (roles.includes('public') || CLIENT_ROLES.some((r) => roles.includes(r)))
+    );
+  });
+  for (const [bucket, conditions] of Object.entries(spec.restricted_buckets || {})) {
+    if (!live.has(bucket)) continue;
+    const allowed = conditions.map((name) => {
+      if (!STORAGE_CONDITIONS[name]) throw new Error(`storage.restricted_buckets.${bucket}: unknown condition "${name}"`);
+      return STORAGE_CONDITIONS[name];
+    });
+    for (const p of readable) {
+      const qual = norm(p.qual) || '';
+      const reaches = qual.includes(`'${bucket}'`) || !/\bbucket_id\b/.test(qual);
+      if (reaches && !allowed.some((re) => re.test(qual))) {
+        errors.push(
+          `storage: policy "${p.policyname}" lets ${normRoles(p.roles).join(', ')} list every file in ${bucket} (needs one of: ${conditions.join(', ')})`
+        );
+      }
+    }
+  }
+  return { errors, warnings };
+}
+
 function policyKey(p) {
   return JSON.stringify([
     p.policyname,
@@ -128,9 +214,14 @@ function policyKey(p) {
  *   column_grants: [{ table_name, column_name, grantee, privilege_type }]
  *              column-level grants only (pg_attribute.attacl), not table-wide ones
  *   columns:   [{ table_name, column_name }]
- *   functions: [{ signature, grantees: string[] }]  (EXECUTE grantees)
+ *   functions: [{ signature, grantees: string[], elevated, checks_caller }]
+ *              grantees of EXECUTE; elevated: SECURITY DEFINER, not a trigger
+ *              function, not from an extension
+ *   storage:   { buckets: [{ id, public }], policies: [same shape as above] }
  * @param {object} manifest  supabase/security/rls-manifest.json
- * @returns {{ errors: string[], warnings: string[], findings: string[] }}
+ * @returns {{ errors: string[], warnings: string[], findings: string[], openFunctions: string[] }}
+ *   openFunctions is kept apart from errors so the caller can decide how loud to
+ *   be: see check-rls-policies.js.
  */
 function analyze(snapshot, manifest) {
   const errors = [];
@@ -196,6 +287,19 @@ function analyze(snapshot, manifest) {
         const missing = want.filter((x) => !have.includes(x));
         if (extra.length) errors.push(`${table}: unexpected ${role} grant(s): ${extra.join(', ')}`);
         if (missing.length) errors.push(`${table}: missing ${role} grant(s): ${missing.join(', ')}`);
+      }
+    }
+
+    // Privileges a client role must not hold, for a table whose other grants
+    // are not worth pinning exactly.
+    if (spec.forbid_grants) {
+      for (const role of CLIENT_ROLES) {
+        const banned = spec.forbid_grants[role] || [];
+        const held = snapshot.grants
+          .filter((g) => g.table_name === table && g.grantee === role && banned.includes(g.privilege_type))
+          .map((g) => g.privilege_type)
+          .sort();
+        if (held.length) errors.push(`${table}: ${role} must not have: ${held.join(', ')}`);
       }
     }
 
@@ -288,7 +392,64 @@ function analyze(snapshot, manifest) {
     if (!live.has(b)) warnings.push(`baseline entry no longer present (can be removed): ${b}`);
   }
 
-  return { errors, warnings, findings: uniqueFindings };
+  const storage = analyzeStorage(snapshot.storage, manifest.storage);
+  errors.push(...storage.errors);
+  warnings.push(...storage.warnings);
+
+  return { errors, warnings, findings: uniqueFindings, openFunctions: openFunctions(snapshot.functions, manifest.client_functions) };
 }
 
-module.exports = { analyze, isSelfOnly, norm, normRoles, policyKey };
+/**
+ * Elevated functions the app's roles can call that the manifest doesn't list.
+ *
+ * Postgres lets everyone run a new function, and Supabase grants it to the
+ * app's roles on top, so every one that a migration forgets to close is an open
+ * door that skips row security (#1218). Listing the closed ones can't catch the
+ * next one. This lists the open ones instead.
+ *
+ * One that never looks at who is calling also needs a written reason, because
+ * row security will not stop it either.
+ */
+function openFunctions(functions, allowed) {
+  if (!allowed) return [];
+  const problems = [];
+  const reasons = allowed.no_caller_check || {};
+  for (const f of functions || []) {
+    if (!f.elevated) continue;
+    const open = CLIENT_ROLES.filter((role) => f.grantees.includes(role));
+    const unlisted = open.filter((role) => !(allowed[role] || []).includes(f.signature));
+    if (unlisted.length > 0) problems.push(`${f.signature} can be called by ${unlisted.join(' and ')} and is not listed`);
+    else if (open.length > 0 && !f.checks_caller && !reasons[f.signature]) {
+      problems.push(`${f.signature} is open to clients and never checks who is calling`);
+    }
+  }
+  return problems.sort();
+}
+
+/**
+ * What to print for a result, and which of it fails the run.
+ *
+ * Staging is where a pull request's migration is judged, so an unlisted open
+ * function fails there. On production it warns: one that only exists there
+ * should be looked at, not block an unrelated deploy.
+ *
+ * This repository is public and so are its CI logs. For production they never
+ * name a function that is open and shouldn't be.
+ */
+function report(result, { production = false, publicLog = false } = {}) {
+  const errors = [...result.errors];
+  const warnings = [...result.warnings];
+  const open = result.openFunctions || [];
+  if (!production) errors.push(...open.map((f) => `elevated function ${f}`));
+  else if (!publicLog) warnings.push(...open.map((f) => `elevated function ${f}`));
+  else if (open.length > 0) {
+    warnings.push(`${open.length} elevated function(s) open to clients and not in manifest.client_functions (not named in public logs: run this locally)`);
+  }
+  const hide = (line) =>
+    production && publicLog && /^function .+ is executable by /.test(line)
+      ? 'a server-only function is open to clients (not named in public logs: run this locally)'
+      : line;
+  return { errors: errors.map(hide), warnings };
+}
+
+module.exports = { analyze, analyzeStorage, isSelfOnly, norm, normRoles, openFunctions, policyKey, report };

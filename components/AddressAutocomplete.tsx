@@ -225,17 +225,17 @@ export function AddressAutocomplete({
         )}
       </View>
 
-      {/* Configuration Warning */}
-      {!isConfigured && value.length >= minChars && (
-        <View className="mt-2 bg-amber-900/30 rounded-lg p-3 border border-amber-700/50">
+      {/* For whoever is building the app. Without the key an address can still be typed. */}
+      {__DEV__ && !isConfigured && value.length >= minChars && (
+        <View className="mt-2 rounded-lg p-3 border" style={{ backgroundColor: theme.warningTint, borderColor: theme.warning }}>
           <View className="flex-row items-start">
             <MaterialIcons
               name="warning"
               size={16}
-              color={withAlpha(theme.warning, 0.8)}
+              color={theme.warningText}
               style={{ marginRight: 6, marginTop: 2 }}
             />
-            <Text className="text-amber-200/80 text-xs flex-1">
+            <Text className="text-xs flex-1" style={{ color: theme.warningText }}>
               Address autocomplete is not configured. Please add your Google Places API key.
             </Text>
           </View>
@@ -244,15 +244,15 @@ export function AddressAutocomplete({
 
       {/* Error Message */}
       {error && (
-        <View className="mt-2 bg-red-900/30 rounded-lg p-3 border border-red-700/50">
+        <View className="mt-2 rounded-lg p-3 border" style={{ backgroundColor: theme.errorTint, borderColor: theme.error }}>
           <View className="flex-row items-start">
             <MaterialIcons
               name="error-outline"
               size={16}
-              color="rgba(252, 165, 165, 0.8)"
+              color={theme.errorText}
               style={{ marginRight: 6, marginTop: 2 }}
             />
-            <Text className="text-red-200/80 text-xs flex-1">{error}</Text>
+            <Text className="text-sm flex-1" style={{ color: theme.errorText }}>{error}</Text>
           </View>
         </View>
       )}

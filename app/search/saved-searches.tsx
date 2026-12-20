@@ -70,7 +70,7 @@ export default function SavedSearchesScreen() {
         'bounty',
         newSearchQuery.trim(),
         undefined,
-        true
+        false
       );
       setNewSearchName('');
       setNewSearchQuery('');
@@ -99,13 +99,6 @@ export default function SavedSearchesScreen() {
         },
       ]
     );
-  };
-
-  const handleToggleAlerts = async (searchId: string, currentState: boolean) => {
-    if (!userId) return;
-
-    await searchService.toggleSearchAlerts(userId, searchId, !currentState);
-    await loadSavedSearches();
   };
 
   const handleRunSearch = (search: SavedSearch) => {
@@ -140,20 +133,8 @@ export default function SavedSearchesScreen() {
         </Text>
       </TouchableOpacity>
 
+      {/* No alerts bell: nothing ever sent one (#1195). */}
       <View style={styles.searchActions}>
-        <TouchableOpacity
-          style={styles.actionBtn}
-          onPress={() => handleToggleAlerts(item.id, item.alertsEnabled)}
-          accessibilityRole="button"
-          accessibilityLabel={item.alertsEnabled ? 'Alerts enabled' : 'Alerts disabled'}
-          accessibilityHint={item.alertsEnabled ? 'Tap to disable alerts for this search' : 'Tap to enable alerts for this search'}
-        >
-          <MaterialIcons
-            name={item.alertsEnabled ? 'notifications-active' : 'notifications-off'}
-            size={20}
-            color={item.alertsEnabled ? theme.warningText : theme.textDisabled}
-          />
-        </TouchableOpacity>
         <TouchableOpacity
           style={styles.actionBtn}
           onPress={() => handleDeleteSearch(item.id)}
@@ -201,7 +182,7 @@ export default function SavedSearchesScreen() {
 
       <View style={styles.body}>
         <Text style={styles.subtitle}>
-          Save your searches and get notified when new bounties match.
+          Saved on this phone. Tap one to run it again.
         </Text>
 
         {isLoading ? (

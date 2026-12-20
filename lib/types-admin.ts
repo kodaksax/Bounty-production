@@ -574,6 +574,8 @@ export const MODERATION_SIGNAL_TYPES = [
   'recurring_pay_rate',
   'details_withheld',
   'details_in_attachment',
+  'no_requirements',
+  'quote_request',
 ] as const;
 export type ModerationSignalType = (typeof MODERATION_SIGNAL_TYPES)[number];
 
@@ -596,6 +598,8 @@ export const MODERATION_SIGNAL_LABEL: Record<string, string> = {
   recurring_pay_rate: 'Hourly or recurring pay rate',
   details_withheld: 'Task details withheld (DMs or image)',
   details_in_attachment: 'Attachments with almost no description',
+  no_requirements: '"No experience needed" wording',
+  quote_request: 'Asks for rates or a quote in private',
 };
 
 export type ModerationSeverity = 'low' | 'medium' | 'high' | 'critical';

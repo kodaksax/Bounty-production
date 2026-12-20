@@ -17,6 +17,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BrandingLogo } from '../../components/ui/branding-logo';
+import { useAccessibleAnimation } from '../../hooks/use-accessible-animation';
 import { useAuthContext } from '../../hooks/use-auth-context';
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext';
 import type { AppTheme } from '../../lib/themes/types';
@@ -39,9 +40,14 @@ export default function EmailConfirmationScreen() {
     }
   }, [session, router]);
 
+  const { prefersReducedMotion } = useAccessibleAnimation();
   React.useEffect(() => {
+    if (prefersReducedMotion) {
+      pulseAnim.setValue(1);
+      return;
+    }
     // Create pulsing animation for the email icon
-    Animated.loop(
+    const pulse = Animated.loop(
       Animated.sequence([
         Animated.timing(pulseAnim, {
           toValue: 1.1,
@@ -54,8 +60,10 @@ export default function EmailConfirmationScreen() {
           useNativeDriver: true,
         }),
       ])
-    ).start();
-  }, [pulseAnim]);
+    );
+    pulse.start();
+    return () => pulse.stop();
+  }, [pulseAnim, prefersReducedMotion]);
 
   const handleGoToSignIn = () => {
     router.replace('/auth/sign-in-form' as Href);

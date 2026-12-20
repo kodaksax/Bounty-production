@@ -424,13 +424,7 @@ export const MOMENT_REGISTRY: MomentDefinition[] = [
       primaryLabel: 'Post a bounty',
       secondaryLabel: 'Not right now',
     }),
-    // `deliberateTap=1` tells postings-screen.tsx that this navigation IS
-    // the deliberate "Post a bounty" tap (the moment's primary button, just
-    // pressed) even though it lands straight on the default-selected New
-    // Bounty tab with no further in-screen tap — see the `deliberateTap`
-    // query-param handling there and CreateBountyFlowProps' `deliberateTap`.
-    action: { type: 'navigate', route: '/tabs/postings-screen?deliberateTap=1' },
-    flaggedAction: { type: 'composer', entryPoint: 'moment_post_first_bounty' },
+    action: { type: 'composer', entryPoint: 'moment_post_first_bounty' },
   },
   {
     type: 'accept_first_bounty',
@@ -495,6 +489,13 @@ export const MOMENT_REGISTRY: MomentDefinition[] = [
       secondaryLabel: 'Skip',
     }),
     action: { type: 'navigate', route: '/tabs/bounty-app' },
+    // Queued for the hired helper with { bountyId } (trg_fn_bounty_completed_activation).
+    // Their rating card is on that job's payout screen; the feed has no way to
+    // rate, so "Rate now" used to spend the prompt on nothing.
+    routeFor: metadata => {
+      const id = typeof metadata?.bountyId === 'string' ? metadata.bountyId : null;
+      return id ? `/in-progress/${encodeURIComponent(id)}/hunter/payout` : null;
+    },
   },
   {
     type: 'bounty_completed_followup',
@@ -513,12 +514,7 @@ export const MOMENT_REGISTRY: MomentDefinition[] = [
       primaryLabel: 'Post another bounty',
       secondaryLabel: 'Not now',
     }),
-    // `deliberateTap=1` tells postings-screen.tsx that this navigation IS
-    // the deliberate "Post a bounty" tap (the moment's primary button, just
-    // pressed) even though it lands straight on the default-selected New
-    // Bounty tab with no further in-screen tap — see the `deliberateTap`
-    // query-param handling there and CreateBountyFlowProps' `deliberateTap`.
-    action: { type: 'navigate', route: '/tabs/postings-screen?deliberateTap=1' },
+    action: { type: 'composer', entryPoint: 'moment_post_again' },
   },
   {
     type: 'dispute_resolved_followup',

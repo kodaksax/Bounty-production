@@ -95,7 +95,8 @@ const makeFromMock = (overrides: Record<string, any> = {}) => ({
       order: jest.fn().mockReturnValue({
         range: jest.fn().mockResolvedValue({ data: [], error: null }),
       }),
-      eq: jest.fn().mockResolvedValue({ count: 0, error: null }),
+      // The unread count: mine, unread, not archived.
+      eq: jest.fn().mockReturnValue({ eq: jest.fn().mockResolvedValue({ count: 0, error: null }) }),
       single: jest.fn().mockResolvedValue({ data: null, error: null }),
     }),
   }),
@@ -278,6 +279,8 @@ describe('NotificationService', () => {
 
       // Should call setBadgeCountAsync (available from the mock)
       expect(Notifications.setBadgeCountAsync).toHaveBeenCalledWith(0);
+      // The bell shows what came back, so it and the app icon agree.
+      expect(result).toBe(0);
     });
 
     it('should not throw when setBadgeCountAsync is unavailable', async () => {
@@ -919,23 +922,26 @@ describe('NotificationService', () => {
       expect(result).toBe(0);
     });
 
-    it('should return count from Supabase', async () => {
+    it('counts my unread rows that are still in the list, not archived ones', async () => {
       (supabase.auth.getSession as jest.Mock).mockResolvedValue({
         data: { session: MOCK_SESSION },
       });
+      const filters: [string, unknown][] = [];
+      const query: any = {
+        eq: jest.fn((column: string, value: unknown) => {
+          filters.push([column, value]);
+          return query;
+        }),
+        then: (resolve: (r: unknown) => unknown) => Promise.resolve({ count: 7, error: null }).then(resolve),
+      };
       (supabase.from as jest.Mock).mockImplementation(() =>
-        makeFromMock({
-          select: jest.fn().mockReturnValue({
-            eq: jest.fn().mockReturnValue({
-              eq: jest.fn().mockResolvedValue({ count: 7, error: null }),
-            }),
-          }),
-        })
+        makeFromMock({ select: jest.fn().mockReturnValue(query) })
       );
 
       const result = await notificationService.getUnreadCount();
 
       expect(result).toBe(7);
+      expect(filters).toEqual([['user_id', MOCK_SESSION.user.id], ['read', false], ['archived', false]]);
     });
 
     it('should fall back to API when Supabase throws', async () => {

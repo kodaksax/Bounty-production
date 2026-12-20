@@ -901,3 +901,21 @@ the session, for the 14 days before and after release, and how many reached
 a when-chip was tapped. A Search start where the poster types straight into
 the focused field sends no `post_field_focused`; count those from
 `bounty_started` with `entry_point: 'search_fallback'`.
+
+## `acquisition_question_*` (new)
+
+"How did you hear about Bounty?" (`hooks/useAcquisitionQuestion.ts`). Retires no event.
+
+| Event | Properties |
+| --- | --- |
+| `acquisition_question_shown` | `surface` |
+| `acquisition_question_answered` | `surface`, `source` (the self-reported value) |
+| `acquisition_question_skipped` | `surface` |
+
+`surface` is `onboarding` or `first_post`. `answered` fires on the tap, before the save, so it can
+run slightly ahead of the rows in `acquisition_self_reports`. Count rows for totals. The person
+property `self_reported_source` is set only once the row is saved. It is separate from
+`install_source`, which is observed. See `docs/MARKETING_ATTRIBUTION.md`.
+
+Onboarding has one more step from this release (`heard-about`), so `onboarding_started` and
+`onboarding_resumed` can carry `entry_point: 'heard-about'`.

@@ -5,6 +5,7 @@ import { Alert, Animated, FlatList, KeyboardAvoidingView, Modal, NativeScrollEve
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getBottomNavKeyboardOffset } from '../lib/constants/navigation';
 import { useHapticFeedback } from '../lib/haptic-feedback';
+import { useAccessibleAnimation } from '../hooks/use-accessible-animation';
 import { useChatSendProtection, useChatSendScope } from '../hooks/use-chat-send-protection';
 import { detectOffPlatformRisk, latestIncomingRisk } from '../lib/utils/off-platform-risk';
 import { ChatSafetyWarning } from './chat-safety-warning';
@@ -354,8 +355,13 @@ const TypingIndicator: React.FC = () => {
   const dot1Anim = useRef(new Animated.Value(0)).current;
   const dot2Anim = useRef(new Animated.Value(0)).current;
   const dot3Anim = useRef(new Animated.Value(0)).current;
+  const { prefersReducedMotion } = useAccessibleAnimation();
 
   useEffect(() => {
+    if (prefersReducedMotion) {
+      [dot1Anim, dot2Anim, dot3Anim].forEach((dot) => dot.setValue(0));
+      return;
+    }
     const createAnimation = (anim: Animated.Value, delay: number) => 
       Animated.loop(
         Animated.sequence([
@@ -386,7 +392,7 @@ const TypingIndicator: React.FC = () => {
       anim2.stop();
       anim3.stop();
     };
-  }, [dot1Anim, dot2Anim, dot3Anim]);
+  }, [dot1Anim, dot2Anim, dot3Anim, prefersReducedMotion]);
 
   return (
     <View className="mb-3 px-3 max-w-[80%] mr-auto">

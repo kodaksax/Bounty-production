@@ -186,6 +186,7 @@ export function findingSubject(
     case 'completed_withdrawal_without_payout':
     case 'stale_pending_withdrawal':
     case 'withdrawal_missing_transfer_id':
+    case 'failed_payout_transfer_not_reversed':
       return pick('transactionId');
     case 'stripe_account_unreadable':
       return pick('accountId');

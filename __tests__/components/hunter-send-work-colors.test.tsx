@@ -14,6 +14,7 @@ import { lightTheme } from '../../lib/themes/lightTheme';
 let mockTheme = lightTheme;
 jest.mock('../../lib/themes/AppThemeContext', () => ({ useAppThemeContext: () => ({ theme: mockTheme }) }));
 jest.mock('expo-router', () => ({
+  useFocusEffect: jest.fn(),
   useLocalSearchParams: () => ({ bountyId: 'b1' }),
   useRouter: () => ({ push: jest.fn(), replace: jest.fn(), back: jest.fn() }),
 }));

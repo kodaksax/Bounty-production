@@ -99,7 +99,12 @@ jest.mock('../../components/ui/branding-logo', () => ({ BrandingLogo: () => null
 jest.mock('../../components/offline-status-badge', () => ({ OfflineStatusBadge: () => null }));
 jest.mock('../../components/edit-posting-modal', () => {
   const { Text } = require('react-native');
-  return { EditPostingModal: ({ bounty }: { bounty: { title: string } }) => <Text>{`Editing ${bounty.title}`}</Text> };
+  // Pressing it closes it, as Cancel does.
+  return {
+    EditPostingModal: ({ bounty, onClose }: { bounty: { title: string }; onClose: () => void }) => (
+      <Text onPress={onClose}>{`Editing ${bounty.title}`}</Text>
+    ),
+  };
 });
 
 // The global react-native mock renders Modal children whether or not it is
@@ -231,6 +236,44 @@ describe('My Jobs — the featured job', () => {
     await renderMyJobs();
     const card = await screen.findByTestId('featured-job-card');
     await waitFor(() => expect(within(card).getByTestId('side-label-doing')).toBeTruthy());
+  });
+});
+
+// #1166: the job's time was on the feed card and then nowhere else.
+describe('My Jobs — when the job is', () => {
+  const TV = { id: 'b-tv', title: 'Mount a TV', amount: 80, poster_id: 'jordan', username: 'Jordan K.', accepted_by: 'me', created_at: now, schedule_type: 'asap', timeline: '' };
+
+  it('poster: the card says it, and a screen reader hears it with the job', async () => {
+    mockGetByUserId.mockResolvedValue([{ ...GARAGE, schedule_type: 'flexible', timeline: '' }]);
+    await renderMyJobs();
+    const card = await screen.findByTestId('featured-job-card');
+    expect(within(card).getByText('Flexible schedule')).toBeTruthy();
+    expect(within(card).getByTestId('featured-job-body').props.accessibilityLabel).toContain(
+      'Clear the garage. Flexible schedule.'
+    );
+  });
+
+  it('helper: the card says it on the job they are doing', async () => {
+    mockGetByUserId.mockResolvedValue([]);
+    mockBatch.mockResolvedValue([]);
+    mockHunterRequests.mockResolvedValue([{ id: 'r-tv', bounty_id: 'b-tv', hunter_id: 'me', status: 'accepted', created_at: now, bounty: { ...TV, status: 'in_progress' } }]);
+    await renderMyJobs();
+    const card = await screen.findByTestId('featured-job-card');
+    await waitFor(() => expect(within(card).getByText('Needed ASAP')).toBeTruthy());
+  });
+
+  it('a finished job is not "needed ASAP"', async () => {
+    mockGetByUserId.mockResolvedValue([{ ...GARAGE, status: 'completed', accepted_by: 'ada', completed_at: now, schedule_type: 'asap', timeline: '' }]);
+    mockBatch.mockResolvedValue([]);
+    await renderMyJobs();
+    await waitFor(() => expect(screen.getByText('Clear the garage')).toBeTruthy());
+    expect(screen.queryByText('Needed ASAP')).toBeNull();
+  });
+
+  it('a job with no time given gets no empty row', async () => {
+    await renderMyJobs();
+    const card = await screen.findByTestId('featured-job-card');
+    expect(within(card).queryByTestId('featured-job-when')).toBeNull();
   });
 });
 
@@ -391,6 +434,93 @@ describe('My Jobs — managing a job', () => {
   });
 });
 
+// #1148: every action closed the list, so clearing three finished jobs meant
+// opening it, opening Finished and finding your place three times.
+describe('My Jobs — tidying up from the list', () => {
+  const FENCE = { id: 'b-fence', status: 'cancelled', title: 'Paint the fence', amount: 30, poster_id: 'me', created_at: now };
+  const listOpen = () => screen.queryByTestId('job-switcher-sheet') !== null;
+  /** The titles in the list, top to bottom. */
+  const rows = () =>
+    within(screen.getByTestId('job-switcher-sheet'))
+      .getAllByTestId(/^switcher-row-/)
+      .map((row) => row.props.testID.replace(/^switcher-row-posted:/, ''));
+
+  it('several finished jobs go one after another, with the list and its group still open', async () => {
+    mockGetByUserId.mockResolvedValue([GARAGE, { ...LEAVES, status: 'cancelled' }, FENCE]);
+    await renderMyJobs();
+    fireEvent.press(await screen.findByTestId('other-jobs-bar'));
+    fireEvent.press(await screen.findByTestId('switcher-finished-toggle'));
+    expect(rows().sort()).toEqual(['b-fence', 'b-garage', 'b-leaves']);
+
+    for (const id of ['b-leaves', 'b-fence']) {
+      fireEvent.press(screen.getByTestId(`switcher-more-posted:${id}`));
+      fireEvent.press(screen.getByTestId('manage-action-discard_cancelled'));
+      expect(listOpen()).toBe(true);
+      await pressAlert('Remove');
+      expect(listOpen()).toBe(true);
+      expect(screen.queryByTestId(`switcher-row-posted:${id}`)).toBeNull();
+    }
+    expect(mockUpdate.mock.calls.map(([id]) => id)).toEqual(['b-leaves', 'b-fence']);
+    expect(rows()).toEqual(['b-garage']);
+  });
+
+  it('taking a job down asks over the list, and returns to it', async () => {
+    await renderMyJobs();
+    fireEvent.press(await screen.findByTestId('other-jobs-bar'));
+    fireEvent.press(await screen.findByTestId('switcher-more-posted:b-leaves'));
+    fireEvent.press(screen.getByTestId('manage-action-take_down'));
+    // Inside the sheet: iOS won't present a second modal beside it.
+    const yes = await within(screen.getByTestId('job-switcher-sheet')).findByTestId('confirm-dialog-yes');
+    expect(screen.getAllByTestId('confirm-dialog-yes')).toHaveLength(1);
+    await act(async () => fireEvent.press(yes));
+    expect(mockCancel).toHaveBeenCalledTimes(1);
+    expect(listOpen()).toBe(true);
+    expect(screen.queryByTestId('switcher-row-posted:b-leaves')).toBeNull();
+  });
+
+  it('the editor is a page of its own: the list steps aside and comes back', async () => {
+    await renderMyJobs();
+    fireEvent.press(await screen.findByTestId('other-jobs-bar'));
+    fireEvent.press(await screen.findByTestId('switcher-more-posted:b-leaves'));
+    fireEvent.press(screen.getByTestId('manage-action-edit'));
+    expect(listOpen()).toBe(false);
+    fireEvent.press(await screen.findByText('Editing Rake leaves'));
+    expect(await screen.findByTestId('job-switcher-sheet')).toBeTruthy();
+    expect(screen.queryByText('Editing Rake leaves')).toBeNull();
+  });
+
+  it('an edit started from the card does not open the list afterwards', async () => {
+    mockGetByUserId.mockResolvedValue([LEAVES]);
+    mockBatch.mockResolvedValue([]);
+    await renderMyJobs();
+    fireEvent.press(await screen.findByTestId('featured-job-options'));
+    fireEvent.press(screen.getByTestId('manage-action-edit'));
+    fireEvent.press(await screen.findByText('Editing Rake leaves'));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 450));
+    });
+    expect(listOpen()).toBe(false);
+  });
+
+  it('the job being viewed comes first, marked, even when it is a finished one', async () => {
+    mockGetByUserId.mockResolvedValue([GARAGE, { ...LEAVES, status: 'cancelled' }, FENCE]);
+    await renderMyJobs();
+    fireEvent.press(await screen.findByTestId('other-jobs-bar'));
+    expect(rows()[0]).toBe('b-garage');
+    fireEvent.press(await screen.findByTestId('switcher-finished-toggle'));
+    fireEvent.press(within(screen.getByTestId('switcher-row-posted:b-fence')).getByText('Paint the fence'));
+    await waitFor(() => expect(within(screen.getByTestId('featured-job-card')).getByText('Paint the fence')).toBeTruthy());
+
+    fireEvent.press(screen.getByTestId('other-jobs-bar'));
+    const sheet = within(await screen.findByTestId('job-switcher-sheet'));
+    expect(sheet.getByText('Currently viewing')).toBeTruthy();
+    expect(rows()[0]).toBe('b-fence');
+    // Once, not again in its own group.
+    expect(rows().filter((id) => id === 'b-fence')).toHaveLength(1);
+    expect(sheet.getByLabelText(/^Paint the fence\..*Currently viewing$/).props.accessibilityState).toEqual({ selected: true });
+  });
+});
+
 describe('My Jobs — your offers', () => {
   it('withdraws a waiting offer after confirming', async () => {
     mockGetByUserId.mockResolvedValue([])
@@ -457,6 +587,16 @@ describe('My Jobs — empty, error and links', () => {
     const { setActiveScreen } = await renderMyJobs();
     fireEvent.press(await screen.findByTestId('my-jobs-post-first'));
     expect(setActiveScreen).toHaveBeenCalledWith('postings');
+  });
+
+  it('someone who came to earn is shown the way to work, not only how to post (#1198)', async () => {
+    mockGetByUserId.mockResolvedValue([]);
+    mockBatch.mockResolvedValue([]);
+    const { setActiveScreen } = await renderMyJobs();
+    fireEvent.press(await screen.findByTestId('my-jobs-find-work'));
+    expect(setActiveScreen).toHaveBeenCalledWith('bounty');
+    expect(screen.getByText('Get something done, or find work nearby.')).toBeTruthy();
+    expect(screen.queryByText('Nothing posted yet')).toBeNull();
   });
 
   it("couldn't load: says nothing changed, and Try again reloads", async () => {

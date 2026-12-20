@@ -37,6 +37,9 @@ try {
 // Delay before navigating to ensure router is ready (milliseconds)
 const ROUTER_READY_DELAY_MS = 100;
 
+/** How many of the newest notifications the list loads. */
+const PAGE_SIZE = 50;
+
 interface NotificationContextType {
   notifications: Notification[];
   unreadCount: number;
@@ -65,26 +68,11 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
   // realtime is actually delivering events.
   const realtimeConnectedRef = useRef(false);
 
-  const fetchNotifications = useCallback(async () => {
-    try {
-      setLoading(true);
-      const fetchedNotifications = await notificationService.fetchNotifications();
-      if (!isMountedRef.current) return;
-      setNotifications(fetchedNotifications);
-
-      // Update unread count
-      const count = fetchedNotifications.filter(n => !n.read).length;
-      setUnreadCount(count);
-    } catch (error) {
-      console.error('Error fetching notifications:', error);
-    } finally {
-      if (isMountedRef.current) setLoading(false);
-    }
-  }, []);
-
+  // The bell and the app icon show the same number. Reading a chat clears its
+  // notices in the database (useMarkChatRead), and this is how both find out.
   const refreshUnreadCount = useCallback(async () => {
     try {
-      const count = await notificationService.getUnreadCount();
+      const count = await notificationService.syncBadgeCount();
       // Skip the state update (and the re-render fan-out to every consumer)
       // when the poll returns the same count as last time.
       if (isMountedRef.current) setUnreadCount(prev => (prev === count ? prev : count));
@@ -93,6 +81,26 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
       // Don't spam console with additional error messages
     }
   }, []);
+
+  const fetchNotifications = useCallback(async () => {
+    try {
+      setLoading(true);
+      const fetchedNotifications = await notificationService.fetchNotifications(PAGE_SIZE);
+      if (!isMountedRef.current) return;
+      setNotifications(fetchedNotifications);
+
+      // A full page is not all of them: only the server has that number.
+      if (fetchedNotifications.length < PAGE_SIZE) {
+        setUnreadCount(fetchedNotifications.filter(n => !n.read && !n.archived).length);
+      } else {
+        void refreshUnreadCount();
+      }
+    } catch (error) {
+      console.error('Error fetching notifications:', error);
+    } finally {
+      if (isMountedRef.current) setLoading(false);
+    }
+  }, [refreshUnreadCount]);
 
   const markAsRead = useCallback(async (notificationIds: string[]) => {
     try {
@@ -172,8 +180,11 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
 
   // Check for notification that launched the app
   const checkInitialNotification = useCallback(async () => {
-    // Prevent duplicate handling
+    // Prevent duplicate handling. Claimed before the await below: setting it
+    // only once a response arrived let two overlapping checks (the effect
+    // re-running while the first read was in flight) both route the same tap.
     if (initialNotificationHandled.current) return;
+    initialNotificationHandled.current = true;
 
     try {
       if (!Notifications) {
@@ -188,7 +199,14 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
         ? await Notifications.getLastNotificationResponseAsync()
         : null;
       if (response) {
-        initialNotificationHandled.current = true;
+        // Clear it once taken: the ref above dies with this JS context, so
+        // without this an OTA reload (or any remount) would read the same
+        // response again and send the person back to an old destination.
+        try {
+          Notifications?.clearLastNotificationResponse?.();
+        } catch {
+          /* best effort; older native builds lack it */
+        }
         // Small delay to ensure router is ready
         setTimeout(() => {
           if (isMountedRef.current) {
@@ -234,11 +252,14 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
     return () => safeCleanup(sub);
   }, []);
 
-  // Setup notification listeners and request permissions on mount
+  // Setup notification listeners and register an already-granted token on mount
   useEffect(() => {
-    // Request permissions and register token
+    // Never prompt here. This provider mounts at the app root on every launch,
+    // including a fresh install sitting on the signed-out landing page, and on
+    // iOS the system prompt can only be shown once. Signing in and finishing
+    // onboarding ask; this only registers a token when permission exists.
     notificationService
-      .requestPermissionsAndRegisterToken()
+      .requestPermissionsAndRegisterToken({ prompt: false })
       .then(token => {
         if (__DEV__) {
           console.log(
