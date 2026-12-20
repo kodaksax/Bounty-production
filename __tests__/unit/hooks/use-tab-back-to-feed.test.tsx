@@ -7,6 +7,7 @@
  * focused, so it cannot swallow the back press of a screen pushed on top.
  */
 import { renderHook } from '@testing-library/react-native';
+import * as React from 'react';
 
 type BackListener = () => boolean | null | undefined;
 
@@ -44,6 +45,7 @@ jest.mock('expo-router', () => {
 });
 
 import { useTabBackToFeed } from '../../../hooks/useTabBackToFeed';
+import { useTabInnerBack } from '../../../hooks/useTabInnerBack';
 
 describe('useTabBackToFeed', () => {
   beforeEach(() => {
@@ -92,6 +94,69 @@ describe('useTabBackToFeed', () => {
 
     expect(mockAddEventListener).not.toHaveBeenCalled();
     expect(mockListeners).toHaveLength(0);
+  });
+
+  // #1170: back in the middle of a withdrawal jumped to the feed.
+  describe('something is open inside the tab', () => {
+    const press = () => mockListeners[mockListeners.length - 1]();
+    /** Wallet, with Withdraw and then Instant cash out opened over it. */
+    const openWallet = (initial: { tab: string; withdraw?: boolean; instant?: boolean }) => {
+      const calls: string[] = [];
+      const view = renderHook(
+        (p: { tab: string; withdraw?: boolean; instant?: boolean }) => {
+          useTabBackToFeed(p.tab, React.useCallback(() => void calls.push('feed'), []));
+          useTabInnerBack('wallet', () => calls.push('close withdraw'), !!p.withdraw);
+          useTabInnerBack('wallet', () => calls.push('close instant'), !!p.instant);
+        },
+        { initialProps: initial }
+      );
+      return { ...view, calls };
+    };
+
+    it('back closes the last thing opened, one step at a time, and only then leaves the tab', () => {
+      const { rerender, calls } = openWallet({ tab: 'wallet', withdraw: true });
+      rerender({ tab: 'wallet', withdraw: true, instant: true });
+      expect(press()).toBe(true);
+      rerender({ tab: 'wallet', withdraw: true, instant: false });
+      press();
+      rerender({ tab: 'wallet', withdraw: false });
+      press();
+      expect(calls).toEqual(['close instant', 'close withdraw', 'feed']);
+    });
+
+    it('still does after going to another tab and back, when the shell registers again', () => {
+      const { rerender, calls } = openWallet({ tab: 'wallet', withdraw: true });
+      rerender({ tab: 'bounty', withdraw: true });
+      rerender({ tab: 'wallet', withdraw: true });
+      press();
+      expect(calls).toEqual(['close withdraw']);
+    });
+
+    it('does not close something left open in a tab that is not on screen', () => {
+      const { calls } = openWallet({ tab: 'profile', withdraw: true });
+      press();
+      expect(calls).toEqual(['feed']);
+    });
+
+    it('runs what the screen would do now, not when it opened', () => {
+      const calls: number[] = [];
+      const { rerender } = renderHook(({ n }: { n: number }) => {
+        useTabBackToFeed('wallet', jest.fn());
+        useTabInnerBack('wallet', () => calls.push(n));
+      }, { initialProps: { n: 1 } });
+      rerender({ n: 2 });
+      press();
+      expect(calls).toEqual([2]);
+    });
+
+    it('a sub-screen that is gone is not asked', () => {
+      const inner = renderHook(() => useTabInnerBack('wallet', jest.fn()));
+      const onBackToFeed = jest.fn();
+      renderHook(() => useTabBackToFeed('wallet', onBackToFeed));
+      inner.unmount();
+      press();
+      expect(onBackToFeed).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('removes its listener when a screen is pushed on top (blur)', () => {
