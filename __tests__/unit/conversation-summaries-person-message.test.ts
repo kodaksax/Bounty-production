@@ -7,10 +7,20 @@
  */
 import { buildHireWelcomeMessage, HIRE_WELCOME_PREFIX } from '../../lib/messaging/hire-welcome';
 import { PERSON_MESSAGE_RULE, PERSON_MESSAGE_TYPES } from '../../lib/utils/hired-phase';
-import { readRepoFile as read, sqlPersonRule, SUMMARIES_MIGRATION as MIGRATION, SUMMARIES_ROLLBACK as ROLLBACK } from '../helpers/person-message-sql';
+import {
+  readRepoFile as read,
+  sqlPersonRule,
+  summariesBody,
+  SUMMARIES_CURRENT as CURRENT,
+  SUMMARIES_MIGRATION as MIGRATION,
+  SUMMARIES_ROLLBACK as ROLLBACK,
+} from '../helpers/person-message-sql';
 
-describe('get_conversation_summaries matches PERSON_MESSAGE_RULE exactly', () => {
-  const rule = sqlPersonRule(read(MIGRATION));
+describe.each([
+  ['as first written', MIGRATION],
+  ['as it is now', CURRENT],
+])('get_conversation_summaries matches PERSON_MESSAGE_RULE exactly (%s)', (_label, file) => {
+  const rule = sqlPersonRule(read(file));
 
   it('the same message types, in the same order', () => {
     expect(rule.types).toEqual([...PERSON_MESSAGE_TYPES]);
@@ -40,6 +50,15 @@ describe('get_conversation_summaries matches PERSON_MESSAGE_RULE exactly', () =>
   it('the server event cards are excluded: "Applied to this bounty." is a system message', () => {
     expect(rule.types).not.toContain('system');
     // The 284 cards on staging are all message_type 'system' (checked 2026-11-25).
+  });
+});
+
+describe('the definition in force', () => {
+  it('changes only how a chat nobody has opened is counted', () => {
+    const unopened = /WHEN m\.last_read_at IS NULL THEN (?:0|\([\s\S]*?\n {6}\))\n/;
+    const without = (file: string) => summariesBody(read(file)).replace(unopened, '');
+    expect(without(CURRENT)).toBe(without(MIGRATION));
+    expect(summariesBody(read(CURRENT)).match(unopened)![0]).toContain("x.message_type IN ('text', 'image', 'file')");
   });
 });
 

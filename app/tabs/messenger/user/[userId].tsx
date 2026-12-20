@@ -183,18 +183,6 @@ function UserConversationRoute() {
   const backingKey = backingConversationIds.join(',');
 
   useEffect(() => {
-    const currentUserId = getCurrentUserId();
-    if (!currentUserId || backingConversationIds.length === 0) return;
-
-    void Promise.all(
-      backingConversationIds.map(conversationId =>
-        supabaseMessaging.markAsRead(conversationId, currentUserId).catch(() => {})
-      )
-    );
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the id list, not its identity
-  }, [backingKey]);
-
-  useEffect(() => {
     if (!userId || backingConversationIds.length === 0) return;
     let active = true;
 

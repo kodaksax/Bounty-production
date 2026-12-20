@@ -20,6 +20,7 @@ import { TypingIndicator } from "../../components/TypingIndicator"
 import { ErrorState } from '../../components/ui/error-state'
 import { KeyboardAvoidingScreen } from '../../components/ui/keyboard-avoiding'
 import { useAttachmentUpload } from '../../hooks/use-attachment-upload'
+import { useMarkChatRead } from "../../hooks/useMarkChatRead"
 import { useMessages } from "../../hooks/useMessages"
 import { useNormalizedProfile } from "../../hooks/useNormalizedProfile"
 import { isServerMessage } from "../../lib/utils/hired-phase"
@@ -122,6 +123,7 @@ export function ChatDetailScreen({
     unpinMessage,
     copyMessage,
   } = useMessages(conversation.id)
+  useMarkChatRead({ conversationId: conversation.id, messages, userId: currentUserId })
   const [selectedMessageId, setSelectedMessageId] = useState<string | null>(null)
   const [showActions, setShowActions] = useState(false)
   const [showReportModal, setShowReportModal] = useState(false)

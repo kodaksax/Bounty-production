@@ -59,7 +59,8 @@ describe('UserConversationRoute', () => {
     mockFetchPairJobs.mockResolvedValue([]);
   });
 
-  it('marks every backing conversation read and subscribes to every thread with them', async () => {
+  // Marking them read is the chat screen's own job (chat-marks-itself-read.test.tsx).
+  it('subscribes to every thread with them', async () => {
     mockGetFullConversationWithUser.mockResolvedValue({
       id: 'full-current-user-id-other-user-id',
       realConversationId: 'conv-new',
@@ -73,13 +74,9 @@ describe('UserConversationRoute', () => {
 
     render(<UserConversationRoute />);
 
-    await waitFor(() =>
-      expect(mockMarkAsRead).toHaveBeenCalledWith('conv-new', 'current-user-id')
-    );
-    expect(mockMarkAsRead).toHaveBeenCalledWith('conv-old', 'current-user-id');
     // Every thread: the screen sends to a job's thread, not to the newest one,
     // so it no longer covers "the primary" for the route.
-    expect(mockSubscribeToMessages).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(mockSubscribeToMessages).toHaveBeenCalledTimes(2));
     expect(mockSubscribeToMessages).toHaveBeenCalledWith('conv-new', expect.any(Function));
     expect(mockSubscribeToMessages).toHaveBeenCalledWith('conv-old', expect.any(Function));
     expect(mockGetOrCreateConversation).not.toHaveBeenCalled();
