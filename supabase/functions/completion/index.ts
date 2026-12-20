@@ -1,8 +1,8 @@
 // Supabase Edge Function: completion
 // Handles completion workflow routes that need server-side privileges.
 // Routes:
-//   POST /completion/ready
-//   GET  /completion/ready?bountyId=<uuid>
+//   POST /completion/ready                  the hired hunter only
+//   GET  /completion/ready?bountyId=<uuid>  the two people on the job only
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 
@@ -93,7 +93,9 @@ Deno.serve(async (req: Request) => {
         return jsonResponse({ error: 'Bounty must be in progress before marking ready' }, 400)
       }
 
-      if (bounty.accepted_by && String(bounty.accepted_by) !== hunterId) {
+      // An in-progress bounty with nobody recorded as hired belongs to no one, so
+      // nobody may mark it ready.
+      if (!bounty.accepted_by || String(bounty.accepted_by) !== hunterId) {
         return jsonResponse({ error: 'Only the accepted hunter can mark this bounty as ready' }, 403)
       }
 
@@ -181,6 +183,22 @@ Deno.serve(async (req: Request) => {
 
     if (req.method === 'GET' && subPath === '/ready') {
       const bountyId = sanitizeUuid(url.searchParams.get('bountyId'))
+
+      // This reads with the service role, so the function decides who may see
+      // it. Anyone else gets the same answer as "nothing recorded yet".
+      const { data: bounty, error: bountyError } = await supabaseAdmin
+        .from('bounties')
+        .select('poster_id, user_id, accepted_by')
+        .eq('id', bountyId)
+        .maybeSingle()
+      if (bountyError) {
+        console.error('[completion] Failed to fetch bounty:', bountyError)
+        return jsonResponse({ error: 'Failed to fetch ready state' }, 500)
+      }
+      const onTheJob = bounty ? [bounty.poster_id, bounty.user_id, bounty.accepted_by] : []
+      if (!onTheJob.includes(user.id)) {
+        return jsonResponse(null)
+      }
 
       const { data, error } = await supabaseAdmin
         .from('completion_ready')
