@@ -1,4 +1,4 @@
--- Rollback for 20261216230000_listing_scam_rules_job_pitch.sql: production's
+-- Rollback for 20261220230000_listing_scam_rules_job_pitch.sql: production's
 -- moderation_scan_content as of 2026-12-16 (identical to the definition in
 -- 20261001140000_anti_scam_distribution_gate.sql).
 

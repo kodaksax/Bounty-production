@@ -1,7 +1,7 @@
 /* scripts/verify-listing-scam-rules-pglite.mjs
  *
  * Functional checks for
- *   supabase/migrations/20261216230000_listing_scam_rules_job_pitch.sql
+ *   supabase/migrations/20261220230000_listing_scam_rules_job_pitch.sql
  * on an in-process PostgreSQL (PGlite).
  *
  * moderation_scan_content is IMMUTABLE and reads no tables, so the harness
@@ -27,8 +27,8 @@ const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const req = createRequire(process.env.PGLITE_DIR ? path.join(process.env.PGLITE_DIR, 'noop.js') : import.meta.url);
 const { PGlite } = await import(pathToFileURL(req.resolve('@electric-sql/pglite')).href);
 
-const UP = fs.readFileSync(`${REPO}/supabase/migrations/20261216230000_listing_scam_rules_job_pitch.sql`, 'utf8');
-const DOWN = fs.readFileSync(`${REPO}/supabase/rollbacks/production/20261216230000_listing_scam_rules_job_pitch.down.sql`, 'utf8');
+const UP = fs.readFileSync(`${REPO}/supabase/migrations/20261220230000_listing_scam_rules_job_pitch.sql`, 'utf8');
+const DOWN = fs.readFileSync(`${REPO}/supabase/rollbacks/production/20261220230000_listing_scam_rules_job_pitch.down.sql`, 'utf8');
 const PREVIOUS = fs.readFileSync(`${REPO}/supabase/migrations/20261001140000_anti_scam_distribution_gate.sql`, 'utf8');
 
 const db = await PGlite.create();

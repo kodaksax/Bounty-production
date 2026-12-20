@@ -28,7 +28,7 @@
 -- Nothing is rescanned or re-flagged by this migration. Open listings that
 -- would now match are listed in the PR for a human to review.
 --
--- Rollback: supabase/rollbacks/production/20261216230000_listing_scam_rules_job_pitch.down.sql
+-- Rollback: supabase/rollbacks/production/20261220230000_listing_scam_rules_job_pitch.down.sql
 -- restores the previous definition (production's, verified 2026-12-16).
 
 CREATE OR REPLACE FUNCTION public.moderation_scan_content(p_title text, p_description text)
