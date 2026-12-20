@@ -14,6 +14,12 @@ import {
 import {
   decidePayoutEventAction,
 } from '../_shared/payout-state.ts';
+import {
+  FAILED_PAYOUT_COLUMNS,
+  recordTransferReversed,
+  refundedForFailedPayout,
+  reverseFailedPayoutTransfer,
+} from '../_shared/failed-payout-reversal.ts';
 import type { WalletTransaction } from '../_shared/types.ts';
 import {
   buildStripeDisputeRow,
@@ -621,10 +627,16 @@ async function reconcileInstantPayoutFee(
  * all. The previous (user, exact amount) fallback could therefore credit real
  * balance against an unrelated, already-delivered withdrawal. An unmatched
  * payout is now reported, never guessed at; see findCandidateWithdrawalTx.
+ *
+ * Crediting the wallet is only half of it. Stripe returns the money to the
+ * connected account, so the Transfer is then reversed; see
+ * _shared/failed-payout-reversal.ts. If that fails the event is failed too, so
+ * Stripe redelivers it and the reversal is tried again.
  */
 async function handleUndeliveredPayout(
   // deno-lint-ignore no-explicit-any
   supabase: any,
+  stripe: Stripe,
   payout: Stripe.Payout,
   accountId: string,
   outcome: 'failed' | 'canceled',
@@ -662,6 +674,7 @@ async function handleUndeliveredPayout(
   }
 
   const candidateTx = await findCandidateWithdrawalTx(supabase, profile.id, payout);
+  let reversalOwed: string | null = null;
 
   if (!candidateTx) {
     // No withdrawal carries this payout id. That means the payout is foreign
@@ -694,6 +707,23 @@ async function handleUndeliveredPayout(
     if (action.kind === 'noop') {
       console.log(`[webhooks] payout.${outcome} ${payout.id}: no ledger action (${action.reason})`);
     } else {
+      if (action.kind === 'fail' && action.wasSettled) {
+        // Undoing a payout we recorded as paid. The event alone is not enough:
+        // payout.closed also lands here, and a wrong refund pays twice.
+        const live = await stripe.payouts.retrieve(payout.id, { stripeAccount: accountId });
+        if (live.status !== 'failed' && live.status !== 'canceled') {
+          logCritical('payout failure event for a payout Stripe still reports as settled; nothing changed', {
+            transactionId: candidateTxRow.id,
+            payoutId: payout.id,
+            userId: profile.id,
+            stripeStatus: live.status,
+          });
+          return;
+        }
+        console.warn(
+          `[webhooks] Payout ${payout.id} was paid and then ${live.status}; refunding withdrawal ${candidateTxRow.id}`
+        );
+      }
       const isConnectNative = candidateMetadata.connect_native === true;
       const refundAmount = Math.abs(candidateTxRow.amount);
       // Analytics only: true when THIS delivery moved the row to failed, which
@@ -705,6 +735,7 @@ async function handleUndeliveredPayout(
           .update({
             status: 'failed',
             stripe_payout_status: outcome,
+            completed_at: null,
             metadata: {
               ...candidateMetadata,
               payout_status: outcome,
@@ -769,6 +800,23 @@ async function handleUndeliveredPayout(
           refund_amount?: number | null;
         } | null;
         if (!refundResult?.refunded) {
+          // Not refunded is fine when another delivery got there first. If the
+          // row is still completed, nobody refunded it: the database is missing
+          // migration 20261220120000. Fail so Stripe keeps redelivering.
+          const { data: current, error: currentError } = await supabase
+            .from('wallet_transactions')
+            .select('status')
+            .eq('id', candidateTxRow.id)
+            .maybeSingle();
+          if (currentError) throw currentError;
+          if (current?.status === 'completed') {
+            logCritical('payout failed after it was paid and the wallet was NOT refunded', {
+              transactionId: candidateTxRow.id,
+              payoutId: payout.id,
+              userId: profile.id,
+            });
+            throw new Error(`late payout failure not refunded for ${payout.id}`);
+          }
           console.log(
             `[webhooks] Skipping duplicate refund for payout ${payout.id} — a concurrent delivery already resolved this transaction`
           );
@@ -826,6 +874,41 @@ async function handleUndeliveredPayout(
           }),
         sendServerEvent
       );
+    }
+
+    // Outside the branch above: on a redelivery the ledger step is a no-op, and
+    // the reversal may be the only part left to do. Read again, because the
+    // ledger step has just changed the row.
+    const { data: failedRow, error: failedRowError } = await supabase
+      .from('wallet_transactions')
+      .select(FAILED_PAYOUT_COLUMNS)
+      .eq('id', candidateTxRow.id)
+      .maybeSingle();
+    if (failedRowError) throw failedRowError;
+    if (failedRow) {
+      const reversal = await reverseFailedPayoutTransfer(supabase, stripe, failedRow);
+      if (reversal.state === 'reversed') {
+        console.log(
+          `[webhooks] Took back transfer ${failedRow.stripe_transfer_id} for ${outcome} payout ${payout.id}`
+        );
+      } else if (reversal.state === 'owed') {
+        reversalOwed = reversal.code;
+        logCritical(
+          'payout not delivered and the wallet was refunded, but the transfer could not be reversed; the money is in both places and withdrawals are blocked until it is',
+          {
+            transactionId: failedRow.id,
+            transferId: failedRow.stripe_transfer_id,
+            payoutId: payout.id,
+            userId: profile.id,
+            code: reversal.code,
+            error: reversal.message,
+          }
+        );
+        // A redelivery: the hunter has already been told.
+        if (action.kind === 'noop') {
+          throw new Error(`transfer reversal still owed for payout ${payout.id}: ${reversal.code}`);
+        }
+      }
     }
   }
 
@@ -912,6 +995,11 @@ async function handleUndeliveredPayout(
     });
     throw payoutFlagError;
   }
+
+  // Last, so the hunter is told even when the reversal has to be retried.
+  if (reversalOwed) {
+    throw new Error(`transfer reversal owed for payout ${payout.id}: ${reversalOwed}`);
+  }
 }
 
 /**
@@ -921,10 +1009,11 @@ async function handleUndeliveredPayout(
  *
  * `failed` is expected to happen occasionally (Stripe-side transient issues)
  * and follows the existing 3-strike retry ladder (MAX_TRANSFER_RETRIES).
- * `reversed` means a Transfer that had ALREADY succeeded was pulled back —
- * nothing in this app's own code calls stripe.transfers.createReversal(), so
- * this should only happen via a manual Stripe Dashboard action or a
- * Stripe-side fraud/compliance action. It is therefore always treated as
+ * `reversed` means a Transfer that had ALREADY succeeded was pulled back.
+ * This app reverses transfers itself in two cases, and both return early below:
+ * a manually_paid withdrawal, and one whose payout failed. Anything else is a
+ * manual Stripe Dashboard action or a Stripe-side fraud/compliance action. It
+ * is therefore always treated as
  * permanently failed (retry_count is force-set to MAX_TRANSFER_RETRIES so the
  * existing /connect/retry-transfer 3-attempt gate blocks self-service retry)
  * and always logged as CRITICAL regardless of prior retry count, since it
@@ -940,7 +1029,7 @@ async function handleTransferSetback(
 
   const { data: existingTx, error: existingTxError } = await supabase
     .from('wallet_transactions')
-    .select('id, status, metadata')
+    .select(FAILED_PAYOUT_COLUMNS)
     .eq('stripe_transfer_id', transfer.id)
     .maybeSingle();
 
@@ -972,6 +1061,19 @@ async function handleTransferSetback(
     console.log(
       `[webhooks] Transfer ${outcome} received for already manually_paid transaction ${existingTx.id} — skipping (see admin_action_log for the settlement record).`,
       { transferId: transfer.id, transactionId: existingTx.id }
+    );
+    return;
+  }
+
+  if (refundedForFailedPayout(existingTx)) {
+    // The payout failed first and the wallet was credited then. This reversal,
+    // ours or one made in the Stripe Dashboard, is the other half of that and
+    // must not credit it again. The event also fires for partial reversals.
+    if (outcome === 'reversed' && Number(transfer.amount_reversed) >= Number(transfer.amount)) {
+      await recordTransferReversed(supabase, existingTx, null);
+    }
+    console.log(
+      `[webhooks] Transfer ${outcome} for withdrawal ${existingTx.id}, already refunded when its payout failed. No balance change.`
     );
     return;
   }
@@ -3421,7 +3523,7 @@ Deno.serve(async (req: Request) => {
         const payout = event.data.object as Stripe.Payout;
         const failedAccountId = (event as any).account as string | undefined;
         if (failedAccountId) {
-          await handleUndeliveredPayout(supabase, payout, failedAccountId, 'failed', event.created);
+          await handleUndeliveredPayout(supabase, stripe, payout, failedAccountId, 'failed', event.created);
         }
         break;
       }
@@ -3438,7 +3540,7 @@ Deno.serve(async (req: Request) => {
         const payout = event.data.object as Stripe.Payout;
         const canceledAccountId = (event as any).account as string | undefined;
         if (canceledAccountId) {
-          await handleUndeliveredPayout(supabase, payout, canceledAccountId, 'canceled', event.created);
+          await handleUndeliveredPayout(supabase, stripe, payout, canceledAccountId, 'canceled', event.created);
         }
         break;
       }
@@ -3456,7 +3558,7 @@ Deno.serve(async (req: Request) => {
           });
           break;
         }
-        await handleUndeliveredPayout(supabase, payout, closedAccountId, 'failed', event.created);
+        await handleUndeliveredPayout(supabase, stripe, payout, closedAccountId, 'failed', event.created);
         break;
       }
 

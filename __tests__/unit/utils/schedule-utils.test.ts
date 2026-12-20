@@ -132,13 +132,13 @@ describe('getScheduleChip', () => {
   });
 
   describe('scheduled — start date chips', () => {
-    it('returns Starting Soon when start is within 60 minutes', () => {
-      const chip = getScheduleChip('scheduled', isoFromNow(30 * MIN), null, null);
+    it('returns Starting Soon when a real start time is within 60 minutes', () => {
+      const chip = getScheduleChip('scheduled', isoFromNow(30 * MIN), isoFromNow(3 * DAY), null);
       expect(chip).toEqual({ label: 'Starting Soon', icon: '⚡', variant: 'warning' });
     });
 
-    it('returns a Starts-time chip for a future start today', () => {
-      const chip = getScheduleChip('scheduled', isoFromNow(2 * HOUR), null, null);
+    it('returns a Starts-time chip for a real start time later today', () => {
+      const chip = getScheduleChip('scheduled', isoFromNow(2 * HOUR), isoFromNow(3 * DAY), null);
       const start = new Date(Date.now() + 2 * HOUR);
       const today = new Date();
       if (start.toDateString() === today.toDateString()) {

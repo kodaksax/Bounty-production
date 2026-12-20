@@ -283,14 +283,14 @@ export default function AdminDisputesScreen() {
                         {new Date(dispute.createdAt).toLocaleDateString()}
                       </Text>
                     </View>
-                    {dispute.evidence && dispute.evidence.length > 0 && (
+                    {dispute.evidenceCount ? (
                       <View style={styles.metaItem}>
                         <MaterialIcons name="attach-file" size={14} color={theme.textSecondary} />
                         <Text style={styles.metaText}>
-                          {dispute.evidence.length} evidence item{dispute.evidence.length !== 1 ? 's' : ''}
+                          {dispute.evidenceCount} evidence item{dispute.evidenceCount !== 1 ? 's' : ''}
                         </Text>
                       </View>
-                    )}
+                    ) : null}
                   </View>
 
                   {/* Quick Actions */}

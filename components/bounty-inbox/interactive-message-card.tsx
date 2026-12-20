@@ -29,6 +29,7 @@ import type { AppTheme } from '../../lib/themes/types';
 import { MESSAGE_FONT_SIZE } from '../MessageBubble';
 import { ExpandableText } from '../ui/expandable-text';
 import { withAlpha } from '../../lib/utils';
+import { describeJobWhen } from '../../lib/utils/job-when';
 import { SHARED_THREAD_DETAIL } from '../../lib/utils/shared-job-copy';
 import { POSTER_THREAD_COPY, posterThreadHelper } from '../../lib/utils/poster-stage-copy';
 import { HUNTER_THREAD_COPY } from '../../lib/utils/hunter-stage-copy';
@@ -87,12 +88,14 @@ function details(event: BountyThreadEvent, bounty: Bounty, role: BountyThreadRol
   const rows: { label: string | null; value: string }[] = [];
   let note: string | null = event.note?.trim() || null;
   switch (event.kind) {
-    case 'posted':
+    case 'posted': {
+      const when = describeJobWhen(bounty);
       rows.push({ label: null, value: bounty.is_for_honor ? D.forHonor : D.pays(money(bounty.amount)) });
       if (bounty.location && bounty.work_type !== 'online') rows.push({ label: D.where, value: bounty.location });
-      if (bounty.timeline) rows.push({ label: D.when, value: bounty.timeline });
+      if (when) rows.push({ label: D.when, value: when });
       note = bounty.description?.trim() || null;
       break;
+    }
     case 'applied':
       rows.push({ label: null, value: bounty.is_for_honor ? D.forHonor : D.pays(money(bounty.amount)) });
       break;

@@ -13,6 +13,10 @@
 //      20261001140000 the sweep returns every alert not yet fanned out,
 //      including report-driven reviews and escalation reviews raised outside
 //      the sweep.
+//   0. Before the sweep: scans the last 30 minutes of chat for contact details
+//      (plain or disguised) and inserts one founder alert per sender per day
+//      (see _shared/chat-contact-alerts.ts). The sweep below fans it out in
+//      the same run. Set CHAT_CONTACT_ALERTS=off to turn this step off.
 //   3. Forwards uncaptured reports to PostHog as `report_submitted` (see
 //      _shared/report-submitted-events.ts). Best-effort; never fails the run.
 //
@@ -31,6 +35,11 @@
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { bearerMatchesSecret } from '../_shared/secret-compare.ts';
+import {
+  raiseChatContactAlerts,
+  type ChatContactAlertsClient,
+  type ChatContactAlertsOutcome,
+} from '../_shared/chat-contact-alerts.ts';
 import {
   forwardReportSubmittedEvents,
   type PostHogEvent,
@@ -94,6 +103,17 @@ Deno.serve(async (req: Request) => {
   });
 
   try {
+    // Runs first so its alerts are returned (and delivered) by this sweep.
+    let chatContact: ChatContactAlertsOutcome | { skipped: true } = { skipped: true };
+    if ((Deno.env.get('CHAT_CONTACT_ALERTS') ?? 'on').toLowerCase() !== 'off') {
+      chatContact = await raiseChatContactAlerts(chatContactClient(supabaseAdmin));
+      if ('error' in chatContact && chatContact.error) {
+        console.error('[moderation-sweep] chat contact scan failed (non-fatal)', chatContact.error);
+        // The detail stays in the function log; the response only says it failed.
+        chatContact = { ...chatContact, error: 'failed (see function logs)' };
+      }
+    }
+
     const { data: sweepData, error: sweepErr } = await supabaseAdmin.rpc('run_moderation_sweep');
     if (sweepErr) {
       console.error('[moderation-sweep] run_moderation_sweep error', sweepErr);
@@ -112,7 +132,7 @@ Deno.serve(async (req: Request) => {
 
     const alerts = (sweepData as ModerationAlert[] | null) ?? [];
     if (alerts.length === 0) {
-      return jsonResponse({ ok: true, alerts_created: 0, notified: 0, report_events: reportEvents });
+      return jsonResponse({ ok: true, alerts_created: 0, notified: 0, report_events: reportEvents, chat_contact: chatContact });
     }
 
     let delivered = 0;
@@ -146,12 +166,34 @@ Deno.serve(async (req: Request) => {
       delivered += 1;
     }
 
-    return jsonResponse({ ok: true, alerts_created: alerts.length, notified: delivered, report_events: reportEvents });
+    return jsonResponse({ ok: true, alerts_created: alerts.length, notified: delivered, report_events: reportEvents, chat_contact: chatContact });
   } catch (err) {
     console.error('[moderation-sweep] unexpected error', err);
     return jsonResponse({ error: 'Internal server error' }, 500);
   }
 });
+
+// The service-role queries chat-contact-alerts needs. Reads only the columns it
+// uses; the message text stays in this function and is never stored.
+// deno-lint-ignore no-explicit-any
+function chatContactClient(supabaseAdmin: any): ChatContactAlertsClient {
+  return {
+    recentMessages: (sinceIso, limit) =>
+      supabaseAdmin
+        .from('messages')
+        .select('id, conversation_id, sender_id, text, created_at')
+        .gte('created_at', sinceIso)
+        .is('deleted_at', null)
+        .is('event_type', null)
+        .order('created_at', { ascending: true })
+        .limit(limit),
+    conversations: ids => supabaseAdmin.from('conversations').select('id, bounty_id').in('id', ids),
+    bounties: ids => supabaseAdmin.from('bounties').select('id, poster_id, accepted_by').in('id', ids),
+    profiles: ids => supabaseAdmin.from('profiles').select('id, username, is_internal').in('id', ids),
+    insertAlerts: rows =>
+      supabaseAdmin.from('moderation_alerts').upsert(rows, { onConflict: 'alert_key', ignoreDuplicates: true }),
+  };
+}
 
 // Resolves true only when PostHog accepted the batch, so unaccepted reports
 // stay uncaptured and are retried on the next run.

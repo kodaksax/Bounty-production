@@ -1,11 +1,12 @@
 /**
  * Step 1's hint and blocked-tap wording (app/screens/CreateBounty/quick/stepTaskCopy.ts).
  *
- * The 20-character floor itself is pinned here too: the server can refuse a
- * shorter in-person description (20261019230000_posting_quality_rules, behind
- * require_in_person_description), so the composer never asks for less for
- * typed details. The one exception, an edited template example, is in
- * __tests__/unit/screens/task-details.test.ts.
+ * Step 1 counts words across title and details (3 needed; the rule itself is
+ * in __tests__/unit/screens/task-details.test.ts). The 10-character
+ * MIN_DETAIL_LENGTH pinned here is the floor for editing a live bounty's
+ * details. The server's in-person rule (behind
+ * require_in_person_description, off in production) still asks for 20; see
+ * __tests__/unit/posting-quality-rules-migration.test.ts.
  */
 import {
   MIN_DETAIL_LENGTH,
@@ -15,45 +16,51 @@ import {
 import { validateDescription } from '../../lib/utils/bounty-validation';
 
 const TITLE = 'Walk my dog';
-const hint = (detail: string, missingField: Parameters<typeof stepTaskHint>[0]['missingField'] = null, title = TITLE) =>
-  stepTaskHint({ title, detail, missingField });
+const hint = (
+  detail: string,
+  missingField: Parameters<typeof stepTaskHint>[0]['missingField'] = null,
+  title = TITLE,
+  wordsMissing = 0
+) => stepTaskHint({ title, detail, missingField, wordsMissing });
 
 describe('MIN_DETAIL_LENGTH', () => {
-  it('matches the validator the server mirrors', () => {
-    expect(MIN_DETAIL_LENGTH).toBe(20);
-    expect(validateDescription('x'.repeat(19))).not.toBeNull();
-    expect(validateDescription('x'.repeat(20))).toBeNull();
+  it('matches the shared description validator', () => {
+    expect(MIN_DETAIL_LENGTH).toBe(10);
+    expect(validateDescription('x'.repeat(9))).not.toBeNull();
+    expect(validateDescription('x'.repeat(10))).toBeNull();
+  });
+
+  it('lets through the 18 letters that stopped a poster on 2026-12-16', () => {
+    expect(validateDescription('Take trash to dump')).toBeNull();
   });
 });
 
-describe('stepTaskHint by details length', () => {
-  it('0 characters: asks for what and when', () => {
-    expect(hint('', 'description')).toBe('Add what and when to continue');
-    // Whitespace alone is still nothing.
-    expect(hint('   ', 'description')).toBe('Add what and when to continue');
+describe('stepTaskHint', () => {
+  it('nothing written yet: asks for the job', () => {
+    expect(hint('', 'description', '', 3)).toBe('Say what you need done to continue');
+    expect(hint('   ', 'description', '  ', 3)).toBe('Say what you need done to continue');
   });
 
   it.each([
-    [1, '19 more letters'],
-    [8, '12 more letters'],
-    [19, '1 more letter'],
-  ])('%i characters: counts down in letters (%s)', (length, expected) => {
-    expect(hint('x'.repeat(length), 'description')).toBe(expected);
+    [2, '2 more words'],
+    [1, '1 more word'],
+  ])('%i words short: counts down in words (%s)', (missing, expected) => {
+    expect(hint('', 'description', 'Help', missing)).toBe(expected);
   });
 
-  it('counts trimmed, like the validator', () => {
-    expect(hint(`  ${'x'.repeat(19)}  `, 'description')).toBe('1 more letter');
+  it('enough words but no details: asks for them without blocking', () => {
+    expect(hint('')).toBe('Add when and details to get more replies');
   });
 
-  it.each([20, 21, 200])('%i characters: says what comes next', (length) => {
-    expect(hint('x'.repeat(length))).toBe('Location and reward come next');
+  it.each(['Saturday 9am', 'x'.repeat(200)])('enough words and details: says what comes next', (detail) => {
+    expect(hint(detail)).toBe('Location and reward come next');
   });
 
-  it('20+ characters but no usable title: points back at the title', () => {
-    expect(hint('x'.repeat(25), 'title', '')).toBe('Name the job to continue');
+  it('enough words but no usable title: points back at the title', () => {
+    expect(hint('Take three bags to the curb', 'title', '')).toBe('Name the job to continue');
   });
 
-  it('20+ characters with contact details: says to remove them', () => {
+  it('enough words with contact details: says to remove them', () => {
     expect(hint('x'.repeat(25), 'contact')).toBe('Remove contact details to continue');
   });
 
@@ -63,19 +70,17 @@ describe('stepTaskHint by details length', () => {
 });
 
 describe('stepTaskBlockedNotice', () => {
-  const notice = (title: string, detail: string, missingField: Parameters<typeof stepTaskBlockedNotice>[0]['missingField']) =>
-    stepTaskBlockedNotice({ title, detail, missingField });
+  const notice = (
+    title: string,
+    detail: string,
+    missingField: Parameters<typeof stepTaskBlockedNotice>[0]['missingField'],
+    wordsMissing = 0
+  ) => stepTaskBlockedNotice({ title, detail, missingField, wordsMissing });
 
-  it('names the details field and what is left', () => {
-    expect(notice(TITLE, 'Saturday', 'description')).toBe(
-      'Add a few words about what and when — 12 more letters'
-    );
-    expect(notice(TITLE, '', 'description')).toBe(
-      'Add a few words about what and when — 20 more letters'
-    );
-    expect(notice(TITLE, 'x'.repeat(19), 'description')).toBe(
-      'Add a few words about what and when — 1 more letter'
-    );
+  it('names the details field and the words still needed', () => {
+    expect(notice('Help', '', 'description', 2)).toBe('Add a few words about what you need — 2 more words');
+    expect(notice('', '', 'description', 3)).toBe('Add a few words about what you need — 3 more words');
+    expect(notice('Trash', 'two', 'description', 1)).toBe('Add a few words about what you need — 1 more word');
   });
 
   it('asks for the job first when the title is empty', () => {
