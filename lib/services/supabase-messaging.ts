@@ -391,7 +391,8 @@ export async function fetchConversations(
     // Create a map for quick profile lookups
     const profileMap = new Map(profiles?.map(p => [p.id, p]) || []);
 
-    const jobTitles = await fetchJobTitles(conversations.map(conv => conv.bounty_id));
+    // Started here and read below, so the list doesn't wait for one more request.
+    const jobTitlesRead = fetchJobTitles(conversations.map(conv => conv.bounty_id));
 
     // Last message + unread count for every conversation in one round trip
     // (get_conversation_summaries, migration 20260916120000). The per
@@ -402,6 +403,7 @@ export async function fetchConversations(
     const { lastMessageMap, unreadCountMap, personMessageMap } =
       (await fetchConversationSummaries()) ??
       (await fetchConversationSummariesPerConversation(conversations, participants, userId));
+    const jobTitles = await jobTitlesRead;
 
     // Now build enriched conversations using the batched data
     const enrichedConversations: Conversation[] = conversations.map(conv => {
