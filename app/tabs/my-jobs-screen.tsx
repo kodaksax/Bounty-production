@@ -293,7 +293,7 @@ export function MyJobsScreen({ initialTab, linkBountyId, setActiveScreen, isActi
   // ── Render ──────────────────────────────────────────────────────────────
   const hasAnything = jobs.length > 0 || offers.length > 0
   const subtitle = !hasAnything
-    ? "Tell us what you need done. We'll help you find someone nearby."
+    ? 'Get something done, or find work nearby.'
     : featured?.reason === 'manual' && !showingLinkPick
       ? 'You picked this job.'
       : featuredJob?.needsYou
