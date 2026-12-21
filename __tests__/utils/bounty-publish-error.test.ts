@@ -53,6 +53,20 @@ describe('getBountyPublishError', () => {
     expect(out.retryable).toBe(false);
   });
 
+  it('shows the daily posting limit as a limit, not a short wait', () => {
+    const out = getBountyPublishError(
+      new Error(
+        'Rate limit exceeded: You can only create 10 bounties per day. Please try again tomorrow.'
+      )
+    );
+    expect(out.title).toBe('Daily Limit Reached');
+    expect(out.message).toBe(
+      "You can post up to 10 bounties in 24 hours. You'll be able to post again within a day."
+    );
+    expect(out.retryable).toBe(false);
+    expect(out.action).toBeUndefined();
+  });
+
   it('asks for details when the in-person description rule refuses a post', () => {
     const out = getBountyPublishError(
       new Error('In-person bounties need a description of at least 20 characters.')
