@@ -6,6 +6,7 @@
  * never on text being absent.
  */
 import { fireEvent, render } from '@testing-library/react-native';
+import { PayoutSetupScreen } from '../../components/onboarding/PayoutSetupScreen';
 import {
   PayoutDestinationHelp,
   PayoutDestinationHelpLink,
@@ -15,6 +16,7 @@ import {
   PAYOUT_DESTINATION_GUIDES,
   PAYOUT_DESTINATION_HELP_COPY,
 } from '../../lib/strings/payoutDestinationHelp';
+import { PAYOUT_COUNTRIES, PAYOUT_SETUP_COPY } from '../../lib/strings/payoutSetup';
 import { darkTheme } from '../../lib/themes/darkTheme';
 import { lightTheme } from '../../lib/themes/lightTheme';
 
@@ -111,6 +113,23 @@ describe.each([
     fireEvent.press(getByText(PAYOUT_DESTINATION_HELP_COPY.link));
     expect(onPress).toHaveBeenCalledTimes(1);
   });
+});
+
+it.each(PAYOUT_COUNTRIES)('onboarding shows the link row only for the United States ($name)', country => {
+  const { queryByLabelText, getByText } = render(
+    <PayoutSetupScreen
+      theme={lightTheme}
+      insets={{ top: 0, right: 0, bottom: 0, left: 0 }}
+      country={country}
+      onChangeCountry={jest.fn()}
+      onCreateAccount={jest.fn()}
+      onSkip={jest.fn()}
+    />
+  );
+  const row = queryByLabelText(PAYOUT_DESTINATION_HELP_COPY.link);
+  expect(row !== null).toBe(country.code === 'US');
+  // The CTA is there either way.
+  expect(getByText(PAYOUT_SETUP_COPY.createAccount)).toBeTruthy();
 });
 
 it.each(['venmo', 'cash_app'] as const)('the %s steps end with manual entry on Stripe', destination => {

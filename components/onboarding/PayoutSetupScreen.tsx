@@ -264,11 +264,14 @@ export function PayoutSetupScreen({
           <Text style={styles.primaryButtonText}>{PAYOUT_SETUP_COPY.createAccount}</Text>
         </TouchableOpacity>
 
-        <PayoutDestinationHelpLink
-          theme={theme}
-          onPress={() => setHelpOpen(true)}
-          style={styles.helpLink}
-        />
+        {/* The steps are for US Venmo and Cash App accounts. */}
+        {country.code === 'US' && (
+          <PayoutDestinationHelpLink
+            theme={theme}
+            onPress={() => setHelpOpen(true)}
+            style={styles.helpLink}
+          />
+        )}
       </Animated.View>
 
       <Modal
