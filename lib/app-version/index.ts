@@ -17,13 +17,16 @@ import {
 export * from './gate-controller';
 export * from './policy';
 export * from './store-links';
-export { getInstalledApp, isEnforceableRuntime } from './installed-app';
+export { getGateExemption, getInstalledApp, isEnforceableRuntime } from './installed-app';
+export * from './gate-simulation';
 
 let controller: AppVersionGateController | null | undefined;
 
 /**
  * The process-wide gate controller, or null where the gate doesn't apply
- * (web, Expo Go). One instance per process so a remounted root layout joins
+ * (see getGateExemption: web, Expo Go, internal builds). No controller means no
+ * fetch, no resume check and no cache read, so a policy cached by an earlier
+ * bundle can't block an exempt build either. One instance per process so a remounted root layout joins
  * the running check instead of starting (and reporting) a second one.
  */
 export function getAppVersionGateController(): AppVersionGateController | null {

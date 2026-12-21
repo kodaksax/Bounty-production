@@ -221,6 +221,34 @@ invented:
    (e.g. you need to add a native module to fix this properly), the guardrail will make that
    unavoidable the next time you try to publish an OTA update that assumes it exists.
 
+## The mandatory-update gate, per environment
+
+`lib/app-version/installed-app.ts` (`getGateExemption`) decides whether a build enforces
+`app_version_policy`. Only the compiled-in channel, `__DEV__`, Expo Go and the iOS Simulator flag
+count; environment variables and OTA updates do not.
+
+| Build | Gate |
+| --- | --- |
+| Channel `production`, no channel, or an unknown channel | Enforced |
+| Channels `staging`, `beta` (preview profile), `development` | Off |
+| Metro debug bundle, Expo Go, web | Off |
+| iOS Simulator binary, whatever it runs | Off: it can't install a store update |
+
+A new internal build profile needs its channel added to `EXEMPT_CHANNELS`; a contract test compares
+that list with `eas.json`.
+
+**Testing the update screen.** In a staging, preview or development build, sign in with an internal
+account and open Settings > Internal > "Test Update Screen" (or "on Return"). Force-quitting the app
+always ends the test. It is reported as `app_update_gate_test`, never as a real block.
+
+**Release order.**
+
+1. Publish to staging and test there.
+2. Ship the production store build and wait until the store actually offers it, in both stores.
+3. Set that platform's `latest_version`, then its `minimum_version`, in the production policy.
+   Raising a minimum before the store offers the version locks people out with nothing to install.
+4. To undo, set `force_update_enabled = false`. Blocked phones clear when the app is reopened.
+
 ## Remaining operational risks
 
 These require ongoing human discipline; nothing here fully automates them:

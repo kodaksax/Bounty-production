@@ -106,6 +106,9 @@ export type AnalyticsEvent =
   | 'app_update_button_clicked'
   | 'app_update_store_opened'
   | 'app_update_gate_cleared'
+  // An internal build testing the update screen (lib/app-version/gate-simulation.ts).
+  // Separate from the events above so a test never counts as a real block.
+  | 'app_update_gate_test'
   // Auth events
   // `signup_completed` (renamed from `user_signed_up`) is the single signup
   // conversion event. Since SBA-13 the SERVER sends it, once per new profile

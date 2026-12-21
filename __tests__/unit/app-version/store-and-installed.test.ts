@@ -78,6 +78,7 @@ describe('installed binary', () => {
     env?: string;
     dev?: boolean;
     channel?: string | null;
+    simulator?: boolean;
   }) {
     jest.resetModules();
     // Default to a release build; jest itself runs with __DEV__ = true.
@@ -87,6 +88,7 @@ describe('installed binary', () => {
     jest.doMock('expo-updates', () => ({
       channel: opts.channel === undefined ? 'production' : opts.channel,
     }));
+    jest.doMock('expo-device', () => ({ isDevice: !opts.simulator }));
     jest.doMock('expo-application', () => ({
       nativeApplicationVersion: '2.2.4',
       nativeBuildVersion: '131',
@@ -130,14 +132,63 @@ describe('installed binary', () => {
     expect(load({ os: 'android', dev: true }).isEnforceableRuntime()).toBe(false);
     // eas.json development profile running a published (non-__DEV__) bundle.
     expect(load({ channel: 'development' }).isEnforceableRuntime()).toBe(false);
-    expect(load({ channel: 'development' }).isDevelopmentBuild()).toBe(true);
   });
 
-  it('is still enforced in beta and production release builds', () => {
-    expect(load({ channel: 'production' }).isEnforceableRuntime()).toBe(true);
-    expect(load({ channel: 'beta' }).isEnforceableRuntime()).toBe(true);
-    // Release binary with no channel (no expo-updates config) is still a release.
-    expect(load({ channel: null }).isEnforceableRuntime()).toBe(true);
+  it.each(['staging', 'beta'])('is not enforced on the %s channel, on either platform', channel => {
+    for (const os of ['ios', 'android']) {
+      const app = load({ os, channel });
+      expect(app.getGateExemption()).toBe('internal_channel');
+      expect(app.isEnforceableRuntime()).toBe(false);
+    }
+  });
+
+  it('is not enforced in an iOS Simulator binary, even with a production bundle', () => {
+    // The lockout seen in analytics: a local simulator client (no channel)
+    // running `expo start --no-dev` with production settings.
+    expect(load({ simulator: true, channel: null }).getGateExemption()).toBe('ios_simulator');
+  });
+
+  it('is still enforced everywhere a customer could be', () => {
+    for (const os of ['ios', 'android']) {
+      expect(load({ os, channel: 'production' }).getGateExemption()).toBeNull();
+      // Release binary with no channel is still a release. Native reports ''.
+      expect(load({ os, channel: null }).getGateExemption()).toBeNull();
+      expect(load({ os, channel: '' }).getGateExemption()).toBeNull();
+      // Exact match on known channels only.
+      for (const channel of ['Production', 'production-staging', 'staging2', 'STAGING', 'preview', 'constructor']) {
+        expect(load({ os, channel }).getGateExemption()).toBeNull();
+      }
+    }
+    // Android emulator detection is a heuristic, so it exempts nothing.
+    expect(load({ os: 'android', simulator: true }).getGateExemption()).toBeNull();
+  });
+
+  it('environment variables cannot exempt a production build', () => {
+    const saved = { ...process.env };
+    Object.assign(process.env, {
+      APP_ENV: 'staging',
+      APP_VARIANT: 'staging',
+      EXPO_PUBLIC_ENVIRONMENT: 'staging',
+      EXPO_PUBLIC_SUPABASE_URL: 'https://gwumwpoomwvkjyibdmpj.supabase.co',
+    });
+    try {
+      expect(load({ channel: 'production' }).isEnforceableRuntime()).toBe(true);
+    } finally {
+      process.env = saved;
+    }
+  });
+
+  it('a channel mapped to the production backend is enforced whatever it is called', () => {
+    jest.doMock('../../../lib/config/supabase-refs.json', () => ({
+      byAppEnv: {},
+      byChannel: { production: 'prodref', staging: 'prodref', beta: 'otherref' },
+    }));
+    try {
+      expect(load({ channel: 'staging' }).isEnforceableRuntime()).toBe(true);
+      expect(load({ channel: 'beta' }).isEnforceableRuntime()).toBe(false);
+    } finally {
+      jest.dontMock('../../../lib/config/supabase-refs.json');
+    }
   });
 
   it('unknown native version stays null (evaluator fails open)', () => {
