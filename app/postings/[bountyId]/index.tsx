@@ -1186,7 +1186,23 @@ export default function BountyDashboard() {
       ) : null}
       {toast ? <StageToast text={toast} onHide={() => setToast(null)} /> : null}
 
-      <FourQuestions now={view.now} means={view.means} money={view.money} after={view.after} moneyTestID="bounty-payment-state" />
+      <FourQuestions
+        now={view.now}
+        means={view.means}
+        money={view.money}
+        after={view.after}
+        moneyTestID="bounty-payment-state"
+        // Who offered sits right under "1 person wants to help.", before what it means.
+        underNow={
+          view.show.peopleStrip && applicants.length > 0 ? (
+            <PeopleStrip
+              label="WHO OFFERED"
+              people={applicants.map((r) => ({ key: String(r.id), name: firstName(r.profile?.username) ?? 'Someone', avatarUri: r.profile?.avatar ?? null }))}
+              onSelect={(chosen) => setPersonIndex(Math.max(0, applicants.findIndex((r) => String(r.id) === chosen.key)))}
+            />
+          ) : null
+        }
+      />
       {receipt ? <JobReceiptRow receipt={receipt} /> : null}
       {/* #1078: change the reward right here while nobody is chosen; the
           sheet says why when it can't (money already held, offers pending). */}
@@ -1242,17 +1258,6 @@ export default function BountyDashboard() {
         </View>
       ) : null}
 
-      {view.show.peopleStrip && applicants.length > 0 ? (
-        // Its own section below "What it means", with room above it, so the
-        // people never read as part of the headline.
-        <View style={s.peopleSection} testID="people-section">
-          <PeopleStrip
-            label="WHO OFFERED"
-            people={applicants.map((r) => ({ key: String(r.id), name: firstName(r.profile?.username) ?? 'Someone', avatarUri: r.profile?.avatar ?? null }))}
-            onSelect={(chosen) => setPersonIndex(Math.max(0, applicants.findIndex((r) => String(r.id) === chosen.key)))}
-          />
-        </View>
-      ) : null}
       {view.show.offersCloseNote ? <Text style={s.smallMuted}>{view.show.offersCloseNote}</Text> : null}
 
       {view.show.lastMessage && lastMessage ? (
@@ -1480,7 +1485,6 @@ function describeEditLocked(
 function makeStyles(p: PosterPalette) {
   return StyleSheet.create({
     applicantError: { gap: 8 },
-    peopleSection: { marginTop: 12 },
     hireBanner: { gap: 4 },
     centered: { flex: 1, backgroundColor: p.bg, justifyContent: 'center', gap: 12, padding: 24 },
     flex: { flex: 1 },
