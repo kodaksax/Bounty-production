@@ -83,7 +83,7 @@ describe('stage C — offers received', () => {
         step: 2,
         stage: 'Step 2 of 5 · Choosing help',
         now: '3 people want to help.',
-        means: 'Each one read your job and offered to do it for $60. Look at each person, then choose one.',
+        means: 'This is the My Jobs Section where you can manage all your posts and work.',
         money: { kind: 'none', text: POSTER_UNPAID },
         after: 'The person you choose starts the work.',
       })

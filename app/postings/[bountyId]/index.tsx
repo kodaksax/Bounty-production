@@ -1243,11 +1243,15 @@ export default function BountyDashboard() {
       ) : null}
 
       {view.show.peopleStrip && applicants.length > 0 ? (
-        <PeopleStrip
-          label="WHO OFFERED"
-          people={applicants.map((r) => ({ key: String(r.id), name: firstName(r.profile?.username) ?? 'Someone', avatarUri: r.profile?.avatar ?? null }))}
-          onSelect={(chosen) => setPersonIndex(Math.max(0, applicants.findIndex((r) => String(r.id) === chosen.key)))}
-        />
+        // Its own section below "What it means", with room above it, so the
+        // people never read as part of the headline.
+        <View style={s.peopleSection} testID="people-section">
+          <PeopleStrip
+            label="WHO OFFERED"
+            people={applicants.map((r) => ({ key: String(r.id), name: firstName(r.profile?.username) ?? 'Someone', avatarUri: r.profile?.avatar ?? null }))}
+            onSelect={(chosen) => setPersonIndex(Math.max(0, applicants.findIndex((r) => String(r.id) === chosen.key)))}
+          />
+        </View>
       ) : null}
       {view.show.offersCloseNote ? <Text style={s.smallMuted}>{view.show.offersCloseNote}</Text> : null}
 
@@ -1476,6 +1480,7 @@ function describeEditLocked(
 function makeStyles(p: PosterPalette) {
   return StyleSheet.create({
     applicantError: { gap: 8 },
+    peopleSection: { marginTop: 12 },
     hireBanner: { gap: 4 },
     centered: { flex: 1, backgroundColor: p.bg, justifyContent: 'center', gap: 12, padding: 24 },
     flex: { flex: 1 },

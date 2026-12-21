@@ -518,13 +518,7 @@ export function describePosterStage(input: PosterStageInput): PosterStageView {
           step: JOB_STEP.choosing,
           stage: stepLine(JOB_STEP.choosing),
           now: n === 1 ? '1 person wants to help.' : `${n} people want to help.`,
-          means: honor
-            ? n === 1
-              ? 'They read your job and offered to do it for honor. Look at them, then decide.'
-              : 'Each one read your job and offered to do it for honor. Look at each person, then choose one.'
-            : n === 1
-              ? `They read your job and offered to do it for ${amount}. Look at them, then decide.`
-              : `Each one read your job and offered to do it for ${amount}. Look at each person, then choose one.`,
+          means: 'This is the My Jobs Section where you can manage all your posts and work.',
           money,
           after: 'The person you choose starts the work.',
           primary: action('see_people', n === 1 ? 'See this person' : 'See each person', 'primary'),
