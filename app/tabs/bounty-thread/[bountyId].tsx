@@ -77,6 +77,7 @@ import { inferThreadRole, parseThreadRole } from '../../../lib/utils/bounty-thre
 import { jobPagePopCount, popAction } from '../../../lib/navigation/job-page-below';
 import { PosterButton } from '../../../components/poster/poster-button';
 import { CallButton, useCallLauncher } from '../../../components/calls';
+import { callRefreshKey } from '../../../lib/calls/call-refresh-key';
 
 export default function BountyThreadRoute() {
   return (
@@ -593,7 +594,17 @@ function BountyThreadScreen() {
   // "Send a message" from the call sheet just closes it: the chat is here.
   const callOtherId = role === 'poster' ? (counterpart?.id ? String(counterpart.id) : params.with ?? null) : posterId;
   const callName = firstName(otherName) ?? other.name;
-  const call = useCallLauncher({ bountyId, otherUserId: callOtherId, otherName: callName, jobTitle: bounty?.title ?? null, onMessage: () => {} });
+  const call = useCallLauncher({
+    bountyId,
+    otherUserId: callOtherId,
+    otherName: callName,
+    jobTitle: bounty?.title ?? null,
+    refreshKey: callRefreshKey(bounty, hasActiveDispute),
+    surface: 'thread_header',
+    jobStatus: bounty?.status ?? null,
+    hiredAt,
+    onMessage: () => {},
+  });
 
   // The pay-at-accept gate takes over the screen while open, exactly as on
   // the old Requests list.

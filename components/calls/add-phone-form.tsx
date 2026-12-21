@@ -12,16 +12,20 @@ import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext';
 import type { PosterPalette } from '../../lib/themes/poster-palette';
 import { numberSharingLine } from '../../lib/calls/call-copy';
+import { trackPhoneVerification, type PhoneVerificationSource } from '../../lib/calls/call-analytics';
 import { sendPhoneOTP, verifyPhoneOTP } from '../../lib/services/phone-verification-service';
 import { PosterButton } from '../poster/poster-button';
 
 const CODE_LENGTH = 6;
 
 export function AddPhoneForm({
+  source,
   otherName,
   onVerified,
   onCancel,
 }: {
+  /** Where the form is open, for usage analytics only. */
+  source: PhoneVerificationSource;
   /** First name of the person they're about to call, for the sharing line. */
   otherName?: string | null;
   onVerified: () => void;
@@ -48,6 +52,7 @@ export function AddPhoneForm({
     setError(null);
     const res = await sendPhoneOTP(phone);
     setBusy(false);
+    trackPhoneVerification(source, res.success ? 'code_requested' : 'code_request_failed', res.error);
     if (!res.success) {
       setError(res.message || 'Something went wrong. Please try again.');
       return;
@@ -63,6 +68,7 @@ export function AddPhoneForm({
     setError(null);
     const res = await verifyPhoneOTP(phone, code);
     setBusy(false);
+    trackPhoneVerification(source, res.success ? 'verified' : 'code_rejected', res.error);
     if (!res.success) {
       setError(res.message || "That code isn't right. Check the text message and try again.");
       return;

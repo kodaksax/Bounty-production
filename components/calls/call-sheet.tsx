@@ -20,6 +20,7 @@ import { useAppThemeContext } from '../../lib/themes/AppThemeContext';
 import type { PosterPalette } from '../../lib/themes/poster-palette';
 import { describeCallRefusal, formatUsPhone } from '../../lib/calls/call-copy';
 import { callService, type CallEntryPoint } from '../../lib/services/call-service';
+import { trackCallDialer, trackCallSheetAction, trackCallsSetting, type CallJobContext, type CallSheetAction } from '../../lib/calls/call-analytics';
 import { PosterSheet } from '../poster/overlays';
 import { PosterButton } from '../poster/poster-button';
 import { AddPhoneForm } from './add-phone-form';
@@ -40,6 +41,8 @@ export interface CallSheetProps {
   /** The job the call is about, shown at the top of the sheet (#1078). */
   jobTitle?: string | null;
   entryPoint: CallEntryPoint;
+  /** Where the job is, for usage analytics only. */
+  job?: CallJobContext;
   /** Closes the sheet and opens the chat with them. */
   onMessage?: () => void;
   /** Closes the sheet and opens the report form about them. */
@@ -56,6 +59,9 @@ export function CallSheet(props: CallSheetProps) {
   const [phase, setPhase] = useState<Phase>({ kind: 'starting' });
   const [busy, setBusy] = useState(false);
   const starting = useRef(false);
+  // Through a ref: a job update while the sheet is open must not start another call.
+  const jobRef = useRef<CallJobContext>({ bountyId, callerRole: null, jobStatus: null, hiredAt: null });
+  jobRef.current = props.job ?? { bountyId, callerRole: null, jobStatus: null, hiredAt: null };
 
   const start = useCallback(
     async (from: CallEntryPoint) => {
@@ -69,6 +75,7 @@ export function CallSheet(props: CallSheetProps) {
           return;
         }
         const dialOpened = await callService.dial(res.phone);
+        trackCallDialer(jobRef.current, from, dialOpened);
         setPhase({ kind: 'dialed', phone: res.phone, dialOpened });
       } finally {
         starting.current = false;
@@ -82,10 +89,18 @@ export function CallSheet(props: CallSheetProps) {
     if (visible) void start(entryPoint);
   }, [visible, start, entryPoint]);
 
+  // Records the tap, then does it.
+  const act = (action: CallSheetAction, run: () => void) => () => {
+    trackCallSheetAction(jobRef.current, action, phase.kind === 'refused' ? phase.reason : null);
+    run();
+  };
+  const message = onMessage ? act('message', onMessage) : undefined;
+
   const turnCallsOn = async () => {
     setBusy(true);
     try {
       await callService.setCallsEnabled(true);
+      trackCallsSetting(true, 'call_sheet');
     } catch {
       /* the retry below reports what's still wrong */
     }
@@ -132,16 +147,17 @@ export function CallSheet(props: CallSheetProps) {
           busy={busy}
           styles={s}
           palette={p}
-          onAddPhone={() => setPhase({ kind: 'add_phone' })}
-          onTurnOn={() => void turnCallsOn()}
-          onMessage={onMessage}
-          onRetry={() => void start('call_sheet')}
+          onAddPhone={act('verify_phone', () => setPhase({ kind: 'add_phone' }))}
+          onTurnOn={act('turn_on_calls', () => void turnCallsOn())}
+          onMessage={message}
+          onRetry={act('retry', () => void start('call_sheet'))}
           onClose={onClose}
         />
       ) : null}
 
       {phase.kind === 'add_phone' ? (
         <AddPhoneForm
+          source="call_sheet"
           otherName={otherName}
           onVerified={() => {
             onSettled?.();
@@ -167,14 +183,14 @@ export function CallSheet(props: CallSheetProps) {
                 kind="secondary"
                 icon="phone"
                 label="Open the phone again"
-                onPress={() => void callService.dial(phase.phone)}
+                onPress={act('redial', () => void callService.dial(phase.phone))}
                 testID="call-redial"
               />
             ) : null}
-            {onMessage ? <PosterButton kind="secondary" icon="chat" label="Send a message" onPress={onMessage} testID="call-message" /> : null}
+            {message ? <PosterButton kind="secondary" icon="chat" label="Send a message" onPress={message} testID="call-message" /> : null}
             <PosterButton kind="text" label="Close" onPress={onClose} testID="call-close" />
             {onReport ? (
-              <PosterButton kind="text" icon="flag" label="Report a problem with this call" onPress={onReport} testID="call-report" />
+              <PosterButton kind="text" icon="flag" label="Report a problem with this call" onPress={act('report', onReport)} testID="call-report" />
             ) : null}
           </View>
         </View>

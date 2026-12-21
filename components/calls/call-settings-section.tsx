@@ -4,8 +4,10 @@
  * person (useCallsEnabled).
  *
  * Calls use the account's verified phone number (Supabase Auth), so there
- * is no separate number to remove here. Turning calls off stops anyone
- * getting your number through the Call button; you can still call.
+ * is no separate number to remove here. Someone without one can verify it
+ * here, so they're ready before anyone needs to call them. Turning calls off stops anyone
+ * getting your number through the Call button, and you can't call either:
+ * the server refuses both ways (caller_calls_off).
  */
 import React, { useCallback, useEffect, useState } from 'react';
 import { Switch } from 'react-native';
@@ -14,8 +16,11 @@ import { SettingsSection } from 'components/ui/settings-section';
 import { useAppThemeContext } from 'lib/themes/AppThemeContext';
 import { switchColors } from 'lib/themes/switch-colors';
 import { useCallsEnabled } from '../../lib/calls/calls-flag';
+import { trackCallsSetting } from '../../lib/calls/call-analytics';
 import { callService, type MyCallNumber } from '../../lib/services/call-service';
 import { showToast } from '../../lib/toast';
+import { PosterSheet } from '../poster/overlays';
+import { AddPhoneForm } from './add-phone-form';
 
 const DESCRIPTION =
   "While you're working with someone on a paid job, you can call each other from your own phones. They see your phone number, and you see theirs.";
@@ -25,6 +30,7 @@ export function CallSettingsSection() {
   const { theme } = useAppThemeContext();
   const [number, setNumber] = useState<MyCallNumber | null>(null);
   const [busy, setBusy] = useState(false);
+  const [adding, setAdding] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -46,9 +52,20 @@ export function CallSettingsSection() {
         <SettingsRow
           icon="phone"
           label="No verified phone number"
-          description='Tap "Call" on a job to verify one.'
-          hideChevron
+          description="Verify yours to make and get calls."
+          onPress={() => setAdding(true)}
+          accessibilityLabel="Verify your phone number"
         />
+        <PosterSheet visible={adding} title="Verify your phone number" onClose={() => setAdding(false)} testID="settings-add-phone">
+          <AddPhoneForm
+            source="settings"
+            onVerified={() => {
+              setAdding(false);
+              void load();
+            }}
+            onCancel={() => setAdding(false)}
+          />
+        </PosterSheet>
       </SettingsSection>
     );
   }
@@ -57,6 +74,7 @@ export function CallSettingsSection() {
     setBusy(true);
     try {
       setNumber(await callService.setCallsEnabled(on));
+      trackCallsSetting(on, 'settings');
     } catch {
       showToast({ message: "Couldn't change that. Please try again." });
     } finally {
@@ -72,7 +90,7 @@ export function CallSettingsSection() {
         description={
           number.callsEnabled
             ? `They can call your number ending in ${number.last4}.`
-            : "Bounty won't give anyone your number. You can still call them."
+            : "Bounty won't give anyone your number. Turn this on to call them."
         }
         right={
           <Switch

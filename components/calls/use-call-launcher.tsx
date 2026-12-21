@@ -13,9 +13,10 @@
  * the button shows, and a tap explains.
  */
 import * as React from 'react';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { HIDDEN_CALL_REASONS } from '../../lib/calls/call-copy';
 import { useCallsEnabled } from '../../lib/calls/calls-flag';
+import { trackCallButtonShown, trackCallButtonTapped, type CallJobContext } from '../../lib/calls/call-analytics';
 import type { CallEntryPoint } from '../../lib/services/call-service';
 import { useCallAvailability } from '../../hooks/useCallAvailability';
 import { ReportModal } from '../ReportModal';
@@ -33,6 +34,10 @@ export function useCallLauncher({
   otherUserId,
   otherName,
   jobTitle,
+  refreshKey,
+  surface = 'job_page',
+  jobStatus,
+  hiredAt,
   onMessage,
 }: {
   bountyId: string | null | undefined;
@@ -40,17 +45,40 @@ export function useCallLauncher({
   otherName: string;
   /** Shown in the sheet so both people know which job the call is about. */
   jobTitle?: string | null;
+  /** callRefreshKey(bounty, hasDispute): asks the server again when the job changes. */
+  refreshKey?: string;
+  /** Where this button sits, and where the job is: for usage analytics only. */
+  surface?: CallEntryPoint;
+  jobStatus?: string | null;
+  hiredAt?: string | null;
   onMessage?: () => void;
 }): CallLauncher {
   const enabled = useCallsEnabled();
   const ids = enabled && bountyId && otherUserId ? { bountyId: String(bountyId), otherUserId: String(otherUserId) } : null;
-  const { availability, refresh } = useCallAvailability(ids?.bountyId ?? null, ids?.otherUserId ?? null);
+  const { availability, refresh } = useCallAvailability(ids?.bountyId ?? null, ids?.otherUserId ?? null, refreshKey);
   const [sheet, setSheet] = useState<{ visible: boolean; entryPoint: CallEntryPoint }>({ visible: false, entryPoint: 'thread_header' });
   const [reporting, setReporting] = useState(false);
 
   const canShow = !!ids && !!availability && !(availability.reason && HIDDEN_CALL_REASONS.has(availability.reason));
 
-  const open = useCallback((entryPoint: CallEntryPoint) => setSheet({ visible: true, entryPoint }), []);
+  const idBounty = ids?.bountyId ?? '';
+  const callerRole = availability?.callerRole ?? null;
+  const reason = availability?.reason ?? null;
+  const job = useMemo<CallJobContext>(
+    () => ({ bountyId: idBounty, callerRole, jobStatus: jobStatus ?? null, hiredAt: hiredAt ?? null }),
+    [idBounty, callerRole, jobStatus, hiredAt]
+  );
+  useEffect(() => {
+    if (canShow) trackCallButtonShown(job, surface, reason);
+  }, [canShow, job, surface, reason]);
+
+  const open = useCallback(
+    (entryPoint: CallEntryPoint) => {
+      trackCallButtonTapped(job, entryPoint, reason);
+      setSheet({ visible: true, entryPoint });
+    },
+    [job, reason]
+  );
   const close = useCallback(() => {
     setSheet((s) => ({ ...s, visible: false }));
     void refresh();
@@ -66,6 +94,7 @@ export function useCallLauncher({
         otherName={otherName}
         jobTitle={jobTitle}
         entryPoint={sheet.entryPoint}
+        job={job}
         onMessage={
           onMessage
             ? () => {

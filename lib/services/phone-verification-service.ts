@@ -21,7 +21,8 @@ const OTP_PATTERN = /^\d{6}$/; // Regex for 6-digit numeric OTP
 /**
  * Format phone number to E.164 format
  * If phone already has country code, use it
- * Otherwise, assume US/Canada (+1) for backwards compatibility
+ * Otherwise, assume US/Canada (+1) for backwards compatibility. Eleven digits
+ * starting with 1 ("1 949 555 0123") already include that country code.
  * 
  * @param phone - Phone number to format
  * @returns E.164 formatted phone number
@@ -35,6 +36,10 @@ function formatToE164(phone: string): string {
     return `+${cleanPhone}`;
   }
   
+  if (cleanPhone.length === 11 && cleanPhone.startsWith('1')) {
+    return `+${cleanPhone}`;
+  }
+
   // Default to +1 (US/Canada) for backwards compatibility
   return `+1${cleanPhone}`;
 }
@@ -99,6 +104,22 @@ export async function sendPhoneOTP(phone: string): Promise<PhoneVerificationResu
           success: false,
           message: `Too many attempts. Please wait ${waitTime} before trying again.`,
           error: 'rate_limited',
+        };
+      }
+
+      // Texts are switched off or the text provider refused: nothing the person
+      // typed is wrong, and Supabase's words ("Unsupported phone provider")
+      // mean nothing to them.
+      const code = (error as { code?: string }).code ?? '';
+      if (
+        ['phone_provider_disabled', 'provider_disabled', 'sms_send_failed'].includes(code) ||
+        errorMsg.includes('phone provider') ||
+        errorMsg.includes('error sending')
+      ) {
+        return {
+          success: false,
+          message: "We can't text codes right now. Please try again later.",
+          error: 'sms_unavailable',
         };
       }
 
