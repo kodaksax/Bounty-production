@@ -95,7 +95,8 @@ export function MoneyLine({
 
 export interface FourQuestionsProps {
   now: string;
-  means: string;
+  /** null hides the section (e.g. while people are offering). */
+  means: string | null;
   money?: { kind: MoneyKind; text: string } | null;
   after?: string | null;
   /** testID for the money row (screens keep their existing ones). */
@@ -118,12 +119,14 @@ export function FourQuestions({ now, means, money, after, moneyTestID, underNow 
         </Text>
       </View>
       {underNow ?? null}
-      <View style={s.group}>
-        <Text style={s.label}>WHAT IT MEANS</Text>
-        <Text style={s.means} testID="qa-means">
-          {means}
-        </Text>
-      </View>
+      {means ? (
+        <View style={s.group}>
+          <Text style={s.label}>WHAT IT MEANS</Text>
+          <Text style={s.means} testID="qa-means">
+            {means}
+          </Text>
+        </View>
+      ) : null}
       {money ? <MoneyLine kind={money.kind} text={money.text} testID={moneyTestID} /> : null}
       {after ? (
         <View style={s.after} testID="qa-after">

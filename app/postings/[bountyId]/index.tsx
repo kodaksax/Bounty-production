@@ -1188,7 +1188,8 @@ export default function BountyDashboard() {
 
       <FourQuestions
         now={view.now}
-        means={view.means}
+        // While people are offering, who offered says it all.
+        means={view.stageKey === 'choosing' ? null : view.means}
         money={view.money}
         after={view.after}
         moneyTestID="bounty-payment-state"
