@@ -299,6 +299,15 @@ export type AnalyticsEvent =
   // belong this early in the funnel at all.
   | 'payout_setup_started'
   | 'payout_setup_skipped'
+  // "Using Venmo or Cash App?" help sheet (components/payout-destination-help.tsx),
+  // reachable from the onboarding payout step and from Payout Methods; both
+  // events carry `surface: 'onboarding' | 'payout_methods'`. `payout_help_opened`
+  // fires once per presentation. `payout_help_option_selected` fires only when
+  // the choice changes, carrying `destination: 'venmo' | 'cash_app' | 'bank'`;
+  // the sheet opens on Venmo, so reading only the Venmo steps leaves no
+  // selection event.
+  | 'payout_help_opened'
+  | 'payout_help_option_selected'
   // Founder-note interstitial (app/onboarding/founder-note.tsx), shown right
   // after the payout step on every path out of it. It asks for nothing, so
   // the gap between viewed and continued is purely how many people abandon

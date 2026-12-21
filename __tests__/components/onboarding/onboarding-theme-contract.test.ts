@@ -43,6 +43,7 @@ const FLOW_FILES = [
   'components/onboarding/BountyCompassMark.tsx',
   'components/onboarding/SkipAuthLink.tsx',
   'components/onboarding/AcquisitionQuestion.tsx',
+  'components/payout-destination-help.tsx',
 ];
 
 /**
