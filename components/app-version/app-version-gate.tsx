@@ -12,22 +12,34 @@
  * - blocked:  UpdateRequiredScreen.
  * - allowed:  children, untouched.
  *
- * On web and in Expo Go there is no controller and children render directly.
+ * Where the gate doesn't apply (getGateExemption: web, Expo Go, development,
+ * staging and beta builds) there is no controller and children render directly.
+ * Only there can a test of the update screen run (gate-simulation.ts).
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { AppState, Linking, StyleSheet, View, type AppStateStatus } from 'react-native';
 import {
   APP_VERSION_EVENTS,
+  endGateSimulation,
   getAppVersionGateController,
+  getGateSimulation,
+  lowerSimulatedMinimum,
   openStoreListing,
+  subscribeToGateSimulation,
   type AppVersionGateController,
-  type GateState,
 } from '../../lib/app-version';
 import { hideNativeSplashSafely } from '../../app/auth/splash';
 import { currentLaunchScheme, LAUNCH_PALETTE } from '../../lib/launch/launch-palette';
 import { markLaunchReady } from '../../lib/launch/launch-state';
 import { UpdateRequiredScreen, updateHelpMailto } from './update-required-screen';
+
+const noop = () => {};
+
+const TEST_CONTROLS = {
+  onLowerMinimum: () => void lowerSimulatedMinimum(),
+  onEnd: endGateSimulation,
+};
 
 export interface AppVersionGateProps {
   children: React.ReactNode;
@@ -38,16 +50,27 @@ export interface AppVersionGateProps {
 }
 
 export function AppVersionGate({ children, controller: injected, openURL }: AppVersionGateProps) {
-  const [controller] = useState(() =>
+  const [realController] = useState(() =>
     injected !== undefined ? injected : getAppVersionGateController()
   );
-  const [state, setState] = useState<GateState | null>(() => controller?.getState() ?? null);
+  const simulation = useSyncExternalStore(
+    subscribeToGateSimulation,
+    getGateSimulation,
+    getGateSimulation
+  );
+  // The real controller always wins, so a test can never stand in for it.
+  const controller = realController ?? simulation?.controller ?? null;
+  const simulated = !realController && !!simulation;
+
+  const subscribe = useCallback(
+    (onChange: () => void) => controller?.subscribe(onChange) ?? noop,
+    [controller]
+  );
+  const getState = useCallback(() => controller?.getState() ?? null, [controller]);
+  const state = useSyncExternalStore(subscribe, getState, getState);
 
   useEffect(() => {
     if (!controller) return undefined;
-    const unsubscribe = controller.subscribe(setState);
-    // Pick up anything that changed between render and subscribe.
-    setState(controller.getState());
     void controller.start();
 
     let previous: AppStateStatus = AppState.currentState;
@@ -55,10 +78,7 @@ export function AppVersionGate({ children, controller: injected, openURL }: AppV
       if (next === 'active' && previous !== 'active') void controller.onResume();
       previous = next;
     });
-    return () => {
-      unsubscribe();
-      subscription?.remove?.();
-    };
+    return () => subscription?.remove?.();
   }, [controller]);
 
   // No route mounts while blocked, so nothing else would ever lift the
@@ -111,6 +131,7 @@ export function AppVersionGate({ children, controller: injected, openURL }: AppV
         decision={state.decision}
         onUpdatePress={handleUpdatePress}
         onHelpPress={handleHelpPress}
+        testControls={simulated ? TEST_CONTROLS : undefined}
       />
     );
   }

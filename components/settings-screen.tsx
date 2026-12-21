@@ -11,6 +11,7 @@ import { useDeleteAccount } from '../hooks/useDeleteAccount';
 import { useNormalizedProfile } from '../hooks/useNormalizedProfile';
 import { useShowTestBounties } from '../hooks/useShowTestBounties';
 import { useAdmin } from '../lib/admin-context';
+import { isGateSimulationAvailable, startGateSimulation } from '../lib/app-version/gate-simulation';
 import { type BountyFormat, useBountyFormat } from '../lib/bounty-format-context';
 import { BOUNTY_FORMAT_OPTIONS } from '../lib/bounty-format-options';
 import { analyticsService } from '../lib/services/analytics-service';
@@ -285,6 +286,22 @@ export function SettingsScreen({ onBack }: SettingsScreenProps = {}) {
                 />
               }
             />
+            {isGateSimulationAvailable() ? (
+              <>
+                <SettingsRow
+                  icon="system-update"
+                  label="Test Update Screen"
+                  description="Shows the required-update screen now, as an outdated app would see it."
+                  onPress={() => void startGateSimulation('now')}
+                />
+                <SettingsRow
+                  icon="restore"
+                  label="Test Update Screen on Return"
+                  description="Leave Bounty and come back to see the screen interrupt a running app."
+                  onPress={() => void startGateSimulation('on_return')}
+                />
+              </>
+            ) : null}
           </SettingsSection>
         )}
 

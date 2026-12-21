@@ -53,9 +53,17 @@ export interface UpdateRequiredScreenProps {
   onUpdatePress: () => Promise<boolean>;
   /** "Can't update?": opens an email to support. */
   onHelpPress?: () => void;
+  /** Set only while an internal build tests this screen (gate-simulation.ts). */
+  testControls?: { onLowerMinimum: () => void; onEnd: () => void };
 }
 
-export function UpdateRequiredScreen({ platform, decision, onUpdatePress, onHelpPress }: UpdateRequiredScreenProps) {
+export function UpdateRequiredScreen({
+  platform,
+  decision,
+  onUpdatePress,
+  onHelpPress,
+  testControls,
+}: UpdateRequiredScreenProps) {
   const insets = useSafeAreaInsets();
   const [opening, setOpening] = useState(false);
   const [openFailed, setOpenFailed] = useState(false);
@@ -91,6 +99,29 @@ export function UpdateRequiredScreen({ platform, decision, onUpdatePress, onHelp
         bounces={false}
       >
         <View>
+          {testControls ? (
+            <View style={styles.testBar} testID="update-gate-test-bar">
+              <Text style={styles.testTitle}>Test mode: this is not a real update block.</Text>
+              <View style={styles.testActions}>
+                <Pressable
+                  onPress={testControls.onLowerMinimum}
+                  accessibilityRole="button"
+                  style={styles.testButton}
+                  testID="update-gate-test-lower"
+                >
+                  <Text style={styles.testButtonText}>Lower the minimum</Text>
+                </Pressable>
+                <Pressable
+                  onPress={testControls.onEnd}
+                  accessibilityRole="button"
+                  style={styles.testButton}
+                  testID="update-gate-test-end"
+                >
+                  <Text style={styles.testButtonText}>End test</Text>
+                </Pressable>
+              </View>
+            </View>
+          ) : null}
           <Image
             source={require('../../assets/images/bounty-logo-green-wordmark.png')}
             style={styles.wordmark}
@@ -191,6 +222,11 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: 28,
   },
+  testBar: { backgroundColor: INK, borderRadius: 14, padding: 14, marginBottom: 24 },
+  testTitle: { color: '#ffffff', fontSize: 15, lineHeight: 21, fontWeight: '700' },
+  testActions: { flexDirection: 'row', flexWrap: 'wrap', marginTop: 4 },
+  testButton: { minHeight: 48, justifyContent: 'center', marginRight: 24 },
+  testButtonText: { color: '#ffffff', fontSize: 15, lineHeight: 21, textDecorationLine: 'underline' },
   wordmark: { width: 132, height: 27 },
   hero: { marginTop: 56 },
   badge: {
