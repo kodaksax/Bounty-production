@@ -13,6 +13,11 @@ import { switchColors } from '../../../../lib/themes/switch-colors';
 import type { AppTheme } from '../../../../lib/themes/types';
 import { detectTrustTier } from '../../../../lib/utils/trust-tier';
 import { MAX_ESCROW_CENTS, validateAmount, validateBalance, validateContactInfo } from '../../../../lib/utils/bounty-validation';
+import {
+  formatAmountForInput,
+  parseAmountInput,
+  sanitizeAmountInput,
+} from '../../../../lib/utils/bounty-amount-input';
 import { useWallet } from '../../../../lib/wallet-context';
 import { QuickStepLayout } from './QuickStepLayout';
 import { describePayBody } from './payCopy';
@@ -105,10 +110,32 @@ export function StepPay({
   // back yet — the race that made the first Post Bounty tap do nothing.
   const committedRef = useRef({ amount: draft.amount, isForHonor: draft.isForHonor });
 
+  // What the price field shows while the poster types. It has to be text, not
+  // the numeric draft.amount: the field keeps "12." and "12.50" as typed,
+  // whereas rendering the number back turns "12." into "12" (the decimal point
+  // vanished the moment the poster tapped it) and "12.50" into "12.5".
+  const [amountText, setAmountText] = useState(() =>
+    draft.isForHonor ? '0' : formatAmountForInput(draft.amount)
+  );
+
   // Keep the mirror current when the draft changes from outside these handlers
   // (an async draft load on mount, or a back-and-forward remount).
   useEffect(() => {
     committedRef.current = { amount: draft.amount, isForHonor: draft.isForHonor };
+  }, [draft.amount, draft.isForHonor]);
+
+  // Follow the draft when it changes from elsewhere (preset, restored draft,
+  // honoring/un-honoring). Typing that merely echoes back the same number must
+  // not overwrite the text — "12." and "12.50" both equal 12 and 12.5.
+  useEffect(() => {
+    if (draft.isForHonor) {
+      setAmountText((prev) => (prev === '0' ? prev : '0'));
+      return;
+    }
+    setAmountText((prev) => {
+      if (draft.amount === 0 && prev === '0') return '';
+      return parseAmountInput(prev) === draft.amount ? prev : formatAmountForInput(draft.amount);
+    });
   }, [draft.amount, draft.isForHonor]);
 
   // A draft saved while the honor option was still available would otherwise
@@ -154,9 +181,13 @@ export function StepPay({
   };
 
   const handleCustomAmount = (value: string) => {
-    const digits = value.replace(/[^0-9]/g, '');
-    const amount = digits ? parseInt(digits, 10) : 0;
+    // Keep the decimal point and up to two digits after it: prices in cents
+    // ($12.50, $0.50) are valid, letters/negatives come out and a second
+    // decimal point is ignored.
+    const sanitized = sanitizeAmountInput(value);
+    const amount = parseAmountInput(sanitized);
     setError(null);
+    setAmountText(sanitized);
     committedRef.current = { amount, isForHonor: false };
     onUpdate({ amount, isForHonor: false });
   };
@@ -305,7 +336,7 @@ export function StepPay({
           $
         </Text>
         <TextInput
-          value={draft.isForHonor ? '0' : draft.amount > 0 ? String(draft.amount) : ''}
+          value={draft.isForHonor ? '0' : amountText}
           onChangeText={handleCustomAmount}
           editable={!draft.isForHonor}
           // "50" alone reads as a filled-in amount next to the $ glyph: a poster
@@ -313,7 +344,8 @@ export function StepPay({
           // looked answered. "e.g." is what makes it unmistakably a hint.
           placeholder="e.g. 50"
           placeholderTextColor={theme.textDisabled}
-          keyboardType="number-pad"
+          // decimal-pad has the decimal point key; number-pad on Android does not.
+          keyboardType="decimal-pad"
           style={[
             styles.amount,
             { color: draft.isForHonor || draft.amount <= 0 ? theme.textDisabled : theme.text },
