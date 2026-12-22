@@ -52,6 +52,45 @@ describe('Phone Verification Service', () => {
       });
     });
 
+    it.each(['1 949 555 0123', '19495550123', '(949) 555-0123', '+1 949 555 0123'])('adds the US country code once: %s', async (typed) => {
+      const { supabase } = require('../../../lib/supabase');
+      supabase.auth.updateUser.mockResolvedValue({ data: { user: { id: '123' } }, error: null });
+
+      await sendPhoneOTP(typed);
+
+      expect(supabase.auth.updateUser).toHaveBeenCalledWith({ phone: '+19495550123' });
+    });
+
+    it.each([
+      { code: 'phone_provider_disabled', message: 'Phone provider is disabled' },
+      { message: 'Unsupported phone provider' },
+    ])('says plainly that texts are unavailable: $message', async (error) => {
+      const { supabase } = require('../../../lib/supabase');
+      supabase.auth.updateUser.mockResolvedValue({ data: null, error });
+
+      await expect(sendPhoneOTP('9495550123')).resolves.toEqual({
+        success: false,
+        message: "We can't text codes right now. Please try again later.",
+        error: 'sms_unavailable',
+      });
+    });
+
+    // The provider refusing a send can mean an outage or a number it won't text:
+    // the person must be told to check the number, not only to wait.
+    it.each([
+      { code: 'sms_send_failed', message: 'Error sending phone change otp' },
+      { message: 'Error sending confirmation OTP to provider: Invalid To Phone Number' },
+    ])('tells them to check the number when the provider refuses the send: $message', async (error) => {
+      const { supabase } = require('../../../lib/supabase');
+      supabase.auth.updateUser.mockResolvedValue({ data: null, error });
+
+      await expect(sendPhoneOTP('9495550123')).resolves.toEqual({
+        success: false,
+        message: "We couldn't text a code to that number. Check it's right, or try again later.",
+        error: 'sms_send_failed',
+      });
+    });
+
     it('should handle rate limiting errors', async () => {
       const { supabase } = require('../../../lib/supabase');
       supabase.auth.updateUser.mockResolvedValue({

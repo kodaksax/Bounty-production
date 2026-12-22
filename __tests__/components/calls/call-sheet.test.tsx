@@ -15,6 +15,8 @@ jest.mock('../../../components/ui/app-modal', () => ({
   AppModal: ({ visible, children }: { visible: boolean; children: React.ReactNode }) => (visible ? children : null),
 }));
 
+const mockCapture = jest.fn();
+jest.mock('lib/posthog', () => ({ capture: (...a: unknown[]) => mockCapture(...a) }));
 const mockReveal = jest.fn();
 const mockDial = jest.fn();
 const mockSetEnabled = jest.fn();
@@ -149,6 +151,41 @@ it('a failure offers Try again', async () => {
   const { findByTestId } = renderSheet();
   fireEvent.press(await findByTestId('call-retry'));
   await waitFor(() => expect(mockDial).toHaveBeenCalled());
+});
+
+describe('usage analytics', () => {
+  const job = { bountyId: 'b1', callerRole: 'poster' as const, jobStatus: 'in_progress', hiredAt: new Date(Date.now() - 5.5 * 3_600_000).toISOString() };
+  const sent = (event: string) => mockCapture.mock.calls.filter(([e]) => e === event).map(([, p]) => p);
+
+  it('records the dialer opening, with where the job was', async () => {
+    mockReveal.mockResolvedValue({ ok: true, phone: '+12025550102' });
+    const { findByTestId } = renderSheet({ job });
+    fireEvent.press(await findByTestId('call-redial'));
+    expect(sent('call_dialer_opened')).toEqual([
+      expect.objectContaining({ bounty_id: 'b1', caller_role: 'poster', job_status: 'in_progress', hours_since_hire: 5, call_entry_point: 'thread_header' }),
+    ]);
+    // Dialing again is a redial, not a second call.
+    expect(sent('call_sheet_action')).toEqual([expect.objectContaining({ call_action: 'redial', call_refused_reason: null })]);
+    expect(JSON.stringify(mockCapture.mock.calls)).not.toMatch(/2025550102/);
+  });
+
+  it('records what someone did about a refusal', async () => {
+    mockReveal.mockResolvedValue({ ok: false, reason: 'recipient_no_phone' });
+    const { findByTestId, onMessage } = renderSheet({ job });
+    fireEvent.press(await findByTestId('call-message'));
+    expect(onMessage).toHaveBeenCalled();
+    expect(sent('call_sheet_action')).toEqual([expect.objectContaining({ call_action: 'message', call_refused_reason: 'recipient_no_phone' })]);
+    expect(sent('call_dialer_opened')).toEqual([]);
+  });
+
+  it('a job update while the sheet is open does not place another call', async () => {
+    mockReveal.mockResolvedValue({ ok: true, phone: '+12025550102' });
+    const { findByTestId, rerender } = renderSheet({ job });
+    await findByTestId('call-redial');
+    rerender(<CallSheet visible onClose={jest.fn()} bountyId="b1" otherUserId="u2" otherName="Maria" entryPoint="thread_header" job={{ ...job, jobStatus: 'cancellation_requested' }} />);
+    expect(mockReveal).toHaveBeenCalledTimes(1);
+    expect(mockDial).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('which job the call is about (#1078)', () => {

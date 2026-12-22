@@ -59,6 +59,7 @@ import { JobReceiptRow } from '../../../components/poster/job-receipt-row';
 import { jobReceipt } from '../../../lib/utils/job-receipt';
 import { describeRewardSaved } from '../../../lib/utils/reward-change';
 import { CallButton, useCallLauncher } from '../../../components/calls';
+import { callRefreshKey } from '../../../lib/calls/call-refresh-key';
 import { PushTransition } from '../../../components/ui/slide-in-screen';
 import { PosterReviewModal } from '../../../components/poster-review-modal';
 import { JobWorkspaceSkeleton } from '../../../components/ui/skeleton-loaders';
@@ -908,6 +909,9 @@ export default function BountyDashboard() {
     otherUserId: helperId,
     otherName: helperName ? helperFirst : 'your helper',
     jobTitle: bounty?.title ?? null,
+    refreshKey: callRefreshKey(bounty, hasDispute),
+    jobStatus: bounty?.status ?? null,
+    hiredAt: hire.at,
     onMessage: () => openThread(helperId),
   });
 

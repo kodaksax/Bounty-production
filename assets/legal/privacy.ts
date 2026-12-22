@@ -1,6 +1,6 @@
 export const PRIVACY_TEXT = `PRIVACY POLICY
 
-Last updated October 18, 2025
+Last updated December 21, 2026
 
 This Privacy Notice for Bounty finder (doing business as "Bounty") describes how and why we access, collect, store, use, and/or share ("process") your personal information when you use our mobile Services.
 
@@ -10,7 +10,7 @@ WHAT INFORMATION DO WE COLLECT?
 
 We collect the following categories of information:
 
-Account and Profile: name, username, email address, phone number (optional, private), profile photo, location you provide, and settings.
+Account and Profile: name, username, email address, phone number (optional; never public, and shared only as described below), profile photo, location you provide, and settings.
 
 Payment and Transaction: we integrate with Stripe and Apple Pay. We do not store full payment card numbers. We may receive limited payment metadata from Stripe (for example: last four digits, brand, expiration month/year, billing zip) and transaction identifiers needed to operate escrow and payouts.
 
@@ -47,7 +47,8 @@ We do not sell or share personal information for cross-context behavioral advert
 WHEN DO WE SHARE INFORMATION?
 
 - With processors listed above
-- With other users as necessary to operate a bounty (for example, your username and profile; your phone number is never public)
+- With other users as necessary to operate a bounty (for example, your username and profile)
+- With the poster or hunter you are working with, your verified phone number, if either of you uses the Call button while the job's payment is held. We keep a record that a number was shared, for safety and support, but not of the call itself. You can turn this off in Privacy & Security settings. Your phone number is never public
 - For legal reasons (to comply with law, enforce terms, protect users)
 - In connection with a corporate transaction (merger or acquisition)
 

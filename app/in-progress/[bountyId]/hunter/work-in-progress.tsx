@@ -44,6 +44,8 @@ import { showToast } from '../../../../lib/toast';
 import { HunterStageScreen } from '../../../../components/hunter/hunter-stage-view';
 import { JobAddress } from '../../../../components/hunter/job-address';
 import { useHunterHelp } from '../../../../components/hunter/use-hunter-help';
+import { CallButton, useCallLauncher } from '../../../../components/calls';
+import { callRefreshKey } from '../../../../lib/calls/call-refresh-key';
 import { useAuthContext } from '../../../../hooks/use-auth-context';
 import { useBountyLifecycle } from '../../../../hooks/useBountyLifecycle';
 import { usePayingSlow } from '../../../../hooks/usePayingSlow';
@@ -402,6 +404,20 @@ export default function HunterWorkInProgressScreen() {
     router.push({ pathname: '/tabs/bounty-thread/[bountyId]', params: { bountyId: routeBountyId, role: 'hunter' } } as never);
   }, [routeBountyId, router]);
 
+  // Call the poster from the phone's own dialer. This is the page a hired
+  // hunter lands on; the server decides when (money held, no open dispute).
+  const callPosterId = bounty ? String(bounty.poster_id || bounty.user_id || '') || null : null;
+  const call = useCallLauncher({
+    bountyId: routeBountyId,
+    otherUserId: callPosterId,
+    otherName: posterFirst ?? 'the poster',
+    jobTitle: bounty?.title ?? null,
+    refreshKey: callRefreshKey(lifecycle.bounty ?? bounty, lifecycle.hasDispute || hasActiveDispute),
+    jobStatus: lifecycle.bounty?.status ?? bounty?.status ?? null,
+    hiredAt,
+    onMessage: openThread,
+  });
+
   // The hunter's way out of work they can't finish: a request the poster (or
   // support) approves. Same guards as the job thread.
   const requestCancellation = React.useCallback(() => {
@@ -552,6 +568,11 @@ export default function HunterWorkInProgressScreen() {
           </View>
         ) : null}
       </View>
+
+      {call.canShow ? (
+        <CallButton variant="full" otherName={posterFirst ?? 'the poster'} onPress={() => call.open('job_page')} testID="work-call-poster" />
+      ) : null}
+      {call.element}
 
       {/* DESIGN-GAP: H.7 in the handoff has no quick message or progress update;
           both are kept below because their send protection is tested

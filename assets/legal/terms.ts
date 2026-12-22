@@ -1,6 +1,6 @@
 export const TERMS_TEXT = `# TERMS AND CONDITIONS
 
-Last updated September 25, 2026
+Last updated December 21, 2026
 
 AGREEMENT TO OUR LEGAL TERMS
 
@@ -284,6 +284,8 @@ We are not responsible for data loss. You are responsible for backing up your da
 27. ELECTRONIC COMMUNICATIONS, TRANSACTIONS, AND SIGNATURES
 
 You consent to receive electronic communications and agree that electronic signatures are valid.
+
+If you use the Call button, the other person on the job sees your phone number and you see theirs. It is offered only to a poster and the hunter they hired, while the job's payment is held. Calls go directly between your phones; we do not connect, listen to, or record them, and your carrier's charges may apply. Each of you may still have the other's number after the job ends. Use it only for the job, and do not share it or use it to harass anyone. You can stop the Call button from sharing your number in Privacy & Security settings.
 
 28. SMS TEXT MESSAGING
 
