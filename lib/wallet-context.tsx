@@ -13,7 +13,6 @@ import { API_TIMEOUTS } from './config/network';
 import { bountyPaymentsService } from './services/bounty-payments-service';
 import { bountyService } from './services/bounty-service';
 import { ReleaseUnderReviewError, isReleaseHeldCode, isReleaseUnderReview } from './services/release-review';
-import { paymentService } from './services/payment-service';
 import { logClientError } from './services/monitoring';
 import { supabase } from './supabase';
 import { uniqueRealtimeTopic } from './utils/realtime-topic';
@@ -1081,28 +1080,20 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
 
         if (!escrowTx) {
-          // If there's a Stripe PaymentIntent, the Stripe capture path doesn't require a
-          // local wallet escrow record and we can continue. This handles bounties accepted
-          // before the wallet-escrow-at-posting feature was deployed.
-          if (!bountyData?.payment_intent_id) {
-            // No local escrow record and no Stripe PaymentIntent. This can occur when
-            // the app's local wallet state is lost (reinstall / cache clear) for a paid
-            // bounty that was escrowed via the internal wallet path.
-            // Fall through to the server-side /wallet/release endpoint — it tracks
-            // escrow state authoritatively in the database.
-            if (!bountyData?.amount) {
-              // Genuinely no amount on record — nothing to release.
-              console.error(
-                '[wallet] No funded escrow, no payment_intent_id, and no amount for bounty:',
-                bountyId
-              );
-              return false;
-            }
-            console.warn(
-              '[wallet] No local escrow record found; attempting server-side release for bounty:',
-              bountyId
-            );
+          // No local escrow record. This can occur when the app's local wallet
+          // state is lost (reinstall / cache clear) for a paid bounty escrowed
+          // via the internal wallet path. Fall through to the server-side
+          // /wallet/release endpoint — it tracks escrow state authoritatively
+          // in the database.
+          if (!bountyData?.amount) {
+            // Genuinely no amount on record — nothing to release.
+            console.error('[wallet] No funded escrow and no amount for bounty:', bountyId);
+            return false;
           }
+          console.warn(
+            '[wallet] No local escrow record found; attempting server-side release for bounty:',
+            bountyId
+          );
         }
 
         // Use local escrow amount when available; fall back to the bounty's stated amount
@@ -1113,41 +1104,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         let platformFee: number;
         let netAmount: number;
 
-        if (bountyData?.payment_intent_id) {
-          // Legacy / Stripe path: capture the PaymentIntent and transfer to hunter's Connect account.
-          const releaseResult = await paymentService.releaseEscrow(bountyData.payment_intent_id);
-
-          if (!releaseResult.success) {
-            const releaseErrorCode = releaseResult.error?.code;
-            // Treat "already captured/released" as an idempotent success — the funds have
-            // already been settled via Stripe, so the approval flow can continue.
-            if (releaseErrorCode === 'escrow_already_settled') {
-              console.warn(
-                '[wallet] Stripe escrow already captured for bounty (idempotent):',
-                bountyIdStr
-              );
-              platformFee = grossAmount * PLATFORM_FEE_PERCENTAGE;
-              netAmount = grossAmount - platformFee;
-            } else if (releaseErrorCode === 'connect_not_onboarded') {
-              // Hunter has not set up their Stripe Connect account.
-              throw new Error(
-                'The hunter has not set up their payout account. Funds remain in escrow — please contact support.'
-              );
-            } else {
-              logger.warning('Failed to release legacy Stripe escrow', {
-                operation: 'legacy_stripe_escrow_release',
-                bountyId: bountyIdStr,
-                paymentIntentId: bountyData.payment_intent_id,
-                code: releaseErrorCode,
-                retryable: releaseResult.error?.retryable,
-              });
-              return false;
-            }
-          } else {
-            platformFee = releaseResult.platformFee || grossAmount * PLATFORM_FEE_PERCENTAGE;
-            netAmount = releaseResult.hunterAmount || grossAmount - platformFee;
-          }
-        } else {
+        // The release goes through the server's /wallet/release. A client-side
+        // Stripe capture branch keyed off bounties.payment_intent_id used to sit
+        // here; that column doesn't exist in production, so it could never run
+        // and called the retired Node server's /payments/escrows route (#1222).
+        {
           // Internal wallet path: bounty was escrowed at posting time via /wallet/escrow.
           // Use the server-side /wallet/release endpoint to credit the hunter's balance.
           const token = await getAccessToken();
