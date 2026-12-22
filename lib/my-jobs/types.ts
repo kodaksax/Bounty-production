@@ -1,8 +1,8 @@
 /**
  * Shared shapes for the My Jobs tab (app/tabs/my-jobs-screen.tsx).
  *
- * My Jobs shows the one job that needs the user most, whichever side of it
- * they are on, with every other job a tap away. Everything the tab renders is
+ * My Jobs shows the most recently posted job, whichever side of it the user
+ * is on, with every other job a tap away. Everything the tab renders is
  * derived — by the pure functions in this folder — from records the app
  * already loads (the user's posted bounties, their own bounty_requests, the
  * pending applications on their open bounties, completion submissions and
@@ -21,8 +21,9 @@ export type IconName = keyof typeof MaterialIcons.glyphMap;
 export type JobSide = 'posted' | 'doing';
 
 /**
- * Featured-job priority, most urgent first. Mirrors the "Which job is
- * featured" rule in the design: a problem beats someone waiting on you, which
+ * How urgent a job is, most urgent first. Decides "Needs you" and whether an
+ * unread message takes over the card; the order jobs are listed in is by
+ * posting date (lib/my-jobs/featured-job.ts). A problem beats someone waiting on you, which
  * beats new offers, then messages, then work happening, then waiting on the
  * other person. Finished jobs always come last.
  */
@@ -90,7 +91,7 @@ export interface MyJob {
   coverUri: string | null;
   /** Category icon, used when there is no photo. */
   icon: IconName;
-  /** When the current need began. Ties in rank go to whoever waited longest. */
+  /** When the current need began, or when a finished job finished. */
   attentionSince: string | null;
   /** Unreviewed offers on a job the viewer posted. */
   pendingOfferCount: number;
@@ -123,7 +124,7 @@ export interface MyOffer {
 }
 
 export interface MyJobsModel {
-  /** Every job, sorted by featured priority. */
+  /** Every job: live before finished, most recently posted first. */
   jobs: MyJob[];
   /** Every offer the viewer sent that is still on their list. */
   offers: MyOffer[];

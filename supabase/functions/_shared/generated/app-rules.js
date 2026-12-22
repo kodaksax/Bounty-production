@@ -1409,14 +1409,14 @@ function time(iso, fallback) {
   const t = new Date(iso).getTime();
   return Number.isNaN(t) ? fallback : t;
 }
+function postedAt(job) {
+  return time(job.bounty.created_at, -Infinity);
+}
 function compareJobs(a, b) {
-  if (a.rank !== b.rank) return a.rank - b.rank;
-  if (a.finished && b.finished) {
-    return time(b.attentionSince, 0) - time(a.attentionSince, 0);
-  }
-  const ta = time(a.attentionSince, Infinity);
-  const tb = time(b.attentionSince, Infinity);
-  if (ta !== tb) return ta < tb ? -1 : 1;
+  if (a.finished !== b.finished) return a.finished ? 1 : -1;
+  const ta = postedAt(a);
+  const tb = postedAt(b);
+  if (ta !== tb) return ta > tb ? -1 : 1;
   return a.key.localeCompare(b.key);
 }
 function sortJobs(jobs) {
@@ -1428,43 +1428,32 @@ function canAutoFeature(job, now = /* @__PURE__ */ new Date()) {
   if (Number.isNaN(finishedAt)) return false;
   return now.getTime() - finishedAt <= FINISHED_FEATURE_WINDOW_DAYS * 864e5;
 }
-function signature(job) {
-  return `${job.key}:${job.rank}`;
-}
-function knownRanks(pick2) {
-  const ranks = /* @__PURE__ */ new Map();
-  for (const entry of pick2.outranking) {
-    const at = entry.lastIndexOf(":");
-    if (at <= 0) continue;
-    const rank = Number(entry.slice(at + 1));
-    if (Number.isFinite(rank)) ranks.set(entry.slice(0, at), rank);
-  }
-  return ranks;
-}
-function takesSlotBack(job, picked, known, bestRankAtPick) {
-  if (job.key === picked.key || !job.needsYou || job.rank >= picked.rank) return false;
-  if (job.rank >= bestRankAtPick) return false;
-  const rankAtPick = known.get(job.key);
-  return rankAtPick === void 0 || job.rank < rankAtPick;
+function parseManualPick(value) {
+  if (!value || typeof value !== "object") return null;
+  const { key, newestAtPick, finishedAtPick } = value;
+  if (typeof key !== "string") return null;
+  if (newestAtPick !== null && typeof newestAtPick !== "string") return null;
+  return { key, newestAtPick, finishedAtPick: finishedAtPick === true };
 }
 function createManualPick(jobs, key) {
   const picked = jobs.find((j) => j.key === key);
   if (!picked) return null;
-  const outranking = jobs.filter((j) => j.key !== key && j.rank < picked.rank);
+  const newest = Math.max(...jobs.map(postedAt));
   return {
     key,
-    outranking: outranking.map(signature),
-    bestRankAtPick: Math.min(picked.rank, ...outranking.map((j) => j.rank))
+    newestAtPick: Number.isFinite(newest) ? new Date(newest).toISOString() : null,
+    finishedAtPick: picked.finished
   };
+}
+function pickHolds(jobs, picked, pick2) {
+  if (picked.finished && !pick2.finishedAtPick) return false;
+  const newestAtPick = time(pick2.newestAtPick, -Infinity);
+  return !jobs.some((j) => j.key !== picked.key && !j.finished && postedAt(j) > newestAtPick);
 }
 function pickFeaturedJob(jobs, manualPick, now = /* @__PURE__ */ new Date()) {
   if (manualPick) {
     const picked = jobs.find((j) => j.key === manualPick.key);
-    if (picked) {
-      const known = knownRanks(manualPick);
-      const bestRankAtPick = manualPick.bestRankAtPick ?? Math.min(picked.rank, ...known.values());
-      if (!jobs.some((j) => takesSlotBack(j, picked, known, bestRankAtPick))) return { job: picked, reason: "manual" };
-    }
+    if (picked && pickHolds(jobs, picked, manualPick)) return { job: picked, reason: "manual" };
   }
   const auto = jobs.find((j) => canAutoFeature(j, now));
   return auto ? { job: auto, reason: "auto" } : null;
@@ -2957,5 +2946,6 @@ function describeWebThread(input) {
 export {
   assembleWebMyJobs,
   describeWebThread,
+  parseManualPick,
   webHref
 };

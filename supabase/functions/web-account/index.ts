@@ -65,7 +65,7 @@ import {
   acceptFailure,
 } from './logic.ts'
 // The app's own My jobs and job-thread rules, bundled (scripts/build-web-app-rules.mjs).
-import { assembleWebMyJobs, describeWebThread } from '../_shared/generated/app-rules.js'
+import { assembleWebMyJobs, describeWebThread, parseManualPick } from '../_shared/generated/app-rules.js'
 import { PlatformFeeSettingError, readPlatformFeeSetting } from '../_shared/platform-fee.ts'
 import {
   approvalComesFirst,
@@ -692,11 +692,7 @@ Deno.serve(async (req: Request) => {
       const rawPick = url.searchParams.get('pick')
       if (rawPick && rawPick.length < 8000) {
         try {
-          const p = JSON.parse(rawPick)
-          if (p && typeof p.key === 'string' && Array.isArray(p.outranking) && p.outranking.length <= 200 &&
-              p.outranking.every((x: unknown) => typeof x === 'string')) {
-            pick = { key: p.key, outranking: p.outranking, bestRankAtPick: Number.isFinite(p.bestRankAtPick) ? p.bestRankAtPick : undefined }
-          }
+          pick = parseManualPick(JSON.parse(rawPick))
         } catch { /* ignore a malformed pick */ }
       }
       const feature = url.searchParams.get('feature')

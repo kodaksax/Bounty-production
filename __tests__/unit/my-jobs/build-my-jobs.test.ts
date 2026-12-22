@@ -441,10 +441,10 @@ describe('buildMyJobs — work you are doing and offers', () => {
 });
 
 describe('buildMyJobs — ordering', () => {
-  it('sorts by rank, then whoever waited longest', () => {
-    const older = bounty({ id: 'older' });
-    const newer = bounty({ id: 'newer' });
-    const quiet = bounty({ id: 'quiet' });
+  it('sorts by when the bounty was posted, not by who needs you', () => {
+    const older = bounty({ id: 'older', created_at: '2026-11-10T00:00:00Z' });
+    const newer = bounty({ id: 'newer', created_at: '2026-11-12T00:00:00Z' });
+    const quiet = bounty({ id: 'quiet', created_at: '2026-11-15T00:00:00Z' });
     const { jobs } = buildMyJobs(
       makeInput({
         postedBounties: [quiet, newer, older],
@@ -454,6 +454,6 @@ describe('buildMyJobs — ordering', () => {
         ]),
       })
     );
-    expect(jobs.map((j) => j.bountyId)).toEqual(['older', 'newer', 'quiet']);
+    expect(jobs.map((j) => j.bountyId)).toEqual(['quiet', 'newer', 'older']);
   });
 });

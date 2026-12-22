@@ -1,8 +1,8 @@
 /**
  * MyJobsScreen — the "My jobs" bottom-nav tab (replaces the Inbox).
  *
- * Shows the one job that needs the user most, whichever side of it they are
- * on, as the whole screen: what happened, what it means, and one next step.
+ * Shows the most recently posted job, whichever side of it the user is on,
+ * as the whole screen: what happened, what it means, and one next step.
  * Every other job is one tap away in the switcher; offers the user sent sit
  * behind one "Your offers" row; the people who offered on a posted job are in
  * "Who offered". Each job's button opens the screens that already run the
@@ -68,7 +68,7 @@ export interface MyJobsScreenProps {
   /**
    * The job a link is about ("Review hunters", a new-offer notification,
    * /manage?view=applicant). That job is shown, and for `requests` its
-   * "Who offered" opens; without one, the most urgent job on the side is used.
+   * "Who offered" opens; without one, the most recent job on the side is used.
    */
   linkBountyId?: string
   /** Kept for the tab shell's contract; My Jobs never reads it. */
@@ -298,7 +298,9 @@ export function MyJobsScreen({ initialTab, linkBountyId, setActiveScreen, isActi
       ? 'You picked this job.'
       : featuredJob?.needsYou
         ? "Here's the job that needs you today."
-        : 'Nothing needs you right now.'
+        : others.some((j) => j.needsYou)
+          ? 'Another job needs you.'
+          : 'Nothing needs you right now.'
 
   const applicantsJob =
     sheet?.kind === 'applicants' ? jobs.find((j) => j.bountyId === sheet.bountyId && j.side === 'posted') ?? null : null

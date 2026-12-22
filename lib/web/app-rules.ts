@@ -12,6 +12,7 @@
  * generated file is stale or pulls in anything else.
  */
 export { assembleWebMyJobs, webHref } from './my-jobs-web';
+export { parseManualPick } from '../my-jobs/featured-job';
 export type { WebMyJobs, WebMyJobsRows, WebJob, WebOffer, WebApplicant, WebPerson } from './my-jobs-web';
 export { describeWebThread } from './thread-web';
 export type { WebThreadInput, WebThreadView } from './thread-web';

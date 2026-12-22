@@ -198,6 +198,18 @@ describe('My Jobs — the featured job', () => {
     expect(mockPush).toHaveBeenCalledWith({ pathname: '/postings/[bountyId]', params: { bountyId: 'b-garage' } });
   });
 
+  it('features the newest job, and says when an older one needs the user', async () => {
+    const day = 86_400_000;
+    mockGetByUserId.mockResolvedValue([
+      { ...GARAGE, created_at: new Date(Date.now() - 2 * day).toISOString() },
+      { ...LEAVES, created_at: new Date(Date.now() - day).toISOString() },
+    ]);
+    await renderMyJobs();
+    const card = await screen.findByTestId('featured-job-card');
+    expect(within(card).getByText('Rake leaves')).toBeTruthy();
+    expect(screen.getByText('Another job needs you.')).toBeTruthy();
+  });
+
   it('Who offered (from a link) opens each person in the workspace', async () => {
     await renderMyJobs({ initialTab: 'requests' });
     const sheet = await screen.findByTestId('applicants-sheet');
@@ -626,7 +638,7 @@ describe('My Jobs — empty, error and links', () => {
   });
 
   it("a link's choice is shown, never saved over the user's own pick", async () => {
-    mockStore.set('@bounty/my_jobs_featured_pick/me', JSON.stringify({ key: 'posted:b-garage', outranking: [] }));
+    mockStore.set('@bounty/my_jobs_featured_pick/me', JSON.stringify({ key: 'posted:b-garage', newestAtPick: now, finishedAtPick: false }));
     await renderMyJobs({ initialTab: 'myPostings', linkBountyId: 'b-leaves' });
     await waitFor(() => expect(within(screen.getByTestId('featured-job-card')).getByText('Rake leaves')).toBeTruthy());
     expect(screen.queryByText('You picked this job.')).toBeNull();

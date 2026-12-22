@@ -1,11 +1,12 @@
 /**
- * The featured-job rule: priority, ties, the finished window, and manual
- * picks that hold until something new outranks them.
+ * The featured-job rule: most recently posted first, live before finished, the
+ * finished window, and manual picks that hold until a newer bounty arrives.
  */
 import {
   bestJobOnSide,
   canAutoFeature,
   createManualPick,
+  parseManualPick,
   pickFeaturedJob,
   shouldShowSideLabels,
   sortJobs,
@@ -15,10 +16,11 @@ import { JOB_RANK } from '../../../lib/my-jobs/types';
 
 const NOW = new Date('2026-11-21T12:00:00Z');
 
-function job(key: string, rank: JobRank, over: Partial<MyJob> = {}): MyJob {
+function job(key: string, rank: JobRank, over: Partial<MyJob> = {}, postedAt: string | null = '2026-11-15T00:00:00Z'): MyJob {
   return {
     key,
     bountyId: key,
+    bounty: { id: key, created_at: postedAt },
     side: 'posted',
     rank,
     finished: rank === JOB_RANK.finished,
@@ -28,51 +30,44 @@ function job(key: string, rank: JobRank, over: Partial<MyJob> = {}): MyJob {
   } as MyJob;
 }
 
+/** A job posted on the given day of November 2026. */
+function posted(key: string, day: number, rank: JobRank = JOB_RANK.waiting, over: Partial<MyJob> = {}): MyJob {
+  return job(key, rank, over, `2026-11-${String(day).padStart(2, '0')}T00:00:00Z`);
+}
+
+const keys = (jobs: MyJob[]) => jobs.map((j) => j.key);
+
 describe('sortJobs', () => {
-  it('orders by rank, most urgent first', () => {
+  it('puts the most recently posted first, however urgent the others are', () => {
     const jobs = sortJobs([
-      job('waiting', JOB_RANK.waiting),
-      job('problem', JOB_RANK.problem),
-      job('offers', JOB_RANK.newOffers),
-      job('you', JOB_RANK.waitingOnYou),
-      job('done', JOB_RANK.finished),
-      job('msg', JOB_RANK.newMessage),
-      job('work', JOB_RANK.working),
+      posted('problem', 10, JOB_RANK.problem),
+      posted('newest', 20, JOB_RANK.waiting),
+      posted('offers', 15, JOB_RANK.newOffers),
     ]);
-    expect(jobs.map((j) => j.key)).toEqual(['problem', 'you', 'offers', 'msg', 'work', 'waiting', 'done']);
+    expect(keys(jobs)).toEqual(['newest', 'offers', 'problem']);
   });
 
-  it('a new need only takes over when it outranks the best job at pick time', () => {
-    const urgent = job('urgent', JOB_RANK.waitingOnYou);
-    const picked = job('picked', JOB_RANK.waiting);
-    const pick = createManualPick([urgent, picked], 'picked');
-    expect(pickFeaturedJob([job('new-offer', JOB_RANK.newOffers), picked], pick, NOW)?.job.key).toBe('picked');
-    expect(pickFeaturedJob([job('new-problem', JOB_RANK.problem), picked], pick, NOW)?.job.key).toBe('new-problem');
+  it('orders posted and doing jobs together', () => {
+    const jobs = sortJobs([
+      posted('mine-old', 10),
+      posted('doing', 18, JOB_RANK.working, { side: 'doing' }),
+      posted('mine-new', 19),
+    ]);
+    expect(keys(jobs)).toEqual(['mine-new', 'doing', 'mine-old']);
   });
 
-  it('breaks ties by who has waited longest', () => {
+  it('lists finished jobs after live ones, newest first', () => {
     const jobs = sortJobs([
-      job('later', JOB_RANK.newOffers, { attentionSince: '2026-11-20T00:00:00Z' }),
-      job('earlier', JOB_RANK.newOffers, { attentionSince: '2026-11-18T00:00:00Z' }),
-      job('unknown', JOB_RANK.newOffers, { attentionSince: null }),
+      posted('done-old', 12, JOB_RANK.finished),
+      posted('done-new', 20, JOB_RANK.finished),
+      posted('live', 1),
     ]);
-    expect(jobs.map((j) => j.key)).toEqual(['earlier', 'later', 'unknown']);
+    expect(keys(jobs)).toEqual(['live', 'done-new', 'done-old']);
   });
 
-  it('puts an unknown wait after a known one, whatever the keys', () => {
-    const jobs = sortJobs([
-      job('a-unknown', JOB_RANK.newOffers, { attentionSince: null }),
-      job('z-dated', JOB_RANK.newOffers, { attentionSince: '2026-11-20T00:00:00Z' }),
-    ]);
-    expect(jobs.map((j) => j.key)).toEqual(['z-dated', 'a-unknown']);
-  });
-
-  it('lists finished jobs most recent first', () => {
-    const jobs = sortJobs([
-      job('old', JOB_RANK.finished, { attentionSince: '2026-10-01T00:00:00Z' }),
-      job('recent', JOB_RANK.finished, { attentionSince: '2026-11-20T00:00:00Z' }),
-    ]);
-    expect(jobs.map((j) => j.key)).toEqual(['recent', 'old']);
+  it('puts an unknown date last, whatever the keys', () => {
+    const jobs = sortJobs([job('a-unknown', JOB_RANK.waiting, {}, null), posted('z-dated', 2)]);
+    expect(keys(jobs)).toEqual(['z-dated', 'a-unknown']);
   });
 });
 
@@ -85,82 +80,49 @@ describe('canAutoFeature', () => {
 });
 
 describe('pickFeaturedJob', () => {
-  const garage = job('garage', JOB_RANK.newOffers)
-  const door = job('door', JOB_RANK.newMessage)
-  const leaves = job('leaves', JOB_RANK.waiting)
-  const jobs = sortJobs([leaves, door, garage]);
+  const garage = posted('garage', 18, JOB_RANK.newOffers);
+  const door = posted('door', 12, JOB_RANK.newMessage);
+  const leaves = posted('leaves', 19);
+  const jobs = sortJobs([door, garage, leaves]);
 
-  it('picks the most urgent job automatically', () => {
-    expect(pickFeaturedJob(jobs, null, NOW)).toEqual({ job: garage, reason: 'auto' });
+  it('features the most recently posted job automatically', () => {
+    expect(pickFeaturedJob(jobs, null, NOW)).toEqual({ job: leaves, reason: 'auto' });
   });
 
-  it('keeps a manual pick even though a known job outranks it', () => {
+  it('keeps a manual pick over a newer job that was already listed', () => {
     const pick = createManualPick(jobs, 'door');
-    expect(pick).toEqual({ key: 'door', outranking: ['garage:3'], bestRankAtPick: 3 });
+    expect(pick).toEqual({ key: 'door', newestAtPick: '2026-11-19T00:00:00.000Z', finishedAtPick: false });
     expect(pickFeaturedJob(jobs, pick, NOW)).toEqual({ job: door, reason: 'manual' });
   });
 
-  it('lets something new and more urgent take over', () => {
-    const pick = createManualPick(jobs, 'leaves');
-    const escalated = sortJobs([leaves, door, job('garage', JOB_RANK.waitingOnYou)]);
-    // garage moved from rank 3 to 2: that is a new event.
-    expect(pickFeaturedJob(escalated, pick, NOW)?.job.key).toBe('garage');
-    const newJob = sortJobs([...jobs, job('tv', JOB_RANK.problem)]);
-    expect(pickFeaturedJob(newJob, pick, NOW)?.job.key).toBe('tv');
+  it('a bounty posted after the pick takes over', () => {
+    const pick = createManualPick(jobs, 'door');
+    const tv = posted('tv', 20);
+    expect(pickFeaturedJob(sortJobs([...jobs, tv]), pick, NOW)).toEqual({ job: tv, reason: 'auto' });
   });
 
-  it('a known job calming down but still outranking does not take over', () => {
-    // Picked rank 6 while another job was rank 2; it drops to 3, still above the pick.
-    const urgent = job('urgent', JOB_RANK.waitingOnYou);
-    const quiet = job('quiet', JOB_RANK.waiting);
-    const pick = createManualPick(sortJobs([urgent, quiet]), 'quiet');
-    const calmer = sortJobs([job('urgent', JOB_RANK.newOffers), quiet]);
-    expect(pickFeaturedJob(calmer, pick, NOW)).toEqual({ job: quiet, reason: 'manual' });
-    // …but the same job becoming *more* urgent than recorded does.
-    const worse = sortJobs([job('urgent', JOB_RANK.problem), quiet]);
-    expect(pickFeaturedJob(worse, pick, NOW)?.job.key).toBe('urgent');
+  it('another job becoming urgent does not', () => {
+    const pick = createManualPick(jobs, 'door');
+    const escalated = sortJobs([leaves, door, posted('garage', 18, JOB_RANK.problem)]);
+    expect(pickFeaturedJob(escalated, pick, NOW)).toEqual({ job: door, reason: 'manual' });
   });
 
-  it('a job becoming less urgent does not override the pick', () => {
-    const pick = createManualPick(jobs, 'leaves');
-    const calmer = sortJobs([leaves, job('door', JOB_RANK.waiting), garage]);
-    expect(pickFeaturedJob(calmer, pick, NOW)).toEqual({ job: leaves, reason: 'manual' });
+  it('lets go when the picked job finishes, but a finished job can be picked', () => {
+    const finishedDoor = posted('door', 12, JOB_RANK.finished);
+    const after = sortJobs([leaves, garage, finishedDoor]);
+    expect(pickFeaturedJob(after, createManualPick(jobs, 'door'), NOW)?.job.key).toBe('leaves');
+    expect(pickFeaturedJob(after, createManualPick(after, 'door'), NOW)).toEqual({ job: finishedDoor, reason: 'manual' });
   });
 
-  it('a job that calms down but still outranks the pick does not take it back', () => {
-    const pick = createManualPick(jobs, 'leaves');
-    // garage was rank 3 (offers) at pick time and is now 5 (work happening):
-    // still above the pick, but less urgent than before, and nothing needs the user.
-    const calmerButAbove = sortJobs([leaves, door, job('garage', JOB_RANK.working)]);
-    expect(pickFeaturedJob(calmerButAbove, pick, NOW)).toEqual({ job: leaves, reason: 'manual' });
-  });
-
-  it('a new job that outranks the pick but does not need the user does not take it back', () => {
-    const pick = createManualPick(jobs, 'leaves');
-    const working = sortJobs([...jobs, job('tv', JOB_RANK.working)]);
-    expect(pickFeaturedJob(working, pick, NOW)).toEqual({ job: leaves, reason: 'manual' });
-  });
-
-  it('a known job escalating into a needs-you state does take it back', () => {
-    // door was a message (4) at pick time; work submitted for review (2) is new urgency.
-    const pick = createManualPick(jobs, 'leaves');
-    const escalated = sortJobs([leaves, garage, job('door', JOB_RANK.waitingOnYou)]);
-    expect(pickFeaturedJob(escalated, pick, NOW)?.job.key).toBe('door');
-  });
-
-  it('reads picks stored by the earlier rule (keys with colons)', () => {
-    const posted = job('posted:b1', JOB_RANK.newOffers);
-    const doing = job('doing:b2', JOB_RANK.waiting);
-    const all = sortJobs([posted, doing]);
-    const pick = createManualPick(all, 'doing:b2');
-    expect(pick).toEqual({ key: 'doing:b2', outranking: ['posted:b1:3'], bestRankAtPick: 3 });
-    expect(pickFeaturedJob(all, pick, NOW)).toEqual({ job: doing, reason: 'manual' });
-    const escalated = sortJobs([doing, job('posted:b1', JOB_RANK.waitingOnYou)]);
-    expect(pickFeaturedJob(escalated, pick, NOW)?.job.key).toBe('posted:b1');
+  it('reads back a stored pick, and drops ones saved under the urgency rule', () => {
+    const pick = createManualPick(jobs, 'door');
+    expect(parseManualPick(JSON.parse(JSON.stringify(pick)))).toEqual(pick);
+    expect(parseManualPick({ key: 'door', outranking: ['garage:3'], bestRankAtPick: 3 })).toBeNull();
+    expect(parseManualPick(null)).toBeNull();
   });
 
   it('falls back to the automatic choice when the pick is gone', () => {
-    expect(pickFeaturedJob(jobs, { key: 'deleted', outranking: [] }, NOW)?.reason).toBe('auto');
+    expect(pickFeaturedJob(jobs, { key: 'deleted', newestAtPick: null, finishedAtPick: false }, NOW)?.reason).toBe('auto');
   });
 
   it('returns null when only old finished jobs remain', () => {
