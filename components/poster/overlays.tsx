@@ -63,6 +63,7 @@ export function PosterSheet({
   children,
   returnFocusRef,
   testID,
+  scroll = true,
 }: {
   visible: boolean;
   title: string;
@@ -70,6 +71,12 @@ export function PosterSheet({
   children: React.ReactNode;
   returnFocusRef?: React.RefObject<unknown> | null;
   testID?: string;
+  /**
+   * Wrap the body in a ScrollView (default). A short sheet whose content
+   * always fits, like the help sheet, turns this off so nothing is ever
+   * clipped by a scroll area that measured smaller than its content.
+   */
+  scroll?: boolean;
 }) {
   const { p, s } = usePosterStyles();
   const insets = useSafeAreaInsets();
@@ -93,9 +100,13 @@ export function PosterSheet({
             <MaterialIcons name="close" size={24} color={p.ink} />
           </TouchableOpacity>
         </View>
-        <ScrollView style={s.sheetScroll} contentContainerStyle={s.sheetBody} showsVerticalScrollIndicator={false}>
-          {children}
-        </ScrollView>
+        {scroll ? (
+          <ScrollView style={s.sheetScroll} contentContainerStyle={s.sheetBody} showsVerticalScrollIndicator={false}>
+            {children}
+          </ScrollView>
+        ) : (
+          <View style={s.sheetBody}>{children}</View>
+        )}
       </View>
     </AppModal>
   );
@@ -173,7 +184,7 @@ export function HelpSheet({
   const { p, s } = usePosterStyles();
   const color = (tone: HelpOption['tone']) => (tone === 'g' ? p.gt : tone === 'i' ? p.it : p.wt);
   return (
-    <PosterSheet visible={visible} title={"What's going on?"} onClose={onClose} returnFocusRef={returnFocusRef} testID="help-sheet">
+    <PosterSheet visible={visible} title={"What's going on?"} onClose={onClose} returnFocusRef={returnFocusRef} testID="help-sheet" scroll={false}>
       {subtitle ? <Text style={s.muted}>{subtitle}</Text> : null}
       <View style={s.options}>
         {options.map((option, i) => (
@@ -227,10 +238,10 @@ function makeStyles(p: PosterPalette) {
     dialogBody: { color: p.ink2, fontSize: 17, lineHeight: 25 },
     muted: { color: p.ink2, fontSize: 17, lineHeight: 25 },
     options: { borderWidth: 1, borderColor: p.line, borderRadius: 18, overflow: 'hidden' },
-    option: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 64, paddingLeft: 16, paddingRight: 14, backgroundColor: p.card },
+    option: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, paddingVertical: 8, paddingLeft: 16, paddingRight: 12, backgroundColor: p.card },
     optionDivider: { borderBottomWidth: 1, borderBottomColor: p.line },
     optionText: { flex: 1, color: p.ink, fontSize: 17, fontWeight: '600', lineHeight: 23 },
-    person: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 64, paddingHorizontal: 16, borderRadius: 16 },
+    person: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, paddingVertical: 8, paddingHorizontal: 16, borderRadius: 16 },
     personText: { flex: 1, fontSize: 17, fontWeight: '700' },
   });
 }
