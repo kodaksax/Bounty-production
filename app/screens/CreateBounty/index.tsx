@@ -17,6 +17,7 @@ import {
   composerScreenForStep,
   createComposerTelemetry,
 } from 'app/screens/CreateBounty/composerTelemetry';
+import { isQueuedBountyId, readPostedBounty, rebaseDetailDraft } from 'app/screens/CreateBounty/postedBounty';
 import type { PostField } from 'app/screens/CreateBounty/postStepFields';
 import {
   fieldForPatch,
@@ -65,6 +66,16 @@ interface CreateBountyFlowProps {
   onComplete?: (bountyId: string) => void;
   onCancel?: () => void;
   onStepChange?: (step: number) => void;
+  /**
+   * Whether the host should keep this instance when the poster leaves it: true
+   * while a publish is in flight and once the bounty is posted, so the
+   * confirmation is still there when they come back.
+   */
+  onKeepOnLeaveChange?: (keep: boolean) => void;
+  /** Open the posted bounty's own page, leaving the confirmation in place. */
+  onManageBounty?: (bountyId: string) => void;
+  /** Done with the posted bounty: the host starts a fresh flow at step 1. */
+  onRestart?: () => void;
   /** Where this flow was opened from — the `post_flow_started` funnel prop.
    * Defaults to 'unknown' rather than being required, since a couple of
    * older/test call sites don't pass it. */
@@ -150,6 +161,9 @@ export function CreateBountyFlow({
   onComplete,
   onCancel,
   onStepChange,
+  onKeepOnLeaveChange,
+  onManageBounty,
+  onRestart,
   entryPoint = 'unknown',
   entryKind,
   deliberateTap = false,
@@ -185,6 +199,8 @@ export function CreateBountyFlow({
   const [postedDraft, setPostedDraft] = useState<BountyDraft | null>(null);
   // Whether the reward was charged at publish, per the server's funding_mode.
   const [postedFunded, setPostedFunded] = useState(false);
+  // Someone has applied, so the terms they applied on can no longer change.
+  const [postedHasApplicants, setPostedHasApplicants] = useState(false);
   // The congratulations moment shown once, right after publishing, over the
   // confirmation step it then fades into.
   const [celebrating, setCelebrating] = useState(false);
@@ -481,6 +497,59 @@ export function CreateBountyFlow({
     onEditAmount: () => handleGoToStep(TOTAL_STEPS),
     onCancelGate: onCancel,
   });
+
+  const keepOnLeave = isSubmitting || !!postedBountyId;
+  useEffect(() => {
+    onKeepOnLeaveChange?.(keepOnLeave);
+  }, [keepOnLeave, onKeepOnLeaveChange]);
+
+  // Leaving mid-celebration ends it, so it isn't replayed on return and the
+  // moments it was holding back are let go.
+  useEffect(() => {
+    if (isActive || !celebrating) return;
+    setCelebrating(false);
+    releasePublishSignalRef.current();
+  }, [isActive, celebrating]);
+
+  // Back on the confirmation, from another tab or the bounty's own page: catch
+  // up with whatever happened to the bounty meanwhile.
+  const syncPostedBounty = async (isStale: () => boolean) => {
+    if (!postedBountyId || !postedDraft) return;
+    const read = await readPostedBounty(postedBountyId, postedDraft);
+    // A save that started or landed meanwhile is newer than this read.
+    if (isStale() || isSavingDetailRef.current || postedDraftRef.current !== postedDraft) return;
+    if (read.state === 'unknown') return;
+    if (read.state === 'closed') {
+      onRestart?.();
+      return;
+    }
+    setPostedHasApplicants(read.hasApplicants);
+    setPostedDraft({ ...postedDraft, ...read.live });
+    if (read.hasApplicants) {
+      handleCancelDetail();
+    } else if (detailDraftRef.current) {
+      const rebased = rebaseDetailDraft(detailDraftRef.current, postedDraft, read.live);
+      detailDraftRef.current = rebased;
+      setDetailDraft(rebased);
+    }
+  };
+  const syncPostedBountyRef = useRef(syncPostedBounty);
+  syncPostedBountyRef.current = syncPostedBounty;
+  const postedDraftRef = useRef(postedDraft);
+  postedDraftRef.current = postedDraft;
+  const isSavingDetailRef = useRef(isSavingDetail);
+  isSavingDetailRef.current = isSavingDetail;
+  const wasActiveRef = useRef(isActive);
+  useEffect(() => {
+    const returned = isActive && !wasActiveRef.current;
+    wasActiveRef.current = isActive;
+    if (!returned) return;
+    let stale = false;
+    void syncPostedBountyRef.current(() => stale);
+    return () => {
+      stale = true;
+    };
+  }, [isActive]);
 
   const handleNext = () => {
     // Advancing a step is composer intent even if the title arrived from a
@@ -1103,6 +1172,13 @@ export function CreateBountyFlow({
                 draft={postedDraft}
                 onAddDetail={handleAddDetail}
                 onContinue={handleFinish}
+                onManage={
+                  onManageBounty && !isQueuedBountyId(postedBountyId)
+                    ? () => onManageBounty(postedBountyId)
+                    : undefined
+                }
+                onPostAnother={onRestart}
+                hasApplicants={postedHasApplicants}
                 funded={postedFunded}
                 acquisitionQuestion={acquisitionQuestion}
                 step={TOTAL_STEPS}

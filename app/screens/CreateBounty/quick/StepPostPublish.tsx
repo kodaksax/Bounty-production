@@ -30,6 +30,12 @@ interface StepPostPublishProps {
   onAddDetail: (target: DetailTarget) => void;
   /** Leaves the flow for the bounty feed. */
   onContinue: () => void;
+  /** Opens the bounty's own page (view, edit, take down). Omit to hide it. */
+  onManage?: () => void;
+  /** Starts a new post. Omit to hide it. */
+  onPostAnother?: () => void;
+  /** Someone has applied: the terms are locked, so the rows stop being editable. */
+  hasApplicants?: boolean;
   /**
    * True when the reward was charged and held at publish (fund-at-post). False
    * for pay-at-accept, where nothing is charged until the poster hires. The
@@ -87,6 +93,9 @@ export function StepPostPublish({
   draft,
   onAddDetail,
   onContinue,
+  onManage,
+  onPostAnother,
+  hasApplicants = false,
   funded = false,
   acquisitionQuestion,
   step,
@@ -189,11 +198,15 @@ export function StepPostPublish({
       totalSteps={totalSteps}
       // PostCelebration has just said "posted", so this screen goes straight
       // to the one thing left to do.
-      title="Add a few details so hunters know exactly what you need."
+      title={
+        hasApplicants
+          ? 'Someone applied to your bounty.'
+          : 'Add a few details so hunters know exactly what you need.'
+      }
       ctaLabel="Continue"
       onCta={onContinue}
     >
-      {!isComplete && (
+      {!isComplete && !hasApplicants && (
         <View style={styles.gapCallout}>
           <MaterialIcons name="info-outline" size={18} color={theme.warningText} />
           <Text style={styles.gapCalloutText}>
@@ -204,13 +217,20 @@ export function StepPostPublish({
         </View>
       )}
 
-      <Text style={[styles.sectionLabel, !isComplete && styles.sectionLabelAfterCallout]}>
-        Add more details to your bounty
+      <Text
+        style={[
+          styles.sectionLabel,
+          !isComplete && !hasApplicants && styles.sectionLabelAfterCallout,
+        ]}
+      >
+        {hasApplicants
+          ? "The details they applied on can't change now. Open your bounty to see who applied or add a note."
+          : 'Add more details to your bounty'}
       </Text>
 
       <View style={styles.card}>
         {rows.map((row, index) => {
-          const flagged = missingRowKeys.has(row.key);
+          const flagged = !hasApplicants && missingRowKeys.has(row.key);
           return (
             <View
               key={row.key}
@@ -234,7 +254,7 @@ export function StepPostPublish({
                 </Text>
               </View>
 
-              {row.target ? (
+              {row.target && !hasApplicants ? (
                 <TouchableOpacity
                   onPress={() => onAddDetail(row.target!)}
                   hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
@@ -248,6 +268,21 @@ export function StepPostPublish({
           );
         })}
       </View>
+
+      {(onManage || onPostAnother) && (
+        <View style={styles.actions}>
+          {onManage && (
+            <TouchableOpacity onPress={onManage} style={styles.action} accessibilityRole="button">
+              <Text style={styles.actionText}>View and manage bounty</Text>
+            </TouchableOpacity>
+          )}
+          {onPostAnother && (
+            <TouchableOpacity onPress={onPostAnother} style={styles.action} accessibilityRole="button">
+              <Text style={styles.actionText}>Post another bounty</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+      )}
 
       {acquisitionQuestion?.status === 'ask' && (
         <View testID="post-publish-acquisition-question">
@@ -291,6 +326,18 @@ function makeStyles(theme: AppTheme) {
     },
     sectionLabelAfterCallout: { marginTop: 22 },
     sectionLabelSpaced: { marginTop: 24 },
+    actions: { marginTop: 16, gap: 10 },
+    action: {
+      minHeight: 48,
+      paddingHorizontal: 18,
+      borderRadius: 24,
+      borderWidth: 1,
+      borderColor: theme.border,
+      backgroundColor: theme.surface,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    actionText: { fontSize: 16, fontWeight: '600', color: theme.text },
     acquisitionThanks: { marginTop: 24, fontSize: 15, color: theme.textSecondary },
     nextCard: { paddingVertical: 8, paddingHorizontal: 18 },
     nextRow: { flexDirection: 'row', alignItems: 'flex-start', paddingVertical: 8 },

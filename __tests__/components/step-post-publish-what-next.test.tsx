@@ -172,3 +172,25 @@ describe('StepPostPublish — How did you hear about Bounty?', () => {
     expect(screen.getByText('Thanks for telling us.')).toBeTruthy();
   });
 });
+
+describe('managing the posted bounty from the Post tab', () => {
+  it('offers its page and a new post', () => {
+    const onManage = jest.fn();
+    const onPostAnother = jest.fn();
+    render(
+      <StepPostPublish draft={baseDraft} onAddDetail={jest.fn()} onContinue={jest.fn()} onManage={onManage} onPostAnother={onPostAnother} step={3} totalSteps={3} />
+    );
+    fireEvent.press(screen.getByText('View and manage bounty'));
+    fireEvent.press(screen.getByText('Post another bounty'));
+    expect(onManage).toHaveBeenCalledTimes(1);
+    expect(onPostAnother).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops offering edits once someone has applied', () => {
+    render(
+      <StepPostPublish draft={baseDraft} onAddDetail={jest.fn()} onContinue={jest.fn()} hasApplicants step={3} totalSteps={3} />
+    );
+    expect(screen.queryByText('Add')).toBeNull();
+    expect(screen.getByText('Someone applied to your bounty.')).toBeTruthy();
+  });
+});
