@@ -106,14 +106,17 @@ jest.mock('../../../components/calls/call-sheet', () => ({
 }));
 jest.mock('../../../components/ReportModal', () => ({ ReportModal: () => null }));
 
+// Array.prototype.at is outside the test tsconfig's lib.
+const last = <T,>(items: T[]): T => items[items.length - 1];
+
 it('a hired hunter can call the poster from here', async () => {
   mockAvailability = { allowed: true, reason: null, callerRole: 'hunter' };
   const screen = render(<HunterWorkInProgressScreen />);
   const button = await waitFor(() => screen.getByTestId('work-call-poster'));
-  expect(mockArgs.at(-1)!.slice(0, 2)).toEqual(['b1', 'poster']);
-  expect(mockArgs.at(-1)![2]).toContain('in_progress|hunter');
+  expect(last(mockArgs).slice(0, 2)).toEqual(['b1', 'poster']);
+  expect(last(mockArgs)[2]).toContain('in_progress|hunter');
   fireEvent.press(button);
-  expect(mockSheet.at(-1)).toMatchObject({ visible: true, bountyId: 'b1', otherUserId: 'poster', otherName: 'Pat', entryPoint: 'job_page' });
+  expect(last(mockSheet)).toMatchObject({ visible: true, bountyId: 'b1', otherUserId: 'poster', otherName: 'Pat', entryPoint: 'job_page' });
 });
 
 it("no button while the job's money isn't held", async () => {

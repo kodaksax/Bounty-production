@@ -64,7 +64,6 @@ describe('Phone Verification Service', () => {
     it.each([
       { code: 'phone_provider_disabled', message: 'Phone provider is disabled' },
       { message: 'Unsupported phone provider' },
-      { code: 'sms_send_failed', message: 'Error sending phone change otp' },
     ])('says plainly that texts are unavailable: $message', async (error) => {
       const { supabase } = require('../../../lib/supabase');
       supabase.auth.updateUser.mockResolvedValue({ data: null, error });
@@ -73,6 +72,22 @@ describe('Phone Verification Service', () => {
         success: false,
         message: "We can't text codes right now. Please try again later.",
         error: 'sms_unavailable',
+      });
+    });
+
+    // The provider refusing a send can mean an outage or a number it won't text:
+    // the person must be told to check the number, not only to wait.
+    it.each([
+      { code: 'sms_send_failed', message: 'Error sending phone change otp' },
+      { message: 'Error sending confirmation OTP to provider: Invalid To Phone Number' },
+    ])('tells them to check the number when the provider refuses the send: $message', async (error) => {
+      const { supabase } = require('../../../lib/supabase');
+      supabase.auth.updateUser.mockResolvedValue({ data: null, error });
+
+      await expect(sendPhoneOTP('9495550123')).resolves.toEqual({
+        success: false,
+        message: "We couldn't text a code to that number. Check it's right, or try again later.",
+        error: 'sms_send_failed',
       });
     });
 

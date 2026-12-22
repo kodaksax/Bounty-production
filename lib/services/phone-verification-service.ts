@@ -107,19 +107,25 @@ export async function sendPhoneOTP(phone: string): Promise<PhoneVerificationResu
         };
       }
 
-      // Texts are switched off or the text provider refused: nothing the person
-      // typed is wrong, and Supabase's words ("Unsupported phone provider")
-      // mean nothing to them.
+      // Texts are switched off: nothing the person typed is wrong, and
+      // Supabase's words ("Unsupported phone provider") mean nothing to them.
       const code = (error as { code?: string }).code ?? '';
-      if (
-        ['phone_provider_disabled', 'provider_disabled', 'sms_send_failed'].includes(code) ||
-        errorMsg.includes('phone provider') ||
-        errorMsg.includes('error sending')
-      ) {
+      if (['phone_provider_disabled', 'provider_disabled'].includes(code) || errorMsg.includes('phone provider')) {
         return {
           success: false,
           message: "We can't text codes right now. Please try again later.",
           error: 'sms_unavailable',
+        };
+      }
+
+      // The provider refused this send. Supabase uses the same code whether the
+      // provider is down or rejected this number (invalid, unsupported, a
+      // landline), and doesn't say which, so name both.
+      if (code === 'sms_send_failed' || errorMsg.includes('error sending')) {
+        return {
+          success: false,
+          message: "We couldn't text a code to that number. Check it's right, or try again later.",
+          error: 'sms_send_failed',
         };
       }
 
