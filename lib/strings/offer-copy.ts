@@ -17,8 +17,22 @@ export const OFFER_COPY = {
   offer: 'Offer to do this job',
   /** The button while the offer is on its way. */
   sending: 'Sending offer…',
+  /**
+   * trustSafetyStrings.beforeAcceptance in one line, pinned under the button.
+   * The full notice still shows in the send confirmation.
+   */
+  dontStartYet: 'Don’t start work until you’re chosen.',
   offerSent: 'Offer sent',
-  messagePlaceholder: 'Add a short message to the poster (optional)…',
+  chosen: 'You’re chosen',
+  /** Job detail for the poster, or a helper already chosen: the button goes to their page for the job. */
+  goToYourJob: 'Go to your job',
+
+  /** The offer step inside the job detail. */
+  stepTitle: 'Send your offer',
+  closeStep: 'Back to the job',
+  noteLabel: (posterName: string | null) => `Note to ${posterName ?? 'the poster'}`,
+  noteOptional: '(optional)',
+  notePlaceholder: 'Your experience, or when you’re free',
 
   confirmTitle: 'Send your offer?',
   confirmSend: 'Send offer',

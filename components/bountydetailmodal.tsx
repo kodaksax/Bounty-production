@@ -1,7 +1,5 @@
 import MaterialIcons from "@expo/vector-icons/MaterialIcons"
 import { BountyRequirementsSummary } from './bounty-requirements-summary'
-import { Avatar, AvatarFallback, AvatarImage } from "components/ui/avatar"
-import { BrandingLogo } from "components/ui/branding-logo"
 import { useRouter } from "expo-router"
 import { useAppThemeContext } from '../lib/themes/AppThemeContext'
 import type { AppTheme } from '../lib/themes/types'
@@ -12,16 +10,18 @@ import { shareBounty } from "lib/utils/share-utils"
 import { useEffect, useMemo, useRef, useState } from "react"
 import {
   Alert,
+  Animated,
   Dimensions,
-  Image,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
   Platform,
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View
 } from "react-native"
+import { useSafeAreaInsets } from "react-native-safe-area-context"
 import { useAuthContext } from "../hooks/use-auth-context"
 import { useNormalizedProfile } from '../hooks/useNormalizedProfile'
 import { formatExactAddress, useBountyExactLocation } from '../hooks/useBountyExactLocation'
@@ -33,9 +33,15 @@ import { markHunterActivated } from '../lib/analytics/lifecycle'
 import { analyticsService } from '../lib/services/analytics-service'
 import type { AttachmentMeta, Bounty } from '../lib/services/database.types'
 import { storageService } from '../lib/services/storage-service'
-import type { BountyScheduleType, Message } from '../lib/types'
+import type { BountyScheduleType } from '../lib/types'
 import { AttachmentViewerModal } from './attachment-viewer-modal'
-import { BountyTrustSignals } from './bounty-trust-signals'
+import { DetailHeader } from './bounty-detail/detail-header'
+import { DetailRows, FileRows, type DetailRow } from './bounty-detail/detail-rows'
+import { OfferStep } from './bounty-detail/offer-step'
+import { PhotoCarousel } from './bounty-detail/photo-carousel'
+import { PosterAndFunding } from './bounty-detail/poster-and-funding'
+import { RewardSummary } from './bounty-detail/reward-summary'
+import { HEADER_HEIGHT, makeDetailStyles, SHEET_PADDING } from './bounty-detail/styles'
 import { ReportModal } from "./ReportModal"
 import { ZipLocationModal } from './zip-location-modal'
 import { IdRequirementModal } from './id-requirement-modal'
@@ -45,43 +51,31 @@ import { useApplyLocationGate } from '../hooks/useApplyLocationGate'
 import { useMarkBountyDetailOpen } from '../hooks/useOpenBountyDetail'
 import { useRealtimeRefresh } from '../hooks/useRealtimeRefresh'
 import { AppModal, type ModalOrigin } from './ui/app-modal'
-import { useKeyboardInset } from './ui/keyboard-avoiding'
+import { useAndroidKeyboardOverlap, useKeyboardInset } from './ui/keyboard-avoiding'
 import { LiveScope, LiveText } from './ui/live-motion'
-import { BusyLabel, InlineLoader } from './ui/loading'
-import { Skeleton, SkeletonLine } from './ui/skeleton'
-import { TrustSafetyNotice } from './ui/trust-safety-notice'
+import { InlineLoader } from './ui/loading'
 import { trustSafetyStrings } from '../lib/strings/trust-safety'
 import { getApplicationSafetyMessage } from '../lib/utils/bounty-lifecycle'
-import { detectOffPlatformRisk } from '../lib/utils/off-platform-risk'
-import {
-  APPLICATION_MESSAGE_MAX_LENGTH,
-  checkApplicationMessage,
-  formatMessageCounter,
-  messageLength,
-} from '../lib/utils/application-message-rules'
-import { withAlpha } from '../lib/utils';
+import { checkApplicationMessage } from '../lib/utils/application-message-rules'
 import { useSingleFlightCallback } from 'hooks/useSingleFlight'
 import { OFFER_COPY } from '../lib/strings/offer-copy'
 import { farOfferMiles } from '../lib/utils/far-offer'
-import { describeTakeHome, offerToldEitherWay } from '../lib/utils/hunter-stage-copy'
+import { firstName } from '../lib/my-jobs/format'
+import { describeTakeHome, feedTakeHome, offerToldEitherWay } from '../lib/utils/hunter-stage-copy'
 import { releasesToBountyWallet } from '../lib/utils/payment-architecture'
-import { TakeHomeBox, ToldEitherWay } from './hunter/take-home-box'
 
-// Breathing room kept between the card and the top of the keyboard.
-const CARD_KEYBOARD_MARGIN = 24;
-/** Text scale (system font size) at which the offer notes scroll with the job. */
-const NOTES_SCROLL_FONT_SCALE = 1.5;
-/** Card height below which they do too (the audit's 200% text: a 195x422 web viewport). */
-const NOTES_SCROLL_CARD_UNDER = 520;
-
-// Type for detail rows in Additional Details section
-interface DetailRow {
-  icon: 'schedule' | 'build' | 'place' | 'access-time';
-  color: string;
-  label: string;
-  value: string;
-  urgent?: boolean;
-}
+/** Strip of the feed left visible above the sheet, below the status bar. */
+const SHEET_TOP_GAP = 48
+/** The same while the keyboard is up, or on a very short window. */
+const SHEET_TOP_GAP_TIGHT = 8
+/** On tablets and the web the sheet stops growing here. */
+const SHEET_MAX_HEIGHT = 900
+/** Window height below which the sheet takes all it can and the pay leads. */
+const SHORT_WINDOW = 520
+/** Text scale (system font size) at which the safety line scrolls with the job. */
+const NOTES_SCROLL_FONT_SCALE = 1.5
+/** Card height below which it does too (the audit's 200% text: a 195x422 web viewport). */
+const NOTES_SCROLL_CARD_UNDER = 520
 
 interface BountyDetailModalProps {
   bounty: {
@@ -157,8 +151,8 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
   const { triggerHaptic } = useHapticFeedback()
   const { theme } = useAppThemeContext()
   const styles = useMemo(() => makeStyles(theme), [theme]);
-  const [messages, setMessages] = useState<Message[]>([])
-  const [newMessage, setNewMessage] = useState("")
+  const d = useMemo(() => makeDetailStyles(theme), [theme]);
+  const insets = useSafeAreaInsets()
   const [visible, setVisible] = useState(true)
   const [isApplying, setIsApplying] = useState(false)
   const [hasApplied, setHasApplied] = useState(false)
@@ -167,6 +161,12 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
   // The poster requires ID verification and the server said this hunter
   // isn't verified: offer the fix rather than a dead-end alert.
   const [showIdRequirementModal, setShowIdRequirementModal] = useState(false)
+  // The offer step (note + Send offer) is open over the job.
+  const [composing, setComposing] = useState(false)
+  // The title has scrolled under the header, which then shows it.
+  const [titleHidden, setTitleHidden] = useState(false)
+  const statusHeightRef = useRef(0)
+  const titleEndRef = useRef(Number.POSITIVE_INFINITY)
   const [applicationMessage, setApplicationMessage] = useState('')
   // The server's reason the last send was refused for the message (#1078);
   // cleared as soon as they edit it.
@@ -175,8 +175,7 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
   const messageError = !messageCheck.ok ? messageCheck.message : messageServerError
   // SBA-02: ZIP before applying to in-person work with no saved location.
   const applyLocationGate = useApplyLocationGate(currentUserId)
-  const messagesEndRef = useRef<ScrollView>(null)
-  const modalRef = useRef<View>(null)
+  const sheetRef = useRef<View>(null)
   // Local state to hold a fuller bounty object if we need to fetch details
   const [detailBounty, setDetailBounty] = useState<typeof initialBounty | null>(initialBounty as any)
 
@@ -202,9 +201,7 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
   const [isLoadingAttachments, setIsLoadingAttachments] = useState(false)
   const [viewerAttachment, setViewerAttachment] = useState<AttachmentMeta | null>(null)
   const [viewerVisible, setViewerVisible] = useState(false)
-  const imageScrollRef = useRef<ScrollView>(null)
-  const [currentImageIndex, setCurrentImageIndex] = useState(0)
-  const [carouselWidth, setCarouselWidth] = useState(0)
+  const [sheetWidth, setSheetWidth] = useState(0)
 
   // Track mounted state so a late reload doesn't set state after unmount
   const isMountedRef = useRef(true)
@@ -424,7 +421,7 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
   // rather than rendering a bare "Description" heading over nothing.
   const description = bounty.description?.trim() || ""
 
-  // Timing shown in Additional Details.
+  // Timing, shown beside the place.
   const scheduleSummary = describeJobWhen(bounty)
 
   const imageAttachments = actualAttachments.filter(a =>
@@ -433,27 +430,6 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
   const otherAttachments = actualAttachments.filter(a =>
     !(a.mimeType?.startsWith('image/') || /\.(jpg|jpeg|png|gif|webp)$/i.test(a.name))
   )
-
-  const goToPrev = () => {
-    const newIdx = Math.max(0, currentImageIndex - 1)
-    if (carouselWidth > 0) imageScrollRef.current?.scrollTo({ x: newIdx * carouselWidth, animated: true })
-    setCurrentImageIndex(newIdx)
-  }
-
-  const goToNext = () => {
-    const newIdx = Math.min(imageAttachments.length - 1, currentImageIndex + 1)
-    if (carouselWidth > 0) imageScrollRef.current?.scrollTo({ x: newIdx * carouselWidth, animated: true })
-    setCurrentImageIndex(newIdx)
-  }
-
-  const handleCarouselScroll = (e: any) => {
-    if (carouselWidth > 0) {
-      const idx = Math.round(e.nativeEvent.contentOffset.x / carouselWidth)
-      setCurrentImageIndex(idx)
-    }
-  }
-
-
 
   // Handle Share button
   const handleShare = async () => {
@@ -557,15 +533,6 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
         is_onboarding_demo: false,
       })
     }
-
-    analyticsService.trackEvent('application_started', {
-      role: 'hunter',
-      bounty_id: String(bounty.id),
-      amount: typeof bounty.price === 'number' ? bounty.price : undefined,
-      is_for_honor: Boolean(bounty.is_for_honor),
-      source: 'modal',
-      is_onboarding_demo: false,
-    })
 
     // Email verification gate: Block applying if email is not verified
     if (!isEmailVerified) {
@@ -790,379 +757,262 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
     }
   })
 
-  const { width, height } = Dimensions.get('window')
+  // The first tap. Anything that would refuse the offer outright says so now,
+  // from handleApplyForBounty's own checks, before a note gets written.
+  const handleOfferPress = () => {
+    analyticsService.trackEvent('application_started', {
+      role: 'hunter',
+      bounty_id: String(bounty.id),
+      amount: typeof bounty.price === 'number' ? bounty.price : undefined,
+      is_for_honor: Boolean(bounty.is_for_honor),
+      source: 'modal',
+      is_onboarding_demo: false,
+    })
+    const refused =
+      !isEmailVerified || !currentUserId || !bounty.id ||
+      bounty.status === 'in_progress' || bounty.status === 'completed'
+    if (refused) {
+      void handleApplyForBounty()
+      return
+    }
+    triggerHaptic('light')
+    setComposing(true)
+  }
 
-  // The card is a fixed-height box with the apply composer pinned below the
-  // scroll area. At its natural height the keyboard covers that composer, so
-  // cap the card to what is left above the keyboard — the ScrollView gives up
-  // the difference and the input stays on screen. AppModal re-centers the
-  // shrunken card in the same keyboard curve.
+  // Back button and backdrop: out of the offer step first, then the sheet.
+  const stepOpen = composing && !hasApplied
+  const handleRequestClose = () => {
+    if (!stepOpen) handleClose()
+    else if (!isApplying) setComposing(false)
+  }
+
+  // The poster, and a helper who has been chosen, have a page for this job.
+  const accepted = requestStatus === 'accepted'
+  const jobRoute = isOwnBounty ? `/postings/${bounty.id}` : accepted ? `/in-progress/${bounty.id}/hunter` : null
+  const handleGoToJob = () => {
+    routeAfterCloseRef.current = jobRoute
+    handleClose()
+  }
+
+  const { height, fontScale = 1 } = Dimensions.get('window')
+  const shortWindow = height < SHORT_WINDOW
+
+  // The sheet has a set height, with the action pinned under the scroll area.
+  // AppModal lifts it by the keyboard; it gives up the same height here, so its
+  // top stays on screen and the note stays above the keyboard. Android's
+  // overlap is measured from the sheet itself, so there it pads the inside.
   const { height: keyboardHeight } = useKeyboardInset()
-  const cardHeight = Math.min(
-    height * 0.9,
-    760,
-    Math.max(0, height - keyboardHeight - CARD_KEYBOARD_MARGIN)
-  )
-  // At large text the safety notice and message box alone filled the card
-  // (200% text, staging 195x422), leaving no room for the job. There they
-  // scroll with the job instead, and only the offer button stays pinned.
-  // Decided from the window, not the keyboard-shrunk card, so the message box
-  // never jumps while someone is typing in it.
-  const { fontScale = 1 } = Dimensions.get('window')
+  const { inset: androidKeyboard, remeasure } = useAndroidKeyboardOverlap(sheetRef)
+  const topGap = insets.top + (keyboardHeight > 0 || shortWindow ? SHEET_TOP_GAP_TIGHT : SHEET_TOP_GAP)
+  const sheetHeight = Math.min(SHEET_MAX_HEIGHT, Math.max(0, height - keyboardHeight - topGap))
+  const bottomInset = keyboardHeight > 0 ? 12 : Math.max(insets.bottom, 16)
+
+  // At large text, words under the button would crowd out the job (200% text,
+  // staging 195x422). There the safety line scrolls with the job instead, and
+  // only the button stays pinned.
   const notesInline =
     fontScale >= NOTES_SCROLL_FONT_SCALE || Math.min(height * 0.9, 760) < NOTES_SCROLL_CARD_UNDER
-  const offerNotes = (
-    <>
-              {!isOwnBounty && (
-                <TrustSafetyNotice message={hasApplied
-                  ? getApplicationSafetyMessage({ bounty, viewerId: currentUserId, requestStatus })
-                  : trustSafetyStrings.beforeAcceptance} />
-              )}
-              {!hasApplied && (
-                <TextInput
-                  style={styles.messageInput}
-                  placeholder={OFFER_COPY.messagePlaceholder}
-                  placeholderTextColor={theme.textDisabled}
-                  value={applicationMessage}
-                  onChangeText={(text) => {
-                    setApplicationMessage(text)
-                    if (messageServerError) setMessageServerError(null)
-                  }}
-                  multiline
-                  numberOfLines={4}
-                  scrollEnabled
-                  textAlignVertical="top"
-                  editable={!isApplying}
-                  accessibilityHint={OFFER_COPY.messageRules(APPLICATION_MESSAGE_MAX_LENGTH)}
-                  testID="offer-message-input"
-                />
-              )}
-              {!hasApplied && (
-                <View style={styles.messageMeta}>
-                  <Text style={[styles.messageRules, !!messageError && styles.messageErrorText]} testID="offer-message-error">
-                    {messageError ?? OFFER_COPY.messageRules(APPLICATION_MESSAGE_MAX_LENGTH)}
-                  </Text>
-                  <Text
-                    style={[
-                      styles.messageCounter,
-                      messageLength(applicationMessage.trim()) > APPLICATION_MESSAGE_MAX_LENGTH && styles.messageErrorText,
-                    ]}
-                    accessibilityLabel={`${messageLength(applicationMessage.trim())} of ${APPLICATION_MESSAGE_MAX_LENGTH} characters`}
-                    testID="offer-message-counter"
-                  >
-                    {formatMessageCounter(messageLength(applicationMessage.trim()))}
-                  </Text>
-                </View>
-              )}
-              {!hasApplied && !messageError && detectOffPlatformRisk(applicationMessage) && (
-                <TrustSafetyNotice message={trustSafetyStrings.profile} urgent />
-              )}
-              {!hasApplied && !isOwnBounty && takeHomeReady && !!toldEitherWay && (
-                <View style={styles.toldWrap}><ToldEitherWay text={toldEitherWay} /></View>
-              )}
-    </>
+
+  const hasPhotos = imageAttachments.length > 0
+  const photoHeight = height < 700 ? 136 : 200
+
+  const handleScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    // Added up from heights rather than read from onLayout's y: on the web that
+    // isn't reported again when a photo above pushes the title down.
+    const titleBottom =
+      (hasPhotos ? photoHeight : HEADER_HEIGHT) + (hasApplied ? statusHeightRef.current : 0) + titleEndRef.current
+    const hidden = e.nativeEvent.contentOffset.y > titleBottom - HEADER_HEIGHT
+    setTitleHidden(prev => (prev === hidden ? prev : hidden))
+  }
+
+  const online = bounty.work_type === 'online'
+  const whereText = online ? 'Online' : bounty.distance === null ? 'Location TBD' : `${bounty.distance} mi away`
+  const offerSent = hasApplied && !jobRoute
+  const safetyLine = !isOwnBounty && !hasApplied && (
+    <Text
+      style={notesInline ? [d.strong, styles.inlineSafety] : [d.meta, styles.footerSafety]}
+      testID="detail-offer-notes"
+    >
+      {OFFER_COPY.dontStartYet}
+    </Text>
+  )
+
+  const details: DetailRow[] = []
+  if (bounty.is_time_sensitive && bounty.deadline) {
+    details.push({ label: 'Deadline', value: bounty.deadline, urgent: true })
+  }
+  if (locationText && !online) {
+    details.push({
+      label: 'Location',
+      value: locationText,
+      // Only the poster and the chosen helper can read the street address.
+      note: isLocationParticipant ? undefined : 'The street address is private until you’re chosen.',
+    })
+  }
+  if (bounty.skills_required) details.push({ label: 'Skills', value: bounty.skills_required })
+  const category = formatCategoryLabel(bounty.category)
+  if (category) details.push({ label: 'Category', value: category })
+  if (postedAgo) details.push({ label: 'Posted', value: postedAgo })
+
+  const reward = (
+    <RewardSummary
+      amount={bounty.price}
+      isForHonor={!!bounty.is_for_honor}
+      takeHome={takeHome}
+      showHowPaid={takeHomeReady}
+    />
   )
 
   return (
     <AppModal
       visible={visible}
-      onRequestClose={handleClose}
+      onRequestClose={handleRequestClose}
       onClosed={handleClosed}
-      variant="dialog"
+      variant="sheet"
       origin={origin}
     >
       <LiveScope>
-        {/* Shadow wrapper (no overflow) */}
         <View
-          style={[
-            styles.cardShadow,
-            { width: width - 35, maxWidth: 560, height: cardHeight }
-          ]}
+          ref={sheetRef}
+          onLayout={e => {
+            setSheetWidth(e.nativeEvent.layout.width)
+            remeasure()
+          }}
+          style={[styles.sheet, { height: sheetHeight }]}
+          testID="detail-sheet"
         >
-          {/* Rounded card (clips children) */}
-          <View style={styles.card}>
-            {/* Header - iPhone optimized */}
-            <View style={styles.header}>
-              <View style={styles.headerLeft}>
-                <BrandingLogo size="medium" />
-              </View>
-              <View style={styles.headerActions}>
-                <TouchableOpacity onPress={handleShare} style={styles.iconButton} accessibilityRole="button" accessibilityLabel="Share bounty">
-                  <MaterialIcons name="share" size={20} color={theme.text} />
-                </TouchableOpacity>
-                <TouchableOpacity onPress={handleReport} style={styles.iconButton} accessibilityRole="button" accessibilityLabel="Report bounty">
-                  <MaterialIcons name="report" size={20} color={theme.text} />
-                </TouchableOpacity>
-                <TouchableOpacity onPress={handleClose} style={styles.closeButton} accessibilityRole="button" accessibilityLabel="Close">
-                  <MaterialIcons name="close" size={20} color={theme.text} />
-                </TouchableOpacity>
-              </View>
-            </View>
+          <Animated.View style={[styles.sheetInner, { paddingBottom: androidKeyboard }]}>
+            <DetailHeader
+              overPhoto={hasPhotos}
+              title={titleHidden ? bounty.title : null}
+              onClose={handleClose}
+              onShare={handleShare}
+              onReport={handleReport}
+            />
 
-            {/* Bounty Details - Scrollable content */}
             <ScrollView
-              ref={messagesEndRef}
               testID="detail-scroll"
-              style={styles.scrollContainer}
-              contentContainerStyle={styles.scrollContent}
+              style={styles.scroll}
+              contentContainerStyle={{ paddingTop: hasPhotos ? 0 : HEADER_HEIGHT }}
               keyboardShouldPersistTaps="handled"
               keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+              onScroll={handleScroll}
+              scrollEventThrottle={16}
             >
-              <View
-                style={styles.bountyCard}
-                onLayout={e => setCarouselWidth(e.nativeEvent.layout.width)}
-              >
-                {/* Image carousel — Airbnb style */}
-                {imageAttachments.length > 0 && carouselWidth > 0 ? (
-                  <View style={styles.imageCarousel}>
-                    <ScrollView
-                      ref={imageScrollRef}
-                      horizontal
-                      pagingEnabled
-                      showsHorizontalScrollIndicator={false}
-                      onMomentumScrollEnd={handleCarouselScroll}
-                      scrollEventThrottle={16}
-                    >
-                      {imageAttachments.map(att => (
-                        <TouchableOpacity accessibilityRole="button"
-                          key={att.id}
-                          activeOpacity={0.95}
-                          onPress={() => handleAttachmentOpen(att)}
-                          style={{ width: carouselWidth }}
-                        >
-                          <Image
-                            source={{ uri: cachedImageUris[att.id] || att.remoteUri || att.uri }}
-                            style={[styles.carouselImage, { width: carouselWidth }]}
-                            resizeMode="cover"
-                          />
-                        </TouchableOpacity>
-                      ))}
-                    </ScrollView>
-                    {currentImageIndex > 0 && (
-                      <TouchableOpacity accessibilityLabel="Go back" accessibilityRole="button" style={[styles.carouselArrow, styles.carouselArrowLeft]} onPress={goToPrev}>
-                        <MaterialIcons name="chevron-left" size={28} color="#fff" />
-                      </TouchableOpacity>
-                    )}
-                    {currentImageIndex < imageAttachments.length - 1 && (
-                      <TouchableOpacity accessibilityRole="button" style={[styles.carouselArrow, styles.carouselArrowRight]} onPress={goToNext}>
-                        <MaterialIcons name="chevron-right" size={28} color="#fff" />
-                      </TouchableOpacity>
-                    )}
-                    {imageAttachments.length > 1 && (
-                      <View style={styles.carouselDots}>
-                        {imageAttachments.map((_, idx) => (
-                          <View key={idx} style={[styles.carouselDot, idx === currentImageIndex && styles.carouselDotActive]} />
-                        ))}
-                      </View>
-                    )}
+              <PhotoCarousel
+                photos={imageAttachments}
+                width={sheetWidth}
+                height={photoHeight}
+                uriFor={photo => cachedImageUris[photo.id] || photo.remoteUri || photo.uri}
+                onOpen={handleAttachmentOpen}
+              />
+
+              {hasApplied && (
+                <View
+                  style={[styles.status, { backgroundColor: accepted ? theme.primaryTint : theme.surfaceSecondary }]}
+                  onLayout={e => {
+                    statusHeightRef.current = e.nativeEvent.layout.height
+                  }}
+                  accessibilityLiveRegion="polite"
+                  testID="detail-offer-status"
+                >
+                  <MaterialIcons name="gps-fixed" size={22} color={theme.primaryLight} />
+                  <View style={d.flex}>
+                    <Text style={d.strong}>{accepted ? OFFER_COPY.chosen : OFFER_COPY.offerSent}</Text>
+                    <Text style={[d.meta, { color: theme.text }]}>
+                      {getApplicationSafetyMessage({ bounty, viewerId: currentUserId, requestStatus })}
+                    </Text>
                   </View>
-                ) : null}
-                <View style={styles.cardContent}>
-                  {/* User info - Clickable to navigate to profile */}
-                  <TouchableOpacity accessibilityRole="button"
-                    style={styles.userInfo}
-                    onPress={() => {
-                      if (posterId) {
-                        router.push(`/profile/${posterId}`)
-                      }
-                    }}
-                    // Disable when no poster ID (can't navigate) or while profile is loading (prevents duplicate taps)
-                    disabled={!posterId || profileLoading}
-                  >
-                    {profileLoading ? (
-                      <View style={styles.profileLoadingContainer}>
-                        <Skeleton style={[styles.avatar, { borderRadius: 20 }]} />
-                        <View>
-                          <SkeletonLine lineHeight={20} width={120} />
-                          <SkeletonLine lineHeight={16} width={84} />
-                        </View>
-                      </View>
-                    ) : (
-                      <>
-                        <Avatar style={styles.avatar}>
-                          <AvatarImage src={bounty.poster_avatar || normalizedPoster?.avatar || "/placeholder.svg?height=40&width=40"} alt={displayUsername} />
-                          <AvatarFallback style={styles.avatarFallback}>
-                            <Text style={styles.avatarText}>
-                              {displayUsername.substring(0, 2).toUpperCase()}
-                            </Text>
-                          </AvatarFallback>
-                        </Avatar>
-                        <View style={styles.userTextInfo}>
-                          <LiveText style={styles.username}>{displayUsername}</LiveText>
-                          {/* Real age of the post. This line used to be a hard-coded
-                              "Posted 2h ago" on every bounty, months-old ones included. */}
-                          {!!postedAgo && <Text style={styles.postTime}>Posted {postedAgo}</Text>}
-                        </View>
-                        {posterId && (
-                          <MaterialIcons name="chevron-right" size={20} color={theme.textSecondary} style={{ marginLeft: 'auto' }} />
-                        )}
-                      </>
-                    )}
-                  </TouchableOpacity>
+                </View>
+              )}
 
-                  {/* Title */}
-                  <LiveText style={styles.title}>{bounty.title}</LiveText>
-                  {((bounty as any)?.category) && (
-                    <View style={styles.categoryPill}>
-                      <Text style={styles.categoryPillText}>{formatCategoryLabel((bounty as any).category)}</Text>
-                    </View>
-                  )}
+              <View style={styles.content}>
+                {/* On a very short window the pay leads, or a long title hides it. */}
+                {shortWindow && reward}
+                <View
+                  style={shortWindow && styles.titleAfterReward}
+                  onLayout={e => {
+                    const { y, height: titleHeight } = e.nativeEvent.layout
+                    titleEndRef.current = y + titleHeight
+                  }}
+                >
+                  <LiveText style={d.title} accessibilityRole="header">{bounty.title}</LiveText>
+                </View>
+                {!shortWindow && reward}
 
-                  {/* Price and distance / Online badge */}
-                  <View style={styles.priceDistanceContainer}>
-                    <View style={styles.priceContainer}>
-                      {(bounty as any).is_for_honor ? (
-                        <Text style={styles.priceText}>♥ For Honor</Text>
-                      ) : (
-                        <LiveText style={styles.priceText}>${bounty.price}</LiveText>
-                      )}
-                    </View>
-                    {bounty.work_type === 'online' ? (
-                      <View style={styles.onlineBadge}>
-                        <MaterialIcons name="wifi" size={14} color={theme.primaryLight} />
-                        <Text style={styles.onlineText}>Online</Text>
-                      </View>
-                    ) : bounty.distance === null ? (
-                      <Text style={styles.distanceText}>Location TBD</Text>
-                    ) : (
-                      <Text style={styles.distanceText}>{bounty.distance} mi away</Text>
-                    )}
-                  </View>
-
-                  <View style={styles.takeHomeContainer}>
-                    <TakeHomeBox takeHome={takeHome} showHowPaid={takeHomeReady} testID="detail-take-home" />
-                  </View>
-
-                  {/* Funding state + poster evidence, for anyone deciding whether
-                      to apply. Not shown to the poster on their own bounty. */}
-                  {!isOwnBounty && (
-                    <BountyTrustSignals
-                      bountyId={bounty.id}
-                      posterId={posterId ? String(posterId) : null}
-                      poster={normalizedPoster}
-                    />
-                  )}
-
-                  {/* Description — omitted entirely when the bounty has none */}
-                  <BountyRequirementsSummary value={bounty.requirements_payload} />
-                  {!!description && (
-                    <View style={styles.descriptionContainer}>
-                      <Text style={styles.sectionHeader}>Description</Text>
-                      <LiveText style={styles.descriptionText}>{description}</LiveText>
-                    </View>
-                  )}
-
-                  {/* Additional Details - Timeline, Skills, Location, Deadline */}
-                  {(scheduleSummary || bounty.skills_required || locationText || bounty.deadline) && (
-                    <View style={styles.additionalDetailsContainer}>
-                      <Text style={styles.sectionHeader}>Additional Details</Text>
-
-                      {([
-                        scheduleSummary && {
-                          icon: 'schedule' as const,
-                          color: theme.textSecondary,
-                          label: 'When',
-                          value: scheduleSummary,
-                        },
-                        bounty.skills_required && {
-                          icon: 'build' as const,
-                          color: theme.textSecondary,
-                          label: 'Skills Required',
-                          value: bounty.skills_required,
-                        },
-                        locationText && bounty.work_type !== 'online' && {
-                          icon: 'place' as const,
-                          color: theme.textSecondary,
-                          label: 'Location',
-                          value: locationText,
-                        },
-                        bounty.is_time_sensitive && bounty.deadline && {
-                          icon: 'access-time' as const,
-                          color: '#fbbf24',
-                          label: '⚡ Deadline',
-                          value: bounty.deadline,
-                          urgent: true,
-                        },
-                      ].filter(Boolean) as DetailRow[]).map((detail, index, array) => (
-                        <View key={detail.label} style={[styles.detailRow, index === array.length - 1 && { marginBottom: 0 }]}>
-                          <MaterialIcons name={detail.icon} size={16} color={detail.color} />
-                          <View style={styles.detailContent}>
-                            <Text style={[styles.detailLabel, detail.urgent && { color: theme.warningText }]}>
-                              {detail.label}
-                            </Text>
-                            <LiveText style={[styles.detailValue, detail.urgent && { color: theme.warningText, fontWeight: '600' }]}>
-                              {detail.value}
-                            </LiveText>
-                          </View>
-                        </View>
-                      ))}
-                    </View>
-                  )}
-
-                  {/* Non-image attachments (images shown in carousel above) */}
-                  {(isLoadingAttachments || otherAttachments.length > 0) && (
-                    <View style={styles.attachmentsSection}>
-                      <Text style={styles.sectionHeader}>Attachments</Text>
-                      {isLoadingAttachments ? (
-                        <InlineLoader label="Loading attachments…" />
-                      ) : (
-                        <View style={styles.attachmentsContainer}>
-                          {otherAttachments.map((attachment) => {
-                            const sizeInMB = attachment.size ? (attachment.size / (1024 * 1024)).toFixed(1) : 'Unknown'
-                            return (
-                              <TouchableOpacity accessibilityRole="button"
-                                key={attachment.id}
-                                style={styles.attachmentItem}
-                                onPress={() => handleAttachmentOpen(attachment)}
-                              >
-                                <View style={styles.attachmentIcon}>
-                                  <MaterialIcons name="description" size={20} color={theme.textSecondary} />
-                                </View>
-                                <View style={styles.attachmentInfo}>
-                                  <Text style={styles.attachmentName}>{attachment.name}</Text>
-                                  <Text style={styles.attachmentSize}>
-                                    {attachment.size ? `${sizeInMB} MB` : 'Unknown size'}
-                                  </Text>
-                                </View>
-                                <View style={styles.downloadButton}>
-                                  <MaterialIcons name="arrow-forward" size={16} color={theme.textSecondary} />
-                                </View>
-                              </TouchableOpacity>
-                            )
-                          })}
-                        </View>
-                      )}
-                    </View>
+                <View style={[d.row, styles.whereWhen]}>
+                  <MaterialIcons name={online ? 'wifi' : 'place'} size={19} color={theme.textSecondary} />
+                  <LiveText style={d.strong}>{whereText}</LiveText>
+                  {!!scheduleSummary && (
+                    <LiveText style={[d.body, styles.when]}>{`· ${scheduleSummary}`}</LiveText>
                   )}
                 </View>
-              </View>
 
-              {notesInline && (
-                <View style={styles.inlineNotes} testID="detail-offer-notes">{offerNotes}</View>
-              )}
+                {/* Who posted it and whether the money is held. Not shown to the
+                    poster on their own job. */}
+                {!isOwnBounty && (
+                  <PosterAndFunding
+                    bountyId={bounty.id}
+                    posterId={posterId ? String(posterId) : null}
+                    poster={normalizedPoster}
+                    loading={profileLoading}
+                    name={displayUsername}
+                    avatarUrl={bounty.poster_avatar || normalizedPoster?.avatar}
+                    onOpenProfile={() => {
+                      if (posterId) router.push(`/profile/${posterId}`)
+                    }}
+                  />
+                )}
+
+                {notesInline && safetyLine}
+
+                {!!description && <LiveText style={[d.body, styles.description]}>{description}</LiveText>}
+
+                <DetailRows rows={details} />
+                <BountyRequirementsSummary value={bounty.requirements_payload} />
+
+                {isLoadingAttachments ? (
+                  <InlineLoader label="Loading attachments…" />
+                ) : (
+                  <FileRows files={otherAttachments} onOpen={handleAttachmentOpen} />
+                )}
+              </View>
             </ScrollView>
 
-            {/* Apply section - message input + button */}
-            <View style={styles.actionContainer}>
-              {!notesInline && <View testID="detail-offer-notes">{offerNotes}</View>}
-              <TouchableOpacity accessibilityRole="button"
-                style={[
-                  styles.acceptButton,
-                  (hasApplied || isApplying) && styles.acceptButtonDisabled
-                ]}
-                onPress={() => handleApplyForBounty()}
-                disabled={hasApplied || isApplying}
+            {/* Pinned action */}
+            <View style={[styles.footer, { paddingBottom: bottomInset }]}>
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityState={{ disabled: offerSent }}
+                style={[styles.action, offerSent && styles.actionSent]}
+                onPress={jobRoute ? handleGoToJob : handleOfferPress}
+                disabled={offerSent}
               >
-                {isApplying ? (
-                  <BusyLabel label={OFFER_COPY.sending} color="#fff" textStyle={styles.acceptButtonText} />
-                ) : (
-                  <Text style={styles.acceptButtonText}>
-                    {hasApplied ? OFFER_COPY.offerSent : OFFER_COPY.offer}
-                  </Text>
-                )}
+                {offerSent && <MaterialIcons name="check" size={20} color={theme.primaryLight} />}
+                <Text style={[styles.actionText, offerSent && { color: theme.primaryLight }]} maxFontSizeMultiplier={1.6}>
+                  {jobRoute ? OFFER_COPY.goToYourJob : offerSent ? OFFER_COPY.offerSent : OFFER_COPY.offer}
+                </Text>
               </TouchableOpacity>
+              {!notesInline && safetyLine}
             </View>
-          </View>
+
+            <OfferStep
+              visible={stepOpen}
+              summary={[feedTakeHome(bounty.price, bounty.is_for_honor), bounty.title].filter(Boolean).join(' · ')}
+              posterName={firstName(posterNameForCopy)}
+              message={applicationMessage}
+              onChangeMessage={text => {
+                setApplicationMessage(text)
+                if (messageServerError) setMessageServerError(null)
+              }}
+              error={messageError}
+              toldEitherWay={takeHomeReady ? toldEitherWay : null}
+              sending={isApplying}
+              bottomInset={bottomInset}
+              onClose={handleRequestClose}
+              onSend={() => handleApplyForBounty()}
+            />
+          </Animated.View>
         </View>
 
         {/* Attachment viewer (in-app) */}
@@ -1223,368 +1073,44 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
 
 function makeStyles(theme: AppTheme) {
   return StyleSheet.create({
-  cardShadow: {
-    borderRadius: 24,
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: theme.isDark ? 0.15 : 0.1,
-    shadowRadius: 8,
-    elevation: 5,
-    backgroundColor: 'transparent',
-  },
-  card: {
-    flex: 1,
-    backgroundColor: theme.surface,
-    borderRadius: 24,
-    overflow: 'hidden',
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    padding: 16,
-    // One continuous sheet: the header shares the sheet's surface and is set
-    // off by a hairline, not a second colour band.
-    backgroundColor: theme.surface,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: theme.borderSubtle,
-  },
-  headerLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  headerActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  iconButton: {
-    padding: 8,
-    marginRight: 4,
-  },
-  headerTitle: {
-    marginLeft: 8,
-    fontSize: 18,
-    fontWeight: 'bold',
-    letterSpacing: 1.6,
-    color: theme.text,
-  },
-  closeButton: {
-    padding: 8,
-  },
-  scrollContainer: {
-    flex: 1,
-    backgroundColor: theme.surface,
-  },
-  scrollContent: {
-    padding: 16,
-  },
-  // The job sits directly on the sheet. It used to be a tinted, outlined
-  // card inside the sheet with the pay breakdown as a third card inside
-  // that; the radius stays so photos keep their rounded corners.
-  bountyCard: {
-    borderRadius: 12,
-    overflow: 'hidden',
-    marginBottom: 8,
-  },
-  cardContent: {
-    paddingTop: 4,
-  },
-  userInfo: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    marginBottom: 12,
-  },
-  profileLoadingContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    flex: 1,
-  },
-  userTextInfo: {
-    flex: 1,
-  },
-  avatar: {
-    width: 40,
-    height: 40,
-  },
-  avatarFallback: {
-    backgroundColor: theme.surfaceSecondary,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  avatarText: {
-    color: theme.text,
-    fontSize: 12,
-  },
-  username: {
-    fontSize: 15,
-    fontWeight: '600',
-    color: theme.text,
-  },
-  postTime: {
-    fontSize: 12,
-    color: theme.textSecondary,
-  },
-  title: {
-    ...theme.textStyles.title,
-    color: theme.text,
-    marginBottom: 12,
-  },
-  priceDistanceContainer: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 16,
-  },
-  takeHomeContainer: {
-    marginBottom: 16,
-  },
-  onlineText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: theme.primaryLight,
-  },
-  priceContainer: {
-    backgroundColor: theme.primaryTint,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 999,
-  },
-  priceText: {
-    color: theme.primaryLight,
-    fontSize: 17,
-    fontWeight: '800',
-  },
-  distanceText: {
-    fontSize: 14,
-    color: theme.textSecondary,
-  },
-  onlineBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: theme.primaryTint,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 999,
-    gap: 4,
-  },
-  categoryPill: {
-    marginTop: 8,
-    alignSelf: 'flex-start',
-    backgroundColor: theme.isDark ? withAlpha(theme.text, 0.06) : withAlpha(theme.primary, 0.08),
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 8,
-  },
-  categoryPillText: {
-    color: theme.textSecondary,
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  honorBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#929497',
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    gap: 4,
-  },
-  honorText: {
-    color: theme.onPrimary,
-    fontWeight: '800',
-    fontSize: 13,
-  },
-  descriptionContainer: {
-    marginBottom: 16,
-  },
-  additionalDetailsContainer: {
-    marginBottom: 16,
-    backgroundColor: theme.surfaceSecondary,
-    padding: 12,
-    borderRadius: 12,
-  },
-  detailRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    marginBottom: 8,
-    gap: 10,
-  },
-  detailContent: {
-    flex: 1,
-  },
-  detailLabel: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: theme.textSecondary,
-    marginBottom: 2,
-  },
-  detailValue: {
-    fontSize: 14,
-    color: theme.text,
-    lineHeight: 18,
-  },
-  attachmentsSection: {
-    marginBottom: 16,
-  },
-  sectionHeader: {
-    fontSize: 14,
-    fontWeight: '500',
-    color: theme.textSecondary,
-    marginBottom: 8,
-  },
-  descriptionText: {
-    color: theme.text,
-    fontSize: 14,
-    lineHeight: 20,
-  },
-  attachmentsContainer: {
-    gap: 8,
-  },
-  attachmentItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: theme.surfaceSecondary,
-    padding: 12,
-    borderRadius: 8,
-  },
-  attachmentIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: 8,
-    backgroundColor: theme.border,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginRight: 12,
-  },
-  attachmentInfo: {
-    flex: 1,
-  },
-  attachmentName: {
-    fontSize: 14,
-    color: theme.text,
-  },
-  attachmentSize: {
-    fontSize: 12,
-    color: theme.textSecondary,
-  },
-  downloadButton: {
-    padding: 8,
-  },
-  imageCarousel: {
-    position: 'relative',
-    height: 220,
-  },
-  carouselImage: {
-    height: 220,
-  },
-  carouselArrow: {
-    position: 'absolute',
-    top: 88,
-    backgroundColor: 'rgba(0,0,0,0.45)',
-    borderRadius: 22,
-    width: 44,
-    height: 44,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  carouselArrowLeft: {
-    left: 10,
-  },
-  carouselArrowRight: {
-    right: 10,
-  },
-  carouselDots: {
-    position: 'absolute',
-    bottom: 10,
-    left: 0,
-    right: 0,
-    flexDirection: 'row',
-    justifyContent: 'center',
-    gap: 6,
-  },
-  carouselDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: withAlpha(theme.text, 0.55),
-  },
-  carouselDotActive: {
-    backgroundColor: '#fff',
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    marginTop: -1,
-  },
-  actionContainer: {
-    padding: 16,
-    paddingTop: 16,
-    backgroundColor: theme.surface,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: theme.borderSubtle,
-  },
-  acceptButton: {
-    width: '100%',
-    minHeight: 56,
-    paddingVertical: 16,
-    backgroundColor: theme.primary,
-    borderRadius: 12,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  acceptButtonDisabled: {
-    backgroundColor: theme.primary,
-    opacity: 0.6,
-  },
-  acceptButtonText: {
-    color: theme.onPrimary,
-    fontWeight: '700',
-    fontSize: 17,
-  },
-  toldWrap: {
-    marginBottom: 10,
-  },
-  // scrollContent already pads 16 on each side; more would squeeze the
-  // notice to a word per line at 200% text.
-  inlineNotes: {
-    paddingTop: 0,
-  },
-  messageInput: {
-    backgroundColor: theme.surfaceSecondary,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: theme.border,
-    color: theme.text,
-    fontSize: 17,
-    padding: 12,
-    minHeight: 96,
-    maxHeight: 220,
-    marginBottom: 6,
-    textAlignVertical: 'top',
-  },
-  messageMeta: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 8,
-    marginBottom: 10,
-  },
-  messageRules: {
-    flex: 1,
-    fontSize: 14,
-    lineHeight: 20,
-    color: theme.textSecondary,
-  },
-  messageErrorText: {
-    color: theme.error,
-    fontWeight: '600',
-  },
-  messageCounter: {
-    fontSize: 14,
-    lineHeight: 20,
-    color: theme.textSecondary,
-  },
+    sheet: {
+      width: '100%',
+      maxWidth: 560,
+      alignSelf: 'center',
+      backgroundColor: theme.surface,
+      borderTopLeftRadius: 20,
+      borderTopRightRadius: 20,
+      overflow: 'hidden',
+    },
+    sheetInner: { flex: 1 },
+    scroll: { flex: 1 },
+    status: { flexDirection: 'row', gap: 12, paddingVertical: 14, paddingHorizontal: SHEET_PADDING },
+    content: { paddingTop: 14, paddingBottom: 24, paddingHorizontal: SHEET_PADDING },
+    titleAfterReward: { marginTop: 8 },
+    whereWhen: { flexWrap: 'wrap', columnGap: 6, marginTop: 10 },
+    when: { color: theme.textSecondary, flexShrink: 1 },
+    inlineSafety: { marginTop: 14 },
+    description: { marginTop: 14 },
+    footer: {
+      paddingTop: 12,
+      paddingHorizontal: SHEET_PADDING,
+      backgroundColor: theme.surface,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: theme.border,
+    },
+    footerSafety: { marginTop: 8, textAlign: 'center' },
+    action: {
+      flexDirection: 'row',
+      gap: 8,
+      minHeight: 50,
+      paddingVertical: 8,
+      paddingHorizontal: 12,
+      borderRadius: 12,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: theme.primary,
+    },
+    actionSent: { backgroundColor: theme.primaryTint },
+    actionText: { flexShrink: 1, fontSize: 17, fontWeight: '700', textAlign: 'center', color: theme.onPrimary },
   });
 }

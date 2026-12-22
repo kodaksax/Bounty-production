@@ -40,7 +40,9 @@ jest.mock('../../lib/services/bounty-request-service', () => ({
 }));
 jest.mock('../../lib/services/analytics-service', () => ({ analyticsService: { trackEvent: jest.fn() } }));
 jest.mock('../../lib/services/storage-service', () => ({ storageService: {} }));
-jest.mock('../../components/bounty-trust-signals', () => ({ BountyTrustSignals: () => null }));
+jest.mock('../../hooks/useBountyTrustSignals', () => ({
+  useBountyTrustSignals: () => ({ fundingState: null, posterLine: '', idVerified: false }),
+}));
 jest.mock('../../components/ReportModal', () => ({ ReportModal: () => null }));
 jest.mock('../../components/zip-location-modal', () => ({ ZipLocationModal: () => null }));
 jest.mock('../../components/attachment-viewer-modal', () => ({ AttachmentViewerModal: () => null }));
@@ -98,7 +100,8 @@ describe('the detail sheet', () => {
 
   it('follows an edit to the reward, title, description, place and poster name', async () => {
     const r = await open();
-    expect(r.getByText('$30')).toBeTruthy();
+    expect(r.getByText('of $30 · 8% fee')).toBeTruthy();
+    expect(r.getByText('$27.60')).toBeTruthy();
     await change({
       title: 'Mow both lawns',
       amount: 55,
@@ -106,8 +109,9 @@ describe('the detail sheet', () => {
       location: 'Towson, MD',
       username: 'Lee K',
     });
-    expect(r.getByText('$55')).toBeTruthy();
-    expect(r.queryByText('$30')).toBeNull();
+    expect(r.getByText('of $55 · 8% fee')).toBeTruthy();
+    expect(r.getByText('$50.60')).toBeTruthy();
+    expect(r.queryByText('$27.60')).toBeNull();
     expect(r.getByText('Mow both lawns')).toBeTruthy();
     expect(r.getByText('Front and back')).toBeTruthy();
     expect(r.getByText('Towson, MD')).toBeTruthy();
@@ -116,6 +120,7 @@ describe('the detail sheet', () => {
 
   it('keeps the offer being written', async () => {
     const r = await open();
+    fireEvent.press(r.getByText('Offer to do this job'));
     fireEvent.changeText(r.getByTestId('offer-message-input'), 'I can do it on Sunday');
     await change({ amount: 55 });
     expect(r.getByTestId('offer-message-input').props.value).toBe('I can do it on Sunday');
@@ -128,7 +133,7 @@ describe('the detail sheet', () => {
     act(() => mockLive.current.onChange());
     await change({ amount: 70 });
     await act(async () => slow(stored({ amount: 60 })));
-    expect(r.getByText('$70')).toBeTruthy();
+    expect(r.getByText('of $70 · 8% fee')).toBeTruthy();
   });
 
   it('a failed re-read keeps what is shown', async () => {

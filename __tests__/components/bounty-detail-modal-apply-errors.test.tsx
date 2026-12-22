@@ -56,7 +56,9 @@ jest.mock('../../lib/services/bounty-request-service', () => ({
 }));
 jest.mock('../../lib/services/analytics-service', () => ({ analyticsService: { trackEvent: jest.fn() } }));
 jest.mock('../../lib/services/storage-service', () => ({ storageService: {} }));
-jest.mock('../../components/bounty-trust-signals', () => ({ BountyTrustSignals: () => null }));
+jest.mock('../../hooks/useBountyTrustSignals', () => ({
+  useBountyTrustSignals: () => ({ fundingState: null, posterLine: '', idVerified: false }),
+}));
 jest.mock('../../components/ReportModal', () => ({ ReportModal: () => null }));
 jest.mock('../../components/zip-location-modal', () => ({ ZipLocationModal: () => null }));
 jest.mock('../../components/attachment-viewer-modal', () => ({ AttachmentViewerModal: () => null }));
@@ -92,10 +94,18 @@ const job = {
   payment_architecture_version: 1,
 } as never;
 
-/** Taps "Offer", confirms, and lets the send settle. */
-async function sendOffer(utils: ReturnType<typeof render>) {
+/** Opens the offer step, where the note and "Send offer" are. */
+async function openStep(utils: ReturnType<typeof render>) {
   await act(async () => {
     fireEvent.press(utils.getByText('Offer to do this job'));
+  });
+}
+
+/** Opens the offer step if needed, sends, confirms, and lets it settle. */
+async function sendOffer(utils: ReturnType<typeof render>) {
+  if (!utils.queryByTestId('offer-step')) await openStep(utils);
+  await act(async () => {
+    fireEvent.press(utils.getByTestId('offer-step-send'));
   });
   const confirm = alert.mock.calls.find(([title]) => title === OFFER_COPY.confirmTitle);
   if (!confirm) throw new Error('no confirm alert');
@@ -227,7 +237,7 @@ describe('offer message rules on the job detail (#1078)', () => {
 
   it('no longer stops at 300 characters: 1,000 is the limit, with a counter', async () => {
     const utils = render(<BountyDetailModal bounty={job} onClose={jest.fn()} />);
-    await act(async () => {});
+    await openStep(utils);
     const input = utils.getByTestId('offer-message-input');
     expect(input.props.maxLength).toBeUndefined();
     fireEvent.changeText(input, 'a'.repeat(650));
@@ -236,11 +246,11 @@ describe('offer message rules on the job detail (#1078)', () => {
 
   it('a phone number is named under the box and the offer is not sent', async () => {
     const utils = render(<BountyDetailModal bounty={job} onClose={jest.fn()} />);
-    await act(async () => {});
+    await openStep(utils);
     fireEvent.changeText(utils.getByTestId('offer-message-input'), 'Text me at 443-547-5892');
     expect(textOf(utils.getByTestId('offer-message-error'))).toMatch(/^Remove the phone number/);
     await act(async () => {
-      fireEvent.press(utils.getByText('Offer to do this job'));
+      fireEvent.press(utils.getByTestId('offer-step-send'));
     });
     expect(titles()).not.toContain(OFFER_COPY.confirmTitle);
     expect(mockCreate).not.toHaveBeenCalled();
@@ -254,7 +264,7 @@ describe('offer message rules on the job detail (#1078)', () => {
       code: APPLICATION_MESSAGE_INVALID_CODE,
     });
     const utils = render(<BountyDetailModal bounty={job} onClose={jest.fn()} />);
-    await act(async () => {});
+    await openStep(utils);
     fireEvent.changeText(utils.getByTestId('offer-message-input'), 'I am nearby and free today');
     await sendOffer(utils);
     expect(textOf(utils.getByTestId('offer-message-error'))).toMatch(/^Remove the website link/);

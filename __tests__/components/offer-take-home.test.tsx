@@ -44,7 +44,9 @@ jest.mock('../../lib/services/bounty-request-service', () => ({
 }));
 jest.mock('../../lib/services/analytics-service', () => ({ analyticsService: { trackEvent: jest.fn() } }));
 jest.mock('../../lib/services/storage-service', () => ({ storageService: {} }));
-jest.mock('../../components/bounty-trust-signals', () => ({ BountyTrustSignals: () => null }));
+jest.mock('../../hooks/useBountyTrustSignals', () => ({
+  useBountyTrustSignals: () => ({ fundingState: null, posterLine: '', idVerified: false }),
+}));
 jest.mock('../../components/ReportModal', () => ({ ReportModal: () => null }));
 jest.mock('../../components/zip-location-modal', () => ({ ZipLocationModal: () => null }));
 jest.mock('../../components/attachment-viewer-modal', () => ({ AttachmentViewerModal: () => null }));
@@ -118,17 +120,28 @@ describe('feed card', () => {
 });
 
 describe('job detail (the modal the feed opens)', () => {
-  it('shows Pays / Bounty\'s fee / You get and "Offer to do this job"', () => {
+  it('leads with "You get", with the reward and fee under it', () => {
     mockProfile.loading = false;
-    const { getByTestId, getByText, queryByText } = render(<BountyDetailModal bounty={detail()} onClose={jest.fn()} />);
+    const { getByTestId, getByText, queryByTestId } = render(<BountyDetailModal bounty={detail()} onClose={jest.fn()} />);
+    expect(getByText('You get')).toBeTruthy();
+    expect(getByTestId('detail-take-home-net').props.children).toBe('$27.60');
+    expect(getByText('of $30 · 8% fee')).toBeTruthy();
+    expect(queryByTestId('detail-take-home')).toBeNull();
+  });
+
+  it('a tap shows Pays / Bounty\'s fee / You get, and the button says "Offer to do this job"', () => {
+    mockProfile.loading = false;
+    const { getByTestId, getByText, getAllByText, queryByText } = render(<BountyDetailModal bounty={detail()} onClose={jest.fn()} />);
+    fireEvent.press(getByTestId('detail-take-home-toggle'));
     const rows = getByTestId('detail-take-home-rows');
     expect(rows.children).toHaveLength(3);
     expect(getByText('Pays')).toBeTruthy();
     expect(getByText('$30.00')).toBeTruthy();
     expect(getByText("Bounty's fee (8%)")).toBeTruthy();
     expect(getByText('−\u2060$2.40')).toBeTruthy();
-    expect(getByText('You get')).toBeTruthy();
-    expect(getByText('$27.60')).toBeTruthy();
+    // The headline and the last row.
+    expect(getAllByText('You get')).toHaveLength(2);
+    expect(getAllByText('$27.60')).toHaveLength(2);
     expect(getByTestId('detail-take-home-how-paid').props.children).toBe(HOW_PAID_30);
     expect(getByText('Offer to do this job')).toBeTruthy();
     expect(queryByText('Apply for Bounty')).toBeNull();
@@ -138,6 +151,7 @@ describe('job detail (the modal the feed opens)', () => {
     const { queryByTestId, getByTestId, rerender } = render(
       <BountyDetailModal bounty={detail({ username: undefined })} onClose={jest.fn()} />
     );
+    fireEvent.press(getByTestId('detail-take-home-toggle'));
     // The rows need only the amount; the sentence names the poster.
     expect(getByTestId('detail-take-home-rows')).toBeTruthy();
     expect(queryByTestId('detail-take-home-how-paid')).toBeNull();
@@ -154,11 +168,12 @@ describe('job detail (the modal the feed opens)', () => {
     const { getByTestId, queryByTestId } = render(
       <BountyDetailModal bounty={detail({ payment_architecture_version: 3 })} onClose={jest.fn()} />
     );
+    fireEvent.press(getByTestId('detail-take-home-toggle'));
     expect(getByTestId('detail-take-home-rows')).toBeTruthy();
     expect(queryByTestId('detail-take-home-how-paid')).toBeNull();
   });
 
-  describe('large text: the notice and message box scroll with the job; only the button is pinned', () => {
+  describe('large text: the safety line scrolls with the job; only the button is pinned', () => {
     // 200% text on staging (195x422): pinned, they filled the whole card and
     // the job (and its take-home) could not be reached.
     type Node = { parent?: unknown; props?: { testID?: string } } | null;
@@ -185,17 +200,22 @@ describe('job detail (the modal the feed opens)', () => {
     });
   });
 
-  it('the poster viewing their own job sees no take-home', () => {
+  it('the poster viewing their own job sees the reward, no take-home, and no way to offer', () => {
     mockProfile.loading = false;
-    const { queryByTestId } = render(
+    const { queryByTestId, getByText, queryByText } = render(
       <BountyDetailModal bounty={detail({ user_id: 'helper-1' })} onClose={jest.fn()} />
     );
-    expect(queryByTestId('detail-take-home')).toBeNull();
+    expect(queryByTestId('detail-take-home-toggle')).toBeNull();
+    expect(queryByTestId('detail-offer-notes')).toBeNull();
+    expect(getByText('$30')).toBeTruthy();
+    expect(queryByText('Offer to do this job')).toBeNull();
+    expect(getByText('Go to your job')).toBeTruthy();
   });
 
   it('"We\'ll tell you either way" follows othersToldOnHire', () => {
     mockProfile.loading = false;
-    const { queryByTestId } = render(<BountyDetailModal bounty={detail()} onClose={jest.fn()} />);
+    const { queryByTestId, getByText } = render(<BountyDetailModal bounty={detail()} onClose={jest.fn()} />);
+    fireEvent.press(getByText('Offer to do this job'));
     if (FOCUS_POLICY.othersToldOnHire) {
       expect(queryByTestId('offer-told-either-way')?.props.children).toBe(
         "We'll tell you either way, as soon as Lee decides."
@@ -207,7 +227,9 @@ describe('job detail (the modal the feed opens)', () => {
 
   it('nothing on the offer area uses jargon', () => {
     mockProfile.loading = false;
-    const { toJSON } = render(<BountyDetailModal bounty={detail()} onClose={jest.fn()} />);
+    const { toJSON, getByText, getByTestId } = render(<BountyDetailModal bounty={detail()} onClose={jest.fn()} />);
+    fireEvent.press(getByTestId('detail-take-home-toggle'));
+    fireEvent.press(getByText('Offer to do this job'));
     const texts: string[] = [];
     const walk = (n: unknown): void => {
       if (n == null) return;

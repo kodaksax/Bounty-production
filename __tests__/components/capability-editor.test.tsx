@@ -79,6 +79,8 @@ it('details summary displays only ordinary poster declarations, not verification
   }} />);
   await waitFor(() => expect(view.getByText('Required: Organization')).toBeTruthy());
   expect(view.getByText('Organize items')).toBeTruthy();
+  expect(view.getByText('What the poster asks for')).toBeTruthy();
+  fireEvent.press(view.getByTestId('requirements-info'));
   expect(view.getByText('Poster expectations only, not verified qualifications. Applications are not automatically screened against these yet.')).toBeTruthy();
   expect(capabilityService.catalog).toHaveBeenCalledWith(1);
 });

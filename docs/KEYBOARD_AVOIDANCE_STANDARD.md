@@ -62,7 +62,8 @@ re-centers in the space that is left and a sheet is pushed up.
 A **fixed-height** card must also cap itself, or it keeps its full height and
 pushes its own footer — and any input in that footer — off the bottom. Read
 the space left from `useModalContentHeight()` rather than from `Dimensions`;
-`components/bountydetailmodal.tsx` is the worked example.
+`components/bountydetailmodal.tsx` is the worked example: a set-height sheet
+that gives up the keyboard's height, with the offer step pinned to its bottom.
 
 ## Android
 

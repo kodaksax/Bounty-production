@@ -1,45 +1,13 @@
 import { MaterialIcons } from '@expo/vector-icons';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import {
-  type BountyFundingState,
-  getBountyFundingState,
-} from '../lib/services/bounty-funding-service';
-import {
-  type ProfileActivityStats,
-  profileStatsService,
-} from '../lib/services/profile-stats-service';
+import { type PosterIdentity, useBountyTrustSignals } from '../hooks/useBountyTrustSignals';
+import { FUNDING_COPY } from '../lib/strings/funding-copy';
 import { useAppThemeContext } from '../lib/themes/AppThemeContext';
 import type { AppTheme } from '../lib/themes/types';
-import { deriveCoarseVerificationStatus } from '../lib/utils/normalize-profile';
-import { formatAccountAge, formatPosterTrustSummary } from '../lib/utils/trust-summary';
 import { VerificationBadge } from './ui/verification-badge';
 
-/** Hunter-facing copy per funding state. null = render nothing. */
-export const FUNDING_COPY: Record<BountyFundingState, { icon: 'lock' | 'schedule' | 'money-off'; title: string; body: string } | null> = {
-  held: {
-    icon: 'lock',
-    title: 'Payment held',
-    body: "Bounty is holding this reward. It's released to the hunter when the poster approves the work.",
-  },
-  held_on_selection: {
-    icon: 'schedule',
-    title: 'Payment not held yet',
-    body: 'Bounty takes the payment from the poster when they choose a hunter, before any work starts.',
-  },
-  not_held: {
-    icon: 'money-off',
-    title: 'No payment held',
-    body: "Bounty isn't holding payment for this bounty.",
-  },
-  not_applicable: null,
-};
-
-interface PosterIdentity {
-  created_at?: string | null;
-  stripe_identity_status?: string | null;
-  id_verification_status?: string | null;
-}
+export { FUNDING_COPY };
 
 interface BountyTrustSignalsProps {
   bountyId: string | number;
@@ -62,47 +30,8 @@ interface BountyTrustSignalsProps {
 export function BountyTrustSignals({ bountyId, posterId, poster }: BountyTrustSignalsProps) {
   const { theme } = useAppThemeContext();
   const s = useMemo(() => makeStyles(theme), [theme]);
-  const [fundingState, setFundingState] = useState<BountyFundingState | null>(null);
-  const [stats, setStats] = useState<ProfileActivityStats | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    setFundingState(null);
-    getBountyFundingState(bountyId).then((state) => {
-      if (active) setFundingState(state);
-    });
-    return () => {
-      active = false;
-    };
-  }, [bountyId]);
-
-  useEffect(() => {
-    let active = true;
-    setStats(null);
-    if (!posterId) return;
-    profileStatsService.getActivityStatsOrNull(String(posterId)).then((result) => {
-      if (active) setStats(result);
-    });
-    return () => {
-      active = false;
-    };
-  }, [posterId]);
-
+  const { fundingState, posterLine, idVerified } = useBountyTrustSignals({ bountyId, posterId, poster });
   const funding = fundingState ? FUNDING_COPY[fundingState] : null;
-  const accountAge = formatAccountAge(poster?.created_at);
-  const idVerified =
-    deriveCoarseVerificationStatus(
-      poster?.stripe_identity_status ?? undefined,
-      poster?.id_verification_status ?? undefined
-    ) === 'verified';
-  const history = stats
-    ? formatPosterTrustSummary({
-        bountiesCompleted: stats.bountiesCompleted,
-        averageRating: stats.ratingAvg,
-        ratingCount: stats.ratingCount,
-      })
-    : '';
-  const posterLine = [accountAge, history].filter(Boolean).join(' · ');
 
   if (!funding && !posterLine && !idVerified) return null;
 
