@@ -1,14 +1,14 @@
 import React, { useEffect, useState } from "react"
-import { Animated, ViewProps, StyleSheet, View, Dimensions } from "react-native"
+import { Animated, ViewProps, StyleSheet, View, Dimensions, type DimensionValue } from "react-native"
 import { LinearGradient } from 'expo-linear-gradient'
 import { useReducedMotion } from 'react-native-reanimated'
 import { cn } from "lib/utils"
-import { easeInOut } from "../../lib/motion"
+import { duration as motion, easeInOut } from "../../lib/motion"
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window')
 
 /** One full highlight sweep, start to finish. */
-const SWEEP_MS = 1400
+const SWEEP_MS = motion.shimmer
 
 interface SkeletonProps extends ViewProps {
   className?: string
@@ -82,7 +82,7 @@ const Skeleton = React.memo(function Skeleton({
   if (!shimmer) {
     return (
       <View
-        className={cn("rounded-md overflow-hidden", className)}
+        className={className}
         style={[styles.base, style]}
         accessible={false}
         importantForAccessibility="no-hide-descendants"
@@ -96,7 +96,7 @@ const Skeleton = React.memo(function Skeleton({
     const pulse = clock.interpolate({ inputRange: [0, 0.5, 1], outputRange: [0.5, 1, 0.5] })
     return (
       <Animated.View
-        className={cn("rounded-md overflow-hidden", className)}
+        className={className}
         style={[styles.base, { opacity: pulse }, style]}
         accessible={false}
         importantForAccessibility="no-hide-descendants"
@@ -112,7 +112,7 @@ const Skeleton = React.memo(function Skeleton({
 
   return (
     <View
-      className={cn("rounded-md overflow-hidden", className)}
+      className={className}
       style={[styles.base, style]}
       accessible={false}
       importantForAccessibility="no-hide-descendants"
@@ -143,12 +143,28 @@ const Skeleton = React.memo(function Skeleton({
   )
 })
 
+/**
+ * One line of text that hasn't loaded. It takes the text's whole line height,
+ * so swapping in the words moves nothing, and draws a bar about as tall as the
+ * letters inside it.
+ */
+function SkeletonLine({ lineHeight, width }: { lineHeight: number; width: DimensionValue }) {
+  return (
+    <View style={{ height: lineHeight, width, justifyContent: 'center' }}>
+      <Skeleton style={{ height: Math.round(lineHeight * 0.6), borderRadius: 5 }} />
+    </View>
+  )
+}
+
 const styles = StyleSheet.create({
   base: {
     // A translucent neutral rather than a fixed dark tint: it reads as a
     // slightly raised block on dark surfaces and a light-gray one on light
     // surfaces. The old dark-at-40% rendered medium gray in light mode.
     backgroundColor: 'rgba(140, 140, 150, 0.16)',
+    // In the style, not a class: a class radius beat a caller's circle on web.
+    borderRadius: 6,
+    overflow: 'hidden',
   },
   shimmerContainer: {
     position: 'absolute',
@@ -165,4 +181,4 @@ const styles = StyleSheet.create({
   },
 })
 
-export { Skeleton }
+export { Skeleton, SkeletonLine }

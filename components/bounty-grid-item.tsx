@@ -126,7 +126,9 @@ function BountyGridItemComponent({
     // both username and avatar state from the feed JOIN, including null avatars.
     { enabled: !hasJoinedPosterIdentity }
   );
-  const [resolvedUsername, setResolvedUsername] = useState<string>(username || 'Loading...');
+  // Empty while the name is looked up. It is also handed to the detail sheet,
+  // which looks the poster up itself when it gets none.
+  const [resolvedUsername, setResolvedUsername] = useState<string>(username || '');
 
   useEffect(() => {
     if (username) {
@@ -137,7 +139,7 @@ function BountyGridItemComponent({
       setResolvedUsername(posterProfile.username);
       return;
     }
-    setResolvedUsername(profileLoading ? 'Loading...' : 'Anonymous');
+    setResolvedUsername(profileLoading ? '' : 'Anonymous');
   }, [username, posterProfile?.username, profileLoading]);
 
   const firstImageUri = useMemo(() => getBountyCoverUri(attachments_json), [attachments_json]);
@@ -179,7 +181,7 @@ function BountyGridItemComponent({
           onPressIn={handlePressIn}
           onPressOut={handlePressOut}
           accessibilityRole="button"
-          accessibilityLabel={`${title} by ${resolvedUsername}${isForHonor ? ', for honor' : `, $${price}`}`}
+          accessibilityLabel={`${title} by ${resolvedUsername || 'a poster'}${isForHonor ? ', for honor' : `, $${price}`}`}
           accessibilityHint="Tap to view bounty details"
         >
           {/* Cover — image or category gradient placeholder */}
@@ -307,7 +309,7 @@ function BountyGridItemComponent({
                 numberOfLines={1}
                 maxFontSizeMultiplier={CARD_MAX_FONT_SCALE}
               >
-                @{resolvedUsername}
+                {resolvedUsername ? `@${resolvedUsername}` : ' '}
               </LiveText>
             </View>
           </View>

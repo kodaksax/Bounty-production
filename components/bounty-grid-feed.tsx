@@ -5,7 +5,7 @@ import { Animated, Dimensions, FlatList, ScrollView, StyleSheet, View } from "re
 import type { FlatListProps } from "react-native"
 import { SPACING } from '../lib/constants/accessibility'
 
-const FEATURED_CARD_WIDTH = Dimensions.get('window').width * 0.78
+export const FEATURED_CARD_WIDTH = Dimensions.get('window').width * 0.78
 import type { Bounty } from '../lib/services/database.types'
 import { formatPublicLocation } from '../lib/utils/public-location'
 import { useAppThemeContext } from '../lib/themes/AppThemeContext'
@@ -82,6 +82,9 @@ interface BountyGridFeedProps {
   sortByHighestPay?: boolean
   bountyDistances: Map<string, number | null>
   listHeader?: React.ReactElement
+  /** Shown under the header while there are no cards: loading, empty or failed. */
+  emptyState?: FlatListProps<unknown>['ListEmptyComponent']
+  refreshControl?: FlatListProps<unknown>['refreshControl']
   /** Forwarded to the underlying FlatList — the feed uses it to tint the
    *  status-bar area green while the banner in `listHeader` still reaches
    *  the top of the screen. */
@@ -107,6 +110,8 @@ export function BountyGridFeed({
   sortByHighestPay = false,
   bountyDistances,
   listHeader,
+  emptyState,
+  refreshControl,
   onScroll,
   pinnedIds,
   listRef,
@@ -300,6 +305,8 @@ export function BountyGridFeed({
       contentContainerStyle={s.list}
       showsVerticalScrollIndicator={false}
       ListHeaderComponent={listHeader ?? undefined}
+      ListEmptyComponent={emptyState}
+      refreshControl={refreshControl}
       onScroll={onScroll}
       scrollEventThrottle={16}
       removeClippedSubviews

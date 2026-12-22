@@ -30,6 +30,8 @@ tokens.
 | `duration.accent` | 1200ms | the green accent on a live change fading away |
 | `duration.exit` | 180ms | anything leaving |
 | `duration.loaderDelay` | 220ms | wait before a loading indicator may appear |
+| `duration.shimmer` | 1400ms | one skeleton sweep, one ring out of the full-screen loader's mark |
+| `loadingThreshold.slow` | 8000ms | when a loader starts explaining the wait |
 | `press.scale` | 0.97 | buttons and cards that depress |
 | `press.opacity` | 0.7 | `activeOpacity` for rows, icons, links |
 | `press.scaledOpacity` | 0.9 | `activeOpacity` for surfaces that also scale |
@@ -68,10 +70,47 @@ its screen loses focus (`useIsScreenFocused`). A screen that guards leaving
 **Modals and sheets.** Use `AppModal` (`variant="dialog" | "sheet"`). Full-height
 workflow sheets keep the native `presentationStyle="pageSheet"` slide.
 
-**Loading.** Full-screen waits use `ScreenLoader`, which holds the indicator
-back for `duration.loaderDelay` so fast loads never flash a spinner. Inline
-placeholders use `Skeleton`, which shares one clock across every instance on
-screen.
+**Loading.** Pick by what is missing, not by how long it takes:
+
+| Waiting for | Use |
+|---|---|
+| A screen or list whose shape is known | its skeleton (`components/ui/skeleton-loaders.tsx`, Home: `components/bounty-feed-skeleton.tsx`) |
+| The next page of a list | the same skeleton, shorter, as the list footer |
+| A hand-off or check with no layout yet (launch, permissions, redirects) | `ScreenLoader` |
+| One part of a screen with no shape worth previewing | `InlineLoader` |
+| A button's own action | `BusyLabel` with a verb: "Sending offer…" |
+| Pull to refresh, catch-up, coming back to a screen | the content already there; native `RefreshControl` or nothing |
+| An upload | "Uploading… 1 of 3 done". Never a percentage: the storage client reports stages, not bytes |
+
+Timing lives in `hooks/useLoadingFeedback.ts`, shared by all of them:
+
+- 0ms: the control answers the press; a skeleton takes its space.
+- `duration.loaderDelay` (220ms): the loader fades up. Anything faster never
+  flashes one.
+- `loadingThreshold.slow` (8s): it adds "Still loading. Your connection may be
+  slow."
+- `READ_FETCH_TIMEOUT_MS` (20s, `lib/utils/auth-fetch.ts`): a database read is
+  given up on and the screen shows its error state. React Native on Android has
+  no timeout of its own, so without this a stalled read never ends.
+
+There is no minimum display time. Content shows the moment it is ready.
+
+Rules:
+
+- **Three answers, three screens.** Loading, empty and failed never look alike.
+  "Nothing here" is a claim: make it only after a read that worked. Services
+  that swallow errors take `throwOnError`; show `ErrorState` with a retry.
+- **Skeletons are for an empty first load only.** If there is something to show,
+  keep showing it. `if (loading && items.length === 0)`.
+- **Match the real component.** Same padding, radius and line heights
+  (`SkeletonLine` takes the text's line height). A wrong-sized skeleton makes
+  the screen jump.
+- **Keep the way back.** Job screens pass their real top bar to the skeleton.
+- **Never a made-up value.** Not `0`, not "Loading..." as someone's name.
+- **One action, one spinner.** Track which action is running; a shared flag
+  makes "Delete" look like a payment.
+- Wrap skeletons in `LoadingRegion`: one spoken label instead of a screen of
+  unlabelled boxes, and placeholders can't take taps.
 
 **Live data.** When data changes under someone (Realtime), only the affected
 card moves. `components/ui/live-motion.tsx` has the pieces:

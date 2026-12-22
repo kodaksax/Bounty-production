@@ -916,7 +916,7 @@ function describePosterStage(input) {
           step: JOB_STEP.choosing,
           stage: stepLine(JOB_STEP.choosing),
           now: n === 1 ? "1 person wants to help." : `${n} people want to help.`,
-          means: honor ? n === 1 ? "They read your job and offered to do it for honor. Look at them, then decide." : "Each one read your job and offered to do it for honor. Look at each person, then choose one." : n === 1 ? `They read your job and offered to do it for ${amount}. Look at them, then decide.` : `Each one read your job and offered to do it for ${amount}. Look at each person, then choose one.`,
+          means: "This is the My Jobs Section where you can manage all your posts and work.",
           money: money2,
           after: "The person you choose starts the work.",
           primary: action("see_people", n === 1 ? "See this person" : "See each person", "primary"),
@@ -932,11 +932,14 @@ function describePosterStage(input) {
           stageKey: "posted",
           step: JOB_STEP.posted,
           stage: stepLine(JOB_STEP.posted),
-          now: "Your job is live.",
-          means: "People nearby can see it now. When someone offers to help, we'll send you a notification and show them here.",
+          now: "Your bounty is live.",
+          // "Let you know", not "send you a notification": the in-app notice,
+          // badge and banner always come; a push only if the phone allows it.
+          means: "You're all set for now. Hunters can see it and apply. When someone does, we'll let you know and show them here.",
           money: money2,
-          after: "You choose one person to help.",
-          primary: action("done", "Done", "primary"),
+          after: "You look at who applied and choose one person to hire.",
+          // Straight from posting, the button names the place the bounty lives.
+          primary: input.justPosted ? action("done", "Go to My Jobs", "primary") : action("done", "Done", "quiet"),
           show: { ...NO_BLOCKS, checkPaymentAgain: checkAgain }
         };
       }
@@ -949,10 +952,10 @@ function describePosterStage(input) {
         stageKey: "posted",
         step: JOB_STEP.posted,
         stage: stepLine(JOB_STEP.posted),
-        now: "No one has offered yet.",
-        means: `It's been ${days} days. A clear photo and a few details can help people decide.`,
+        now: "No one has applied yet.",
+        means: `Your bounty is still live after ${days} days. A clear photo and a few details can help people decide.`,
         money: money2,
-        after: "We'll tell you as soon as someone offers.",
+        after: "We'll let you know as soon as someone applies.",
         primary: action("add_details", "Add a photo or details", "primary"),
         secondary: [action("keep_waiting", "Keep waiting", "text")],
         show: { ...NO_BLOCKS, checkPaymentAgain: checkAgain }
@@ -1409,14 +1412,14 @@ function time(iso, fallback) {
   const t = new Date(iso).getTime();
   return Number.isNaN(t) ? fallback : t;
 }
+function postedAt(job) {
+  return time(job.bounty.created_at, -Infinity);
+}
 function compareJobs(a, b) {
-  if (a.rank !== b.rank) return a.rank - b.rank;
-  if (a.finished && b.finished) {
-    return time(b.attentionSince, 0) - time(a.attentionSince, 0);
-  }
-  const ta = time(a.attentionSince, Infinity);
-  const tb = time(b.attentionSince, Infinity);
-  if (ta !== tb) return ta < tb ? -1 : 1;
+  if (a.finished !== b.finished) return a.finished ? 1 : -1;
+  const ta = postedAt(a);
+  const tb = postedAt(b);
+  if (ta !== tb) return ta > tb ? -1 : 1;
   return a.key.localeCompare(b.key);
 }
 function sortJobs(jobs) {
@@ -1428,43 +1431,32 @@ function canAutoFeature(job, now = /* @__PURE__ */ new Date()) {
   if (Number.isNaN(finishedAt)) return false;
   return now.getTime() - finishedAt <= FINISHED_FEATURE_WINDOW_DAYS * 864e5;
 }
-function signature(job) {
-  return `${job.key}:${job.rank}`;
-}
-function knownRanks(pick2) {
-  const ranks = /* @__PURE__ */ new Map();
-  for (const entry of pick2.outranking) {
-    const at = entry.lastIndexOf(":");
-    if (at <= 0) continue;
-    const rank = Number(entry.slice(at + 1));
-    if (Number.isFinite(rank)) ranks.set(entry.slice(0, at), rank);
-  }
-  return ranks;
-}
-function takesSlotBack(job, picked, known, bestRankAtPick) {
-  if (job.key === picked.key || !job.needsYou || job.rank >= picked.rank) return false;
-  if (job.rank >= bestRankAtPick) return false;
-  const rankAtPick = known.get(job.key);
-  return rankAtPick === void 0 || job.rank < rankAtPick;
+function parseManualPick(value) {
+  if (!value || typeof value !== "object") return null;
+  const { key, newestAtPick, finishedAtPick } = value;
+  if (typeof key !== "string") return null;
+  if (newestAtPick !== null && typeof newestAtPick !== "string") return null;
+  return { key, newestAtPick, finishedAtPick: finishedAtPick === true };
 }
 function createManualPick(jobs, key) {
   const picked = jobs.find((j) => j.key === key);
   if (!picked) return null;
-  const outranking = jobs.filter((j) => j.key !== key && j.rank < picked.rank);
+  const newest = Math.max(...jobs.map(postedAt));
   return {
     key,
-    outranking: outranking.map(signature),
-    bestRankAtPick: Math.min(picked.rank, ...outranking.map((j) => j.rank))
+    newestAtPick: Number.isFinite(newest) ? new Date(newest).toISOString() : null,
+    finishedAtPick: picked.finished
   };
+}
+function pickHolds(jobs, picked, pick2) {
+  if (picked.finished && !pick2.finishedAtPick) return false;
+  const newestAtPick = time(pick2.newestAtPick, -Infinity);
+  return !jobs.some((j) => j.key !== picked.key && !j.finished && postedAt(j) > newestAtPick);
 }
 function pickFeaturedJob(jobs, manualPick, now = /* @__PURE__ */ new Date()) {
   if (manualPick) {
     const picked = jobs.find((j) => j.key === manualPick.key);
-    if (picked) {
-      const known = knownRanks(manualPick);
-      const bestRankAtPick = manualPick.bestRankAtPick ?? Math.min(picked.rank, ...known.values());
-      if (!jobs.some((j) => takesSlotBack(j, picked, known, bestRankAtPick))) return { job: picked, reason: "manual" };
-    }
+    if (picked && pickHolds(jobs, picked, manualPick)) return { job: picked, reason: "manual" };
   }
   const auto = jobs.find((j) => canAutoFeature(j, now));
   return auto ? { job: auto, reason: "auto" } : null;
@@ -1626,7 +1618,9 @@ var CARD_ACTIONS = /* @__PURE__ */ new Set([
 function cardCta(stage, workspace, thread, over) {
   if (OVER.has(stage.stageKey)) return { label: over.label, target: workspace };
   const next = stage.nextAction;
-  if (!next || !CARD_ACTIONS.has(next.key)) return { label: "Open the job", target: workspace };
+  if (!next || !CARD_ACTIONS.has(next.key)) {
+    return { label: stage.stageKey === "posted" ? "Manage bounty" : "Open the job", target: workspace };
+  }
   return { label: next.label, target: next.key === "message" ? thread : workspace };
 }
 function cardDetail(stage) {
@@ -2957,5 +2951,6 @@ function describeWebThread(input) {
 export {
   assembleWebMyJobs,
   describeWebThread,
+  parseManualPick,
   webHref
 };

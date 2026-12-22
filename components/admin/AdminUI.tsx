@@ -26,6 +26,7 @@ import {
 } from 'react-native';
 import { useAppTheme } from '../../hooks/use-app-theme';
 import type { AppTheme } from '../../lib/themes/types';
+import { AdminListSkeleton, DashboardSkeleton } from '../ui/skeleton-loaders';
 
 type IconName = keyof typeof MaterialIcons.glyphMap;
 
@@ -98,8 +99,17 @@ export function AdminSection({
 /* ─────────────────────────── Production states ─────────────────────────── */
 
 /** The one loading treatment used by every admin screen. */
-export function AdminLoading({ label = 'Loading…' }: { label?: string }) {
+export function AdminLoading({
+  label = 'Loading…',
+  shape,
+}: {
+  label?: string;
+  /** What is coming, when it has a known shape: stat tiles or a list of rows. */
+  shape?: 'dashboard' | 'list';
+}) {
   const { theme } = useAppTheme();
+  if (shape === 'dashboard') return <DashboardSkeleton label={label} />;
+  if (shape === 'list') return <AdminListSkeleton label={label} />;
   return (
     <View style={styles.centered} accessibilityRole="progressbar" accessibilityLabel={label}>
       <ActivityIndicator size="large" color={theme.primary} />

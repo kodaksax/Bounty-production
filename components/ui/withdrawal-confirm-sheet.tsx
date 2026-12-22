@@ -8,11 +8,12 @@
  * the task's "polished confirmation screens" requirement calls for.
  */
 import { useMemo } from 'react';
-import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext';
 import type { AppTheme } from '../../lib/themes/types';
 import { formatCurrency } from '../../lib/utils';
 import { AppModal } from './app-modal';
+import { BusyLabel } from './loading';
 
 export interface WithdrawalConfirmSheetProps {
   visible: boolean;
@@ -91,10 +92,14 @@ export function WithdrawalConfirmSheet({
             disabled={isSubmitting}
             accessibilityRole="button"
             accessibilityLabel={isInstant ? 'Confirm cash out' : 'Confirm withdrawal'}
-            accessibilityState={{ disabled: isSubmitting }}
+            accessibilityState={{ disabled: isSubmitting, busy: isSubmitting }}
           >
             {isSubmitting ? (
-              <ActivityIndicator size="small" color="#ffffff" />
+              <BusyLabel
+                label={isInstant ? 'Cashing out…' : 'Withdrawing…'}
+                color="#ffffff"
+                textStyle={s.confirmButtonText}
+              />
             ) : (
               <Text style={s.confirmButtonText}>{isInstant ? 'Cash Out Now' : 'Confirm Withdrawal'}</Text>
             )}

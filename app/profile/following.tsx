@@ -6,7 +6,6 @@ import { authProfileService, type AuthProfile } from "lib/services/auth-profile-
 import type { UserProfile } from "lib/types";
 import { useEffect, useState, useMemo, useRef } from 'react';
 import {
-  ActivityIndicator,
   FlatList,
   StyleSheet,
   Text,
@@ -14,6 +13,7 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { PeopleListSkeleton } from "../../components/ui/skeleton-loaders";
 import { useAppThemeContext } from "../../lib/themes/AppThemeContext";
 import type { AppTheme } from "../../lib/themes/types";
 import { authProfileToUserProfile as toUserProfile } from "../../lib/utils/normalize-profile";
@@ -133,9 +133,7 @@ export default function FollowingScreen() {
       )}
 
       {loading ? (
-        <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color={theme.primary} />
-        </View>
+        <PeopleListSkeleton />
       ) : (
         <FlatList
           data={following}
@@ -145,7 +143,8 @@ export default function FollowingScreen() {
             styles.listContent,
             { paddingBottom: insets.bottom + 100 },
           ]}
-          ListEmptyComponent={renderEmpty}
+          // The banner above already says it couldn't load.
+          ListEmptyComponent={error ? null : renderEmpty}
         />
       )}
     </View>
@@ -173,11 +172,6 @@ function makeStyles(theme: AppTheme) {
       fontWeight: "bold",
       color: theme.text,
       letterSpacing: 1,
-    },
-    loadingContainer: {
-      flex: 1,
-      justifyContent: "center",
-      alignItems: "center",
     },
     errorBanner: {
       flexDirection: "row",

@@ -302,6 +302,15 @@ export type AnalyticsEvent =
   // belong this early in the funnel at all.
   | 'payout_setup_started'
   | 'payout_setup_skipped'
+  // "Using Venmo or Cash App?" help sheet (components/payout-destination-help.tsx),
+  // reachable from the onboarding payout step and from Payout Methods; both
+  // events carry `surface: 'onboarding' | 'payout_methods'`. `payout_help_opened`
+  // fires once per presentation. `payout_help_option_selected` fires only when
+  // the choice changes, carrying `destination: 'venmo' | 'cash_app' | 'bank'`;
+  // the sheet opens on Venmo, so reading only the Venmo steps leaves no
+  // selection event.
+  | 'payout_help_opened'
+  | 'payout_help_option_selected'
   // Founder-note interstitial (app/onboarding/founder-note.tsx), shown right
   // after the payout step on every path out of it. It asks for nothing, so
   // the gap between viewed and continued is purely how many people abandon
@@ -578,6 +587,17 @@ export type AnalyticsEvent =
   | 'job_switcher_opened'
   | 'job_switched'
   | 'workspace_primary_tapped'
+  // From posting to managing (docs/analytics/POST_TO_MANAGE_FUNNEL.md).
+  // `posted_confirmation_viewed`: "Your bounty is live." came on screen after
+  // the celebration, once per bounty. `posted_confirmation_tapped`: what they
+  // did there (`action`: manage | see_applicants | add_detail | post_another).
+  // Viewed with no tap is the abandoned handoff; there is no event for it.
+  // `job_workspace_viewed`: the poster's page for one bounty came on screen,
+  // once per stage per visit; `just_posted` separates the visit the composer
+  // opened from the poster coming back on their own.
+  | 'posted_confirmation_viewed'
+  | 'posted_confirmation_tapped'
+  | 'job_workspace_viewed'
   // The POSTER opened a pending application in the bounty thread and left
   // (`trigger`: 'leave' = back/unmount, 'background' = app backgrounded)
   // without accepting, passing or messaging. `dwell_ms` = time on it, to the

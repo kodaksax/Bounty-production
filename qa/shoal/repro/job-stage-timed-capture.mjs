@@ -60,9 +60,6 @@ const EXPECT = {
   // My Jobs: the card for a job with submitted work (no workspace header there,
   // so the card is found by its title and judged on the text after it).
   'myjobs-submitted': { card: /Pick up my dry cleaning/, right: /says the job is done/ },
-  // My Jobs opened plainly (no link): the featured card must be work to review
-  // when the account has some (it outranks offers).
-  'myjobs-featured-review': { card: /job that needs you today\./, right: /says the job is done/ },
   'myjobs-offers': { card: /Remove old furniture from my garage/, right: /\b\d+ people want to help\b/ },
 };
 const expectKey = opt('expect', 'offers');

@@ -37,7 +37,7 @@ function completionHarness(isForHonor: unknown) {
     analyticsService: { trackEvent: jest.fn().mockResolvedValue(undefined) },
     getHoursSinceClaimed: jest.fn().mockResolvedValue(1),
     logTransaction: jest.fn().mockResolvedValue(undefined),
-    setIsProcessing: jest.fn(),
+    setBusyAction: jest.fn(),
     setShowSuccessAnimation: jest.fn(),
     setTimeout: jest.fn(),
     router: { replace: jest.fn() },
@@ -56,7 +56,7 @@ describe('poster completion payment safety', () => {
       expect(context.Alert.alert).toHaveBeenCalledWith('Use Payout Release', trustSafetyStrings.paidCompletion);
       expect(context.bountyService.update).not.toHaveBeenCalled();
       expect(context.logTransaction).not.toHaveBeenCalled();
-      expect(context.setIsProcessing).not.toHaveBeenCalled();
+      expect(context.setBusyAction).not.toHaveBeenCalled();
     }
   );
 
@@ -76,7 +76,21 @@ describe('poster completion payment safety', () => {
       amount: 0,
       details: { title: 'Test bounty', status: 'completed_for_honor', bounty_id: 'bounty-1' },
     });
-    expect(context.setIsProcessing).toHaveBeenLastCalledWith(false);
+    // Stays busy through the success animation, so it can't be sent twice.
+    expect(context.setBusyAction.mock.calls).toEqual([['complete']]);
+  });
+
+  it('unlocks the button again when completing fails', async () => {
+    const { context, complete } = completionHarness(true);
+    Object.assign(context, {
+      console: { error: jest.fn() },
+      describeBountyUpdateError: () => 'Please try again.',
+    });
+    context.bountyService.update.mockRejectedValue(new Error('offline'));
+    await complete();
+    const buttons = context.Alert.alert.mock.calls[0][2];
+    await buttons.find((button: { text: string }) => button.text === 'Confirm').onPress();
+    expect(context.setBusyAction).toHaveBeenLastCalledWith(null);
   });
 
   it('renders the manual completion button only behind the explicit honor guard', () => {

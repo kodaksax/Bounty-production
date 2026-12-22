@@ -95,6 +95,19 @@ jest.mock('app/services/bountyService', () => ({
   },
 }));
 
+const mockGetById = jest.fn();
+const mockGetRequests = jest.fn();
+const mockGetExact = jest.fn();
+jest.mock('lib/services/bounty-service', () => ({
+  bountyService: { getById: (...a: unknown[]) => mockGetById(...a) },
+}));
+jest.mock('lib/services/bounty-request-service', () => ({
+  bountyRequestService: { getAll: (...a: unknown[]) => mockGetRequests(...a) },
+}));
+jest.mock('lib/services/bounty-location-service', () => ({
+  getBountyExactLocation: (...a: unknown[]) => mockGetExact(...a),
+}));
+
 jest.mock('lib/services/bounty-payments-service', () => ({
   bountyPaymentsService: { createBountyPayment: jest.fn(), cancelBountyPayment: jest.fn() },
 }));
@@ -174,6 +187,7 @@ jest.mock('app/screens/CreateBounty/quick/StepPostPublish', () => ({
     return (
       <View>
         <Text>StepPostPublish</Text>
+        <Text>{`title:${props.draft.title} applicants:${props.hasApplicants}`}</Text>
         <Text>{`heard-about:${props.acquisitionQuestion?.status}`}</Text>
         {/* Renders the summary the poster actually sees, so a save that
             didn't land can't masquerade as one that did. */}
@@ -194,6 +208,9 @@ jest.mock('app/screens/CreateBounty/quick/StepPostPublish', () => ({
           onPress={() => props.onAddDetail('photos')}
         >
           <Text>Add photos</Text>
+        </TouchableOpacity>
+        <TouchableOpacity accessibilityLabel="stub-manage" onPress={props.onManage}>
+          <Text>Manage</Text>
         </TouchableOpacity>
       </View>
     );
@@ -488,5 +505,107 @@ describe('the second chance at "How did you hear about Bounty?"', () => {
     });
     expect(screen.getByText('heard-about:ask')).toBeTruthy();
     expect(mockRecordSurface.mock.calls).toEqual([['poster-1', 'first_post', 'shown']]);
+  });
+});
+
+describe('from posting to managing', () => {
+  const { analyticsService } = require('lib/services/analytics-service');
+  const sent = (event: string) =>
+    analyticsService.trackEvent.mock.calls.filter(([name]: [string]) => name === event).map(([, props]: [string, any]) => props);
+
+  it('Manage bounty hands over the new bounty, and both moments are reported once', async () => {
+    const onComplete = jest.fn();
+    const flow = (isActive: boolean) => (
+      <CreateBountyFlow entryPoint="test" entryKind="tab_visit" isActive={isActive} onComplete={onComplete} />
+    );
+    await publishThenReachConfirmation();
+    // Leaving ends the celebration; coming back is what puts the confirmation in front.
+    screen.rerender(flow(false));
+    expect(sent('posted_confirmation_viewed')).toHaveLength(0);
+    mockGetById.mockResolvedValue({ id: 'bounty-1', status: 'open', title: 'Move a couch', description: '', amount: 0, is_for_honor: true });
+    mockGetRequests.mockResolvedValue([]);
+    mockGetExact.mockResolvedValue(null);
+    await act(async () => {
+      screen.rerender(flow(true));
+    });
+    screen.rerender(flow(false));
+    await act(async () => {
+      screen.rerender(flow(true));
+    });
+    expect(sent('posted_confirmation_viewed')).toEqual([expect.objectContaining({ bounty_id: 'bounty-1' })]);
+
+    fireEvent.press(screen.getByLabelText('stub-manage'));
+    expect(onComplete).toHaveBeenCalledWith('bounty-1');
+    expect(sent('posted_confirmation_tapped')).toEqual([expect.objectContaining({ bounty_id: 'bounty-1', action: 'manage' })]);
+  });
+});
+
+describe('coming back to the confirmation', () => {
+  const onRestart = jest.fn();
+  const flow = (isActive: boolean) => (
+    <CreateBountyFlow entryPoint="test" entryKind="tab_visit" isActive={isActive} onRestart={onRestart} />
+  );
+  const row = { id: 'bounty-1', status: 'open', title: 'Move a couch', description: '', amount: 0, is_for_honor: true };
+
+  async function leaveAndReturn(whileAway: () => void = () => {}) {
+    await publishThenReachConfirmation();
+    screen.rerender(flow(true));
+    whileAway();
+    screen.rerender(flow(false));
+    await act(async () => {
+      screen.rerender(flow(true));
+    });
+  }
+
+  beforeEach(() => {
+    mockGetById.mockResolvedValue(row);
+    mockGetRequests.mockResolvedValue([]);
+    mockGetExact.mockResolvedValue(null);
+  });
+
+  it('ends the celebration on leave and still shows the posted bounty', async () => {
+    await leaveAndReturn();
+    expect(screen.getByText('StepPostPublish')).toBeTruthy();
+    expect(screen.queryByText('celebrating')).toBeNull();
+    expect(mockNotifyBountyPublished).toHaveBeenCalledTimes(1);
+    expect(onRestart).not.toHaveBeenCalled();
+  });
+
+  it('saves details over edits made on the bounty page, not over the published copy', async () => {
+    mockGetById.mockResolvedValue({ ...row, title: 'Move two couches' });
+    await leaveAndReturn();
+    expect(screen.getByText('title:Move two couches applicants:false')).toBeTruthy();
+    fireEvent.press(screen.getByLabelText('stub-add-photos'));
+    await act(async () => {
+      fireEvent.press(screen.getByLabelText('stub-photos-continue'));
+    });
+    expect(mockedService.updateBountyDetails.mock.calls[0][1].title).toBe('Move two couches');
+  });
+
+  it('keeps an open detail screen open', async () => {
+    await leaveAndReturn(() => fireEvent.press(screen.getByLabelText('stub-add-photos')));
+    expect(screen.getByText('StepPhotos')).toBeTruthy();
+  });
+
+  it('locks the details once someone has applied', async () => {
+    mockGetRequests.mockResolvedValue([{ id: 'r1' }]);
+    await leaveAndReturn(() => fireEvent.press(screen.getByLabelText('stub-add-photos')));
+    expect(screen.getByText('title:Move a couch applicants:true')).toBeTruthy();
+  });
+
+  it.each([
+    ['taken down', null],
+    ['hired', { ...row, status: 'in_progress', accepted_by: 'h1' }],
+  ])('starts a fresh post when the bounty was %s', async (_name, live) => {
+    mockGetById.mockResolvedValue(live);
+    await leaveAndReturn();
+    expect(onRestart).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the confirmation when the bounty cannot be read', async () => {
+    mockGetById.mockRejectedValue(new Error('offline'));
+    await leaveAndReturn();
+    expect(screen.getByText('StepPostPublish')).toBeTruthy();
+    expect(onRestart).not.toHaveBeenCalled();
   });
 });

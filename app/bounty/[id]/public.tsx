@@ -2,7 +2,6 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-    ActivityIndicator,
     Alert,
     ScrollView,
     StyleSheet,
@@ -12,7 +11,9 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { SignedOutJob } from '../../../components/signed-out-job';
-import { ScreenLoader } from '../../../components/ui/screen-loader';
+import { BountyDetailHeader } from '../../../components/bounty-detail-header';
+import { BusyLabel } from '../../../components/ui/loading';
+import { BountyDetailSkeleton } from '../../../components/ui/skeleton-loaders';
 import { useAuthContext } from '../../../hooks/use-auth-context';
 import { useAuthProfile } from '../../../hooks/useAuthProfile';
 import { useNormalizedProfile } from '../../../hooks/useNormalizedProfile';
@@ -526,7 +527,7 @@ export default function PublicBountyDetail() {
   // Wait for the session too: on a cold open it restores after the job loads,
   // and deciding before it would show a party the public page.
   if (isLoading || (isAuthLoading && !currentUserId) || ownerSurface) {
-    return <ScreenLoader label="Loading the job…" />;
+    return <BountyDetailSkeleton header={<BountyDetailHeader onBack={goBack} />} testID="bounty-detail-loading" />;
   }
 
   if (notFound || error || !bounty) {
@@ -578,15 +579,7 @@ export default function PublicBountyDetail() {
       
       <SafeAreaView style={{ flex: 1 }} edges={["top", "bottom"]}>
         {/* Header */}
-        <View style={s.header}>
-          <TouchableOpacity accessibilityRole="button" style={s.backIcon} onPress={goBack}>
-            <View style={s.backIconBg}>
-              <MaterialIcons name="arrow-back" size={24} color={theme.text} />
-            </View>
-          </TouchableOpacity>
-          <Text style={s.headerTitle}>Bounty Details</Text>
-          <View style={{ width: 40 }} /> {/* Spacer for centering */}
-        </View>
+        <BountyDetailHeader onBack={goBack} />
 
         <ScrollView
           style={[s.scrollView, { width: '100%' }]}
@@ -814,7 +807,7 @@ export default function PublicBountyDetail() {
                 style={[StyleSheet.absoluteFillObject, { borderRadius: 16 }]}
               />
               {isApplying ? (
-                <ActivityIndicator color="white" />
+                <BusyLabel label="Sending offer…" color="#fff" textStyle={s.actionButtonText} />
               ) : (
                 <Text style={s.actionButtonText}>Offer to do this</Text>
               )}
@@ -948,30 +941,6 @@ function makeStyles(t: AppTheme) {
       color: t.textSecondary,
       fontSize: 14,
       fontWeight: '600',
-    },
-    header: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      paddingHorizontal: 16,
-      paddingVertical: 16,
-    },
-    backIcon: {
-      padding: 4,
-    },
-    backIconBg: {
-      width: 40,
-      height: 40,
-      borderRadius: 20,
-      backgroundColor: t.overlay,
-      justifyContent: 'center',
-      alignItems: 'center',
-    },
-    headerTitle: {
-      color: t.text,
-      fontSize: 18,
-      fontWeight: '700',
-      letterSpacing: 0.5,
     },
     scrollView: {
       flex: 1,

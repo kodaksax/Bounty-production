@@ -1,5 +1,7 @@
 # Skeleton Loader Implementation Guide
 
+> Superseded. The current standard is "Loading" in [MOTION_SYSTEM.md](../MOTION_SYSTEM.md); component names below may no longer exist.
+
 ## Overview
 
 This guide documents the implementation of animated skeleton loaders throughout the BOUNTYExpo application. Skeleton loaders provide a modern, professional loading experience by showing placeholders that mimic the final content layout.

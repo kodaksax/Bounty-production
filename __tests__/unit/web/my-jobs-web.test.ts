@@ -51,20 +51,20 @@ describe('assembleWebMyJobs', () => {
     expect(web.needs_you_count).toBe(1);
   });
 
-  it('features what needs you most and keeps the rest in rank order', () => {
-    const working = bounty({ id: 'b-work', status: 'in_progress', accepted_by: 'h9' });
-    const review = bounty({ id: 'b-review', status: 'in_progress', accepted_by: 'h8' });
+  it('features the most recently posted job, whatever needs you', () => {
+    const working = bounty({ id: 'b-work', status: 'in_progress', accepted_by: 'h9', created_at: '2026-11-18T10:00:00Z' });
+    const review = bounty({ id: 'b-review', status: 'in_progress', accepted_by: 'h8', created_at: '2026-11-16T10:00:00Z' });
     const web = assembleWebMyJobs(rows({
       posted: [working, review],
       submissions: [submission({ bounty_id: 'b-review', hunter_id: 'h8' })],
       holdsEscrow: { 'b-work': true, 'b-review': true },
     }));
-    expect(web.jobs.map((j) => j.bounty_id)).toEqual(['b-review', 'b-work']);
-    expect(web.featured_key).toBe('posted:b-review');
-    expect(web.jobs[0].cta).toEqual({ label: 'Review the completed work', href: '/bounty?id=b-review', opens: 'page' });
+    expect(web.jobs.map((j) => j.bounty_id)).toEqual(['b-work', 'b-review']);
+    expect(web.featured_key).toBe('posted:b-work');
+    expect(web.jobs[1].cta).toEqual({ label: 'Review the completed work', href: '/bounty?id=b-review', opens: 'page' });
   });
 
-  it('remembers a pick until something new outranks it', () => {
+  it('remembers a pick until a newer bounty is posted', () => {
     const working = bounty({ id: 'b-work', status: 'in_progress', accepted_by: 'h9' });
     const quiet = bounty({ id: 'b-quiet' });
     const first = assembleWebMyJobs(rows({ posted: [working, quiet], pickKey: 'posted:b-quiet' }));
@@ -76,13 +76,10 @@ describe('assembleWebMyJobs', () => {
     const again = assembleWebMyJobs(rows({ posted: [working, quiet], pick: first.pick }));
     expect(again.featured_key).toBe('posted:b-quiet');
 
-    // Work comes in for review: new urgency takes the slot back and the pick is dropped.
-    const later = assembleWebMyJobs(rows({
-      posted: [working, quiet],
-      pick: first.pick,
-      submissions: [submission({ bounty_id: 'b-work', hunter_id: 'h9' })],
-    }));
-    expect(later.featured_key).toBe('posted:b-work');
+    // A newer bounty takes the slot back and the pick is dropped.
+    const newest = bounty({ id: 'b-new', created_at: '2026-11-20T10:00:00Z' });
+    const later = assembleWebMyJobs(rows({ posted: [working, quiet, newest], pick: first.pick }));
+    expect(later.featured_key).toBe('posted:b-new');
     expect(later.pick).toBeNull();
   });
 

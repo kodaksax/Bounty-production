@@ -1,9 +1,9 @@
 "use client"
 
 import { CreateBountyFlow } from "app/screens/CreateBounty"
-import { useRouter } from "expo-router"
+import { useFocusEffect, useRouter } from "expo-router"
 import * as React from "react"
-import { useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { View } from "react-native"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 import type { ComposerEntryKind } from "../../lib/analytics/composer-entry"
@@ -14,6 +14,12 @@ interface NeedHelpScreenProps {
   activeScreen: string
   setActiveScreen: (screen: string) => void
   onBountyPosted?: () => void // Callback when a bounty is successfully posted
+  /**
+   * Puts My Jobs, on this bounty, under the bounty's page. So "back" from the
+   * page lands where the poster will find it from now on, with that tab lit,
+   * rather than on the Home feed.
+   */
+  onShowInMyJobs?: (bountyId: string) => void
   setShowBottomNav?: (show: boolean) => void
   /**
    * Whether the Post tab is the settled, on-screen tab. The tab shell keeps
@@ -44,25 +50,49 @@ interface NeedHelpScreenProps {
  * flow owns the full screen so its progress bar sits at the top, matching the
  * design; there is deliberately no branding/wallet header here.
  */
-export function NeedHelpScreen({ activeScreen, setActiveScreen, onBountyPosted, setShowBottomNav, isActive = true, entryPoint = "need_help_tab", entryKind }: NeedHelpScreenProps) {
+export function NeedHelpScreen({ activeScreen, setActiveScreen, onBountyPosted, onShowInMyJobs, setShowBottomNav, isActive = true, entryPoint = "need_help_tab", entryKind }: NeedHelpScreenProps) {
   const insets = useSafeAreaInsets()
   const router = useRouter()
   const { theme } = useAppThemeContext()
 
   // Bumping this remounts CreateBountyFlow so leaving the tab — by tab bar,
-  // swipe, cancel or publish — resets it to step 1 instead of dropping the
-  // poster back where they left off. The shell used to unmount this whole
+  // swipe, cancel or "Manage bounty" — resets it to step 1 instead of dropping
+  // the poster back where they left off. The exception is a posted bounty: its
+  // confirmation screen stays until the poster taps "Manage bounty" or "Post
+  // another", so a stray tap on Home doesn't lose it. The shell used to unmount this whole
   // screen on leave; now that it stays mounted as a neighbour, the reset
   // happens here instead. The old flow instance unmounts exactly as it did
   // then, so post_step_abandoned / post_abandoned still fire on leave. It
   // runs once the shell reports the Post tab no longer settled, i.e. after
   // the slide away, so the fresh mount never competes with the animation.
   const [flowKey, setFlowKey] = useState(0)
+  const keepOnLeaveRef = useRef(false)
+  const handleKeepOnLeaveChange = useCallback((keep: boolean) => {
+    keepOnLeaveRef.current = keep
+  }, [])
+  const restartFlow = useCallback(() => {
+    keepOnLeaveRef.current = false
+    setFlowKey((k) => k + 1)
+  }, [])
   const wasActiveRef = useRef(isActive)
   useEffect(() => {
-    if (wasActiveRef.current && !isActive) setFlowKey((k) => k + 1)
+    const wasActive = wasActiveRef.current
     wasActiveRef.current = isActive
-  }, [isActive])
+    if (wasActive && !isActive && !keepOnLeaveRef.current) restartFlow()
+    // A "Post a bounty" button, "Post again" or a link asks for the composer,
+    // not for the last bounty's confirmation. Only the tab itself returns to it.
+    if (!wasActive && isActive && keepOnLeaveRef.current && entryKind !== "tab_visit") restartFlow()
+  }, [isActive, entryKind, restartFlow])
+
+  // The shell stays mounted under a screen pushed over it (the posted bounty's
+  // page), where the flow must not answer Android back.
+  const [isFocused, setIsFocused] = useState(true)
+  useFocusEffect(
+    useCallback(() => {
+      setIsFocused(true)
+      return () => setIsFocused(false)
+    }, [])
+  )
 
   return (
     <View
@@ -87,19 +117,24 @@ export function NeedHelpScreen({ activeScreen, setActiveScreen, onBountyPosted, 
         // A deliberate navigation is not the same as intent to post, though:
         // a tab visit sends composer_opened too. entry_kind tells them apart.
         deliberateTap
-        isActive={isActive}
+        isActive={isActive && isFocused}
+        onKeepOnLeaveChange={handleKeepOnLeaveChange}
+        onRestart={restartFlow}
         topInset={insets.top}
         onComplete={(bountyId) => {
-          // After creation, the job's own workspace says it's live (stage A),
-          // over a refreshed feed.
+          keepOnLeaveRef.current = false
+          // After creation, the bounty's own page says it's live (stage A),
+          // over My Jobs. The feed is refreshed for when they go Home.
           setShowBottomNav?.(true)
-          setActiveScreen('bounty')
+          if (bountyId && onShowInMyJobs) onShowInMyJobs(String(bountyId))
+          else setActiveScreen('bounty')
           onBountyPosted?.()
           if (bountyId) {
             router.push({ pathname: '/postings/[bountyId]', params: { bountyId: String(bountyId), posted: '1' } } as never)
           }
         }}
         onCancel={() => {
+          keepOnLeaveRef.current = false
           // Exit the flow: return to the feed and show nav. Leaving the tab
           // resets the flow to step 1 (see flowKey above).
           setShowBottomNav?.(true)

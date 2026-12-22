@@ -34,6 +34,8 @@ let mockLifecycleArgs: Record<string, unknown> = {};
 let mockSubmission: Record<string, unknown> | null = null;
 let mockOtherParty: { id: string | null; name: string | null; avatar: string | null };
 let mockParams: Record<string, string> = { bountyId: 'b1' };
+const mockReplace = jest.fn();
+const mockBack = jest.fn();
 let mockApplicationCount = 0;
 // E2E-01: the reads the stage waits for, beyond the lifecycle.
 let mockApplicantsReady = true;
@@ -62,7 +64,7 @@ jest.mock('expo-image', () => ({ Image: () => null }));
 let mockFocusCallback: (() => void) | null = null;
 jest.mock('expo-router', () => ({
   useLocalSearchParams: () => mockParams,
-  useRouter: () => ({ push: mockPush, replace: jest.fn(), back: jest.fn(), canGoBack: () => true }),
+  useRouter: () => ({ push: mockPush, replace: mockReplace, back: mockBack, canGoBack: () => true }),
   useFocusEffect: (cb: () => void) => {
     const { useEffect } = require('react');
     useEffect(() => {
@@ -182,7 +184,7 @@ jest.mock('../../hooks/useJobWorkspaceData', () => ({
   useClosedOffers: () => ({ names: [], ready: true }),
   useJobProblemRecords: () => ({ cancellation: null, dispute: null }),
 }));
-jest.mock('../../lib/services/focus-analytics', () => ({ trackWorkspacePrimaryTapped: jest.fn() }));
+jest.mock('../../lib/services/focus-analytics', () => ({ trackWorkspacePrimaryTapped: jest.fn(), trackJobWorkspaceViewed: jest.fn() }));
 jest.mock('../../lib/my-jobs/side-labels-store', () => ({ useWorksBothSides: () => false }));
 jest.mock('../../components/ui/app-modal', () => ({
   AppModal: ({ visible, children }: { visible: boolean; children: React.ReactNode }) => (visible ? children : null),
@@ -407,22 +409,44 @@ describe('#1241: a receipt for a finished job', () => {
   });
 });
 
+describe('straight from posting', () => {
+  const { trackJobWorkspaceViewed } = require('../../lib/services/focus-analytics');
+
+  it('says the bounty is live, and Go to My Jobs goes back to the tab already underneath', () => {
+    mockParams = { bountyId: 'b1', posted: '1' };
+    mockReplace.mockClear();
+    mockBack.mockClear();
+    (trackJobWorkspaceViewed as jest.Mock).mockClear();
+    const view = render(<BountyDashboard />);
+    expect(screen.getByText('Your bounty is live.')).toBeTruthy();
+    expect(screen.queryByText('Your job is posted.')).toBeNull();
+    view.rerender(<BountyDashboard />);
+    expect((trackJobWorkspaceViewed as jest.Mock).mock.calls).toEqual([
+      [{ bountyId: 'b1', side: 'posted', screenId: 'A', justPosted: true }],
+    ]);
+    fireEvent.press(screen.getByLabelText('Go to My Jobs'));
+    expect(mockBack).toHaveBeenCalledTimes(1);
+    // Not a fresh link to the tab, which didn't say which bounty was just posted.
+    expect(mockReplace).not.toHaveBeenCalled();
+  });
+});
+
 describe('E2E-01: the stage waits for every read it depends on', () => {
   const ACTIONS = /See each person|See this person|Done|Add a photo or details|Send rating|Review the completed work/;
 
   function expectOnlyLoader() {
-    expect(screen.getByText('Loading your job…')).toBeTruthy();
+    expect(screen.getByLabelText('Loading your job')).toBeTruthy();
     expect(screen.queryByTestId('poster-workspace')).toBeNull();
     expect(screen.queryByText(ACTIONS)).toBeNull();
   }
 
-  it('three offers counted, list not in yet: the loader, never "No one has offered yet" or an action', () => {
+  it('three offers counted, list not in yet: the loader, never "No one has applied yet" or an action', () => {
     mockApplicationCount = 3;
     mockLifecycleArgs = { applicationCount: 3 };
     mockApplicantsReady = false;
     const view = render(<BountyDashboard />);
     expectOnlyLoader();
-    expect(screen.queryByText(/No one has offered yet|Your job is live/)).toBeNull();
+    expect(screen.queryByText(/No one has applied yet|Your bounty is live/)).toBeNull();
     mockApplicantsReady = true;
     view.rerender(<BountyDashboard />);
     expect(screen.getByText('3 people want to help.')).toBeTruthy();
@@ -460,7 +484,7 @@ describe('E2E-01: the stage waits for every read it depends on', () => {
     mockApplicantsReady = false;
     view.rerender(<BountyDashboard />);
     expect(screen.getByText('3 people want to help.')).toBeTruthy();
-    expect(screen.queryByText('Loading your job…')).toBeNull();
+    expect(screen.queryByLabelText('Loading your job')).toBeNull();
   });
 });
 
@@ -508,7 +532,7 @@ describe('E2E-05: the hire moment and the hired stage', () => {
     hired();
     mockHireLoaded = false;
     const view = render(<BountyDashboard />);
-    expect(screen.getByText('Loading your job…')).toBeTruthy();
+    expect(screen.getByLabelText('Loading your job')).toBeTruthy();
     expect(screen.queryByText(/your helper|working on your job/)).toBeNull();
     mockHireLoaded = true;
     view.rerender(<BountyDashboard />);
@@ -549,7 +573,7 @@ describe('E2E-05: the hire moment and the hired stage', () => {
     hired();
     mockConversationLoaded = false;
     render(<BountyDashboard />);
-    expect(screen.getByText('Loading your job…')).toBeTruthy();
+    expect(screen.getByLabelText('Loading your job')).toBeTruthy();
   });
 });
 
@@ -1051,7 +1075,7 @@ describe('The story so far, from the event log', () => {
     hired();
     mockStoryStatus = 'loading';
     const view = render(<BountyDashboard />);
-    expect(screen.getByText('Loading your job…')).toBeTruthy();
+    expect(screen.getByLabelText('Loading your job')).toBeTruthy();
     expect(screen.queryByTestId('story-so-far')).toBeNull();
     mockStoryStatus = 'ready';
     mockStoryRows = [row('posted', 3, { actor: 'you' }), row('offer', 2, { actor: 'helper' })];

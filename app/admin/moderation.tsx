@@ -197,7 +197,7 @@ export default function AdminModerationScreen() {
       {error && rows.length > 0 ? <AdminErrorBanner message={error} onRetry={refetch} /> : null}
 
       {isLoading && rows.length === 0 ? (
-        <AdminLoading label="Loading moderation queue…" />
+        <AdminLoading shape="list" label="Loading moderation queue…" />
       ) : (
         <FlatList
           data={rows}

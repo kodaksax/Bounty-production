@@ -130,8 +130,8 @@ jest.mock('../../components/ui/wallet-balance-button', () => ({ WalletBalanceBut
 jest.mock('../../components/bounty-compact-item', () => ({ BountyCompactItem: () => null }));
 jest.mock('../../components/bounty-grid-feed', () => ({ BountyGridFeed: () => null }));
 jest.mock('../../components/bounty-list-item', () => ({ BountyListItem: () => null }));
-jest.mock('../../components/ui/skeleton-loaders', () => ({
-  PostingsListSkeleton: () => require('react').createElement('View', { testID: 'skeleton' }),
+jest.mock('../../components/bounty-feed-skeleton', () => ({
+  BountyFeedSkeleton: () => require('react').createElement('View', { testID: 'skeleton' }),
 }));
 jest.mock('../../components/ui/empty-state', () => ({
   EmptyState: ({ title }: any) => require('react').createElement('Text', { testID: 'empty-state' }, title),

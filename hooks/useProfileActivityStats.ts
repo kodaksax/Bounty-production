@@ -21,6 +21,9 @@ const EMPTY_STATS: ProfileActivityStats = {
 export function useProfileActivityStats(userId: string | undefined) {
   const [stats, setStats] = useState<ProfileActivityStats>(EMPTY_STATS);
   const [loading, setLoading] = useState(true);
+  // Whose numbers `stats` holds. Until a read works for this person, the
+  // zeros are placeholders and must not be shown as their record.
+  const [loadedFor, setLoadedFor] = useState<string | null>(null);
 
   const fetchStats = async () => {
     if (!userId) {
@@ -29,8 +32,11 @@ export function useProfileActivityStats(userId: string | undefined) {
       return;
     }
     setLoading(true);
-    const result = await profileStatsService.getActivityStats(userId);
-    setStats(result);
+    const result = await profileStatsService.getActivityStatsOrNull(userId);
+    if (result) {
+      setStats(result);
+      setLoadedFor(userId);
+    }
     setLoading(false);
   };
 
@@ -39,5 +45,9 @@ export function useProfileActivityStats(userId: string | undefined) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userId]);
 
-  return { stats, loading, refresh: fetchStats };
+  const known = !!userId && loadedFor === userId;
+  /** A count to show: undefined while it loads, null when it couldn't be read. */
+  const shown = (count: number) => (known ? count : loading ? undefined : null);
+
+  return { stats, loading, known, shown, refresh: fetchStats };
 }

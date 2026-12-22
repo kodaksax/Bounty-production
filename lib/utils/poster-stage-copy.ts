@@ -518,13 +518,7 @@ export function describePosterStage(input: PosterStageInput): PosterStageView {
           step: JOB_STEP.choosing,
           stage: stepLine(JOB_STEP.choosing),
           now: n === 1 ? '1 person wants to help.' : `${n} people want to help.`,
-          means: honor
-            ? n === 1
-              ? 'They read your job and offered to do it for honor. Look at them, then decide.'
-              : 'Each one read your job and offered to do it for honor. Look at each person, then choose one.'
-            : n === 1
-              ? `They read your job and offered to do it for ${amount}. Look at them, then decide.`
-              : `Each one read your job and offered to do it for ${amount}. Look at each person, then choose one.`,
+          means: 'This is the My Jobs Section where you can manage all your posts and work.',
           money,
           after: 'The person you choose starts the work.',
           primary: action('see_people', n === 1 ? 'See this person' : 'See each person', 'primary'),
@@ -540,11 +534,14 @@ export function describePosterStage(input: PosterStageInput): PosterStageView {
           stageKey: 'posted',
           step: JOB_STEP.posted,
           stage: stepLine(JOB_STEP.posted),
-          now: 'Your job is live.',
-          means: "People nearby can see it now. When someone offers to help, we'll send you a notification and show them here.",
+          now: 'Your bounty is live.',
+          // "Let you know", not "send you a notification": the in-app notice,
+          // badge and banner always come; a push only if the phone allows it.
+          means: "You're all set for now. Hunters can see it and apply. When someone does, we'll let you know and show them here.",
           money,
-          after: 'You choose one person to help.',
-          primary: action('done', 'Done', 'primary'),
+          after: 'You look at who applied and choose one person to hire.',
+          // Straight from posting, the button names the place the bounty lives.
+          primary: input.justPosted ? action('done', 'Go to My Jobs', 'primary') : action('done', 'Done', 'quiet'),
           show: { ...NO_BLOCKS, checkPaymentAgain: checkAgain },
         };
       }
@@ -557,10 +554,10 @@ export function describePosterStage(input: PosterStageInput): PosterStageView {
         stageKey: 'posted',
         step: JOB_STEP.posted,
         stage: stepLine(JOB_STEP.posted),
-        now: 'No one has offered yet.',
-        means: `It's been ${days} days. A clear photo and a few details can help people decide.`,
+        now: 'No one has applied yet.',
+        means: `Your bounty is still live after ${days} days. A clear photo and a few details can help people decide.`,
         money,
-        after: "We'll tell you as soon as someone offers.",
+        after: "We'll let you know as soon as someone applies.",
         primary: action('add_details', 'Add a photo or details', 'primary'),
         secondary: [action('keep_waiting', 'Keep waiting', 'text')],
         show: { ...NO_BLOCKS, checkPaymentAgain: checkAgain },

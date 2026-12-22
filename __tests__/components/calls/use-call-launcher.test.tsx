@@ -6,12 +6,15 @@
  * a tap explains: add your phone, quiet hours, a report is open, ...
  */
 import * as React from 'react';
-import { render } from '@testing-library/react-native';
+import { act, render } from '@testing-library/react-native';
 import { Text } from 'react-native';
 
 jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 jest.mock('../../../components/calls/call-sheet', () => ({ CallSheet: () => null }));
 jest.mock('../../../components/ReportModal', () => ({ ReportModal: () => null }));
+
+const mockCapture = jest.fn();
+jest.mock('lib/posthog', () => ({ capture: (...a: unknown[]) => mockCapture(...a) }));
 
 let mockEnabled = true;
 jest.mock('../../../lib/calls/calls-flag', () => ({ useCallsEnabled: () => mockEnabled }));
@@ -68,3 +71,35 @@ it.each([null, 'caller_no_phone', 'recipient_no_phone', 'quiet_hours', 'dispute_
     expect(canShow()).toBe('true');
   }
 );
+
+describe('usage analytics', () => {
+  let open: (e: 'job_page') => void = () => {};
+  function Job({ id }: { id: string }) {
+    const call = useCallLauncher({ bountyId: id, otherUserId: 'u2', otherName: 'Maria', jobStatus: 'in_progress', hiredAt: null });
+    open = call.open;
+    return null;
+  }
+  beforeEach(() => mockCapture.mockClear());
+
+  it('counts a shown button once per job, and says what a tap will meet', () => {
+    mockAvailability = { allowed: false, reason: 'caller_no_phone', callerRole: 'hunter' };
+    render(<Job id="job-a" />).rerender(<Job id="job-a" />);
+    render(<Job id="job-a" />);
+    expect(mockCapture.mock.calls).toEqual([
+      ['call_button_shown', expect.objectContaining({ bounty_id: 'job-a', caller_role: 'hunter', job_status: 'in_progress', hours_since_hire: null, call_entry_point: 'job_page', call_availability: 'caller_no_phone' })],
+    ]);
+  });
+
+  it('never counts a hidden button', () => {
+    mockAvailability = { allowed: false, reason: 'not_hired', callerRole: 'hunter' };
+    render(<Job id="job-b" />);
+    expect(mockCapture).not.toHaveBeenCalled();
+  });
+
+  it('records each tap', () => {
+    mockAvailability = { allowed: true, reason: null, callerRole: 'poster' };
+    render(<Job id="job-c" />);
+    act(() => open('job_page'));
+    expect(mockCapture).toHaveBeenLastCalledWith('call_button_tapped', expect.objectContaining({ bounty_id: 'job-c', caller_role: 'poster', call_availability: 'ready' }));
+  });
+});

@@ -59,9 +59,10 @@ import { JobReceiptRow } from '../../../components/poster/job-receipt-row';
 import { jobReceipt } from '../../../lib/utils/job-receipt';
 import { describeRewardSaved } from '../../../lib/utils/reward-change';
 import { CallButton, useCallLauncher } from '../../../components/calls';
+import { callRefreshKey } from '../../../lib/calls/call-refresh-key';
 import { PushTransition } from '../../../components/ui/slide-in-screen';
 import { PosterReviewModal } from '../../../components/poster-review-modal';
-import { ScreenLoader } from '../../../components/ui/screen-loader';
+import { JobWorkspaceSkeleton } from '../../../components/ui/skeleton-loaders';
 import { useAuthContext } from '../../../hooks/use-auth-context';
 import { repostBounty } from '../../../components/poster/repost-bounty';
 import { useApplicationDecisionVisit } from '../../../hooks/useApplicationDecisionVisit';
@@ -98,7 +99,7 @@ import {
   type CancelRefundPlan,
 } from '../../../lib/services/bounty-cancel-refund';
 import type { Bounty } from '../../../lib/services/database.types';
-import { trackWorkspacePrimaryTapped } from '../../../lib/services/focus-analytics';
+import { trackJobWorkspaceViewed, trackWorkspacePrimaryTapped } from '../../../lib/services/focus-analytics';
 import { ratingsService } from '../../../lib/services/ratings';
 import { useAppThemeContext } from '../../../lib/themes/AppThemeContext';
 import type { PosterPalette } from '../../../lib/themes/poster-palette';
@@ -194,7 +195,7 @@ export default function BountyDashboard() {
   const [showEditModal, setShowEditModal] = useState(false);
   const [showAddDetails, setShowAddDetails] = useState(false);
   const [busyAction, setBusyAction] = useState<PosterActionKey | 'delete' | 'choose' | 'pass' | null>(null);
-  const [toast, setToast] = useState<string | null>(posted === '1' || posted === 'true' ? 'Your job is posted.' : null);
+  const [toast, setToast] = useState<string | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [stars, setStars] = useState(0);
@@ -799,6 +800,21 @@ export default function BountyDashboard() {
     payingSlow,
   ]);
 
+  // job_workspace_viewed: once per stage each time the page is opened, so a
+  // stage changing under the reader (someone applies) counts as a new view.
+  const viewedStagesRef = React.useRef<Set<string>>(new Set());
+  const shownScreenId = showStage && isPoster ? view?.screenId ?? null : null;
+  React.useEffect(() => {
+    if (!shownScreenId || !routeBountyId || viewedStagesRef.current.has(shownScreenId)) return;
+    viewedStagesRef.current.add(shownScreenId);
+    trackJobWorkspaceViewed({
+      bountyId: routeBountyId,
+      side: 'posted',
+      screenId: shownScreenId,
+      justPosted: posted === '1' || posted === 'true',
+    });
+  }, [shownScreenId, routeBountyId, posted]);
+
   const handleAction = useCallback(
     async (key: PosterActionKey) => {
       if (!bounty || !routeBountyId || !view) return;
@@ -807,10 +823,8 @@ export default function BountyDashboard() {
       }
       switch (key) {
         case 'done':
-          // Straight from the composer, "back" would be the composer again.
-          if (posted === '1' || posted === 'true') router.replace(MY_JOBS_ROUTE as never);
-          else goBack();
-          return;
+          // Straight from the composer, My Jobs is already underneath
+          // (app/tabs/need-help-screen.tsx), on this bounty.
         case 'keep_waiting':
         case 'skip_rating':
         case 'back_to_jobs':
@@ -855,7 +869,6 @@ export default function BountyDashboard() {
       bounty,
       routeBountyId,
       view,
-      posted,
       goBack,
       openDetailsEditor,
       openThread,
@@ -908,13 +921,20 @@ export default function BountyDashboard() {
     otherUserId: helperId,
     otherName: helperName ? helperFirst : 'your helper',
     jobTitle: bounty?.title ?? null,
+    refreshKey: callRefreshKey(bounty, hasDispute),
+    jobStatus: bounty?.status ?? null,
+    hiredAt: hire.at,
     onMessage: () => openThread(helperId),
   });
 
   // ── States ────────────────────────────────────────────────────────────────
+  // One shape for every wait here, so going from one to the next is invisible.
+  const loadingPage = (
+    <JobWorkspaceSkeleton topBar={<WorkspaceTopBar onBack={goBack} />} label="Loading your job" />
+  );
   const renderScreen = () => {
   if (isAuthLoading || (isLoading && !bounty)) {
-    return <ScreenLoader label="Loading your job…" />;
+    return loadingPage;
   }
 
   if (notFound) {
@@ -947,13 +967,13 @@ export default function BountyDashboard() {
 
   // Redirect in flight for a non-poster — don't paint a poster's workspace.
   if (role !== 'poster' || !state || !view) {
-    return <ScreenLoader label="Opening your job…" />;
+    return loadingPage;
   }
 
   // Still waiting on a read the stage depends on: the same loader, and
   // nothing that offers an action.
   if (!showStage) {
-    return <ScreenLoader label="Loading your job…" />;
+    return loadingPage;
   }
 
   const icon = getBountyCategoryIcon(bounty.category) as IconName;
@@ -1186,7 +1206,24 @@ export default function BountyDashboard() {
       ) : null}
       {toast ? <StageToast text={toast} onHide={() => setToast(null)} /> : null}
 
-      <FourQuestions now={view.now} means={view.means} money={view.money} after={view.after} moneyTestID="bounty-payment-state" />
+      <FourQuestions
+        now={view.now}
+        // While people are offering, who offered says it all.
+        means={view.stageKey === 'choosing' ? null : view.means}
+        money={view.money}
+        after={view.after}
+        moneyTestID="bounty-payment-state"
+        // Who offered sits right under "1 person wants to help.", before what it means.
+        underNow={
+          view.show.peopleStrip && applicants.length > 0 ? (
+            <PeopleStrip
+              label="WHO OFFERED"
+              people={applicants.map((r) => ({ key: String(r.id), name: firstName(r.profile?.username) ?? 'Someone', avatarUri: r.profile?.avatar ?? null }))}
+              onSelect={(chosen) => setPersonIndex(Math.max(0, applicants.findIndex((r) => String(r.id) === chosen.key)))}
+            />
+          ) : null
+        }
+      />
       {receipt ? <JobReceiptRow receipt={receipt} /> : null}
       {/* #1078: change the reward right here while nobody is chosen; the
           sheet says why when it can't (money already held, offers pending). */}
@@ -1242,13 +1279,6 @@ export default function BountyDashboard() {
         </View>
       ) : null}
 
-      {view.show.peopleStrip && applicants.length > 0 ? (
-        <PeopleStrip
-          label="WHO OFFERED"
-          people={applicants.map((r) => ({ key: String(r.id), name: firstName(r.profile?.username) ?? 'Someone', avatarUri: r.profile?.avatar ?? null }))}
-          onSelect={(chosen) => setPersonIndex(Math.max(0, applicants.findIndex((r) => String(r.id) === chosen.key)))}
-        />
-      ) : null}
       {view.show.offersCloseNote ? <Text style={s.smallMuted}>{view.show.offersCloseNote}</Text> : null}
 
       {view.show.lastMessage && lastMessage ? (

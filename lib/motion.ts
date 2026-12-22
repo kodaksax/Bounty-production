@@ -32,6 +32,14 @@ export const duration = {
   exit: 180,
   /** Delay before a loading indicator is allowed to appear, so a fast load never flashes one. */
   loaderDelay: 220,
+  /** One skeleton highlight sweep, start to finish. */
+  shimmer: 1400,
+} as const;
+
+/** How long a person waits before the screen says more than "loading". */
+export const loadingThreshold = {
+  /** Past this, a loader adds words: the wait is no longer normal. */
+  slow: 8000,
 } as const;
 
 /** Press feedback. One scale and one dim level for the whole app. */

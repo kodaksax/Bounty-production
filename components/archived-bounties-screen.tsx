@@ -2,7 +2,7 @@
 
 import { MaterialIcons } from "@expo/vector-icons"
 import { useEffect, useMemo, useState } from "react"
-import { ActivityIndicator, FlatList, RefreshControl, StyleSheet, Text, View } from "react-native"
+import { FlatList, RefreshControl, StyleSheet, Text, View } from "react-native"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 import type { Bounty } from "lib/services/database.types"
 import { getBottomNavContentPadding } from "../lib/constants/navigation"
@@ -11,6 +11,10 @@ import { getCurrentUserId } from "lib/utils/data-utils"
 import { useAppThemeContext } from "../lib/themes/AppThemeContext"
 import type { AppTheme } from "../lib/themes/types"
 import { ArchivedBountyCard } from "./archived-bounty-card"
+import { ErrorState } from "./ui/error-state"
+import { JobRecordsSkeleton } from "./ui/skeleton-loaders"
+import type { AppError } from "../lib/utils/app-error"
+import { normalizeReadError } from "../lib/utils/read-error"
 import { ScreenHeader } from "./ui/screen-header"
 import { withAlpha } from '../lib/utils';
 
@@ -26,13 +30,13 @@ export function ArchivedBountiesScreen({ onBack }: ArchivedBountiesScreenProps) 
   const [archivedBounties, setArchivedBounties] = useState<Bounty[]>([])
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
+  const [loadError, setLoadError] = useState<AppError | null>(null)
   const currentUserId = getCurrentUserId()
 
   const loadArchivedBounties = async () => {
     try {
-      setLoading(true)
       // Load archived bounties for the current user (both as poster and hunter)
-      const allBounties = await bountyService.getAll({ status: "archived" })
+      const allBounties = await bountyService.getAll({ status: "archived", throwOnError: true })
 
       // Filter to show bounties where user is either poster or accepted hunter
       const userBounties = allBounties.filter(bounty =>
@@ -44,8 +48,10 @@ export function ArchivedBountiesScreen({ onBack }: ArchivedBountiesScreenProps) 
       setArchivedBounties(userBounties.sort((a, b) =>
         new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
       ))
+      setLoadError(null)
     } catch (error) {
       console.error("Failed to load archived bounties:", error)
+      setLoadError(normalizeReadError(error, { operation: 'archived.load', workflow: 'bounty' }))
     } finally {
       setLoading(false)
     }
@@ -99,9 +105,8 @@ export function ArchivedBountiesScreen({ onBack }: ArchivedBountiesScreenProps) 
 
       {/* Bounty List */}
       {loading ? (
-        <View style={s.loadingContainer}>
-          <ActivityIndicator size="large" color={theme.primary} />
-          <Text style={s.loadingText}>Loading archived bounties...</Text>
+        <View style={s.listContent}>
+          <JobRecordsSkeleton label="Loading archived bounties" />
         </View>
       ) : (
         <FlatList
@@ -125,7 +130,16 @@ export function ArchivedBountiesScreen({ onBack }: ArchivedBountiesScreenProps) 
               tintColor={theme.text}
             />
           }
-          ListEmptyComponent={
+          ListEmptyComponent={loadError ? (
+            <ErrorState
+              error={loadError}
+              title="We couldn't load your archived bounties"
+              onRetry={() => {
+                setLoading(true)
+                void loadArchivedBounties()
+              }}
+            />
+          ) : (
             <View style={s.emptyState} accessible accessibilityRole="text" accessibilityLabel="No Archived Bounties. Bounties you archive will appear here for future reference.">
               <View style={s.emptyIconBadge}>
                 <MaterialIcons name="archive" size={40} color={theme.primary} />
@@ -135,7 +149,7 @@ export function ArchivedBountiesScreen({ onBack }: ArchivedBountiesScreenProps) 
                 Bounties you archive will appear here for future reference
               </Text>
             </View>
-          }
+          )}
         />
       )}
     </View>
@@ -177,16 +191,6 @@ function makeStyles(t: AppTheme) {
     },
     listContentEmpty: {
       flexGrow: 1,
-    },
-    loadingContainer: {
-      flex: 1,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    loadingText: {
-      color: t.textSecondary,
-      marginTop: 12,
-      fontSize: 14,
     },
     emptyState: {
       flex: 1,

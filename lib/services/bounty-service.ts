@@ -839,7 +839,9 @@ export const bountyService = {
         if (options?.workType) query = query.eq('work_type', options.workType);
         if (options?.statuses && options.statuses.length > 0) {
           query = query.in('status', options.statuses);
-        } else if (!options?.includeArchived) {
+        } else if (!options?.includeArchived && options?.status !== 'archived') {
+          // Asking for status 'archived' is asking for archived rows. Adding
+          // "not archived" on top matched nothing, so History never had any.
           query = query.neq('status', 'archived');
         }
         if (!options?.userId && !options?.includeTest) {
@@ -901,7 +903,7 @@ export const bountyService = {
       if (options?.statuses && options.statuses.length > 0) {
         const allowed = new Set(options.statuses);
         list = list.filter(b => allowed.has(b.status));
-      } else if (!options?.includeArchived) {
+      } else if (!options?.includeArchived && options?.status !== 'archived') {
         list = list.filter(b => b.status !== 'archived');
       }
       if (!json?.meta && !json?.pagination && (options?.limit != null || options?.offset != null)) {

@@ -180,6 +180,27 @@ describe('FourQuestions / MoneyLine', () => {
     expect(screen.getByTestId('qa-after')).toBeTruthy();
   });
 
+  it('puts what goes under the headline (who offered) before what it means', () => {
+    const { Text } = require('react-native');
+    render(<FourQuestions now="1 person wants to help." means="m" underNow={<Text testID="under-now">WHO OFFERED</Text>} />);
+    const order = screen.toJSON() as any;
+    const ids: string[] = [];
+    const walk = (n: any) => {
+      if (!n || typeof n !== 'object') return;
+      if (n.props?.testID) ids.push(n.props.testID);
+      (n.children ?? []).forEach(walk);
+    };
+    walk(order);
+    expect(ids.indexOf('qa-now')).toBeLessThan(ids.indexOf('under-now'));
+    expect(ids.indexOf('under-now')).toBeLessThan(ids.indexOf('qa-means'));
+  });
+
+  it('leaves out what it means when there is none', () => {
+    render(<FourQuestions now="1 person wants to help." means={null} />);
+    expect(screen.queryByText('WHAT IT MEANS')).toBeNull();
+    expect(screen.queryByTestId('qa-means')).toBeNull();
+  });
+
   it('omits money and after when a stage has none', () => {
     render(<FourQuestions now="n" means="m" />);
     expect(screen.queryByTestId('money-line')).toBeNull();

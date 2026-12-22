@@ -17,8 +17,12 @@ import { getCurrentUserId } from "lib/utils/data-utils";
 import { useWallet } from "lib/wallet-context";
 import { useAppThemeContext } from '../lib/themes/AppThemeContext';
 import type { AppTheme } from '../lib/themes/types';
-import { PostingsListSkeleton } from './ui/skeleton-loaders';
+import { normalizeReadError } from '../lib/utils/read-error';
+import type { AppError } from '../lib/utils/app-error';
+import { ErrorState } from './ui/error-state';
+import { JobRecordsSkeleton } from './ui/skeleton-loaders';
 import { VerificationBadge, type VerificationLevel } from './ui/verification-badge';
+import { SkeletonLine } from './ui/skeleton';
 
 interface CounterpartyInfo {
   name: string;
@@ -32,6 +36,7 @@ interface HistoryScreenProps {
 export function HistoryScreen({ onBack }: HistoryScreenProps) {
   const [bounties, setBounties] = useState<Bounty[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<AppError | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [counterparties, setCounterparties] = useState<Record<string, CounterpartyInfo>>({});
   const { transactions } = useWallet();
@@ -39,19 +44,24 @@ export function HistoryScreen({ onBack }: HistoryScreenProps) {
   const styles = useMemo(() => makeStyles(theme), [theme]);
   const currentUserId = getCurrentUserId();
 
+  // A pull-to-refresh never comes through here as `loading`: the list and its
+  // own refresh indicator stay up.
   const loadHistory = async () => {
     try {
-      setLoading(true);
       // Load completed, archived, and deleted bounties for the current user
       const [completed, archived, deleted] = await Promise.all([
-        bountyService.getAll({ userId: currentUserId, status: "completed" }),
-        bountyService.getAll({ userId: currentUserId, status: "archived" }),
-        bountyService.getAll({ userId: currentUserId, status: "deleted" }),
+        bountyService.getAll({ userId: currentUserId, status: "completed", throwOnError: true }),
+        bountyService.getAll({ userId: currentUserId, status: "archived", throwOnError: true }),
+        bountyService.getAll({ userId: currentUserId, status: "deleted", throwOnError: true }),
       ]);
       const all = [...completed, ...archived, ...deleted].sort((a, b) =>
         new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
       );
       setBounties(all);
+      setLoadError(null);
+      // The jobs are what this screen is for; the other person's name fills in
+      // on its own line when it arrives.
+      setLoading(false);
 
       // Fetch counterparty (whichever of poster/hunter isn't the current
       // user) profiles once up front so renderBountyItem can stay
@@ -77,6 +87,7 @@ export function HistoryScreen({ onBack }: HistoryScreenProps) {
       setCounterparties(Object.fromEntries(profiles));
     } catch (error) {
       console.error("Failed to load history:", error);
+      setLoadError(normalizeReadError(error, { operation: 'history.load', workflow: 'bounty' }));
     } finally {
       setLoading(false);
     }
@@ -124,7 +135,15 @@ export function HistoryScreen({ onBack }: HistoryScreenProps) {
       {(() => {
         const counterpartyId = item.poster_id === currentUserId ? item.accepted_by : item.poster_id;
         const counterparty = counterpartyId ? counterparties[counterpartyId] : undefined;
-        if (!counterparty) return null;
+        if (!counterpartyId) return null;
+        if (!counterparty) {
+          // The name is on its way: hold its line.
+          return (
+            <View style={styles.counterpartyRow}>
+              <SkeletonLine lineHeight={18} width={120} />
+            </View>
+          );
+        }
         return (
           <View style={styles.counterpartyRow}>
             <Text style={styles.counterpartyText}>
@@ -207,7 +226,7 @@ export function HistoryScreen({ onBack }: HistoryScreenProps) {
 
       {loading ? (
         <View style={styles.list}>
-          <PostingsListSkeleton count={4} />
+          <JobRecordsSkeleton count={4} label="Loading your history" />
         </View>
       ) : (
         <FlatList
@@ -226,7 +245,16 @@ export function HistoryScreen({ onBack }: HistoryScreenProps) {
               tintColor={theme.primaryLight}
             />
           }
-          ListEmptyComponent={
+          ListEmptyComponent={loadError ? (
+            <ErrorState
+              error={loadError}
+              title="We couldn't load your history"
+              onRetry={() => {
+                setLoading(true);
+                void loadHistory();
+              }}
+            />
+          ) : (
             <View style={styles.emptyContainer}>
               <MaterialIcons name="history" size={64} color="#1FAE4980" />
               <Text style={styles.emptyTitle}>No History Yet</Text>
@@ -234,7 +262,7 @@ export function HistoryScreen({ onBack }: HistoryScreenProps) {
                 Your completed, archived, and deleted bounties will appear here
               </Text>
             </View>
-          }
+          )}
         />
       )}
     </View>

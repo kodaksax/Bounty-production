@@ -14,6 +14,7 @@ import { AddBankAccountModal } from "./add-bank-account-modal"
 import { AddCardModal } from "./add-card-modal"
 import { Button } from './ui/button'
 import { FeedbackModal } from './ui/feedback-modal'
+import { PaymentMethodSkeleton } from './ui/skeleton-loaders'
 
 type PaymentMethodType = 'card' | 'bank_account'
 
@@ -356,10 +357,7 @@ export function PaymentMethodsModal({ isOpen, onClose, onBackdropPress, preferre
               {/* Payment Methods List */}
               <View style={s.listRegion}>
                 {showLoading ? (
-                  <View style={s.stateContainer}>
-                    <ActivityIndicator size="large" color={theme.primary} />
-                    <Text style={s.stateText}>Loading payment methods…</Text>
-                  </View>
+                  <PaymentMethodSkeleton count={2} />
                 ) : hasLoadError ? (
                   <View style={s.stateContainer}>
                     <MaterialIcons name="error-outline" size={48} color={theme.error} />

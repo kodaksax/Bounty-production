@@ -41,7 +41,7 @@ describe('buildMyJobs — jobs you posted', () => {
     const { jobs } = buildMyJobs(
       makeInput({ postedBounties: [b], pendingApplicationsByBounty: new Map([['b1', [request({ bounty: b, hunter_id: 'h1' })]]]) })
     );
-    expect(jobs[0].detail).toBe('They read your job and offered to do it for $60. Look at them, then decide.');
+    expect(jobs[0].detail).toBe('This is the My Jobs Section where you can manage all your posts and work.');
     const waiting = buildMyJobs(makeInput({ postedBounties: [bounty({ id: 'b2' })] })).jobs[0];
     expect(waiting.detail).not.toMatch(/paid/);
     const prepaid = buildMyJobs(makeInput({ postedBounties: [bounty({ id: 'b3', funding_mode: 'at_post' })] })).jobs[0];
@@ -96,9 +96,9 @@ describe('buildMyJobs — jobs you posted', () => {
   });
 
   it('an open job with no offers says so and does not need you', () => {
-    // Posted five days ago: the job page's B ("No one has offered yet").
+    // Posted five days ago: the job page's B ("No one has applied yet").
     const { jobs } = buildMyJobs(makeInput({ postedBounties: [bounty({ id: 'b1' })] }));
-    expect(jobs[0].status.text).toBe('No one has offered yet');
+    expect(jobs[0].status.text).toBe('No one has applied yet');
     expect(jobs[0].stageKey).toBe('posted');
     expect(jobs[0].needsYou).toBe(false);
     expect(jobs[0].rank).toBe(JOB_RANK.waiting);
@@ -441,10 +441,10 @@ describe('buildMyJobs — work you are doing and offers', () => {
 });
 
 describe('buildMyJobs — ordering', () => {
-  it('sorts by rank, then whoever waited longest', () => {
-    const older = bounty({ id: 'older' });
-    const newer = bounty({ id: 'newer' });
-    const quiet = bounty({ id: 'quiet' });
+  it('sorts by when the bounty was posted, not by who needs you', () => {
+    const older = bounty({ id: 'older', created_at: '2026-11-10T00:00:00Z' });
+    const newer = bounty({ id: 'newer', created_at: '2026-11-12T00:00:00Z' });
+    const quiet = bounty({ id: 'quiet', created_at: '2026-11-15T00:00:00Z' });
     const { jobs } = buildMyJobs(
       makeInput({
         postedBounties: [quiet, newer, older],
@@ -454,6 +454,6 @@ describe('buildMyJobs — ordering', () => {
         ]),
       })
     );
-    expect(jobs.map((j) => j.bountyId)).toEqual(['older', 'newer', 'quiet']);
+    expect(jobs.map((j) => j.bountyId)).toEqual(['quiet', 'newer', 'older']);
   });
 });

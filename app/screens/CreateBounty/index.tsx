@@ -17,6 +17,7 @@ import {
   composerScreenForStep,
   createComposerTelemetry,
 } from 'app/screens/CreateBounty/composerTelemetry';
+import { readPostedBounty, rebaseDetailDraft } from 'app/screens/CreateBounty/postedBounty';
 import type { PostField } from 'app/screens/CreateBounty/postStepFields';
 import {
   fieldForPatch,
@@ -39,10 +40,12 @@ import { markPosterActivated } from 'lib/analytics/lifecycle';
 import { authProfileService } from 'lib/services/auth-profile-service';
 import { notifyBountyPublished } from 'lib/moments/publishSignal';
 import { analyticsService } from 'lib/services/analytics-service';
+import { trackPostedConfirmationTapped, trackPostedConfirmationViewed } from 'lib/services/focus-analytics';
 import { markDraftAbandoned } from 'lib/storage/abandoned-draft';
 import { useStripe } from 'lib/stripe-context';
 import { useAppThemeContext } from 'lib/themes/AppThemeContext';
 import { validateContactInfo, validateDescription } from 'lib/utils/bounty-validation';
+import { getDraftCompleteness } from 'lib/utils/bounty-completeness';
 import { describePublishError } from 'app/services/bountyPublishErrors';
 import { describeBountyUpdateError } from 'lib/services/bounty-update-error';
 import { SEARCH_FALLBACK_ENTRY_POINT } from 'lib/utils/search-post-fallback';
@@ -65,6 +68,14 @@ interface CreateBountyFlowProps {
   onComplete?: (bountyId: string) => void;
   onCancel?: () => void;
   onStepChange?: (step: number) => void;
+  /**
+   * Whether the host should keep this instance when the poster leaves it: true
+   * while a publish is in flight and once the bounty is posted, so the
+   * confirmation is still there when they come back.
+   */
+  onKeepOnLeaveChange?: (keep: boolean) => void;
+  /** Done with the posted bounty: the host starts a fresh flow at step 1. */
+  onRestart?: () => void;
   /** Where this flow was opened from — the `post_flow_started` funnel prop.
    * Defaults to 'unknown' rather than being required, since a couple of
    * older/test call sites don't pass it. */
@@ -150,6 +161,8 @@ export function CreateBountyFlow({
   onComplete,
   onCancel,
   onStepChange,
+  onKeepOnLeaveChange,
+  onRestart,
   entryPoint = 'unknown',
   entryKind,
   deliberateTap = false,
@@ -185,6 +198,8 @@ export function CreateBountyFlow({
   const [postedDraft, setPostedDraft] = useState<BountyDraft | null>(null);
   // Whether the reward was charged at publish, per the server's funding_mode.
   const [postedFunded, setPostedFunded] = useState(false);
+  // Someone has applied, so the terms they applied on can no longer change.
+  const [postedHasApplicants, setPostedHasApplicants] = useState(false);
   // The congratulations moment shown once, right after publishing, over the
   // confirmation step it then fades into.
   const [celebrating, setCelebrating] = useState(false);
@@ -482,6 +497,81 @@ export function CreateBountyFlow({
     onCancelGate: onCancel,
   });
 
+  // The confirmation is on screen: the celebration is over and nothing covers
+  // it. Once per bounty; coming back to it later isn't a second view.
+  const confirmationShownAtRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!postedBountyId || celebrating || !isActive || confirmationShownAtRef.current !== null) return;
+    confirmationShownAtRef.current = Date.now();
+    trackPostedConfirmationViewed({
+      bountyId: postedBountyId,
+      funded: postedFunded,
+      isComplete: !postedDraft || getDraftCompleteness(postedDraft).isComplete,
+    });
+  }, [postedBountyId, celebrating, isActive, postedFunded, postedDraft]);
+  const trackConfirmationTap = (action: 'manage' | 'see_applicants' | 'add_detail' | 'post_another') => {
+    if (!postedBountyId) return;
+    const shownAt = confirmationShownAtRef.current;
+    trackPostedConfirmationTapped({
+      bountyId: postedBountyId,
+      action,
+      secondsSinceViewed: shownAt === null ? null : Math.round((Date.now() - shownAt) / 1000),
+    });
+  };
+
+  const keepOnLeave = isSubmitting || !!postedBountyId;
+  useEffect(() => {
+    onKeepOnLeaveChange?.(keepOnLeave);
+  }, [keepOnLeave, onKeepOnLeaveChange]);
+
+  // Leaving mid-celebration ends it, so it isn't replayed on return and the
+  // moments it was holding back are let go.
+  useEffect(() => {
+    if (isActive || !celebrating) return;
+    setCelebrating(false);
+    releasePublishSignalRef.current();
+  }, [isActive, celebrating]);
+
+  // Back on the confirmation, from another tab or the bounty's own page: catch
+  // up with whatever happened to the bounty meanwhile.
+  const syncPostedBounty = async (isStale: () => boolean) => {
+    if (!postedBountyId || !postedDraft) return;
+    const read = await readPostedBounty(postedBountyId, postedDraft);
+    // A save that started or landed meanwhile is newer than this read.
+    if (isStale() || isSavingDetailRef.current || postedDraftRef.current !== postedDraft) return;
+    if (read.state === 'unknown') return;
+    if (read.state === 'closed') {
+      onRestart?.();
+      return;
+    }
+    setPostedHasApplicants(read.hasApplicants);
+    setPostedDraft({ ...postedDraft, ...read.live });
+    if (read.hasApplicants) {
+      handleCancelDetail();
+    } else if (detailDraftRef.current) {
+      const rebased = rebaseDetailDraft(detailDraftRef.current, postedDraft, read.live);
+      detailDraftRef.current = rebased;
+      setDetailDraft(rebased);
+    }
+  };
+  const syncPostedBountyRef = useRef(syncPostedBounty);
+  syncPostedBountyRef.current = syncPostedBounty;
+  const postedDraftRef = useRef(postedDraft);
+  postedDraftRef.current = postedDraft;
+  const isSavingDetailRef = useRef(isSavingDetail);
+  isSavingDetailRef.current = isSavingDetail;
+  const wasActiveRef = useRef(isActive);
+  useEffect(() => {
+    const returned = isActive && !wasActiveRef.current;
+    wasActiveRef.current = isActive;
+    if (!returned) return;
+    let stale = false;
+    void syncPostedBountyRef.current(() => stale);
+    return () => {
+      stale = true;
+    };
+  }, [isActive]);
+
   const handleNext = () => {
     // Advancing a step is composer intent even if the title arrived from a
     // resumed draft and the poster never focused the field.
@@ -550,6 +640,7 @@ export function CreateBountyFlow({
   /** Open one of the optional-detail screens over the confirmation screen. */
   const handleAddDetail = (target: DetailTarget) => {
     if (!postedDraft) return;
+    trackConfirmationTap('add_detail');
     detailDraftRef.current = postedDraft;
     setDetailDraft(postedDraft);
     setDetailValidationError(null);
@@ -629,7 +720,7 @@ export function CreateBountyFlow({
     }
   };
 
-  /** Confirmation screen's CTA — leaves the flow for the bounty feed. */
+  /** Confirmation screen's CTA — leaves the flow for the bounty's own page. */
   const handleFinish = () => {
     if (postedBountyId && onComplete) {
       onComplete(postedBountyId);
@@ -685,7 +776,7 @@ export function CreateBountyFlow({
 
   useBackHandler(() => {
     // Once published there is nothing to discard and no step to return to —
-    // back closes an open detail screen, or leaves for the feed.
+    // back closes an open detail screen, or leaves for the bounty's page.
     if (postedBountyId) {
       if (detailTarget) {
         handleCancelDetail();
@@ -1102,7 +1193,19 @@ export function CreateBountyFlow({
               <StepPostPublish
                 draft={postedDraft}
                 onAddDetail={handleAddDetail}
-                onContinue={handleFinish}
+                onManage={() => {
+                  trackConfirmationTap(postedHasApplicants ? 'see_applicants' : 'manage');
+                  handleFinish();
+                }}
+                onPostAnother={
+                  onRestart
+                    ? () => {
+                        trackConfirmationTap('post_another');
+                        onRestart();
+                      }
+                    : undefined
+                }
+                hasApplicants={postedHasApplicants}
                 funded={postedFunded}
                 acquisitionQuestion={acquisitionQuestion}
                 step={TOTAL_STEPS}

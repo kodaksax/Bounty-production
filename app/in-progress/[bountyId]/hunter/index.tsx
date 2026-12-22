@@ -16,9 +16,11 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { HunterStageScreen } from '../../../../components/hunter/hunter-stage-view';
 import { useHunterHelp } from '../../../../components/hunter/use-hunter-help';
 import { CallButton, useCallLauncher } from '../../../../components/calls';
+import { callRefreshKey } from '../../../../lib/calls/call-refresh-key';
 import { NotFoundScreen } from '../../../../components/not-found-screen';
 import { NoteBox, PosterButton } from '../../../../components/poster';
 import { useConfirmDialog, withdrawOfferCopy } from '../../../../components/poster/confirm-dialog';
+import { WorkspaceTopBar } from '../../../../components/poster/workspace-header';
 import { HunterDashboardSkeleton } from '../../../../components/ui/skeleton-loaders';
 import { useAuthContext } from '../../../../hooks/use-auth-context';
 import { useBountyLifecycle } from '../../../../hooks/useBountyLifecycle';
@@ -271,6 +273,8 @@ export default function HunterFlowIndex() {
     otherUserId: posterId,
     otherName: posterFirst ?? 'the poster',
     jobTitle: bounty?.title ?? null,
+    refreshKey: callRefreshKey(bounty, hasDispute),
+    jobStatus: bounty?.status ?? null,
     onMessage: openThread,
   });
 
@@ -321,9 +325,7 @@ export default function HunterFlowIndex() {
 
   if (isAuthLoading || isLoading || forwardTarget) {
     return (
-      <View style={[styles.flex, { paddingTop: insets.top, backgroundColor: theme.background }]}>
-        <HunterDashboardSkeleton />
-      </View>
+      <HunterDashboardSkeleton topBar={<WorkspaceTopBar onBack={goBack} />} />
     );
   }
 

@@ -28,6 +28,10 @@ import type { AppTheme } from '../../lib/themes/types';
 import { withAlpha } from '../../lib/utils';
 import { showToast } from '../../lib/toast';
 import { useSingleFlightCallback } from 'hooks/useSingleFlight'
+import type { AppError } from '../../lib/utils/app-error'
+import { normalizeReadError } from '../../lib/utils/read-error'
+import { ErrorState } from '../../components/ui/error-state'
+import { ScreenLoader } from '../../components/ui/screen-loader'
 
 type CommentItem = {
   id: string
@@ -61,6 +65,7 @@ function DisputeDetailScreen() {
   const [comments, setComments] = useState<CommentItem[]>([])
   const [evidence, setEvidence] = useState<EvidenceItem[]>([])
   const [isLoading, setIsLoading] = useState(true)
+  const [loadError, setLoadError] = useState<AppError | null>(null)
   const [newComment, setNewComment] = useState('')
   const [isSendingComment, setIsSendingComment] = useState(false)
   const [activeTab, setActiveTab] = useState<'comments' | 'evidence'>('comments')
@@ -103,10 +108,12 @@ function DisputeDetailScreen() {
   const loadDispute = useCallback(async () => {
     if (!disputeId) return
     try {
-      const d = await disputeService.getDisputeById(disputeId)
+      const d = await disputeService.getDisputeById(disputeId, { throwOnError: true })
       setDispute(d)
+      setLoadError(null)
     } catch (err) {
       console.error('Error loading dispute:', err)
+      setLoadError(normalizeReadError(err, { operation: 'dispute.load', workflow: 'dispute' }))
     }
   }, [disputeId])
 
@@ -167,14 +174,15 @@ function DisputeDetailScreen() {
     }
   }, [disputeId])
 
-  useEffect(() => {
-    async function load() {
-      setIsLoading(true)
-      await Promise.all([loadDispute(), loadComments(), loadEvidence()])
-      setIsLoading(false)
-    }
-    load()
+  const loadAll = useCallback(async () => {
+    setIsLoading(true)
+    await Promise.all([loadDispute(), loadComments(), loadEvidence()])
+    setIsLoading(false)
   }, [loadDispute, loadComments, loadEvidence])
+
+  useEffect(() => {
+    void loadAll()
+  }, [loadAll])
 
   // Single-flight: a double tap on Send posts the comment once.
   const handleSendComment = useSingleFlightCallback(async () => {
@@ -259,11 +267,21 @@ function DisputeDetailScreen() {
     (Date.now() - new Date(dispute.createdAt).getTime()) > 3 * 24 * 60 * 60 * 1000
 
   if (isLoading) {
+    return <ScreenLoader label="Loading dispute…" />
+  }
+
+  // A failed read is not a missing dispute: say so, and offer to try again.
+  if (!dispute && loadError) {
     return (
       <View style={[styles.container, { paddingTop: insets.top }]}>
-        <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color={theme.primaryLight} />
-          <Text style={styles.loadingText}>Loading dispute...</Text>
+        <View style={styles.errorContainer}>
+          <ErrorState
+            error={loadError}
+            title="We couldn't load this dispute"
+            onRetry={() => void loadAll()}
+            secondaryActionLabel="Go back"
+            onSecondaryAction={() => router.back()}
+          />
         </View>
       </View>
     )
@@ -493,16 +511,6 @@ function makeStyles(theme: AppTheme) {
   container: {
     flex: 1,
     backgroundColor: theme.background,
-  },
-  loadingContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    gap: 12,
-  },
-  loadingText: {
-    color: theme.primaryLight,
-    fontSize: 14,
   },
   errorContainer: {
     flex: 1,

@@ -100,7 +100,6 @@ describe('consumer screens', () => {
       'components/bounty-confirmation-card.tsx',
       'components/chat-detail-screen.tsx',
       'components/sticky-message-interface.tsx',
-      'components/ui/skeleton-card.tsx',
     ]);
     const offenders = [...collect('app'), ...collect('components')].filter(
       file => !KNOWN.has(file) && DARK_CLASS.test(fs.readFileSync(path.join(repoRoot, file), 'utf8'))

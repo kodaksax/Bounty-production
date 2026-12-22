@@ -1072,4 +1072,56 @@ describe('useAttachmentUpload', () => {
       expect(result.current.lastUploaded).toBeNull();
     });
   });
+  describe('File counts during a batch', () => {
+    it('counts the files that went up, of the batch, and clears the counts when done', async () => {
+      const mockImagePicker = ImagePicker as jest.Mocked<typeof ImagePicker>;
+      mockImagePicker.requestMediaLibraryPermissionsAsync.mockResolvedValue({
+        status: 'granted', granted: true, canAskAgain: true, expires: 'never',
+      } as any);
+      mockImagePicker.launchImageLibraryAsync.mockResolvedValue({
+        canceled: false,
+        assets: [1, 2, 3].map(n => ({
+          uri: `file://p${n}.jpg`, width: 800, height: 600, type: 'image', mimeType: 'image/jpeg', fileName: `p${n}.jpg`,
+        })),
+      } as any);
+      (getFileInfo as jest.Mock).mockResolvedValue({ exists: true, size: 1024 });
+
+      // Files finish one at a time; the test holds each one open.
+      const finish: Array<() => void> = [];
+      let onFileDone: ((i: number, r: any) => void) | undefined;
+      (storageService as any).uploadFiles = jest.fn((_uris: string[], opts: any) => {
+        onFileDone = opts.onFileDone;
+        return new Promise(resolve => {
+          finish.push(() => { onFileDone?.(0, { success: true }); });
+          finish.push(() => { onFileDone?.(1, { success: false }); });
+          finish.push(() => {
+            onFileDone?.(2, { success: true });
+            resolve([
+              { success: true, url: 'u0' },
+              { success: false, error: 'nope' },
+              { success: true, url: 'u2' },
+            ]);
+          });
+        });
+      });
+
+      const { result } = renderHook(() => useAttachmentUpload({ allowsMultiple: true }));
+      let picking: Promise<unknown> | undefined;
+      act(() => { picking = result.current.pickAttachment('photos'); });
+      await waitFor(() => expect(result.current.filesTotal).toBe(3));
+      expect(result.current.filesDone).toBe(0);
+
+      act(() => finish[0]());
+      expect(result.current.filesDone).toBe(1);
+      // A failed file is not "done".
+      act(() => finish[1]());
+      expect(result.current.filesDone).toBe(1);
+
+      await act(async () => { finish[2](); await picking; });
+      expect(result.current.isUploading).toBe(false);
+      expect(result.current.filesDone).toBe(0);
+      expect(result.current.filesTotal).toBe(0);
+      delete (storageService as any).uploadFiles;
+    });
+  });
 });

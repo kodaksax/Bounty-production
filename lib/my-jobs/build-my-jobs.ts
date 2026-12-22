@@ -10,7 +10,7 @@
  * page doesn't (refactor/single-job-stage). This file only gathers the
  * inputs from the list's records and draws the answer as a card: the status
  * line is the stage's headline, the detail its meaning and money line, the
- * button its next step, and the rank comes from the stage key.
+ * button its next step, and the urgency rank comes from the stage key.
  */
 import { calculateHunterEarnings } from '../constants/fees';
 import type { BountyRequestWithDetails } from '../services/bounty-request-types';
@@ -221,8 +221,7 @@ function statusText(headline: string): string {
 // ── How a card draws a stage ─────────────────────────────────────────────
 // The stage itself is jobStage's (lib/utils/job-stage.ts), the same answer
 // the job page and the chat give. These tables only say how My Jobs draws
-// it: the icon and tone beside the status line, and where the job sorts
-// (JOB_RANK, the design's "Which job is featured").
+// it: the icon and tone beside the status line, and how urgent it is (JOB_RANK).
 
 interface CardLook {
   icon: IconName;
@@ -283,7 +282,10 @@ function cardCta(
 ): { label: string; target: JobTarget } {
   if (OVER.has(stage.stageKey)) return { label: over.label, target: workspace };
   const next = stage.nextAction;
-  if (!next || !CARD_ACTIONS.has(next.key)) return { label: 'Open the job', target: workspace };
+  if (!next || !CARD_ACTIONS.has(next.key)) {
+    // Live with nothing to do yet: the page is where it's edited, repriced or taken down.
+    return { label: stage.stageKey === 'posted' ? 'Manage bounty' : 'Open the job', target: workspace };
+  }
   return { label: next.label, target: next.key === 'message' ? thread : workspace };
 }
 
@@ -638,7 +640,7 @@ function chosenOffer(job: MyJob): MyOffer {
 }
 
 /**
- * Every job and offer, jobs sorted by featured priority.
+ * Every job and offer, jobs sorted most recently posted first.
  *
  * A request becomes a job the viewer is doing only when they are the chosen
  * hunter (`accepted_by`); a pending application stays an offer, and anything

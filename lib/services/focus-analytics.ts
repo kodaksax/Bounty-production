@@ -9,7 +9,11 @@ import type { MyJob } from '../my-jobs/types';
 import { analyticsService } from './analytics-service';
 
 function fire(event: Parameters<typeof analyticsService.trackEvent>[0], props: Record<string, unknown>) {
-  void analyticsService.trackEvent(event, props as never).catch(() => {});
+  try {
+    void Promise.resolve(analyticsService.trackEvent(event, props as never)).catch(() => {});
+  } catch {
+    // Measurement never breaks the screen it measures.
+  }
 }
 
 function jobProps(job: MyJob) {
@@ -45,5 +49,41 @@ export function trackWorkspacePrimaryTapped(args: {
     side: args.side,
     screen_id: args.screenId,
     action: args.action,
+  });
+}
+
+/** "Your bounty is live." came on screen, once per bounty. */
+export function trackPostedConfirmationViewed(args: { bountyId: string; funded: boolean; isComplete: boolean }): void {
+  fire('posted_confirmation_viewed', {
+    bounty_id: args.bountyId,
+    funded: args.funded,
+    is_complete: args.isComplete,
+  });
+}
+
+export function trackPostedConfirmationTapped(args: {
+  bountyId: string;
+  action: 'manage' | 'see_applicants' | 'add_detail' | 'post_another';
+  secondsSinceViewed: number | null;
+}): void {
+  fire('posted_confirmation_tapped', {
+    bounty_id: args.bountyId,
+    action: args.action,
+    seconds_since_viewed: args.secondsSinceViewed,
+  });
+}
+
+/** One bounty's page came on screen at this stage. `justPosted`: the composer opened it. */
+export function trackJobWorkspaceViewed(args: {
+  bountyId: string;
+  side: 'posted' | 'doing';
+  screenId: string;
+  justPosted: boolean;
+}): void {
+  fire('job_workspace_viewed', {
+    bounty_id: args.bountyId,
+    side: args.side,
+    screen_id: args.screenId,
+    just_posted: args.justPosted,
   });
 }

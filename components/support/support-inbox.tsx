@@ -8,7 +8,7 @@
 import { MaterialIcons } from '@expo/vector-icons';
 import { SettingsScreenHeader } from 'components/ui/settings-screen-header';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, RefreshControl, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { FlatList, RefreshControl, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { analyticsService } from '../../lib/services/analytics-service';
 import {
@@ -21,6 +21,7 @@ import {
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext';
 import type { AppTheme } from '../../lib/themes/types';
 import { splitContext } from './support-thread';
+import { JobRecordsSkeleton } from '../ui/skeleton-loaders';
 
 export interface SupportInboxProps {
   entryPoint: SupportEntryPoint;
@@ -114,8 +115,8 @@ export function SupportInbox({ entryPoint, onBack, onOpenTicket, onNewConversati
     <View style={s.screen}>
       <SettingsScreenHeader icon="support-agent" title="Bounty support" onBack={onBack} />
       {state === 'loading' ? (
-        <View style={s.center} testID="support-inbox-loading">
-          <ActivityIndicator color={theme.primary} />
+        <View style={s.list} testID="support-inbox-loading">
+          <JobRecordsSkeleton count={3} label="Loading your conversations" />
         </View>
       ) : state === 'error' ? (
         <View style={s.center} testID="support-inbox-error">

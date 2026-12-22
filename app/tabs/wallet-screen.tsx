@@ -15,7 +15,8 @@ import { TransactionHistoryScreen } from "../../components/transaction-history-s
 import { BrandingLogo } from "../../components/ui/branding-logo";
 import { EmptyState } from "../../components/ui/empty-state";
 import { PayoutFailedBanner } from "../../components/ui/PayoutFailedBanner";
-import { PaymentMethodSkeleton } from "../../components/ui/skeleton-loaders";
+import { Skeleton } from "../../components/ui/skeleton";
+import { PaymentMethodSkeleton, TransactionsListSkeleton } from "../../components/ui/skeleton-loaders";
 import { TrustSafetyNotice } from "../../components/ui/trust-safety-notice";
 import { WithdrawWithBankScreen } from "../../components/withdraw-with-bank-screen";
 import { useAuthContext } from '../../hooks/use-auth-context';
@@ -118,7 +119,7 @@ export function WalletScreen({ onBack }: WalletScreenProps = {}) {
   const [showAddMoney, setShowAddMoney] = useState(false)
   const [showPaymentMethods, setShowPaymentMethods] = useState(false)
   const [showTransactionHistory, setShowTransactionHistory] = useState(false)
-  const { balance, transactions, refreshFromApi, balanceSplit } = useWallet();
+  const { balance, transactions, isLoading: walletLoading, syncFailed, awaitingFirstSync, refreshFromApi, balanceSplit } = useWallet();
   const split = balanceSplit ?? EMPTY_BALANCE_SPLIT;
   // "Return unspent money to my card": confirm inline (Alert is a no-op on web).
   const [refundStep, setRefundStep] = useState<'idle' | 'confirm' | 'working'>('idle');
@@ -220,6 +221,17 @@ export function WalletScreen({ onBack }: WalletScreenProps = {}) {
     () => (
       <View style={[s.sectionPad, { flex: 1 }]}>
         <View style={{ minHeight: 200 }}>
+          {syncFailed ? (
+            <EmptyState
+              icon="cloud-off"
+              tone="info"
+              title="We couldn't load your transactions"
+              description="Your money is safe. Check your connection and try again."
+              actionLabel="Try again"
+              onAction={() => void onRefresh()}
+              style={{ paddingVertical: 40 }}
+            />
+          ) : (
           <EmptyState
             icon="receipt-long"
             title="No transactions yet"
@@ -234,10 +246,11 @@ export function WalletScreen({ onBack }: WalletScreenProps = {}) {
             }
             style={{ paddingVertical: 40 }}
           />
+          )}
         </View>
       </View>
     ),
-    [s, router, onBack]
+    [s, router, onBack, syncFailed, onRefresh]
   );
 
   const renderTransactionItem = useCallback(
@@ -350,7 +363,7 @@ export function WalletScreen({ onBack }: WalletScreenProps = {}) {
                     {balanceDisplay.source === 'connect' ? 'AVAILABLE BALANCE' : WALLET_COPY.walletBalanceLabel}
                   </Text>
                   {balanceDisplay.isLoading ? (
-                    <View style={s.balanceSkeleton} />
+                    <Skeleton style={s.balanceSkeleton} />
                   ) : (
                     <Text
                       style={[s.balanceAmount, balanceDisplay.isStale && s.balanceAmountStale]}
@@ -542,8 +555,7 @@ export function WalletScreen({ onBack }: WalletScreenProps = {}) {
               {/* Render payment methods without a nested VirtualizedList to avoid scrolling conflicts */}
               {stripeLoading ? (
                 <View style={{ paddingVertical: SPACING.COMPACT_GAP }}>
-                  <PaymentMethodSkeleton />
-                  <PaymentMethodSkeleton />
+                  <PaymentMethodSkeleton count={2} />
                 </View>
               ) : stripeError ? (
                 <View
@@ -614,7 +626,17 @@ export function WalletScreen({ onBack }: WalletScreenProps = {}) {
             </View>
           </>
         )}
-        ListEmptyComponent={renderEmptyTransactions}
+        // "No transactions yet" is a claim about someone's money: not while
+        // the list is still being read.
+        ListEmptyComponent={
+          walletLoading || (awaitingFirstSync && hasValidSession) ? (
+            <View style={s.sectionPad}>
+              <TransactionsListSkeleton count={3} />
+            </View>
+          ) : (
+            renderEmptyTransactions
+          )
+        }
         renderItem={renderTransactionItem}
       />
 
@@ -697,7 +719,6 @@ function makeStyles(t: AppTheme) { return StyleSheet.create({
     height: 32,
     borderRadius: 8,
     marginTop: 4,
-    backgroundColor: t.border ?? 'rgba(255,255,255,0.12)',
   },
   // Dimmed while the figure on screen is unconfirmed by the latest fetch, so
   // a stale number never reads as a freshly verified one.

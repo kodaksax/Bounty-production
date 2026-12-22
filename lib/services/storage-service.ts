@@ -527,6 +527,8 @@ export const storageService = {
     options: UploadOptions & {
       concurrency?: number
       onFileProgress?: (index: number, progress: number) => void
+      /** Called once per file when it has finished, whether it worked or not. */
+      onFileDone?: (index: number, result: UploadResult) => void
       onAggregateProgress?: (progress: number) => void
       /** Original file names, parallel to `fileUris`. Falls back to the URI basename. */
       fileNames?: (string | undefined)[]
@@ -537,6 +539,7 @@ export const storageService = {
     const {
       concurrency = 3,
       onFileProgress,
+      onFileDone,
       onAggregateProgress,
       bucket,
       fileNames,
@@ -594,6 +597,11 @@ export const storageService = {
             success: false,
             error: err instanceof Error ? err.message : String(err),
           }
+        }
+        try {
+          onFileDone?.(i, results[i])
+        } catch {
+          /* a UI callback must not fail an upload */
         }
       }
     }
