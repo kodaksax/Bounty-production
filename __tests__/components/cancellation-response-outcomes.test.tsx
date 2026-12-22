@@ -49,11 +49,6 @@ jest.mock('lib/services/bounty-payments-service', () => ({
 jest.mock('lib/services/analytics-service', () => ({ analyticsService: { trackEvent: jest.fn() } }));
 const mockShowToast = jest.fn();
 jest.mock('../../lib/toast', () => ({ showToast: (...a: unknown[]) => mockShowToast(...a) }));
-jest.mock('lucide-react-native', () => {
-  const Icon = () => null;
-  return { ArrowLeft: Icon, AlertCircle: Icon, CheckCircle: Icon, XCircle: Icon, HelpCircle: Icon, Phone: Icon, Mail: Icon, Flag: Icon, RotateCcw: Icon };
-});
-
 import CancellationResponseScreen from '../../app/bounty/[id]/cancellation-response';
 
 const ALL = { includeHiddenElements: true } as const;
