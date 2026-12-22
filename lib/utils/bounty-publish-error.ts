@@ -23,6 +23,12 @@ export const POSTING_RULE_MESSAGES = {
 } as const;
 
 /**
+ * bountyService.createBounty's rolling 24-hour cap. Without this it reads as
+ * a generic rate limit ("wait a minute"), and posters retry for up to a day.
+ */
+const DAILY_LIMIT_PATTERN = /Rate limit exceeded: You can only create (\d+) bounties per day/;
+
+/**
  * What a poster sees when publishing a bounty fails.
  *
  * Deliberately an allowlist rather than getUserFriendlyError's best-effort
@@ -44,12 +50,21 @@ export function getBountyPublishError(error: unknown): UserFriendlyError {
   if (TITLE_MESSAGES.includes(message)) {
     return { type: 'validation', title: 'Check Your Title', message, retryable: true };
   }
-  // Retrying can't help with either posting rule, so no "Try Again".
+  // Retrying can't help with any of these limits or rules, so no "Try Again".
   if (message.includes(POSTING_RULE_MESSAGES.newAccountOpenLimit)) {
     return {
       type: 'validation',
       title: 'Daily Limit Reached',
       message: POSTING_RULE_MESSAGES.newAccountOpenLimit,
+      retryable: false,
+    };
+  }
+  const dailyLimit = message.match(DAILY_LIMIT_PATTERN);
+  if (dailyLimit) {
+    return {
+      type: 'validation',
+      title: 'Daily Limit Reached',
+      message: `You can post up to ${dailyLimit[1]} bounties in 24 hours. You'll be able to post again within a day.`,
       retryable: false,
     };
   }
