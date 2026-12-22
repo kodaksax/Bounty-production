@@ -229,6 +229,10 @@ export function SignUpForm() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [emailSuggestion, setEmailSuggestion] = useState<string | null>(null);
+  // Create Account was pressed with a likely typo: ask before continuing.
+  const [emailTypoPrompt, setEmailTypoPrompt] = useState(false);
+  // The address the person chose to keep after being asked, so they're asked once.
+  const keptEmailRef = useRef<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const {
@@ -383,6 +387,17 @@ export function SignUpForm() {
     setFieldErrors({});
 
     if (!validateForm()) return;
+
+    // A likely typo in the email gets one direct question before the account
+    // exists (#1272). Sign-up confirms the address at once, so a mistyped one
+    // is where receipts and payout emails would go, and support can't reach
+    // the person. The hint under the field is easy to miss; this isn't.
+    const typoSuggestion = suggestEmailCorrection(email);
+    if (typoSuggestion && keptEmailRef.current !== email.trim().toLowerCase()) {
+      setEmailSuggestion(typoSuggestion);
+      setEmailTypoPrompt(true);
+      return;
+    }
     if (!isSupabaseConfigured) {
       setAuthError('Authentication service is not configured. Please contact support.');
       return;
@@ -937,6 +952,7 @@ export function SignUpForm() {
                   setFieldErrors(prev => ({ ...prev, email: '' }));
                 }
                 setEmailSuggestion(suggestEmailCorrection(text));
+                setEmailTypoPrompt(false);
               }}
               placeholder="you@example.com"
               keyboardType="email-address"
@@ -951,7 +967,42 @@ export function SignUpForm() {
             />
           </View>
           {fieldErrors.email ? <ValidationMessage message={fieldErrors.email} /> : null}
-          {emailSuggestion ? (
+          {emailSuggestion && emailTypoPrompt ? (
+            <View style={styles.typoPrompt} accessibilityLiveRegion="polite" testID="email-typo-prompt">
+              <Text style={styles.typoPromptText}>
+                Did you mean <Text style={styles.typoPromptStrong}>{emailSuggestion}</Text>? We send
+                receipts and payout emails to this address.
+              </Text>
+              <View style={styles.typoPromptActions}>
+                <TouchableOpacity
+                  onPress={() => {
+                    setEmail(emailSuggestion);
+                    setEmailSuggestion(null);
+                    setEmailTypoPrompt(false);
+                    setFieldErrors(prev => ({ ...prev, email: '' }));
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Use ${emailSuggestion}`}
+                  hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
+                >
+                  <Text style={styles.typoPromptAction}>Use {emailSuggestion.split('@')[1]}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={() => {
+                    keptEmailRef.current = email.trim().toLowerCase();
+                    setEmailSuggestion(null);
+                    setEmailTypoPrompt(false);
+                    void handleSubmit();
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Keep ${email.trim()} and create the account`}
+                  hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
+                >
+                  <Text style={styles.typoPromptAction}>Keep {email.trim().split('@')[1]}</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          ) : emailSuggestion ? (
             <TouchableOpacity
               onPress={() => {
                 setEmail(emailSuggestion);
@@ -1379,6 +1430,34 @@ function makeLayout(
       },
       helperWarningStrong: {
         fontWeight: '600',
+        textDecorationLine: 'underline',
+      },
+      // The one-time "did you mean" question asked on Create Account (#1272).
+      // warningText on warningTint, which meets 4.5:1 in both themes.
+      typoPrompt: {
+        marginTop: v(8),
+        paddingVertical: v(10),
+        paddingHorizontal: f(12),
+        borderRadius: f(12),
+        backgroundColor: theme.warningTint,
+      },
+      typoPromptText: {
+        fontSize: t(14),
+        lineHeight: t(19),
+        color: theme.warningText,
+      },
+      typoPromptStrong: {
+        fontWeight: '700',
+      },
+      typoPromptActions: {
+        flexDirection: 'row',
+        columnGap: f(20),
+        marginTop: v(8),
+      },
+      typoPromptAction: {
+        fontSize: t(14),
+        fontWeight: '700',
+        color: theme.warningText,
         textDecorationLine: 'underline',
       },
       // One hint line, always occupying the same room whether filled or empty.
