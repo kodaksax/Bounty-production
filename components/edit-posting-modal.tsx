@@ -18,6 +18,11 @@ import { useAppThemeContext } from "../lib/themes/AppThemeContext";
 import type { AppTheme } from "../lib/themes/types";
 import { trustSafetyStrings } from "../lib/strings/trust-safety";
 import { validateContactInfo } from "../lib/utils/bounty-validation";
+import {
+  formatAmountForInput,
+  parseAmountInput,
+  sanitizeAmountInput,
+} from "../lib/utils/bounty-amount-input";
 import { detectOffPlatformRisk } from "../lib/utils/off-platform-risk";
 import { TrustSafetyNotice } from "./ui/trust-safety-notice";
 import { BountyRequirementsEditor } from './bounty-requirements-editor';
@@ -61,6 +66,10 @@ export function EditPostingModal({
     location: initialLocation,
   };
   const [formData, setFormData] = useState(saved);
+  // Text of the amount field, kept separately from the numeric amount so the
+  // poster can type a decimal point and cents ("12.50", "0.50") — rendering
+  // the number straight back dropped the point on the next keystroke.
+  const [amountText, setAmountText] = useState(() => formatAmountForInput(saved.amount));
   // What each field held when the poster last saw it untouched. Only fields
   // that differ from this are theirs to save.
   const [baseline, setBaseline] = useState(saved);
@@ -83,6 +92,7 @@ export function EditPostingModal({
     if (opening) {
       setFormData(saved);
       setBaseline(saved);
+      setAmountText(formatAmountForInput(saved.amount));
       setError(null);
       setRequirementsChanged(false);
     } else {
@@ -108,6 +118,14 @@ export function EditPostingModal({
     bounty.category,
     JSON.stringify(bounty.requirements_payload ?? null),
   ]);
+  // Follow the amount when it changes from outside the field (the modal
+  // opening for another bounty, or the untouched field following a change).
+  // Typing "12." or "12.50" echoes the same number back, so the text lives on.
+  React.useEffect(() => {
+    setAmountText((prev) =>
+      parseAmountInput(prev) === formData.amount ? prev : formatAmountForInput(formData.amount)
+    );
+  }, [formData.amount]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -181,6 +199,7 @@ export function EditPostingModal({
       // Reset form data to original values
       setFormData(saved);
       setBaseline(saved);
+      setAmountText(formatAmountForInput(saved.amount));
       setError(null);
       onClose();
     }
@@ -297,12 +316,16 @@ export function EditPostingModal({
                     style={styles.input}
                     placeholder="0"
                     placeholderTextColor={theme.textDisabled}
-                    value={formData.amount === 0 ? "" : String(formData.amount)}
+                    value={amountText}
                     onChangeText={(text) => {
-                      const num = parseFloat(text) || 0;
-                      setFormData({ ...formData, amount: num });
+                      // Cents are allowed (12.50, 0.50): keep the decimal point
+                      // and at most two digits after it; letters, negatives and
+                      // a second decimal point are dropped.
+                      const sanitized = sanitizeAmountInput(text);
+                      setAmountText(sanitized);
+                      setFormData({ ...formData, amount: parseAmountInput(sanitized) });
                     }}
-                    keyboardType="numeric"
+                    keyboardType="decimal-pad"
                     editable={!isSubmitting}
                   />
                 </View>
