@@ -932,11 +932,14 @@ function describePosterStage(input) {
           stageKey: "posted",
           step: JOB_STEP.posted,
           stage: stepLine(JOB_STEP.posted),
-          now: "Your job is live.",
-          means: "People nearby can see it now. When someone offers to help, we'll send you a notification and show them here.",
+          now: "Your bounty is live.",
+          // "Let you know", not "send you a notification": the in-app notice,
+          // badge and banner always come; a push only if the phone allows it.
+          means: "You're all set for now. Hunters can see it and apply. When someone does, we'll let you know and show them here.",
           money: money2,
-          after: "You choose one person to help.",
-          primary: action("done", "Done", "primary"),
+          after: "You look at who applied and choose one person to hire.",
+          // Straight from posting, the button names the place the bounty lives.
+          primary: input.justPosted ? action("done", "Go to My Jobs", "primary") : action("done", "Done", "quiet"),
           show: { ...NO_BLOCKS, checkPaymentAgain: checkAgain }
         };
       }
@@ -949,10 +952,10 @@ function describePosterStage(input) {
         stageKey: "posted",
         step: JOB_STEP.posted,
         stage: stepLine(JOB_STEP.posted),
-        now: "No one has offered yet.",
-        means: `It's been ${days} days. A clear photo and a few details can help people decide.`,
+        now: "No one has applied yet.",
+        means: `Your bounty is still live after ${days} days. A clear photo and a few details can help people decide.`,
         money: money2,
-        after: "We'll tell you as soon as someone offers.",
+        after: "We'll let you know as soon as someone applies.",
         primary: action("add_details", "Add a photo or details", "primary"),
         secondary: [action("keep_waiting", "Keep waiting", "text")],
         show: { ...NO_BLOCKS, checkPaymentAgain: checkAgain }
@@ -1615,7 +1618,9 @@ var CARD_ACTIONS = /* @__PURE__ */ new Set([
 function cardCta(stage, workspace, thread, over) {
   if (OVER.has(stage.stageKey)) return { label: over.label, target: workspace };
   const next = stage.nextAction;
-  if (!next || !CARD_ACTIONS.has(next.key)) return { label: "Open the job", target: workspace };
+  if (!next || !CARD_ACTIONS.has(next.key)) {
+    return { label: stage.stageKey === "posted" ? "Manage bounty" : "Open the job", target: workspace };
+  }
   return { label: next.label, target: next.key === "message" ? thread : workspace };
 }
 function cardDetail(stage) {

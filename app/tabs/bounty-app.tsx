@@ -594,6 +594,10 @@ function BountyAppInner() {
   // link's "Who offered" sheet (and its application_viewed analytics) while
   // the tab is preloaded beside Wallet.
   const inboxIsActive = activeScreen === 'messages'
+  // Set when a new bounty's page is about to cover My Jobs (showInMyJobs
+  // below); cleared once the shell is the screen in front again.
+  const [inboxCovered, setInboxCovered] = useState(false)
+  useFocusEffect(useCallback(() => setInboxCovered(false), []))
   const inboxPage = useMemo(
     () => (
       <ReplayMask>
@@ -605,10 +609,11 @@ function BountyAppInner() {
           setActiveScreen={setActiveScreen}
           onBountyAccepted={refreshFeed} // Refresh feed when a bounty is accepted
           isActive={inboxIsActive}
+          isCovered={inboxCovered}
         />
       </ReplayMask>
     ),
-    [inboxInitialTab, pendingLinkBountyId, backToFeed, setActiveScreen, refreshFeed, inboxIsActive]
+    [inboxInitialTab, pendingLinkBountyId, backToFeed, setActiveScreen, refreshFeed, inboxIsActive, inboxCovered]
   )
   // The Post tab is preloaded like every other neighbour, so it slides in
   // fully rendered instead of mounting the whole composer after the slide.
@@ -653,19 +658,27 @@ function BountyAppInner() {
       setComposerEntryKind('tab_visit')
     }
   }, [activeScreen, barScreen])
+  // A bounty was just posted: My Jobs, on that bounty, goes under its page.
+  const showInMyJobs = useCallback((bountyId: string) => {
+    setPendingInitialTab('myPostings')
+    setPendingLinkBountyId(bountyId)
+    setInboxCovered(true)
+    setActiveScreen('messages')
+  }, [setActiveScreen])
   const postPage = useMemo(
     () => (
       <NeedHelpScreen
         activeScreen="postings"
         setActiveScreen={setActiveScreen}
         onBountyPosted={refreshFeed} // Refresh feed when a new bounty is posted
+        onShowInMyJobs={showInMyJobs}
         setShowBottomNav={setShowBottomNav}
         isActive={postIsActive}
         entryPoint={composerEntryPoint}
         entryKind={composerEntryKind}
       />
     ),
-    [setActiveScreen, refreshFeed, postIsActive, composerEntryPoint, composerEntryKind]
+    [setActiveScreen, refreshFeed, showInMyJobs, postIsActive, composerEntryPoint, composerEntryKind]
   )
   const pageFor = (key: string): React.ReactNode => {
     switch (key) {

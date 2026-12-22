@@ -13,7 +13,7 @@
  */
 import { render } from '@testing-library/react-native';
 import React from 'react';
-import { JARGON } from '../helpers/jargon';
+import { JARGON, JARGON_BEFORE_HIRE } from '../helpers/jargon';
 import { lightTheme } from '../../lib/themes/lightTheme';
 import { buildBountyThreadEvents } from '../../lib/utils/bounty-thread-events';
 
@@ -181,12 +181,16 @@ function everythingSaid(tree: any): string[] {
   return out.map((t) => t.trim()).filter(Boolean);
 }
 
+/** The poster's own words for a bounty nobody has been hired for; the rule for every other stage. */
+const jargonFor = (role: 'poster' | 'hunter', sc: Scenario) =>
+  role === 'poster' && !sc.bounty ? JARGON_BEFORE_HIRE : JARGON;
+
 describe.each(['poster', 'hunter'] as const)('job chat, %s side', (role) => {
   it.each(SCENARIOS.map((sc) => [sc.name, sc] as const))('%s: plain words, real names', (_name, sc) => {
     setUp(role, sc, role === 'poster' ? 'ana_helps' : 'lee_posts');
     const said = everythingSaid(render(<BountyThreadRoute />).toJSON());
     expect(said.length).toBeGreaterThan(3);
-    const jargon = said.filter((t) => JARGON.test(t));
+    const jargon = said.filter((t) => jargonFor(role, sc).test(t));
     expect(jargon).toEqual([]);
     expect(said.filter((t) => UNRESOLVED.test(t))).toEqual([]);
   });
@@ -196,7 +200,7 @@ describe.each(['poster', 'hunter'] as const)('job chat, %s side', (role) => {
     (_name, sc) => {
       setUp(role, sc, null);
       const said = everythingSaid(render(<BountyThreadRoute />).toJSON());
-      expect(said.filter((t) => JARGON.test(t))).toEqual([]);
+      expect(said.filter((t) => jargonFor(role, sc).test(t))).toEqual([]);
       expect(said.filter((t) => UNRESOLVED.test(t))).toEqual([]);
       expect(said.join(' ')).toMatch(role === 'poster' ? /your helper/i : /the poster/i);
     }

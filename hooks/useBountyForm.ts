@@ -43,7 +43,7 @@ const AMOUNT_PRESETS = [5, 10, 25, 50, 100]
 /** Shown when a posted bounty's money could be held, or not, and we can't tell. */
 const UNCONFIRMED_TITLE = "We couldn't confirm this bounty"
 const UNCONFIRMED_MESSAGE =
-  "It may already be posted with its money held. Check My Postings and your wallet before posting it again."
+  "It may already be posted with its money held. Check My Jobs and your wallet before posting it again."
 
 /**
  * Whether the server holds money for this bounty. 'unknown' when it can't be

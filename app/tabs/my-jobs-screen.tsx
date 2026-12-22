@@ -81,6 +81,11 @@ export interface MyJobsScreenProps {
    * "Who offered" waits until the tab is actually showing.
    */
   isActive?: boolean
+  /**
+   * True while a page opened from the Post tab still covers this one: the tab
+   * gets ready underneath, but nobody has seen it, so no view is reported.
+   */
+  isCovered?: boolean
 }
 
 /** iOS drops a modal presented while another is still sliding away. */
@@ -92,7 +97,7 @@ const CONTENT_GAP = 10
 // Left open under the page so the card doesn't stretch to fill the whole screen.
 const CARD_FIT_SLACK = 0
 
-export function MyJobsScreen({ initialTab, linkBountyId, setActiveScreen, isActive = true }: MyJobsScreenProps) {
+export function MyJobsScreen({ initialTab, linkBountyId, setActiveScreen, isActive = true, isCovered = false }: MyJobsScreenProps) {
   const rawUserId = useValidUserId()
   const userId = rawUserId ?? undefined
   const router = useRouter()
@@ -107,7 +112,7 @@ export function MyJobsScreen({ initialTab, linkBountyId, setActiveScreen, isActi
   const [sheet, setSheet] = useState<OpenSheet>(null)
 
   const data = useMyJobsData(userId)
-  const { jobs, offers, applicantsByBounty, loading, refreshing, error, setError, refresh } = data
+  const { jobs, offers, applicantsByBounty, loading, refreshing, error, setError, refresh, reloadPosted } = data
   const manage = useJobManagement({ ...data, userId })
   // `pick` is the user's own switcher choice, remembered across launches.
   // `linkPick` is where a link sent them: shown for this visit only, so a
@@ -197,7 +202,7 @@ export function MyJobsScreen({ initialTab, linkBountyId, setActiveScreen, isActi
   // featured_job_viewed: once per job each time the tab is showing.
   const viewedKeysRef = useRef<Set<string>>(new Set())
   useEffect(() => {
-    if (!isActive) {
+    if (!isActive || isCovered) {
       viewedKeysRef.current = new Set()
       return
     }
@@ -205,7 +210,7 @@ export function MyJobsScreen({ initialTab, linkBountyId, setActiveScreen, isActi
     if (viewedKeysRef.current.has(featured.job.key)) return
     viewedKeysRef.current.add(featured.job.key)
     trackFeaturedJobViewed(featured.job, featured.reason)
-  }, [featured, isActive, loading])
+  }, [featured, isActive, isCovered, loading])
 
   const openSwitcher = React.useCallback(() => {
     if (others.length > 0) {
@@ -266,15 +271,27 @@ export function MyJobsScreen({ initialTab, linkBountyId, setActiveScreen, isActi
 
   // ── Links that ask for a side (notifications, "Review hunters", /manage) ──
   const appliedLinkRef = useRef<string | undefined>(undefined)
+  // The tab may have loaded before the job a link names existed (it was just
+  // posted, or someone just applied to it). It is read again once before
+  // settling for another job; `reread` says that read has finished.
+  const rereadLinkRef = useRef<string | undefined>(undefined)
+  const [reread, setReread] = useState<string | undefined>(undefined)
   useEffect(() => {
     const linkKey = `${initialTab ?? ''}|${linkBountyId ?? ''}`
     if (!initialTab || appliedLinkRef.current === linkKey || loading || !isActive) return
     const side = inboxSegmentForLink(initialTab)
     if (!side) return
-    appliedLinkRef.current = linkKey
     const jobSide = side === 'myPostings' ? 'posted' : 'doing'
     // The job the link names, when it names one and it is still on the tab.
     const named = linkBountyId ? jobs.find((j) => j.side === jobSide && j.bountyId === String(linkBountyId)) ?? null : null
+    if (linkBountyId && !named && jobSide === 'posted' && reread !== linkKey) {
+      if (rereadLinkRef.current !== linkKey) {
+        rereadLinkRef.current = linkKey
+        void reloadPosted().finally(() => setReread(linkKey))
+      }
+      return
+    }
+    appliedLinkRef.current = linkKey
     if (jobSide === 'posted') {
       const target =
         named ?? jobs.find((j) => j.side === 'posted' && j.pendingOfferCount > 0) ?? bestJobOnSide(jobs, 'posted')
@@ -288,7 +305,7 @@ export function MyJobsScreen({ initialTab, linkBountyId, setActiveScreen, isActi
     const target = named ?? bestJobOnSide(jobs, 'doing')
     if (target) setLinkPick(createManualPick(jobs, target.key))
     else if (offers.length > 0) setSheet({ kind: 'offers' })
-  }, [initialTab, linkBountyId, loading, isActive, jobs, offers.length])
+  }, [initialTab, linkBountyId, loading, isActive, jobs, offers.length, reread, reloadPosted])
 
   // ── Render ──────────────────────────────────────────────────────────────
   const hasAnything = jobs.length > 0 || offers.length > 0

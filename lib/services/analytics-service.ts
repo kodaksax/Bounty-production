@@ -587,6 +587,17 @@ export type AnalyticsEvent =
   | 'job_switcher_opened'
   | 'job_switched'
   | 'workspace_primary_tapped'
+  // From posting to managing (docs/analytics/POST_TO_MANAGE_FUNNEL.md).
+  // `posted_confirmation_viewed`: "Your bounty is live." came on screen after
+  // the celebration, once per bounty. `posted_confirmation_tapped`: what they
+  // did there (`action`: manage | see_applicants | add_detail | post_another).
+  // Viewed with no tap is the abandoned handoff; there is no event for it.
+  // `job_workspace_viewed`: the poster's page for one bounty came on screen,
+  // once per stage per visit; `just_posted` separates the visit the composer
+  // opened from the poster coming back on their own.
+  | 'posted_confirmation_viewed'
+  | 'posted_confirmation_tapped'
+  | 'job_workspace_viewed'
   // The POSTER opened a pending application in the bounty thread and left
   // (`trigger`: 'leave' = back/unmount, 'background' = app backgrounded)
   // without accepting, passing or messaging. `dwell_ms` = time on it, to the

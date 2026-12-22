@@ -553,7 +553,7 @@ export function useAcceptRequest({
             console.error('Retrying messaging setup failed:', retryError)
             Alert.alert(
               'Messaging Setup Still Needs Attention',
-              'The bounty remains accepted. Please try again from My Bounties when your connection is stable.'
+              'The bounty remains accepted. Please try again from My Jobs when your connection is stable.'
             )
           }
         },
@@ -563,7 +563,7 @@ export function useAcceptRequest({
         Alert.alert(
           'Bounty Accepted - Messaging Setup Needed',
           messagingSetupError,
-          [retryMessagingAction, { text: 'Go to My Bounties', onPress: () => setActiveScreen('messages') }]
+          [retryMessagingAction, { text: 'Go to My Jobs', onPress: () => setActiveScreen('messages') }]
         )
         return
       }

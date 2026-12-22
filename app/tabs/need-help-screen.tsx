@@ -14,6 +14,12 @@ interface NeedHelpScreenProps {
   activeScreen: string
   setActiveScreen: (screen: string) => void
   onBountyPosted?: () => void // Callback when a bounty is successfully posted
+  /**
+   * Puts My Jobs, on this bounty, under the bounty's page. So "back" from the
+   * page lands where the poster will find it from now on, with that tab lit,
+   * rather than on the Home feed.
+   */
+  onShowInMyJobs?: (bountyId: string) => void
   setShowBottomNav?: (show: boolean) => void
   /**
    * Whether the Post tab is the settled, on-screen tab. The tab shell keeps
@@ -44,15 +50,15 @@ interface NeedHelpScreenProps {
  * flow owns the full screen so its progress bar sits at the top, matching the
  * design; there is deliberately no branding/wallet header here.
  */
-export function NeedHelpScreen({ activeScreen, setActiveScreen, onBountyPosted, setShowBottomNav, isActive = true, entryPoint = "need_help_tab", entryKind }: NeedHelpScreenProps) {
+export function NeedHelpScreen({ activeScreen, setActiveScreen, onBountyPosted, onShowInMyJobs, setShowBottomNav, isActive = true, entryPoint = "need_help_tab", entryKind }: NeedHelpScreenProps) {
   const insets = useSafeAreaInsets()
   const router = useRouter()
   const { theme } = useAppThemeContext()
 
   // Bumping this remounts CreateBountyFlow so leaving the tab — by tab bar,
-  // swipe, cancel or Continue — resets it to step 1 instead of dropping the
-  // poster back where they left off. The exception is a posted bounty: its
-  // confirmation screen stays until the poster taps Continue or "Post
+  // swipe, cancel or "Manage bounty" — resets it to step 1 instead of dropping
+  // the poster back where they left off. The exception is a posted bounty: its
+  // confirmation screen stays until the poster taps "Manage bounty" or "Post
   // another", so a stray tap on Home doesn't lose it. The shell used to unmount this whole
   // screen on leave; now that it stays mounted as a neighbour, the reset
   // happens here instead. The old flow instance unmounts exactly as it did
@@ -114,16 +120,14 @@ export function NeedHelpScreen({ activeScreen, setActiveScreen, onBountyPosted, 
         isActive={isActive && isFocused}
         onKeepOnLeaveChange={handleKeepOnLeaveChange}
         onRestart={restartFlow}
-        onManageBounty={(bountyId) => {
-          router.push({ pathname: '/postings/[bountyId]', params: { bountyId } } as never)
-        }}
         topInset={insets.top}
         onComplete={(bountyId) => {
           keepOnLeaveRef.current = false
-          // After creation, the job's own workspace says it's live (stage A),
-          // over a refreshed feed.
+          // After creation, the bounty's own page says it's live (stage A),
+          // over My Jobs. The feed is refreshed for when they go Home.
           setShowBottomNav?.(true)
-          setActiveScreen('bounty')
+          if (bountyId && onShowInMyJobs) onShowInMyJobs(String(bountyId))
+          else setActiveScreen('bounty')
           onBountyPosted?.()
           if (bountyId) {
             router.push({ pathname: '/postings/[bountyId]', params: { bountyId: String(bountyId), posted: '1' } } as never)
