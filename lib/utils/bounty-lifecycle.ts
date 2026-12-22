@@ -142,6 +142,11 @@ export interface BountyLifecycleInput {
     amount?: number | null;
     is_for_honor?: boolean | null;
     accepted_by?: string | null;
+    /**
+     * Why the server marked the bounty stale. 'poster_absent' means the
+     * absent-poster sweep closed it because offers went unanswered.
+     */
+    stale_reason?: string | null;
   };
   role: BountyRole;
   /**
@@ -742,6 +747,25 @@ function resolvePoster(args: {
       });
 
     case 'archived':
+      // The absent-poster sweep archives a bounty whose offers went unanswered
+      // and tells only the hunters. The poster used to come back to a bare
+      // "Archived" with no reason, and none of the 20 such posters returned
+      // (#1196). Say what happened and how to get it done.
+      if (bounty.stale_reason === 'poster_absent') {
+        return finalize({
+          status,
+          headline: 'Closed: offers went unanswered',
+          explanation:
+            'We closed this bounty because its offers went unanswered for a while, so the hunters who offered could move on.',
+          nextStep: 'Still need it done? Post it again, and reply to offers when they come in.',
+          waitingOn: 'nobody',
+          needsAttention: false,
+          tone: 'neutral',
+          stageIndex: 0,
+          primaryAction: action('repost', 'Post it again'),
+          secondaryActions: [],
+        });
+      }
       return finalize({
         status,
         headline: 'Archived',
