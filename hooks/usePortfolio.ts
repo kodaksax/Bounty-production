@@ -3,6 +3,9 @@ import type { PortfolioItem } from '../lib/types';
 import { portfolioService } from '../lib/services/portfolio-service';
 import { migrateLegacyPortfolioItems } from '../lib/services/portfolio-legacy-migration';
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const isUuid = (value: string | undefined | null): value is string => !!value && UUID.test(value);
+
 interface UsePortfolioResult {
   items: PortfolioItem[];
   loading: boolean;
@@ -24,6 +27,15 @@ export function usePortfolio(userId: string, isOwnProfile = false): UsePortfolio
   const [error, setError] = useState<string | null>(null);
 
   const fetchItems = async () => {
+    // Until the profile resolves, callers pass a placeholder ('current-user').
+    // portfolio_items.user_id is a uuid, so asking with it is a 400 every
+    // time (#1136), and migrating under it would file items under nobody.
+    // The effect runs again when the real id arrives.
+    if (!isUuid(userId)) {
+      setItems([]);
+      setLoading(false);
+      return;
+    }
     try {
       setLoading(true);
       setError(null);

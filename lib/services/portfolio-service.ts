@@ -18,6 +18,8 @@ import { attachmentService } from './attachment-service';
 /** Maximum number of portfolio items per user -- spec caps "work samples" at 3-5. */
 export const MAX_PORTFOLIO_ITEMS = 5;
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 interface PortfolioItemRow {
   id: string;
   user_id: string;
@@ -57,6 +59,9 @@ export const portfolioService = {
    * Get portfolio items for a user, in display order.
    */
   getItems: async (userId: string): Promise<PortfolioItem[]> => {
+    // user_id is a uuid: a placeholder such as 'current-user' can only come
+    // back as a 400 (#1136), so don't send it.
+    if (!UUID.test(userId ?? '')) return [];
     const { data, error } = await supabase
       .from('portfolio_items')
       .select('*')
