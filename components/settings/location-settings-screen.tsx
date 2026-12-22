@@ -30,6 +30,7 @@ import { reportError } from '../../lib/services/monitoring';
 import { showToast } from '../../lib/toast';
 import { ErrorState } from '../ui/error-state';
 import { KeyboardAwareScrollView } from '../ui/keyboard-avoiding';
+import { InlineLoader } from '../ui/loading';
 
 const RADIUS_PRESETS: Array<{ label: string; value: number | null }> = [
   { label: '1 mi', value: 1 },
@@ -306,7 +307,7 @@ export function LocationSettingsScreen({ onBack }: LocationSettingsScreenProps) 
         <SettingsSection title="Work Radius">
           <View style={s.permissionBlock}>
             {areasLoading ? (
-              <ActivityIndicator color={theme.primary} />
+              <InlineLoader />
             ) : areasError ? (
               <ErrorState
                 error={areasError}
@@ -479,7 +480,7 @@ export function LocationSettingsScreen({ onBack }: LocationSettingsScreenProps) 
 
           {addressesLoading ? (
             <View style={s.addressesLoading}>
-              <ActivityIndicator size="large" color={theme.primary} />
+              <InlineLoader label="Loading your places…" />
             </View>
           ) : addresses.length === 0 ? (
             <View style={s.emptyState}>

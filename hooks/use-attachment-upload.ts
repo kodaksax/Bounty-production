@@ -44,7 +44,14 @@ export interface AttachmentUploadOptions {
 export interface AttachmentUploadState {
   isUploading: boolean
   isPicking: boolean
+  /**
+   * Stage marks from the storage client (0.1, 0.3, 0.5…), not bytes sent. Never
+   * show it as a percentage; `filesDone` of `filesTotal` is real.
+   */
   progress: number
+  /** Files finished, of the batch being uploaded. */
+  filesDone: number
+  filesTotal: number
   error: string | null
   lastUploaded: Attachment | null
 }
@@ -78,6 +85,8 @@ export function useAttachmentUpload(options: AttachmentUploadOptions = {}) {
     isUploading: false,
     isPicking: false,
     progress: 0,
+    filesDone: 0,
+    filesTotal: 0,
     error: null,
     lastUploaded: null,
   })
@@ -148,7 +157,8 @@ export function useAttachmentUpload(options: AttachmentUploadOptions = {}) {
       if (isMounted.current) setState((s) => ({ ...s, isPicking: false }))
 
       // Upload the attachments using the batch helper for concurrency
-      if (isMounted.current) setState((s) => ({ ...s, isUploading: true, progress: 0 }))
+      const batchSize = results.length
+      if (isMounted.current) setState((s) => ({ ...s, isUploading: true, progress: 0, filesDone: 0, filesTotal: batchSize }))
 
       try {
         const fileMetas = results.map((r) => r)
@@ -173,8 +183,9 @@ export function useAttachmentUpload(options: AttachmentUploadOptions = {}) {
             fileNames: fileMetas.map((m) => m.name),
             contentTypes: fileMetas.map((m) => m.mimeType),
             concurrency: allowsMultiple ? 3 : 1,
-            onFileProgress: (index: number, p: number) => {
-              // noop per-file hook for now; could be wired up to individual UI
+            // Real counts, unlike `progress`: files that went up, of the batch.
+            onFileDone: (_index: number, res?: { success?: boolean }) => {
+              if (res?.success && isMounted.current) setState((s) => ({ ...s, filesDone: s.filesDone + 1 }))
             },
             onAggregateProgress: (agg: number) => {
               if (isMounted.current) setState((s) => ({ ...s, progress: agg }))
@@ -218,6 +229,7 @@ export function useAttachmentUpload(options: AttachmentUploadOptions = {}) {
               const att = await uploadAttachment({ uri: meta.uri, name: meta.name, mimeType: meta.mimeType, size: meta.size })
               if (att) {
                 uploadedAttachments.push(att)
+                if (isMounted.current) setState((s) => ({ ...s, filesDone: s.filesDone + 1 }))
               }
             } catch (err) {
               const errorObj = err instanceof Error ? err : new Error('Upload failed')
@@ -231,6 +243,8 @@ export function useAttachmentUpload(options: AttachmentUploadOptions = {}) {
             ...s,
             isUploading: false,
             progress: 1,
+            filesDone: 0,
+            filesTotal: 0,
             // Keep whatever error the per-file path already recorded.
             error: failures[0]?.message ?? s.error,
           }))
@@ -248,7 +262,7 @@ export function useAttachmentUpload(options: AttachmentUploadOptions = {}) {
         return uploadedAttachments.length > 0 ? uploadedAttachments : null
       } catch (err) {
         const errorObj = err instanceof Error ? err : new Error('Batch upload failed')
-        if (isMounted.current) setState((s) => ({ ...s, isUploading: false, progress: 0, error: errorObj.message }))
+        if (isMounted.current) setState((s) => ({ ...s, isUploading: false, progress: 0, filesDone: 0, filesTotal: 0, error: errorObj.message }))
         onError?.(errorObj)
         Alert.alert('Upload Failed', `${errorObj.message}\n\nPlease check your connection and try again.`)
         return null
@@ -363,6 +377,8 @@ export function useAttachmentUpload(options: AttachmentUploadOptions = {}) {
       isUploading: false,
       isPicking: false,
       progress: 0,
+      filesDone: 0,
+      filesTotal: 0,
       error: null,
       lastUploaded: null,
     })

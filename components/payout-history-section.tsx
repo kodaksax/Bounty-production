@@ -19,6 +19,7 @@ import {
 import { useAppThemeContext } from '../lib/themes/AppThemeContext';
 import type { AppTheme } from '../lib/themes/types';
 import { formatCurrencyCents } from '../lib/utils';
+import { Skeleton } from './ui/skeleton';
 
 export interface PayoutHistorySectionProps {
   enabled?: boolean;
@@ -70,7 +71,7 @@ export function PayoutHistorySection({ enabled = true, limit = 25 }: PayoutHisto
       <View style={s.section}>
         <Text style={s.sectionTitle}>Withdrawals</Text>
         {[0, 1, 2].map(i => (
-          <View key={i} style={s.skeletonRow} />
+          <Skeleton key={i} style={s.skeletonRow} />
         ))}
       </View>
     );
@@ -246,7 +247,6 @@ function makeStyles(t: AppTheme) {
     skeletonRow: {
       height: 48,
       borderRadius: 8,
-      backgroundColor: t.border,
       marginBottom: 6,
     },
   });

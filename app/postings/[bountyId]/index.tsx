@@ -61,7 +61,7 @@ import { describeRewardSaved } from '../../../lib/utils/reward-change';
 import { CallButton, useCallLauncher } from '../../../components/calls';
 import { PushTransition } from '../../../components/ui/slide-in-screen';
 import { PosterReviewModal } from '../../../components/poster-review-modal';
-import { ScreenLoader } from '../../../components/ui/screen-loader';
+import { JobWorkspaceSkeleton } from '../../../components/ui/skeleton-loaders';
 import { useAuthContext } from '../../../hooks/use-auth-context';
 import { repostBounty } from '../../../components/poster/repost-bounty';
 import { useApplicationDecisionVisit } from '../../../hooks/useApplicationDecisionVisit';
@@ -912,9 +912,13 @@ export default function BountyDashboard() {
   });
 
   // ── States ────────────────────────────────────────────────────────────────
+  // One shape for every wait here, so going from one to the next is invisible.
+  const loadingPage = (
+    <JobWorkspaceSkeleton topBar={<WorkspaceTopBar onBack={goBack} />} label="Loading your job" />
+  );
   const renderScreen = () => {
   if (isAuthLoading || (isLoading && !bounty)) {
-    return <ScreenLoader label="Loading your job…" />;
+    return loadingPage;
   }
 
   if (notFound) {
@@ -947,13 +951,13 @@ export default function BountyDashboard() {
 
   // Redirect in flight for a non-poster — don't paint a poster's workspace.
   if (role !== 'poster' || !state || !view) {
-    return <ScreenLoader label="Opening your job…" />;
+    return loadingPage;
   }
 
   // Still waiting on a read the stage depends on: the same loader, and
   // nothing that offers an action.
   if (!showStage) {
-    return <ScreenLoader label="Loading your job…" />;
+    return loadingPage;
   }
 
   const icon = getBountyCategoryIcon(bounty.category) as IconName;

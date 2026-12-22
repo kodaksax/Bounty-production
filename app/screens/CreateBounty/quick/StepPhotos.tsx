@@ -65,7 +65,7 @@ export function StepPhotos({
   const attachmentsRef = useRef(attachments);
   attachmentsRef.current = attachments;
 
-  const { isUploading, isPicking, progress, pickAttachment, error: uploadError, clearError } =
+  const { isUploading, isPicking, filesDone, filesTotal, pickAttachment, error: uploadError, clearError } =
     useAttachmentUpload({
       bucket: 'bounty-attachments',
       folder: 'bounties',
@@ -154,7 +154,7 @@ export function StepPhotos({
         {isUploading ? (
           <>
             <ActivityIndicator size="large" color={theme.primary} />
-            <Text style={styles.dropZoneLabel}>Uploading… {Math.round(progress * 100)}%</Text>
+            <Text style={styles.dropZoneLabel}>{filesTotal > 1 ? `Uploading… ${filesDone} of ${filesTotal} done` : 'Uploading…'}</Text>
           </>
         ) : isPicking ? (
           <>

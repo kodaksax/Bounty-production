@@ -11,6 +11,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { DisputeFrozenBanner } from '../../../../components/ui/dispute-frozen-banner';
 import { ErrorState } from '../../../../components/ui/error-state';
+import { WorkspaceTopBar } from '../../../../components/poster/workspace-header';
 import { HunterDashboardSkeleton } from '../../../../components/ui/skeleton-loaders';
 import { WorkflowDisputeModal } from '../../../../components/workflow-dispute-modal';
 import { useAttachmentUpload } from '../../../../hooks/use-attachment-upload';
@@ -284,9 +285,7 @@ export default function HunterReviewAndVerifyScreen() {
 
   if (isLoading) {
     return (
-      <View style={[styles.loadingContainer, { paddingTop: insets.top }]}>
-        <HunterDashboardSkeleton />
-      </View>
+      <HunterDashboardSkeleton topBar={<WorkspaceTopBar onBack={goBack} />} />
     );
   }
 
@@ -294,9 +293,7 @@ export default function HunterReviewAndVerifyScreen() {
     if (!error) {
       // On the way to the step that fits this job (see loadData).
       return (
-        <View style={[styles.loadingContainer, { paddingTop: insets.top }]}>
-          <HunterDashboardSkeleton />
-        </View>
+        <HunterDashboardSkeleton topBar={<WorkspaceTopBar onBack={goBack} />} />
       );
     }
     // A failed read says so and offers Try again; never "not found".
@@ -443,10 +440,6 @@ function makeStyles(theme: AppTheme) {
   focusField: { gap: 6 },
   focusLabel: { color: theme.poster.ink2, fontSize: 15, fontWeight: '700' },
   container: {
-    flex: 1,
-    backgroundColor: theme.background,
-  },
-  loadingContainer: {
     flex: 1,
     backgroundColor: theme.background,
   },

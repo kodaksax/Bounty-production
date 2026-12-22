@@ -434,7 +434,7 @@ export default function EditProfileScreen() {
                 <>
                   <ActivityIndicator size="large" color={theme.textSecondary} />
                   <Text style={styles.bannerHelpText}>
-                    Uploading... {Math.round(bannerUpload.progress * 100)}%
+                    Uploading…
                   </Text>
                 </>
               ) : (

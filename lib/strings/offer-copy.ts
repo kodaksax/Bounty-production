@@ -15,6 +15,8 @@ export const OFFER_COPY = {
   postedAJob: 'posted a job',
   /** Job detail's button (was "Apply for Bounty" / "Application Submitted"). */
   offer: 'Offer to do this job',
+  /** The button while the offer is on its way. */
+  sending: 'Sending offer…',
   offerSent: 'Offer sent',
   messagePlaceholder: 'Add a short message to the poster (optional)…',
 

@@ -509,4 +509,33 @@ describe('bountyService', () => {
     expect(wsAdapter.send).not.toHaveBeenCalled();
     spyUpdate2.mockRestore();
   });
+
+  describe('getAll: archived rows', () => {
+    /** A chainable query that records every filter and resolves to no rows. */
+    function recordingQuery() {
+      const calls: Array<[string, unknown[]]> = [];
+      const q: any = new Proxy({}, {
+        get: (_t, name: string) => {
+          if (name === 'then') return (resolve: (v: unknown) => void) => resolve({ data: [], error: null });
+          return (...args: unknown[]) => { calls.push([name, args]); return q; };
+        },
+      });
+      return { q, calls };
+    }
+
+    it('asking for status "archived" does not also ask for "not archived"', async () => {
+      const { q, calls } = recordingQuery();
+      supabase.from.mockReturnValue(q);
+      await bountyService.getAll({ status: 'archived', userId: 'u1' });
+      expect(calls).toContainEqual(['eq', ['status', 'archived']]);
+      expect(calls.find(([n, a]) => n === 'neq' && a[0] === 'status')).toBeUndefined();
+    });
+
+    it('still hides archived rows from an ordinary read', async () => {
+      const { q, calls } = recordingQuery();
+      supabase.from.mockReturnValue(q);
+      await bountyService.getAll({ status: 'completed', userId: 'u1' });
+      expect(calls).toContainEqual(['neq', ['status', 'archived']]);
+    });
+  });
 });

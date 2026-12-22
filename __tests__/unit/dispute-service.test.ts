@@ -1895,4 +1895,25 @@ describe('DisputeService', () => {
       expect(disputes[1].id).toBe('d2');
     });
   });
+
+  describe('getDisputeById with throwOnError', () => {
+    const readReturns = (result: unknown) =>
+      mockFrom.mockReturnValue({
+        select: jest.fn().mockReturnValue({
+          eq: jest.fn().mockReturnValue({ single: jest.fn().mockResolvedValue(result) }),
+        }),
+      });
+
+    it('still resolves null for a row that does not exist', async () => {
+      readReturns({ data: null, error: { code: 'PGRST116', message: 'no rows' } });
+      await expect(disputeService.getDisputeById('gone', { throwOnError: true })).resolves.toBeNull();
+    });
+
+    it('rejects when the read itself failed, so it is not reported as missing', async () => {
+      readReturns({ data: null, error: { code: '57014', message: 'timeout' } });
+      await expect(disputeService.getDisputeById('d1', { throwOnError: true })).rejects.toMatchObject({
+        code: '57014',
+      });
+    });
+  });
 });

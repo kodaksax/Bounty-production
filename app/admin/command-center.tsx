@@ -191,7 +191,7 @@ export default function CommandCenterScreen() {
         }
       >
         {isLoading && !overview ? (
-          <AdminLoading label="Reading the event ledger…" />
+          <AdminLoading shape="dashboard" label="Reading the event ledger…" />
         ) : overview ? (
           <>
             <MoneyIntegrityBand

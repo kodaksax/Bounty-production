@@ -1,5 +1,7 @@
 # Loading & Empty States - Visual Guide
 
+> Superseded. The current standard is "Loading" in [MOTION_SYSTEM.md](../MOTION_SYSTEM.md); component names below may no longer exist.
+
 ## 🎨 Emerald Theme Palette
 
 ```

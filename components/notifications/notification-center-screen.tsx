@@ -10,13 +10,15 @@ import { capture as posthogCapture } from 'lib/posthog';
 import { notificationService } from 'lib/services/notification-service';
 import { offlineQueueService } from 'lib/services/offline-queue-service';
 import { getNotificationBountyId, resolveNotificationDeepLink, supportsActionSheet } from 'lib/services/notification-deep-links';
+import { normalizeReadError } from '../../lib/utils/read-error';
+import { ErrorState } from '../ui/error-state';
+import { NotificationsListSkeleton } from '../ui/skeleton-loaders';
 import { useAppThemeContext } from 'lib/themes/AppThemeContext';
 import type { AppTheme } from 'lib/themes/types';
 import type { Notification, NotificationCategory } from 'lib/types';
 import { useAuth } from 'providers/auth-provider';
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
   FlatList,
   ScrollView,
   StyleSheet,
@@ -69,7 +71,7 @@ export function NotificationCenterScreen() {
   const { session } = useAuth();
   const currentUserId = session?.user?.id ?? null;
 
-  const { notifications, unreadCount, loading, fetchNotifications, markAllAsRead } = useNotifications();
+  const { notifications, unreadCount, loading, loadError, fetchNotifications, markAllAsRead } = useNotifications();
   const hasUnread = unreadCount > 0;
 
   const [filter, setFilter] = useState<FilterKey>('all');
@@ -238,8 +240,14 @@ export function NotificationCenterScreen() {
       </View>
 
       {loading && notifications.length === 0 ? (
+        <NotificationsListSkeleton />
+      ) : loadError && notifications.length === 0 ? (
         <View style={s.centerFill}>
-          <ActivityIndicator size="large" color={theme.primary} />
+          <ErrorState
+            error={normalizeReadError(loadError, { operation: 'notifications.load' })}
+            title="We couldn't load your notifications"
+            onRetry={() => void fetchNotifications()}
+          />
         </View>
       ) : visibleNotifications.length === 0 ? (
         <View style={s.centerFill}>

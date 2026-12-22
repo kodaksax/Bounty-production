@@ -26,6 +26,7 @@ import { reportService } from '../../lib/services/report-service';
 import type { EnhancedReport, ReportStats } from '../../lib/types-admin';
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext';
 import { withAlpha } from '../../lib/utils';
+import { AdminLoading } from '../../components/admin/AdminUI';
 
 type FilterStatus = 'all' | 'pending' | 'reviewed' | 'resolved' | 'dismissed';
 type SortOption = 'newest' | 'oldest' | 'priority';
@@ -788,13 +789,14 @@ export default function AdminReportsScreen() {
         ]}
         refreshControl={
           <RefreshControl
-            refreshing={isLoading}
+            refreshing={isLoading && filteredReports.length > 0}
             onRefresh={fetchReports}
             tintColor={theme.success}
             colors={[theme.success]}
           />
         }
-        ListEmptyComponent={<EmptyState />}
+        // "Nothing here" only once the server has said so.
+        ListEmptyComponent={isLoading ? <AdminLoading shape="list" /> : <EmptyState />}
         showsVerticalScrollIndicator={false}
         initialNumToRender={10}
         maxToRenderPerBatch={10}

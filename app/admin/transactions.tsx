@@ -141,7 +141,7 @@ export default function AdminTransactionsScreen() {
           onRetry={refetch}
         />
       ) : isLoading && transactions.length === 0 ? (
-        <AdminLoading label="Loading ledger…" />
+        <AdminLoading shape="list" label="Loading ledger…" />
       ) : (
         <FlatList
           data={transactions}

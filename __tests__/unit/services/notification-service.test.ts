@@ -1539,4 +1539,33 @@ describe('NotificationService', () => {
       expect(result).toBe(false);
     });
   });
+
+  describe('fetchNotifications with throwOnError', () => {
+    beforeEach(() => {
+      (supabase.auth.getSession as jest.Mock).mockResolvedValue({ data: { session: MOCK_SESSION } });
+      (supabase.from as jest.Mock).mockImplementation(() => {
+        throw new Error('Supabase unavailable');
+      });
+    });
+
+    it('rejects when the server cannot be read and nothing is saved', async () => {
+      (global as any).fetch = jest.fn().mockResolvedValue(makeErrorResponse(503));
+      AsyncStorage.getItem.mockResolvedValue(null);
+      await expect(notificationService.fetchNotifications(50, 0, { throwOnError: true })).rejects.toBeDefined();
+    });
+
+    it('rejects on a network error with nothing saved', async () => {
+      (global as any).fetch = jest.fn().mockRejectedValue(new Error('network down'));
+      AsyncStorage.getItem.mockResolvedValue(null);
+      await expect(notificationService.fetchNotifications(50, 0, { throwOnError: true })).rejects.toThrow('network down');
+    });
+
+    it('returns what is saved instead of rejecting when there is something saved', async () => {
+      (global as any).fetch = jest.fn().mockResolvedValue(makeErrorResponse(503));
+      AsyncStorage.getItem.mockResolvedValue(JSON.stringify([{ id: 'cached' }]));
+      await expect(notificationService.fetchNotifications(50, 0, { throwOnError: true })).resolves.toEqual([
+        { id: 'cached' },
+      ]);
+    });
+  });
 });

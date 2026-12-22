@@ -91,7 +91,7 @@ export default function AdminUsersScreen() {
           onRetry={refetch}
         />
       ) : isLoading && users.length === 0 ? (
-        <AdminLoading label="Loading users…" />
+        <AdminLoading shape="list" label="Loading users…" />
       ) : (
         <FlatList
           data={users}

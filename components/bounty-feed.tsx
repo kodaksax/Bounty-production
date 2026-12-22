@@ -23,7 +23,7 @@ import { EmptyState } from 'components/ui/empty-state';
 import { NearbyAlertsNote } from 'components/nearby-alerts-note';
 import { FilterChip, type FilterChipIconName } from 'components/ui/filter-chip';
 import { FilterChipSelect, type FilterChipOption } from 'components/ui/filter-chip-select';
-import { PostingsListSkeleton } from 'components/ui/skeleton-loaders';
+import { BountyFeedSkeleton } from 'components/bounty-feed-skeleton';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import {
@@ -1227,8 +1227,13 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
     return () => clearTimeout(t);
   }, [activeCategory]);
 
+  // Which category the count on screen belongs to: a refresh of the same one
+  // keeps the number up until the new one arrives, so the badge doesn't blink.
+  const countShownForRef = useRef<string | null>(null);
   const refreshActiveCount = useCallback(async () => {
-    setActiveCount(null);
+    const countFor = `${countCategory}:${includeTestBounties}`;
+    if (countShownForRef.current !== countFor) setActiveCount(null);
+    countShownForRef.current = countFor;
     const c = await bountyService.getOpenCount({ category: countCategory, includeTest: includeTestBounties });
     setActiveCount(c);
   }, [countCategory, includeTestBounties]);
@@ -1982,6 +1987,12 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
     [listHeight]
   );
 
+  // No total from the server and no rows yet: there is no number to show.
+  const countUnknown =
+    filteredBounties.length === 0 &&
+    (distanceFilter !== DISTANCE_OFF || activeCount == null) &&
+    (isLoadingBounties || !applicationsLoaded || !!loadError);
+
   const handleEndReached = useCallback(() => {
     if (!isLoadingBounties && !loadingMore && hasMore) loadBounties();
   }, [isLoadingBounties, loadingMore, hasMore, loadBounties]);
@@ -1993,7 +2004,7 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
     if (isLoadingBounties || !applicationsLoaded) {
       return (
         <View style={{ width: '100%' }}>
-          <PostingsListSkeleton count={5} />
+          <BountyFeedSkeleton format={bountyFormat} pageHeight={listHeight} />
         </View>
       );
     }
@@ -2099,6 +2110,8 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
   }, [
     isLoadingBounties,
     applicationsLoaded,
+    bountyFormat,
+    listHeight,
     loadError,
     loadBounties,
     activeCategory,
@@ -2116,11 +2129,9 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
   const ListFooterComponent = useCallback(
     () =>
       loadingMore ? (
-        <View style={{ paddingVertical: 8 }}>
-          <PostingsListSkeleton count={2} />
-        </View>
+        <BountyFeedSkeleton format={bountyFormat} pageHeight={listHeight} more />
       ) : null,
-    [loadingMore]
+    [loadingMore, bountyFormat, listHeight]
   );
 
   // Renders the feed's one and only horizontal filter carousel, from the single
@@ -2315,6 +2326,18 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
             bountyDistances={bountyDistances}
             pinnedIds={sortByHighestPay ? undefined : livePinnedIds}
             onScroll={handleGridScroll}
+            // Loading, "nothing here" and "couldn't load" used to be three
+            // identical blank boards in this layout.
+            emptyState={EmptyListComponent}
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={onRefresh}
+                progressViewOffset={insets.top}
+                tintColor={theme.primary}
+                colors={[theme.primary]}
+              />
+            }
             listHeader={
               <View>
                 {/* Banner */}
@@ -2375,7 +2398,13 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
                     ) : (
                       <Text style={s.gridBannerSubtitle}>Explore tasks near you</Text>
                     )}
-                    <View style={s.gridBannerCountBadge}>
+                    {/* Holds its place but says nothing until there is a
+                        count: "0 active" while loading was false. */}
+                    <View
+                      style={[s.gridBannerCountBadge, countUnknown && s.gridBannerCountUnknown]}
+                      accessibilityElementsHidden={countUnknown}
+                      importantForAccessibility={countUnknown ? 'no-hide-descendants' : 'auto'}
+                    >
                       {/* Stable server count of open bounties in this category
                           (independent of pagination). Falls back to the loaded
                           count when the count query hasn't resolved / failed, or
@@ -2672,6 +2701,7 @@ function makeStyles(t: AppTheme) {
       borderWidth: 1,
       borderColor: withAlpha(t.text, 0.3),
     },
+    gridBannerCountUnknown: { opacity: 0 },
     gridBannerCountText: {
       color: '#ffffff',
       fontSize: 12,

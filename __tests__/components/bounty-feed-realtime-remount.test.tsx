@@ -174,8 +174,8 @@ jest.mock('../../components/bounty-list-item', () => ({
   BountyListItem: ({ title }: any) =>
     require('react').createElement('Text', { testID: 'bounty-item' }, title),
 }));
-jest.mock('../../components/ui/skeleton-loaders', () => ({
-  PostingsListSkeleton: () => require('react').createElement('View', { testID: 'skeleton' }),
+jest.mock('../../components/bounty-feed-skeleton', () => ({
+  BountyFeedSkeleton: () => require('react').createElement('View', { testID: 'skeleton' }),
 }));
 jest.mock('../../components/ui/empty-state', () => ({
   EmptyState: ({ title }: any) =>

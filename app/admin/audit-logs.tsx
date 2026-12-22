@@ -28,6 +28,7 @@ import type { AuditLogCategory, AuditLogEntry } from '../../lib/types-admin';
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext';
 import { withAlpha } from '../../lib/utils';
 import { errorMessage, useAdminSheet } from '../../components/admin/ConfirmSheet';
+import { AdminLoading } from '../../components/admin/AdminUI';
 
 type CategoryFilter = AuditLogCategory | 'all';
 type SeverityFilter = 'all' | 'info' | 'warning' | 'critical';
@@ -749,13 +750,14 @@ export default function AuditLogsScreen() {
         ]}
         refreshControl={
           <RefreshControl
-            refreshing={isLoading}
+            refreshing={isLoading && filteredLogs.length > 0}
             onRefresh={fetchLogs}
             tintColor={theme.primary}
             colors={[theme.primary]}
           />
         }
-        ListEmptyComponent={<EmptyState />}
+        // "Nothing here" only once the server has said so.
+        ListEmptyComponent={isLoading ? <AdminLoading shape="list" /> : <EmptyState />}
         showsVerticalScrollIndicator={false}
         initialNumToRender={15}
         maxToRenderPerBatch={10}

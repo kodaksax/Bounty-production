@@ -94,7 +94,7 @@ jest.mock('../../components/ui/app-modal', () => ({
   AppModal: ({ visible, children }: { visible: boolean; children: React.ReactNode }) => (visible ? children : null),
 }));
 jest.mock('expo-image', () => ({ Image: () => null }));
-jest.mock('../../components/ui/skeleton-loaders', () => ({ PostingsListSkeleton: () => null }));
+jest.mock('../../components/ui/skeleton-loaders', () => ({ FeaturedJobSkeleton: () => null }));
 jest.mock('../../components/ui/branding-logo', () => ({ BrandingLogo: () => null }));
 jest.mock('../../components/offline-status-badge', () => ({ OfflineStatusBadge: () => null }));
 jest.mock('../../components/edit-posting-modal', () => {

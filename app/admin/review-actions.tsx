@@ -161,7 +161,7 @@ export default function AdminReviewQueueScreen() {
       />
       {error && items.length > 0 ? <AdminErrorBanner message={error} onRetry={() => load()} /> : null}
       {isLoading ? (
-        <AdminLoading label="Loading the review queue…" />
+        <AdminLoading shape="list" label="Loading the review queue…" />
       ) : items.length === 0 ? (
         <AdminEmpty
           icon="task-alt"

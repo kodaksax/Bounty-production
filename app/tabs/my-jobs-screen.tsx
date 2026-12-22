@@ -31,7 +31,7 @@ import { YourOffersSheet } from '../../components/my-jobs/your-offers-sheet'
 import { OfflineStatusBadge } from '../../components/offline-status-badge'
 import { BrandingLogo } from '../../components/ui/branding-logo'
 import { PosterButton } from '../../components/poster/poster-button'
-import { PostingsListSkeleton } from '../../components/ui/skeleton-loaders'
+import { FeaturedJobSkeleton } from '../../components/ui/skeleton-loaders'
 import { useFeaturedJobPick } from '../../hooks/useFeaturedJobPick'
 import { useJobManagement } from '../../hooks/useJobManagement'
 import { useMyJobsData } from '../../hooks/useMyJobsData'
@@ -319,7 +319,7 @@ export function MyJobsScreen({ initialTab, linkBountyId, setActiveScreen, isActi
 
   let body: React.ReactNode
   if (loading && !hasAnything) {
-    body = <PostingsListSkeleton count={2} />
+    body = <FeaturedJobSkeleton />
   } else if (error && !hasAnything) {
     body = <MyJobsErrorState onRetry={refresh} />
   } else if (!hasAnything) {

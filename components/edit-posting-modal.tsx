@@ -3,7 +3,6 @@ import type { Bounty } from "lib/services/database.types";
 import { describeBountyUpdateError } from "lib/services/bounty-update-error";
 import React, { useState, useMemo } from 'react';
 import {
-  ActivityIndicator,
   Modal,
   StyleSheet,
   Text,
@@ -24,6 +23,7 @@ import { TrustSafetyNotice } from "./ui/trust-safety-notice";
 import { BountyRequirementsEditor } from './bounty-requirements-editor';
 import { describeEditedLocation } from '../lib/services/bounty-edited-location';
 import type { BountyRequirementsInput } from '../lib/capabilities';
+import { BusyLabel } from './ui/loading'
 
 interface EditPostingModalProps {
   visible: boolean;
@@ -339,7 +339,7 @@ export function EditPostingModal({
                 disabled={isSubmitting}
               >
                 {isSubmitting ? (
-                  <ActivityIndicator color="#fff" />
+                  <BusyLabel label="Saving…" color="#fff" textStyle={styles.saveButtonText} />
                 ) : (
                   <Text style={styles.saveButtonText}>Save Changes</Text>
                 )}

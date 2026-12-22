@@ -1,10 +1,11 @@
 import { useRouter } from 'expo-router';
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { useAuthContext } from '../hooks/use-auth-context';
 import { bountyService } from 'lib/services/bounty-service';
 import type { Bounty } from 'lib/services/database.types';
 import { formatPublicLocation } from 'lib/utils/public-location';
+import { BountyRowsSkeleton } from './ui/skeleton-loaders';
 import { useAppThemeContext } from '../lib/themes/AppThemeContext';
 import type { AppTheme } from '../lib/themes/types';
 import { BountyCompactItem } from './bounty-compact-item';
@@ -45,7 +46,13 @@ export function ProfileBountyHistorySection({
     setLoading(true);
     setError(null);
     bountyService
-      .getByUserId(userId, { statuses: POSTED_STATUSES, limit: VISIBLE_LIMIT })
+      .getByUserId(userId, {
+        statuses: POSTED_STATUSES,
+        limit: VISIBLE_LIMIT,
+        // "Hasn't posted any bounties yet" is a claim about a person: only a
+        // read that worked may make it.
+        throwOnError: true,
+      })
       .then((result) => {
         if (!cancelled) setBounties(result);
       })
@@ -68,7 +75,7 @@ export function ProfileBountyHistorySection({
     <View style={styles.section}>
       <Text style={styles.sectionTitle}>Bounties Posted</Text>
       {loading ? (
-        <ActivityIndicator size="small" color={theme.primary} style={styles.loadingIndicator} />
+        <BountyRowsSkeleton count={2} />
       ) : error ? (
         <View style={styles.emptyBox}>
           <Text style={styles.emptyText}>Couldn&apos;t load bounty history. Pull to refresh.</Text>

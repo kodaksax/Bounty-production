@@ -350,7 +350,7 @@ export default function AdminDashboard() {
         }
       >
         {isLoading && !overview ? (
-          <AdminLoading label="Loading the overview…" />
+          <AdminLoading shape="dashboard" label="Loading the overview…" />
         ) : (
           <>
             {/* ── Today inbox ─────────────────────────────────────────── */}

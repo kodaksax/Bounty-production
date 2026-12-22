@@ -1,5 +1,7 @@
 # Skeleton Loader Implementation - Complete Summary
 
+> Superseded. The current standard is "Loading" in [MOTION_SYSTEM.md](../MOTION_SYSTEM.md); component names below may no longer exist.
+
 ## Project Status: ✅ PRODUCTION READY
 
 This document provides a comprehensive summary of the skeleton loader implementation for BOUNTYExpo.
