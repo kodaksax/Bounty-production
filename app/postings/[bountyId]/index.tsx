@@ -99,7 +99,7 @@ import {
   type CancelRefundPlan,
 } from '../../../lib/services/bounty-cancel-refund';
 import type { Bounty } from '../../../lib/services/database.types';
-import { trackWorkspacePrimaryTapped } from '../../../lib/services/focus-analytics';
+import { trackJobWorkspaceViewed, trackWorkspacePrimaryTapped } from '../../../lib/services/focus-analytics';
 import { ratingsService } from '../../../lib/services/ratings';
 import { useAppThemeContext } from '../../../lib/themes/AppThemeContext';
 import type { PosterPalette } from '../../../lib/themes/poster-palette';
@@ -195,7 +195,7 @@ export default function BountyDashboard() {
   const [showEditModal, setShowEditModal] = useState(false);
   const [showAddDetails, setShowAddDetails] = useState(false);
   const [busyAction, setBusyAction] = useState<PosterActionKey | 'delete' | 'choose' | 'pass' | null>(null);
-  const [toast, setToast] = useState<string | null>(posted === '1' || posted === 'true' ? 'Your job is posted.' : null);
+  const [toast, setToast] = useState<string | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [stars, setStars] = useState(0);
@@ -800,6 +800,21 @@ export default function BountyDashboard() {
     payingSlow,
   ]);
 
+  // job_workspace_viewed: once per stage each time the page is opened, so a
+  // stage changing under the reader (someone applies) counts as a new view.
+  const viewedStagesRef = React.useRef<Set<string>>(new Set());
+  const shownScreenId = showStage && isPoster ? view?.screenId ?? null : null;
+  React.useEffect(() => {
+    if (!shownScreenId || !routeBountyId || viewedStagesRef.current.has(shownScreenId)) return;
+    viewedStagesRef.current.add(shownScreenId);
+    trackJobWorkspaceViewed({
+      bountyId: routeBountyId,
+      side: 'posted',
+      screenId: shownScreenId,
+      justPosted: posted === '1' || posted === 'true',
+    });
+  }, [shownScreenId, routeBountyId, posted]);
+
   const handleAction = useCallback(
     async (key: PosterActionKey) => {
       if (!bounty || !routeBountyId || !view) return;
@@ -808,10 +823,8 @@ export default function BountyDashboard() {
       }
       switch (key) {
         case 'done':
-          // Straight from the composer, "back" would be the composer again.
-          if (posted === '1' || posted === 'true') router.replace(MY_JOBS_ROUTE as never);
-          else goBack();
-          return;
+          // Straight from the composer, My Jobs is already underneath
+          // (app/tabs/need-help-screen.tsx), on this bounty.
         case 'keep_waiting':
         case 'skip_rating':
         case 'back_to_jobs':
@@ -856,7 +869,6 @@ export default function BountyDashboard() {
       bounty,
       routeBountyId,
       view,
-      posted,
       goBack,
       openDetailsEditor,
       openThread,

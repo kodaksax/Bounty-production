@@ -49,21 +49,29 @@ describe('stage A / B — before anyone offers', () => {
         screenId: 'A',
         step: 1,
         stage: 'Step 1 of 5 · Posted',
-        now: 'Your job is live.',
-        means: "People nearby can see it now. When someone offers to help, we'll send you a notification and show them here.",
+        now: 'Your bounty is live.',
+        means: "You're all set for now. Hunters can see it and apply. When someone does, we'll let you know and show them here.",
         money: { kind: 'none', text: POSTER_UNPAID },
-        after: 'You choose one person to help.',
+        after: 'You look at who applied and choose one person to hire.',
       })
     );
-    expect(v.primary).toEqual(expect.objectContaining({ key: 'done', label: 'Done', kind: 'primary' }));
+    expect(v.primary).toEqual(expect.objectContaining({ key: 'done', label: 'Go to My Jobs', kind: 'primary' }));
+  });
+
+  it('A, opened again later: nothing to do, so no button asks for attention', () => {
+    expect(describePosterStage(input()).primary).toEqual(expect.objectContaining({ key: 'done', label: 'Done', kind: 'quiet' }));
+  });
+
+  it('A never promises a phone notification: that depends on the permission', () => {
+    expect(describePosterStage(input({ justPosted: true })).means).not.toMatch(/notification/i);
   });
 
   it('B: two days with no offers nudges for a photo or details, with Other options open', () => {
     const v = describePosterStage(input({ bounty: { ...input().bounty, created_at: '2026-11-19T10:00:00Z' } }));
     expect(v.screenId).toBe('B');
-    expect(v.now).toBe('No one has offered yet.');
-    expect(v.means).toBe("It's been 2 days. A clear photo and a few details can help people decide.");
-    expect(v.after).toBe("We'll tell you as soon as someone offers.");
+    expect(v.now).toBe('No one has applied yet.');
+    expect(v.means).toBe("Your bounty is still live after 2 days. A clear photo and a few details can help people decide.");
+    expect(v.after).toBe("We'll let you know as soon as someone applies.");
     expect(v.primary?.label).toBe('Add a photo or details');
     expect(v.secondary.map((a) => a.label)).toEqual(['Keep waiting']);
     expect(v.moreOpen).toBe(true);

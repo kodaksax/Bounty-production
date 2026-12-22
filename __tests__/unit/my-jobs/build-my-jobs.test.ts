@@ -96,9 +96,9 @@ describe('buildMyJobs — jobs you posted', () => {
   });
 
   it('an open job with no offers says so and does not need you', () => {
-    // Posted five days ago: the job page's B ("No one has offered yet").
+    // Posted five days ago: the job page's B ("No one has applied yet").
     const { jobs } = buildMyJobs(makeInput({ postedBounties: [bounty({ id: 'b1' })] }));
-    expect(jobs[0].status.text).toBe('No one has offered yet');
+    expect(jobs[0].status.text).toBe('No one has applied yet');
     expect(jobs[0].stageKey).toBe('posted');
     expect(jobs[0].needsYou).toBe(false);
     expect(jobs[0].rank).toBe(JOB_RANK.waiting);

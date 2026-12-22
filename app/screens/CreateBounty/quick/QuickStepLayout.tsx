@@ -137,6 +137,10 @@ interface QuickStepLayoutProps {
   onCtaBlocked?: () => void;
   /** Small muted line rendered just above the CTA. */
   footerNote?: string;
+  /** Leaves out the "3/3" progress row, for a screen that isn't a step (already posted). */
+  hideProgress?: boolean;
+  /** Drawn before the title, e.g. a check mark. */
+  titleIcon?: React.ReactNode;
 }
 
 /**
@@ -160,6 +164,8 @@ export function QuickStepLayout({
   ctaBusy = false,
   onCtaBlocked,
   footerNote,
+  hideProgress = false,
+  titleIcon,
 }: QuickStepLayoutProps) {
   const { theme } = useAppThemeContext();
   const styles = useMemo(() => makeStyles(theme), [theme]);
@@ -169,7 +175,7 @@ export function QuickStepLayout({
 
   return (
     <View style={styles.root}>
-      <StepProgressRow step={step} totalSteps={totalSteps} onBack={onBack} />
+      {hideProgress ? null : <StepProgressRow step={step} totalSteps={totalSteps} onBack={onBack} />}
 
       {/* Everything below the progress row slides + fades; the bar itself
           stays put so it reads as a single continuous indicator. */}
@@ -183,9 +189,12 @@ export function QuickStepLayout({
           keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
           showsVerticalScrollIndicator={false}
         >
-          <Text style={styles.title} accessibilityRole="header">
-            {title}
-          </Text>
+          <View style={titleIcon ? styles.titleRow : undefined}>
+            {titleIcon ?? null}
+            <Text style={[styles.title, titleIcon ? styles.titleBesideIcon : null]} accessibilityRole="header">
+              {title}
+            </Text>
+          </View>
           {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
 
           <View style={styles.body}>{children}</View>
@@ -282,6 +291,8 @@ function makeStyles(theme: AppTheme) {
     animated: { flex: 1 },
     scroll: { flex: 1 },
     scrollContent: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 16 },
+    titleRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+    titleBesideIcon: { flex: 1 },
     title: {
       fontSize: 26,
       lineHeight: 31,

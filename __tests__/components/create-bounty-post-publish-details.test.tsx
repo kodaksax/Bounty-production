@@ -209,6 +209,9 @@ jest.mock('app/screens/CreateBounty/quick/StepPostPublish', () => ({
         >
           <Text>Add photos</Text>
         </TouchableOpacity>
+        <TouchableOpacity accessibilityLabel="stub-manage" onPress={props.onManage}>
+          <Text>Manage</Text>
+        </TouchableOpacity>
       </View>
     );
   },
@@ -502,6 +505,38 @@ describe('the second chance at "How did you hear about Bounty?"', () => {
     });
     expect(screen.getByText('heard-about:ask')).toBeTruthy();
     expect(mockRecordSurface.mock.calls).toEqual([['poster-1', 'first_post', 'shown']]);
+  });
+});
+
+describe('from posting to managing', () => {
+  const { analyticsService } = require('lib/services/analytics-service');
+  const sent = (event: string) =>
+    analyticsService.trackEvent.mock.calls.filter(([name]: [string]) => name === event).map(([, props]: [string, any]) => props);
+
+  it('Manage bounty hands over the new bounty, and both moments are reported once', async () => {
+    const onComplete = jest.fn();
+    const flow = (isActive: boolean) => (
+      <CreateBountyFlow entryPoint="test" entryKind="tab_visit" isActive={isActive} onComplete={onComplete} />
+    );
+    await publishThenReachConfirmation();
+    // Leaving ends the celebration; coming back is what puts the confirmation in front.
+    screen.rerender(flow(false));
+    expect(sent('posted_confirmation_viewed')).toHaveLength(0);
+    mockGetById.mockResolvedValue({ id: 'bounty-1', status: 'open', title: 'Move a couch', description: '', amount: 0, is_for_honor: true });
+    mockGetRequests.mockResolvedValue([]);
+    mockGetExact.mockResolvedValue(null);
+    await act(async () => {
+      screen.rerender(flow(true));
+    });
+    screen.rerender(flow(false));
+    await act(async () => {
+      screen.rerender(flow(true));
+    });
+    expect(sent('posted_confirmation_viewed')).toEqual([expect.objectContaining({ bounty_id: 'bounty-1' })]);
+
+    fireEvent.press(screen.getByLabelText('stub-manage'));
+    expect(onComplete).toHaveBeenCalledWith('bounty-1');
+    expect(sent('posted_confirmation_tapped')).toEqual([expect.objectContaining({ bounty_id: 'bounty-1', action: 'manage' })]);
   });
 });
 

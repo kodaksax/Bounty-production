@@ -158,7 +158,7 @@ export function BottomNav({ activeScreen, onNavigate, showAdmin = false, onBount
               maxFontSizeMultiplier={NAV_LABEL_MAX_FONT_SCALE}
               style={[styles.navLabel, activeScreen === "messages" && styles.navLabelActive]}
             >
-              My Bounties
+              My Jobs
             </Text>
           </TouchableOpacity>
           <TouchableOpacity

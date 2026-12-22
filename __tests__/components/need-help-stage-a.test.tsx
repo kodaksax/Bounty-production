@@ -20,7 +20,6 @@ jest.mock('app/screens/CreateBounty', () => {
           <TouchableOpacity testID="post" onPress={() => { setPosted(true); p.onKeepOnLeaveChange(true); }} />
           <TouchableOpacity testID="type" onPress={() => setPosted(true)} />
           <TouchableOpacity testID="finish" onPress={() => p.onComplete('b1')} />
-          <TouchableOpacity testID="manage" onPress={() => p.onManageBounty('b1')} />
           <TouchableOpacity testID="restart" onPress={() => p.onRestart()} />
         </>
       );
@@ -38,6 +37,20 @@ it('opens stage A after publishing, over a refreshed feed', () => {
   expect(setActiveScreen).toHaveBeenCalledWith('bounty');
   expect(onBountyPosted).toHaveBeenCalled();
   expect(mockPush).toHaveBeenCalledWith({ pathname: '/postings/[bountyId]', params: { bountyId: 'b1', posted: '1' } });
+});
+
+it('puts My Jobs, on the new bounty, under its page when the shell can', () => {
+  const setActiveScreen = jest.fn();
+  const onShowInMyJobs = jest.fn();
+  mockPush.mockClear();
+  render(
+    <NeedHelpScreen activeScreen="postings" entryKind="tab_visit" setActiveScreen={setActiveScreen} onShowInMyJobs={onShowInMyJobs} />
+  );
+  fireEvent.press(screen.getByTestId('finish'));
+  expect(onShowInMyJobs).toHaveBeenCalledWith('b1');
+  // Not the Home feed: that is where "back" used to leave a first-time poster.
+  expect(setActiveScreen).not.toHaveBeenCalled();
+  expect(mockPush).toHaveBeenCalledTimes(1);
 });
 
 describe('leaving the Post tab and coming back', () => {
@@ -60,7 +73,7 @@ describe('leaving the Post tab and coming back', () => {
     expect(screen.getByText('step 1')).toBeTruthy();
   });
 
-  it('starts fresh after Continue', () => {
+  it('starts fresh after Manage bounty', () => {
     const view = render(tab(true));
     fireEvent.press(screen.getByTestId('post'));
     fireEvent.press(screen.getByTestId('finish'));
@@ -77,11 +90,9 @@ describe('leaving the Post tab and coming back', () => {
     expect(screen.getByText('step 1')).toBeTruthy();
   });
 
-  it('opens the bounty page over the confirmation, and restarts on request', () => {
+  it('restarts on request', () => {
     render(tab(true));
     fireEvent.press(screen.getByTestId('post'));
-    fireEvent.press(screen.getByTestId('manage'));
-    expect(mockPush).toHaveBeenLastCalledWith({ pathname: '/postings/[bountyId]', params: { bountyId: 'b1' } });
     expect(screen.getByText('confirmation')).toBeTruthy();
     fireEvent.press(screen.getByTestId('restart'));
     expect(screen.getByText('step 1')).toBeTruthy();

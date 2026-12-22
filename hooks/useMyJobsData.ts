@@ -105,8 +105,14 @@ export function useMyJobsData(userId: string | undefined): MyJobsData {
   // each may land, or a slow early one would put old details back.
   const postedSeqRef = useRef(0)
   const offersSeqRef = useRef(0)
-  const reloadPosted = React.useCallback(async () => {
+  // The newest read, so one that was overtaken resolves only once the list is
+  // up to date: callers wait on it to know a job is, or isn't, there.
+  const latestPostedReadRef = useRef<Promise<void> | null>(null)
+  const readPosted = React.useCallback(async () => {
     const seq = ++postedSeqRef.current
+    const overtaken = async () => {
+      await latestPostedReadRef.current
+    }
     if (!userId) {
       setMyBounties([])
       setPendingApplications([])
@@ -118,7 +124,7 @@ export function useMyJobsData(userId: string | undefined): MyJobsData {
       // throwOnError: a failed load must surface as an error and keep the last
       // list, never read as "Nothing posted yet".
       const mine = await bountyService.getAll({ userId, limit: 200, throwOnError: true })
-      if (seq !== postedSeqRef.current) return
+      if (seq !== postedSeqRef.current) return overtaken()
       // The shared lifecycle filter, re-applied on every load: it also drops
       // bounties this client just removed, so a query that raced the mutation
       // can't put them back (see lib/utils/bounty-visibility).
@@ -126,13 +132,18 @@ export function useMyJobsData(userId: string | undefined): MyJobsData {
       setMyBounties(active)
       await loadPendingApplications(active)
     } catch (e) {
-      if (seq !== postedSeqRef.current) return
+      if (seq !== postedSeqRef.current) return overtaken()
       console.error('Error loading your posted jobs:', e)
       setError("We couldn't load your jobs.")
     } finally {
       if (seq === postedSeqRef.current) setLoadingPosted(false)
     }
   }, [userId, loadPendingApplications])
+  const reloadPosted = React.useCallback(() => {
+    const read = readPosted()
+    latestPostedReadRef.current = read
+    return read
+  }, [readPosted])
 
   const reloadOffers = React.useCallback(async () => {
     const seq = ++offersSeqRef.current

@@ -28,10 +28,8 @@ interface StepPostPublishProps {
   draft: BountyDraft;
   /** Open the step screen that owns a given detail. */
   onAddDetail: (target: DetailTarget) => void;
-  /** Leaves the flow for the bounty feed. */
-  onContinue: () => void;
-  /** Opens the bounty's own page (view, edit, take down). Omit to hide it. */
-  onManage?: () => void;
+  /** The one way on: the bounty's own page, over My Jobs (see who applied, edit, take down). */
+  onManage: () => void;
   /** Starts a new post. Omit to hide it. */
   onPostAnother?: () => void;
   /** Someone has applied: the terms are locked, so the rows stop being editable. */
@@ -49,6 +47,8 @@ interface StepPostPublishProps {
   totalSteps: number;
 }
 
+const NOT_ADDED = 'Not added yet';
+
 /** Summarises the optional photos/details in one line. */
 function describeContext(photoCount: number, description?: string): string {
   const hasDetails = (description || '').trim().length > 0;
@@ -57,7 +57,12 @@ function describeContext(photoCount: number, description?: string): string {
   if (photos && hasDetails) return `${photos}, details added`;
   if (photos) return `${photos} added`;
   if (hasDetails) return 'Details added';
-  return 'Not added yet';
+  return NOT_ADDED;
+}
+
+/** "Edit" beside something that's there; "Add" only beside something missing. */
+function rowAction(value: string): 'Add' | 'Edit' {
+  return value === NOT_ADDED ? 'Add' : 'Edit';
 }
 
 /** Human-readable timing label for the summary row. */
@@ -73,17 +78,18 @@ function describeSchedule(draft: BountyDraft): string {
     if (start.toDateString() === tomorrow.toDateString()) return 'Tomorrow';
     return start.toLocaleDateString(undefined, { month: 'long', day: 'numeric' });
   }
-  return 'Not added yet';
+  return NOT_ADDED;
 }
 
 /**
- * The confirmation screen for the two-step posting flow — the bounty is
- * already live by the time this renders.
+ * The confirmation screen for the posting flow — the bounty is already live by
+ * the time this renders.
  *
- * Reuses the review step's summary-card layout, but reframed: the rows are an
- * invitation to enrich a bounty that already exists, not a gate before
- * publishing. Every row is genuinely optional, which is why the CTA is a plain
- * "Continue" rather than a submit.
+ * It stays on the Post tab until the poster moves on, long after the
+ * celebration has gone, so it has to say by itself that the bounty is live,
+ * where to find it, and what happens now. It used to open with "Add a few
+ * details…" under a "3/3" progress bar with a "Continue" button, which read as
+ * one more step before posting. Every row below is optional.
  *
  * Budget is intentionally read-only here. Escrow is funded at publish time
  * against the published amount, so changing it after the fact would desync the
@@ -92,7 +98,6 @@ function describeSchedule(draft: BountyDraft): string {
 export function StepPostPublish({
   draft,
   onAddDetail,
-  onContinue,
   onManage,
   onPostAnother,
   hasApplicants = false,
@@ -107,7 +112,7 @@ export function StepPostPublish({
 
   const photoCount = draft.attachments?.length ?? 0;
   const locationValue =
-    draft.workType === 'online' ? 'Online' : draft.location || 'Not added yet';
+    draft.workType === 'online' ? 'Online' : draft.location || NOT_ADDED;
 
   // Scope / where / when are what a hunter reads to decide whether a job is
   // worth taking. The feed badges listings missing any of them as "Limited
@@ -169,7 +174,9 @@ export function StepPostPublish({
     {
       key: 'arrive',
       icon: 'schedule',
-      text: "Hunters usually apply within a few hours. We'll let you know each time someone does.",
+      // No promise of speed: about a third of bounties hear from someone within
+      // six hours, and some never do.
+      text: "Hunters can apply now. It can take a day or more, and we'll let you know each time someone does.",
     },
     {
       key: 'choose',
@@ -183,7 +190,7 @@ export function StepPostPublish({
         ? 'This is a for-honor bounty, so no payment is involved.'
         : funded
           ? `Your ${amountLabel} is already held. It's released only when you approve the work, and it comes back to you if you cancel before hiring.`
-          : `You're only charged when you hire. ${amountLabel} is held then, and released when you approve the work.`,
+          : `You're only charged when you hire. ${amountLabel} is held then, and released when you approve the work. If you don't hire anyone, you pay nothing.`,
     },
     {
       key: 'expire',
@@ -196,15 +203,18 @@ export function StepPostPublish({
     <QuickStepLayout
       step={step}
       totalSteps={totalSteps}
-      // PostCelebration has just said "posted", so this screen goes straight
-      // to the one thing left to do.
-      title={
-        hasApplicants
-          ? 'Someone applied to your bounty.'
-          : 'Add a few details so hunters know exactly what you need.'
+      hideProgress
+      titleIcon={
+        <MaterialIcons name={hasApplicants ? 'groups' : 'check-circle'} size={30} color={theme.primary} />
       }
-      ctaLabel="Continue"
-      onCta={onContinue}
+      title={hasApplicants ? 'Someone applied to your bounty.' : 'Your bounty is live.'}
+      subtitle={
+        hasApplicants
+          ? 'See who they are, then choose who to hire.'
+          : "You're all set for now. Find it any time in My Jobs, at the bottom of the screen."
+      }
+      ctaLabel={hasApplicants ? 'See who applied' : 'Manage bounty'}
+      onCta={onManage}
     >
       {!isComplete && !hasApplicants && (
         <View style={styles.gapCallout}>
@@ -220,12 +230,28 @@ export function StepPostPublish({
       <Text
         style={[
           styles.sectionLabel,
-          !isComplete && !hasApplicants && styles.sectionLabelAfterCallout,
+          !isComplete && !hasApplicants && styles.sectionLabelSpaced,
         ]}
+        accessibilityRole="header"
       >
+        What happens next
+      </Text>
+      <View style={[styles.card, styles.nextCard]} testID="post-publish-what-next">
+        {nextSteps.map(item => (
+          <View key={item.key} style={styles.nextRow}>
+            <MaterialIcons name={item.icon} size={18} color={theme.primary} style={styles.nextIcon} />
+            <Text style={styles.nextText}>{item.text}</Text>
+          </View>
+        ))}
+      </View>
+
+      <Text style={[styles.sectionLabel, styles.sectionLabelSpaced]} accessibilityRole="header">
+        Your bounty&apos;s details
+      </Text>
+      <Text style={styles.sectionHint}>
         {hasApplicants
-          ? "The details they applied on can't change now. Open your bounty to see who applied or add a note."
-          : 'Add more details to your bounty'}
+          ? "The details they applied on can't change now. You can still add a note from your bounty's page."
+          : 'You can change these until someone applies.'}
       </Text>
 
       <View style={styles.card}>
@@ -259,9 +285,9 @@ export function StepPostPublish({
                   onPress={() => onAddDetail(row.target!)}
                   hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                   accessibilityRole="button"
-                  accessibilityLabel={`Add ${row.label}`}
+                  accessibilityLabel={`${rowAction(row.value)} ${row.label}`}
                 >
-                  <Text style={[styles.add, flagged && styles.addFlagged]}>Add</Text>
+                  <Text style={[styles.add, flagged && styles.addFlagged]}>{rowAction(row.value)}</Text>
                 </TouchableOpacity>
               ) : null}
             </View>
@@ -269,19 +295,10 @@ export function StepPostPublish({
         })}
       </View>
 
-      {(onManage || onPostAnother) && (
-        <View style={styles.actions}>
-          {onManage && (
-            <TouchableOpacity onPress={onManage} style={styles.action} accessibilityRole="button">
-              <Text style={styles.actionText}>View and manage bounty</Text>
-            </TouchableOpacity>
-          )}
-          {onPostAnother && (
-            <TouchableOpacity onPress={onPostAnother} style={styles.action} accessibilityRole="button">
-              <Text style={styles.actionText}>Post another bounty</Text>
-            </TouchableOpacity>
-          )}
-        </View>
+      {onPostAnother && (
+        <TouchableOpacity onPress={onPostAnother} style={styles.postAnother} accessibilityRole="button">
+          <Text style={styles.postAnotherText}>Post another bounty</Text>
+        </TouchableOpacity>
       )}
 
       {acquisitionQuestion?.status === 'ask' && (
@@ -298,18 +315,6 @@ export function StepPostPublish({
           Thanks for telling us.
         </Text>
       )}
-
-      <Text style={[styles.sectionLabel, styles.sectionLabelSpaced]} accessibilityRole="header">
-        What happens next
-      </Text>
-      <View style={[styles.card, styles.nextCard]} testID="post-publish-what-next">
-        {nextSteps.map(item => (
-          <View key={item.key} style={styles.nextRow}>
-            <MaterialIcons name={item.icon} size={18} color={theme.primary} style={styles.nextIcon} />
-            <Text style={styles.nextText}>{item.text}</Text>
-          </View>
-        ))}
-      </View>
     </QuickStepLayout>
   );
 }
@@ -324,20 +329,11 @@ function makeStyles(theme: AppTheme) {
       fontWeight: '700',
       color: theme.text,
     },
-    sectionLabelAfterCallout: { marginTop: 22 },
     sectionLabelSpaced: { marginTop: 24 },
-    actions: { marginTop: 16, gap: 10 },
-    action: {
-      minHeight: 48,
-      paddingHorizontal: 18,
-      borderRadius: 24,
-      borderWidth: 1,
-      borderColor: theme.border,
-      backgroundColor: theme.surface,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    actionText: { fontSize: 16, fontWeight: '600', color: theme.text },
+    sectionHint: { marginTop: -4, marginBottom: 10, fontSize: 14, lineHeight: 20, color: theme.textSecondary },
+    // Text only: "Manage bounty" is the one button this screen leads with.
+    postAnother: { minHeight: 48, marginTop: 8, alignItems: 'center', justifyContent: 'center' },
+    postAnotherText: { fontSize: 16, fontWeight: '600', color: theme.primaryLight },
     acquisitionThanks: { marginTop: 24, fontSize: 15, color: theme.textSecondary },
     nextCard: { paddingVertical: 8, paddingHorizontal: 18 },
     nextRow: { flexDirection: 'row', alignItems: 'flex-start', paddingVertical: 8 },

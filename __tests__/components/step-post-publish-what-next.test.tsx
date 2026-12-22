@@ -48,7 +48,7 @@ function renderStep(overrides: Record<string, unknown> = {}, funded?: boolean) {
     <StepPostPublish
       draft={{ ...baseDraft, ...overrides }}
       onAddDetail={jest.fn()}
-      onContinue={jest.fn()}
+      onManage={jest.fn()}
       funded={funded}
       step={4}
       totalSteps={4}
@@ -79,12 +79,15 @@ describe('StepPostPublish — What happens next', () => {
   it('covers arrival, choosing, pay-at-hire, and the 3-day close', async () => {
     renderStep();
     expect(screen.getByText('What happens next')).toBeTruthy();
-    expect(card().getByText(/usually apply within a few hours/)).toBeTruthy();
+    // About a third of bounties hear from someone within six hours, and some
+    // never do: no promise of speed.
+    expect(card().getByText(/It can take a day or more/)).toBeTruthy();
+    expect(card().queryByText(/usually apply|few hours/)).toBeNull();
     expect(card().getByText(/You choose who to hire/)).toBeTruthy();
     // Same promise StepPay made: charged at hire, held, released on approval.
     expect(
       card().getByText(
-        "You're only charged when you hire. $40 is held then, and released when you approve the work."
+        "You're only charged when you hire. $40 is held then, and released when you approve the work. If you don't hire anyone, you pay nothing."
       )
     ).toBeTruthy();
     expect(
@@ -143,7 +146,7 @@ describe('StepPostPublish — How did you hear about Bounty?', () => {
       <StepPostPublish
         draft={baseDraft}
         onAddDetail={jest.fn()}
-        onContinue={jest.fn()}
+        onManage={jest.fn()}
         acquisitionQuestion={status && { status, answer, skip }}
         step={3}
         totalSteps={3}
@@ -174,13 +177,28 @@ describe('StepPostPublish — How did you hear about Bounty?', () => {
 });
 
 describe('managing the posted bounty from the Post tab', () => {
+  it('says by itself that the bounty is live and where to find it, not as another step', () => {
+    renderStep();
+    expect(screen.getByText('Your bounty is live.')).toBeTruthy();
+    expect(screen.getByText(/Find it any time in My Jobs/)).toBeTruthy();
+    expect(screen.queryByText('4/4')).toBeNull();
+    expect(screen.queryByText('Continue')).toBeNull();
+  });
+
+  it('says Edit beside what is there and Add beside what is missing', () => {
+    renderStep({ scheduleType: undefined });
+    expect(screen.getByLabelText('Edit Location')).toBeTruthy();
+    expect(screen.getByLabelText('Edit Photos & details')).toBeTruthy();
+    expect(screen.getByLabelText('Add Date')).toBeTruthy();
+  });
+
   it('offers its page and a new post', () => {
     const onManage = jest.fn();
     const onPostAnother = jest.fn();
     render(
-      <StepPostPublish draft={baseDraft} onAddDetail={jest.fn()} onContinue={jest.fn()} onManage={onManage} onPostAnother={onPostAnother} step={3} totalSteps={3} />
+      <StepPostPublish draft={baseDraft} onAddDetail={jest.fn()} onManage={onManage} onPostAnother={onPostAnother} step={3} totalSteps={3} />
     );
-    fireEvent.press(screen.getByText('View and manage bounty'));
+    fireEvent.press(screen.getByText('Manage bounty'));
     fireEvent.press(screen.getByText('Post another bounty'));
     expect(onManage).toHaveBeenCalledTimes(1);
     expect(onPostAnother).toHaveBeenCalledTimes(1);
@@ -188,9 +206,11 @@ describe('managing the posted bounty from the Post tab', () => {
 
   it('stops offering edits once someone has applied', () => {
     render(
-      <StepPostPublish draft={baseDraft} onAddDetail={jest.fn()} onContinue={jest.fn()} hasApplicants step={3} totalSteps={3} />
+      <StepPostPublish draft={baseDraft} onAddDetail={jest.fn()} onManage={jest.fn()} hasApplicants step={3} totalSteps={3} />
     );
     expect(screen.queryByText('Add')).toBeNull();
+    expect(screen.queryByText('Edit')).toBeNull();
+    expect(screen.getByText('See who applied')).toBeTruthy();
     expect(screen.getByText('Someone applied to your bounty.')).toBeTruthy();
   });
 });

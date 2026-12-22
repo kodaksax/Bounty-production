@@ -283,7 +283,10 @@ function cardCta(
 ): { label: string; target: JobTarget } {
   if (OVER.has(stage.stageKey)) return { label: over.label, target: workspace };
   const next = stage.nextAction;
-  if (!next || !CARD_ACTIONS.has(next.key)) return { label: 'Open the job', target: workspace };
+  if (!next || !CARD_ACTIONS.has(next.key)) {
+    // Live with nothing to do yet: the page is where it's edited, repriced or taken down.
+    return { label: stage.stageKey === 'posted' ? 'Manage bounty' : 'Open the job', target: workspace };
+  }
   return { label: next.label, target: next.key === 'message' ? thread : workspace };
 }
 

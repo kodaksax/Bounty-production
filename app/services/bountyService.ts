@@ -529,7 +529,7 @@ export const bountyService = {
     // and tells them the truth rather than reporting a save that never landed.
     if (typeof bountyId === 'string' && bountyId.startsWith('temp-')) {
       throw new Error(
-        "This bounty hasn't finished posting yet. Reconnect and add these details from My Postings once it's live."
+        "This bounty hasn't finished posting yet. Reconnect and add these details from My Jobs once it's live."
       );
     }
 
