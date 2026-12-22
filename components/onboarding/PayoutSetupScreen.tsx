@@ -51,6 +51,7 @@ import {
   PAYOUT_SETUP_COPY,
   type PayoutCountry,
 } from '../../lib/strings/payoutSetup';
+import { PayoutDestinationHelp, PayoutDestinationHelpLink } from '../payout-destination-help';
 
 type PayoutSetupScreenProps = {
   theme: AppTheme;
@@ -90,6 +91,7 @@ export function PayoutSetupScreen({
   // after a dismiss.
   const [sheetOpen, setSheetOpen] = useState(true);
   const [countryPickerOpen, setCountryPickerOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const sheetAnim = useRef(new Animated.Value(0)).current;
   // Measured rather than assumed: the hidden offset has to be at least the
   // sheet's own height or a dismissed sheet leaves a sliver of itself pinned
@@ -261,6 +263,15 @@ export function PayoutSetupScreen({
         >
           <Text style={styles.primaryButtonText}>{PAYOUT_SETUP_COPY.createAccount}</Text>
         </TouchableOpacity>
+
+        {/* The steps are for US Venmo and Cash App accounts. */}
+        {country.code === 'US' && (
+          <PayoutDestinationHelpLink
+            theme={theme}
+            onPress={() => setHelpOpen(true)}
+            style={styles.helpLink}
+          />
+        )}
       </Animated.View>
 
       <Modal
@@ -297,6 +308,13 @@ export function PayoutSetupScreen({
           </Pressable>
         </Pressable>
       </Modal>
+
+      <PayoutDestinationHelp
+        theme={theme}
+        surface="onboarding"
+        visible={helpOpen}
+        onClose={() => setHelpOpen(false)}
+      />
     </View>
   );
 }
@@ -490,6 +508,7 @@ function makeStyles(t: AppTheme) {
     },
     primaryButtonText: { fontSize: 17, fontWeight: '700', color: t.background },
     buttonBusy: { opacity: 0.6 },
+    helpLink: { marginTop: 12 },
     pickerScrim: {
       flex: 1,
       backgroundColor: 'rgba(0,0,0,0.5)',

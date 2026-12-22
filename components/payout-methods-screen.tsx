@@ -17,6 +17,7 @@ import type { UsePayoutMethodsResult } from '../hooks/use-payout-methods';
 import { useAppThemeContext } from '../lib/themes/AppThemeContext';
 import type { AppTheme } from '../lib/themes/types';
 import { withAlpha } from '../lib/utils';
+import { PayoutDestinationHelp, PayoutDestinationHelpLink } from './payout-destination-help';
 
 interface PayoutMethodsScreenProps {
   onBack: () => void;
@@ -39,6 +40,7 @@ export function PayoutMethodsScreen({ onBack, payoutMethods, eligibility }: Payo
   const [isOpeningDashboard, setIsOpeningDashboard] = useState(false);
   const [isReplacing, setIsReplacing] = useState(false);
   const replacingRef = useRef(false);
+  const [helpOpen, setHelpOpen] = useState(false);
 
   const { theme } = useAppThemeContext();
   const s = useMemo(() => makeStyles(theme), [theme]);
@@ -146,6 +148,8 @@ export function PayoutMethodsScreen({ onBack, payoutMethods, eligibility }: Payo
               </TouchableOpacity>
             )}
 
+            <PayoutDestinationHelpLink theme={theme} onPress={() => setHelpOpen(true)} style={s.helpLink} />
+
             <View style={s.section}>
               <View style={s.sectionHeader}>
                 <View>
@@ -233,6 +237,13 @@ export function PayoutMethodsScreen({ onBack, payoutMethods, eligibility }: Payo
           </>
         )}
       </ScrollView>
+
+      <PayoutDestinationHelp
+        theme={theme}
+        surface="payout_methods"
+        visible={helpOpen}
+        onClose={() => setHelpOpen(false)}
+      />
     </View>
   );
 }
@@ -246,6 +257,7 @@ function makeStyles(t: AppTheme) { return StyleSheet.create({
   backButton: { padding: 8 },
   headerTitle: { fontSize: 18, fontWeight: '600', color: t.text },
   content: { padding: 16 },
+  helpLink: { marginBottom: 20 },
   section: { marginBottom: 24 },
   sectionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 8 },
   sectionTitle: { fontSize: 15, fontWeight: '600', color: t.text },
