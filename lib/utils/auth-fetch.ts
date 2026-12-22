@@ -70,7 +70,12 @@ export function isRestRead(url: unknown, method: string): boolean {
 }
 
 /**
- * One attempt, bounded by READ_FETCH_TIMEOUT_MS. The caller gets an ordinary
+ * One attempt, bounded by READ_FETCH_TIMEOUT_MS. The clock covers connecting
+ * and waiting for the response to start (the stall that never ended on
+ * Android) and stops when the headers arrive. A body that stalls after that is
+ * not bounded: reading it would mean cloning every response. It applies on every
+ * platform, so on iOS (platform default 60 s) and web a read slower than this
+ * now fails where it used to finish. The caller gets an ordinary
  * network error ("timed out"), which the read-error copy already explains and
  * offers to retry. No automatic resend: the screen owns the retry.
  */

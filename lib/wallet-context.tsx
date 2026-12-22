@@ -126,6 +126,12 @@ interface WalletContextValue {
    * "none".
    */
   syncFailed: boolean;
+  /**
+   * No read of the server has settled yet (worked or failed), silent or not.
+   * `isLoading` only follows visible refreshes, so a silent first sync leaves it
+   * false while the list is still empty: this says the empty list isn't final.
+   */
+  awaitingFirstSync: boolean;
   secureStoreAvailable: boolean;
   payoutFailed: boolean;
   payoutFailureCode: string | null;
@@ -237,6 +243,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const balanceRef = useRef<number>(INITIAL_BALANCE);
   const [isLoading, setIsLoading] = useState(true);
   const [syncFailed, setSyncFailed] = useState(false);
+  const [awaitingFirstSync, setAwaitingFirstSync] = useState(true);
   const [transactions, setTransactions] = useState<WalletTransactionRecord[]>([]);
   const [payoutFailed, setPayoutFailed] = useState<boolean>(false);
   const [payoutFailureCode, setPayoutFailureCode] = useState<string | null>(null);
@@ -526,6 +533,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       } finally {
         if (mountedRef.current) {
           setSyncFailed(refreshFailure != null);
+          setAwaitingFirstSync(false);
           if (!silent) setIsLoading(false);
         }
       }
@@ -690,6 +698,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             lastOptimisticDepositRef.current = null;
             setBalance(INITIAL_BALANCE);
             setTransactions([]);
+            setSyncFailed(false);
+            setAwaitingFirstSync(true);
           } else if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') {
             // Re-fetch authoritative balance from the server whenever the user
             // signs in (or their token is silently refreshed). This is the primary
@@ -1483,6 +1493,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       balanceSplit,
       isLoading,
       syncFailed,
+      awaitingFirstSync,
       secureStoreAvailable,
       payoutFailed,
       payoutFailureCode,
@@ -1510,6 +1521,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       balanceSplit,
       isLoading,
       syncFailed,
+      awaitingFirstSync,
       secureStoreAvailable,
       payoutFailed,
       payoutFailureCode,

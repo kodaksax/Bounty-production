@@ -704,7 +704,8 @@ export const disputeService = {
     } catch (err) {
       const error = err instanceof Error ? err : new Error('Unknown error');
       logger.error('Error in getDisputeById', { disputeId, error: { message: error.message } });
-      if (opts.throwOnError) throw error;
+      // The original, not the wrapped copy: it carries the code the read-error copy needs.
+      if (opts.throwOnError) throw err;
       return null;
     }
   },

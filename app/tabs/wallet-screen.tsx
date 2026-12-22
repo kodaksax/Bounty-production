@@ -119,7 +119,7 @@ export function WalletScreen({ onBack }: WalletScreenProps = {}) {
   const [showAddMoney, setShowAddMoney] = useState(false)
   const [showPaymentMethods, setShowPaymentMethods] = useState(false)
   const [showTransactionHistory, setShowTransactionHistory] = useState(false)
-  const { balance, transactions, isLoading: walletLoading, syncFailed, refreshFromApi, balanceSplit } = useWallet();
+  const { balance, transactions, isLoading: walletLoading, syncFailed, awaitingFirstSync, refreshFromApi, balanceSplit } = useWallet();
   const split = balanceSplit ?? EMPTY_BALANCE_SPLIT;
   // "Return unspent money to my card": confirm inline (Alert is a no-op on web).
   const [refundStep, setRefundStep] = useState<'idle' | 'confirm' | 'working'>('idle');
@@ -629,7 +629,7 @@ export function WalletScreen({ onBack }: WalletScreenProps = {}) {
         // "No transactions yet" is a claim about someone's money: not while
         // the list is still being read.
         ListEmptyComponent={
-          walletLoading ? (
+          walletLoading || (awaitingFirstSync && hasValidSession) ? (
             <View style={s.sectionPad}>
               <TransactionsListSkeleton count={3} />
             </View>

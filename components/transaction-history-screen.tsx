@@ -69,7 +69,7 @@ export interface Transaction {
 export function TransactionHistoryScreen({ onBack }: { onBack: () => void }) {
   const insets = useSafeAreaInsets()
   // Local view of transactions (sourced from wallet context for now)
-  const { transactions: walletTransactions, refresh, refreshFromApi, isLoading: walletLoading, syncFailed } = useWallet()
+  const { transactions: walletTransactions, refresh, refreshFromApi, isLoading: walletLoading, syncFailed, awaitingFirstSync } = useWallet()
   const { session } = useAuthContext()
   const [isLoading, setIsLoading] = useState(true)
   const [isRefreshing, setIsRefreshing] = useState(false)
@@ -92,8 +92,9 @@ export function TransactionHistoryScreen({ onBack }: { onBack: () => void }) {
 
   // Set loading state based on wallet loading
   useEffect(() => {
-    setIsLoading(walletLoading)
-  }, [walletLoading])
+    // A silent first sync leaves walletLoading false with the list still empty.
+    setIsLoading(walletLoading || (!!awaitingFirstSync && walletTransactions.length === 0))
+  }, [walletLoading, awaitingFirstSync, walletTransactions.length])
 
   // Handle pull-to-refresh
   const handleRefresh = useCallback(async () => {

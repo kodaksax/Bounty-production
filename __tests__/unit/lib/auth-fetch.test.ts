@@ -504,6 +504,15 @@ describe('authFetchWithTimeout — PostgREST reads', () => {
     jest.advanceTimersByTime(2);
   });
 
+  it('stops the clock once the response has started, so a slow body is not cut off', async () => {
+    const response = fakeResponse(200);
+    global.fetch = jest.fn().mockResolvedValue(response) as any;
+    const result = await authFetchWithTimeout(READ_URL);
+    jest.advanceTimersByTime(READ_FETCH_TIMEOUT_MS * 2);
+    expect(result).toBe(response);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
   it("passes a caller's own cancellation through as a cancellation", async () => {
     global.fetch = stalledFetch() as any;
     const controller = new AbortController();
