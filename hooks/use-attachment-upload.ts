@@ -5,6 +5,11 @@ import { ActionSheetIOS, Alert, Platform } from 'react-native'
 import { storageService } from '../lib/services/storage-service'
 import type { Attachment } from '../lib/types'
 import { getFileInfo } from '../lib/utils/fs-utils'
+import {
+  isUploadMimeAllowed,
+  UNSUPPORTED_FILE_MESSAGE,
+  UNSUPPORTED_FILE_TITLE,
+} from '../lib/utils/upload-file-types'
 
 // Upload retry configuration
 const MAX_UPLOAD_RETRIES = 3
@@ -154,6 +159,18 @@ export function useAttachmentUpload(options: AttachmentUploadOptions = {}) {
         }
       }
 
+      // Validate file types before uploading: the buckets refuse anything
+      // outside UPLOAD_ALLOWED_MIME_TYPES, and that refusal is final, so
+      // uploading would only retry it and then blame the connection (#1291).
+      const unsupported = results.find((result) => !isUploadMimeAllowed(result.mimeType))
+      if (unsupported) {
+        const error = new Error(`"${unsupported.name}" can't be sent. ${UNSUPPORTED_FILE_MESSAGE}`)
+        if (isMounted.current) setState((s) => ({ ...s, isPicking: false, error: error.message }))
+        onError?.(error)
+        Alert.alert(UNSUPPORTED_FILE_TITLE, UNSUPPORTED_FILE_MESSAGE)
+        return null
+      }
+
       if (isMounted.current) setState((s) => ({ ...s, isPicking: false }))
 
       // Upload the attachments using the batch helper for concurrency
@@ -167,6 +184,8 @@ export function useAttachmentUpload(options: AttachmentUploadOptions = {}) {
         // Failures from the batch path only — the per-file fallback path
         // reports and alerts inside uploadAttachment.
         const failures: Error[] = []
+        // A bucket refused a file's type: say that, not "check your connection".
+        let typeRefused = false
 
         // Prefer a batch upload helper if available on the storageService, otherwise
         // fall back to per-file uploads using the existing uploadAttachment helper.
@@ -217,6 +236,7 @@ export function useAttachmentUpload(options: AttachmentUploadOptions = {}) {
             } else {
               const errMsg = res?.error || 'Upload failed'
               const err = new Error(errMsg)
+              if (res?.unsupportedType) typeRefused = true
               failures.push(err)
               onError?.(err)
             }
@@ -253,10 +273,14 @@ export function useAttachmentUpload(options: AttachmentUploadOptions = {}) {
         // Previously a batch where every upload failed returned null with no
         // user-visible feedback, so tapping "attach" appeared to do nothing.
         if (failures.length > 0 && uploadedAttachments.length === 0) {
-          Alert.alert(
-            'Upload Failed',
-            `${failures[0].message}\n\nPlease check your connection and try again.`
-          )
+          if (typeRefused) {
+            Alert.alert(UNSUPPORTED_FILE_TITLE, UNSUPPORTED_FILE_MESSAGE)
+          } else {
+            Alert.alert(
+              'Upload Failed',
+              `${failures[0].message}\n\nPlease check your connection and try again.`
+            )
+          }
         }
 
         return uploadedAttachments.length > 0 ? uploadedAttachments : null
@@ -285,6 +309,7 @@ export function useAttachmentUpload(options: AttachmentUploadOptions = {}) {
     size?: number
   }): Promise<Attachment | null> => {
     let lastError: Error | null = null
+    let typeRefused = false
 
     for (let attempt = 1; attempt <= MAX_UPLOAD_RETRIES; attempt++) {
       try {
@@ -309,6 +334,12 @@ export function useAttachmentUpload(options: AttachmentUploadOptions = {}) {
         })
 
         if (!uploadResult.success) {
+          if (uploadResult.unsupportedType) {
+            // Final answer about the file: no retry, and no connection advice.
+            typeRefused = true
+            lastError = new Error(uploadResult.error || UNSUPPORTED_FILE_MESSAGE)
+            break
+          }
           throw new Error(uploadResult.error || 'Upload failed')
         }
 
@@ -358,7 +389,11 @@ export function useAttachmentUpload(options: AttachmentUploadOptions = {}) {
       error: err.message,
     }))
     onError?.(err)
-    Alert.alert('Upload Failed', `${err.message}\n\nPlease check your connection and try again.`)
+    if (typeRefused) {
+      Alert.alert(UNSUPPORTED_FILE_TITLE, UNSUPPORTED_FILE_MESSAGE)
+    } else {
+      Alert.alert('Upload Failed', `${err.message}\n\nPlease check your connection and try again.`)
+    }
     return null
   }
 

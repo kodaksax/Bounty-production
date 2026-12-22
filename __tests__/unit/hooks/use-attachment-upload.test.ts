@@ -426,6 +426,60 @@ describe('useAttachmentUpload', () => {
     });
   });
 
+  // #1291: the buckets refuse types outside their allowlist. A refused file
+  // used to be uploaded, retried three times, and blamed on the connection.
+  describe('File types the buckets refuse', () => {
+    it('refuses an XML file at pick time, without uploading it', async () => {
+      const mockDocumentPicker = DocumentPicker as jest.Mocked<typeof DocumentPicker>;
+      mockDocumentPicker.getDocumentAsync.mockResolvedValue({
+        canceled: false,
+        assets: [{ uri: 'file://feed.xml', name: 'feed.xml', mimeType: 'text/xml', size: 2048 }],
+      } as any);
+
+      const onError = jest.fn();
+      const { result } = renderHook(() => useAttachmentUpload({ onError }));
+
+      let returned: unknown;
+      await act(async () => {
+        returned = await result.current.pickAttachment('files');
+      });
+
+      expect(returned).toBeNull();
+      expect(storageService.uploadFile).not.toHaveBeenCalled();
+      expect(Alert.alert).toHaveBeenCalledWith(
+        "This file can't be sent",
+        expect.stringContaining('photos, videos')
+      );
+      expect(onError).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('feed.xml') }));
+      expect(result.current.error).toContain("can't be sent");
+    });
+
+    it('does not retry a type refusal from the bucket, and never mentions the connection', async () => {
+      const mockDocumentPicker = DocumentPicker as jest.Mocked<typeof DocumentPicker>;
+      // The picker gave no type, so it passes the check and the bucket decides.
+      mockDocumentPicker.getDocumentAsync.mockResolvedValue({
+        canceled: false,
+        assets: [{ uri: 'file://notes.bin', name: 'notes.bin', size: 2048 }],
+      } as any);
+      (storageService.uploadFile as jest.Mock).mockResolvedValue({
+        success: false,
+        error: 'You can send photos, videos, audio, PDFs, documents, spreadsheets and presentations.',
+        unsupportedType: true,
+      });
+
+      const { result } = renderHook(() => useAttachmentUpload());
+
+      await act(async () => {
+        await result.current.pickAttachment('files');
+      });
+
+      expect(storageService.uploadFile).toHaveBeenCalledTimes(1);
+      expect(Alert.alert).toHaveBeenCalledWith("This file can't be sent", expect.any(String));
+      const messages = (Alert.alert as jest.Mock).mock.calls.map(call => String(call[1]));
+      expect(messages.some(m => m.includes('connection'))).toBe(false);
+    });
+  });
+
   describe('Upload Retry Logic', () => {
     it('should retry upload 3 times with exponential backoff on failure', async () => {
       const mockImagePicker = ImagePicker as jest.Mocked<typeof ImagePicker>;
