@@ -461,7 +461,8 @@ export function WalletScreen({ onBack }: WalletScreenProps = {}) {
                     accessibilityLabel="Withdraw money from wallet"
                     accessibilityHint="Transfer funds from your wallet to your bank account"
                   >
-                    <MaterialIcons name="keyboard-arrow-down" size={20} color="#ffffff" accessibilityElementsHidden={true} />
+                    {/* A bank, not a dropdown chevron: this moves money out, it doesn't expand anything (#1211). */}
+                    <MaterialIcons name="account-balance" size={20} color="#ffffff" accessibilityElementsHidden={true} />
                     <Text style={s.actionButtonText} numberOfLines={1}>Withdraw</Text>
                   </TouchableOpacity>
                 </View>

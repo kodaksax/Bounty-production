@@ -172,9 +172,12 @@ export default function HunterFlowIndex() {
 
   const handleDiscardApplication = useCallback(() => {
     if (!routeBountyId) return;
+    // The hide is stored on this device only (lib/utils/hunter-hidden-bounties.ts),
+    // so the job still shows on the website, another phone or after a
+    // reinstall. Say that, rather than "can't be undone" (#1203).
     Alert.alert(
       'Remove from my list?',
-      "This job will be removed from your list. This can't be undone.",
+      "This job won't show in your list on this device. It can still appear if you sign in somewhere else.",
       [
         { text: 'Cancel', style: 'cancel' },
         {
