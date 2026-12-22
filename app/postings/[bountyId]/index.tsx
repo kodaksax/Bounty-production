@@ -1194,7 +1194,24 @@ export default function BountyDashboard() {
       ) : null}
       {toast ? <StageToast text={toast} onHide={() => setToast(null)} /> : null}
 
-      <FourQuestions now={view.now} means={view.means} money={view.money} after={view.after} moneyTestID="bounty-payment-state" />
+      <FourQuestions
+        now={view.now}
+        // While people are offering, who offered says it all.
+        means={view.stageKey === 'choosing' ? null : view.means}
+        money={view.money}
+        after={view.after}
+        moneyTestID="bounty-payment-state"
+        // Who offered sits right under "1 person wants to help.", before what it means.
+        underNow={
+          view.show.peopleStrip && applicants.length > 0 ? (
+            <PeopleStrip
+              label="WHO OFFERED"
+              people={applicants.map((r) => ({ key: String(r.id), name: firstName(r.profile?.username) ?? 'Someone', avatarUri: r.profile?.avatar ?? null }))}
+              onSelect={(chosen) => setPersonIndex(Math.max(0, applicants.findIndex((r) => String(r.id) === chosen.key)))}
+            />
+          ) : null
+        }
+      />
       {receipt ? <JobReceiptRow receipt={receipt} /> : null}
       {/* #1078: change the reward right here while nobody is chosen; the
           sheet says why when it can't (money already held, offers pending). */}
@@ -1250,13 +1267,6 @@ export default function BountyDashboard() {
         </View>
       ) : null}
 
-      {view.show.peopleStrip && applicants.length > 0 ? (
-        <PeopleStrip
-          label="WHO OFFERED"
-          people={applicants.map((r) => ({ key: String(r.id), name: firstName(r.profile?.username) ?? 'Someone', avatarUri: r.profile?.avatar ?? null }))}
-          onSelect={(chosen) => setPersonIndex(Math.max(0, applicants.findIndex((r) => String(r.id) === chosen.key)))}
-        />
-      ) : null}
       {view.show.offersCloseNote ? <Text style={s.smallMuted}>{view.show.offersCloseNote}</Text> : null}
 
       {view.show.lastMessage && lastMessage ? (

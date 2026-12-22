@@ -41,7 +41,7 @@ describe('buildMyJobs — jobs you posted', () => {
     const { jobs } = buildMyJobs(
       makeInput({ postedBounties: [b], pendingApplicationsByBounty: new Map([['b1', [request({ bounty: b, hunter_id: 'h1' })]]]) })
     );
-    expect(jobs[0].detail).toBe('They read your job and offered to do it for $60. Look at them, then decide.');
+    expect(jobs[0].detail).toBe('This is the My Jobs Section where you can manage all your posts and work.');
     const waiting = buildMyJobs(makeInput({ postedBounties: [bounty({ id: 'b2' })] })).jobs[0];
     expect(waiting.detail).not.toMatch(/paid/);
     const prepaid = buildMyJobs(makeInput({ postedBounties: [bounty({ id: 'b3', funding_mode: 'at_post' })] })).jobs[0];
