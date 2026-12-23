@@ -54,11 +54,13 @@ import { showToast } from '../../lib/toast';
 import {
  jobLabelBreaks,
  pickerOptions,
+ visibleJobLabelBreaks,
  resolveChatSendTarget,
  type JobChatThread,
  type PlainChatThread,
 } from '../../lib/messaging/job-chat-target';
 import { JOB_CHAT_COPY } from '../../lib/utils/job-chat-copy';
+import { isServerMessage } from '../../lib/utils/hired-phase';
 
 
 interface ChatDetailScreenProps {
@@ -170,8 +172,13 @@ export function FullChatDetailScreen({
  const typingUsersRef = useTypingIndicator(liveConversationId);
  const confirmSend = useChatSendProtection(liveConversationId);
  const captureSendScope = useChatSendScope(liveConversationId);
- // "About: [job]" above the first message and wherever the job changes.
- const jobLabels = useMemo(() => jobLabelBreaks(mergedMessages, jobThreads), [mergedMessages, jobThreads]);
+ // "About: [job]" above the first message and wherever the job changes, except
+ // when it would only repeat the composer's "About" chip (#1217).
+ const chipBountyId = sendTarget.mode === 'fixed' ? sendTarget.job?.bountyId : null;
+ const jobLabels = useMemo(
+   () => visibleJobLabelBreaks(jobLabelBreaks(mergedMessages, jobThreads), chipBountyId),
+   [mergedMessages, jobThreads, chipBountyId]
+ );
  const composerRisk = useMemo(() => detectOffPlatformRisk(inputText), [inputText]);
  const incomingRisk = useMemo(() => latestIncomingRisk(mergedMessages,
    message => currentUserId !== null && message.senderId !== currentUserId &&
@@ -471,7 +478,14 @@ export function FullChatDetailScreen({
  const renderMessage = useCallback(
    ({ item: message }: { item: Message }) => {
      const label = jobLabels.get(message.id);
-     const bubble = (
+     // "Applied to this bounty.", "Accepted the application.": the server's
+     // record of a step, not something this person typed, so a centred line
+     // rather than a bubble in their name (#1217; isServerMessage).
+     const bubble = isServerMessage(message) ? (
+       <View style={s.serverRow} testID="chat-server-event">
+         <Text style={s.serverText}>{message.text}</Text>
+       </View>
+     ) : (
      <MessageBubble
        id={message.id}
        text={message.text}
@@ -508,6 +522,8 @@ export function FullChatDetailScreen({
      jobLabels,
      s.jobLabelRow,
      s.jobLabel,
+     s.serverRow,
+     s.serverText,
      handleLongPress,
      retryMessage,
      handleMediaPress,
@@ -1102,6 +1118,17 @@ function makeStyles(t: AppTheme) {
      alignItems: 'center',
      marginTop: 12,
      marginBottom: 6,
+   },
+   serverRow: {
+     alignItems: 'center',
+     marginVertical: 6,
+     paddingHorizontal: 24,
+   },
+   serverText: {
+     fontSize: 13,
+     lineHeight: 18,
+     color: t.textSecondary,
+     textAlign: 'center',
    },
    jobLabel: {
      fontSize: 14,
