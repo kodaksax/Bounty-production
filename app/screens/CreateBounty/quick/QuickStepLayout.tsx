@@ -93,6 +93,9 @@ export function StepProgressRow({ step, totalSteps, onBack, onClose, onPrimary =
           <TouchableOpacity
             onPress={leading.onPress}
             style={[styles.backButton, onPrimary && styles.backButtonOnPrimary]}
+            // 40pt circle; the slop makes the target 52pt (Apple asks 44).
+            // Nothing tappable sits within 6pt: the progress bar is 12pt away.
+            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
             accessibilityRole="button"
             accessibilityLabel={leading.label}
           >
