@@ -259,3 +259,52 @@ describe('job chat, poster side, cancelled', () => {
     expect(said.join(' ')).not.toMatch(/returned|refund/i);
   });
 });
+
+// #1099: the status row under the header and the pinned "Waiting for …" card
+// both said "Ana is working on your job." on one screen. The card now keeps
+// its label and money line, and is left out when that would be all it says.
+describe('job chat: the status row is said once (#1099)', () => {
+  const statusLine = (view: ReturnType<typeof render>) =>
+    [view.getByTestId('thread-stage-line').props.children].flat().join('');
+
+  it.each(['hired, nobody has written', 'hired, helper silent', 'hired, helper writing', 'hired, for honor'])(
+    'poster, %s: the sentence appears once',
+    (name) => {
+      setUp('poster', SCENARIOS.find((s) => s.name === name)!, 'ana_helps');
+      const view = render(<BountyThreadRoute />);
+      const line = statusLine(view);
+      const said = everythingSaid(view.toJSON());
+      expect(said.filter((t) => t === line)).toHaveLength(1);
+    }
+  );
+
+  it('poster, hired, paid job: the waiting card still says where the money is', () => {
+    setUp('poster', SCENARIOS.find((s) => s.name === 'hired, helper writing')!, 'ana_helps');
+    const view = render(<BountyThreadRoute />);
+    const card = view.queryByTestId('pinned-waiting');
+    expect(card).not.toBeNull();
+    expect(everythingSaid(card).join(' ')).toMatch(/\$45/);
+  });
+
+  it('hunter, work sent: the card keeps the money line, not the repeated sentence', () => {
+    setUp('hunter', SCENARIOS.find((s) => s.name === 'work sent')!, 'lee_posts');
+    const view = render(<BountyThreadRoute />);
+    const card = view.queryByTestId('pinned-waiting');
+    expect(card).not.toBeNull();
+    expect(everythingSaid(card).join(' ')).toMatch(/\$45 is still held/);
+  });
+
+  it.each((['poster', 'hunter'] as const).flatMap((role) => SCENARIOS.map((sc) => [role, sc.name, sc] as const)))(
+    '%s, %s: the pinned card never repeats the status row',
+    (role, _name, sc) => {
+      setUp(role, sc, role === 'poster' ? 'ana_helps' : 'lee_posts');
+      const view = render(<BountyThreadRoute />);
+      const row = view.queryByTestId('thread-stage-line');
+      const card = view.queryByTestId('pinned-waiting') ?? view.queryByTestId('pinned-next-step');
+      if (!row || !card) return;
+      const line = [row.props.children].flat().join('').trim().replace(/\.$/, '').toLowerCase();
+      const cardSaid = everythingSaid(card).map((t) => t.replace(/\.$/, '').toLowerCase());
+      expect(cardSaid).not.toContain(line);
+    }
+  );
+});

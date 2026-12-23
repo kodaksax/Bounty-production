@@ -153,6 +153,43 @@ describe('Wallet screen', () => {
     fireEvent.press(screen.getByText('Not now'));
     expect(mockRefundUnspentToCard).not.toHaveBeenCalled();
   });
+
+  // #1211: a filled Withdraw next to "Available to cash out: $0.00" read as
+  // the thing to do. With nothing to cash out it is the outline style, still
+  // tappable; the Withdraw screen says why.
+  describe('Withdraw weight (#1211)', () => {
+    // Flattened by hand: this suite's react-native mock has no working StyleSheet.flatten.
+    const background = (screen: ReturnType<typeof render>) =>
+      ([] as any[])
+        .concat(screen.getByTestId('wallet-withdraw-button').props.style)
+        .flat(Infinity)
+        .reduce((acc: any, s: any) => ({ ...acc, ...(s || {}) }), {}).backgroundColor;
+
+    it('is the outline style when nothing can be cashed out, and still opens', () => {
+      mockSplit = { withdrawableBalance: 0, cashOutAvailable: 0, refundableToCard: 23.75 };
+      const screen = render(<WalletScreen />);
+      expect(allText(screen)).toContain('Available to cash out: $0.00');
+      const button = screen.getByTestId('wallet-withdraw-button');
+      expect(background(screen)).toBe('transparent');
+      expect(button.props.accessibilityHint).toContain('Nothing can be cashed out yet');
+      fireEvent.press(button);
+      expect(screen.queryByTestId('wallet-withdraw-button')).toBeNull();
+    });
+
+    it('stays filled when there is money to cash out', () => {
+      const screen = render(<WalletScreen />);
+      expect(background(screen)).not.toBe('transparent');
+      expect(screen.getByTestId('wallet-withdraw-button').props.accessibilityHint).toBe(
+        'Transfer funds from your wallet to your bank account'
+      );
+    });
+
+    it('stays filled while the split has not been read (no guessed $0)', () => {
+      mockSplit = null as any;
+      const screen = render(<WalletScreen />);
+      expect(background(screen)).not.toBe('transparent');
+    });
+  });
 });
 
 describe('Withdraw screen', () => {
