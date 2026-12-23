@@ -180,6 +180,8 @@ export function FullChatDetailScreen({
    [mergedMessages, jobThreads, chipBountyId]
  );
  const composerRisk = useMemo(() => detectOffPlatformRisk(inputText), [inputText]);
+ // A boolean, so the list footer below changes only when the warning appears or goes.
+ const composerWarns = !!composerRisk;
  const incomingRisk = useMemo(() => latestIncomingRisk(mergedMessages,
    message => currentUserId !== null && message.senderId !== currentUserId &&
      (!message.conversationId || message.conversationId === conversation.realConversationId ||
@@ -544,7 +546,9 @@ export function FullChatDetailScreen({
      <View>
        {isTyping && <TypingIndicator userName={conversation.name} />}
        {incomingRisk ? (
-         <ChatSafetyWarning risk={incomingRisk.risk} onReport={() => {
+         // While the composer shows its own warning, only the Report link
+         // stays here: the same notice twice crowded out the messages (#1111).
+         <ChatSafetyWarning risk={incomingRisk.risk} reportOnly={composerWarns} onReport={() => {
            setSelectedMessageId(incomingRisk.message.id);
            setShowReportModal(true);
          }} />
@@ -555,7 +559,7 @@ export function FullChatDetailScreen({
        )}
      </View>
    );
- }, [typingUsersRef, conversation.name, s.disclaimer, incomingRisk]);
+ }, [typingUsersRef, conversation.name, s.disclaimer, incomingRisk, composerWarns]);
 
 
 

@@ -164,6 +164,8 @@ export function ChatDetailScreen({
   const confirmSend = useChatSendProtection(conversation.id)
   const captureSendScope = useChatSendScope(conversation.id)
   const composerRisk = useMemo(() => detectOffPlatformRisk(inputText), [inputText])
+  // A boolean, so the list footer below changes only when the warning appears or goes.
+  const composerWarns = !!composerRisk
   const incomingRisk = useMemo(() => latestIncomingRisk(messages,
     message => currentUserId !== null && message.senderId !== currentUserId &&
       (!message.conversationId || message.conversationId === conversation.id)
@@ -476,7 +478,9 @@ export function ChatDetailScreen({
       <View>
         {isTyping && <TypingIndicator userName={nameForText} />}
         {incomingRisk ? (
-          <ChatSafetyWarning risk={incomingRisk.risk} onReport={() => {
+          // While the composer shows its own warning, only the Report link
+          // stays here: the same notice twice crowded out the messages (#1111).
+          <ChatSafetyWarning risk={incomingRisk.risk} reportOnly={composerWarns} onReport={() => {
             setSelectedMessageId(incomingRisk.message.id)
             setShowReportModal(true)
           }} />
@@ -487,7 +491,7 @@ export function ChatDetailScreen({
         )}
       </View>
     )
-  }, [typingUsersRef, nameForText, s.disclaimer, incomingRisk])
+  }, [typingUsersRef, nameForText, s.disclaimer, incomingRisk, composerWarns])
 
   const selectedMessage = messages.find(m => m.id === selectedMessageId)
   const canReplyToSelectedMessage =

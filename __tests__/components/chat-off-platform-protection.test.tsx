@@ -202,6 +202,25 @@ describe.each([
     fireEvent.press(ui.getByLabelText('Report this message'));
     expect(ui.getByText('Reporting new-risk')).toBeTruthy();
   });
+
+  // #1111: both sides mentioning outside payment stacked two notices saying
+  // the same thing above the composer. The composer's stays; the incoming one
+  // keeps only its Report link, and comes back when the draft is clean.
+  it('shows one notice, not two, when the draft is risky too, and keeps Report', () => {
+    mockMessages = [{ ...original, id: 'risky', text: 'Pay me via Zelle' }];
+    const ui = render(<Screen conversation={conversation} />);
+    expect(ui.getAllByText(trustSafetyStrings.incomingRequest)).toHaveLength(1);
+
+    fireEvent.changeText(ui.getByLabelText('Message input field'), 'I can pay you on Venmo');
+    expect(ui.getAllByText(trustSafetyStrings.paymentRequest)).toHaveLength(1);
+    expect(ui.queryByText(trustSafetyStrings.incomingRequest)).toBeNull();
+    fireEvent.press(ui.getByLabelText('Report this message'));
+    expect(ui.getByText('Reporting risky')).toBeTruthy();
+
+    fireEvent.changeText(ui.getByLabelText('Message input field'), 'See you at 5');
+    expect(ui.getAllByText(trustSafetyStrings.incomingRequest)).toHaveLength(1);
+    expect(ui.queryByText(trustSafetyStrings.paymentRequest)).toBeNull();
+  });
 });
 
 describe('alternate sticky composer', () => {
