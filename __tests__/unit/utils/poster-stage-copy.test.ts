@@ -189,7 +189,7 @@ describe('after choosing someone', () => {
     );
     expect(v.money?.text).not.toMatch(/\bpaid\b/i);
     expect(v.primary?.label).toBe('Send rating');
-    expect(v.secondary.map((a) => a.label)).toEqual(['Skip and go to My Jobs']);
+    expect(v.secondary.map((a) => a.label)).toEqual(['Skip and go to My Jobs', 'Repost this bounty']);
   });
 
   it('I.3 after rating: no rating asked again', () => {
@@ -198,6 +198,24 @@ describe('after choosing someone', () => {
     );
     expect(v.show.rating).toBe(false);
     expect(v.primary?.label).toBe('Back to My Jobs');
+  });
+
+  // #1197: a finished job offered no way to post it again, so a poster who
+  // needed the same thing done retyped it from a blank composer.
+  it('I.3 offers to repost the finished job, quietly, after the rating', () => {
+    for (const canRate of [true, false]) {
+      const v = describePosterStage(
+        input({ bounty: { ...HIRED, status: 'completed' }, lifecycle: lifecycle('completed', { tone: 'positive' }), helperName: 'Ada', canRate, openJobCharge: null })
+      );
+      expect(v.secondary[v.secondary.length - 1]).toEqual({ key: 'repost_this', label: 'Repost this bounty', kind: 'text' });
+    }
+  });
+
+  it('a release still settling offers no repost yet', () => {
+    const v = describePosterStage(
+      input({ bounty: { ...HIRED, status: 'completed' }, lifecycle: lifecycle('completed', { tone: 'progress' }), helperName: 'Ada', openJobCharge: null })
+    );
+    expect((v.secondary ?? []).map((a) => a.key)).not.toContain('repost_this');
   });
 
   it('a release still settling says so, and is not "released" yet', () => {
