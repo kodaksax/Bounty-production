@@ -50,6 +50,7 @@ import { describeChatContactBlock } from '../../lib/utils/chat-contact-rules';
 import { ChatSafetyWarning } from '../../components/chat-safety-warning';
 import { useChatSendProtection, useChatSendScope } from '../../hooks/use-chat-send-protection';
 import { detectOffPlatformRisk, latestIncomingRisk } from '../../lib/utils/off-platform-risk';
+import { COMPOSER_WEB_ROWS } from '../../lib/web/composer-input';
 import { showToast } from '../../lib/toast';
 import {
  jobLabelBreaks,
@@ -839,6 +840,8 @@ export function FullChatDetailScreen({
                }
                placeholderTextColor={theme.textSecondary}
                multiline
+               // One row on web, not the browser's two (#1217).
+               {...COMPOSER_WEB_ROWS}
                textAlignVertical="center"
                accessibilityLabel="Message input field"
                accessibilityHint="Enter your message to send"
