@@ -80,7 +80,8 @@ export function PinnedNextStep({
           </View>
         ) : null}
       </View>
-      <Text style={s.cardTitle}>{copy.title}</Text>
+      {/* Empty when the status row above already says it (#1099). */}
+      {copy.title ? <Text style={s.cardTitle}>{copy.title}</Text> : null}
       {copy.text ? <Text style={s.cardText}>{copy.text}</Text> : null}
       {yourTurn && copy.button && onPress ? (
         <PosterButton label={copy.button} onPress={onPress} loading={busy} style={s.cardButton} testID="pinned-next-step-button" />
