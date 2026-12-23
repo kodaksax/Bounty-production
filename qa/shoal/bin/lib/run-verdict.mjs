@@ -39,7 +39,7 @@ export function readDashboardEvents(port, waitMs = 1500) {
       resolve(events);
     };
     try {
-      socket = new WebSocket('ws://localhost:' + port);
+      socket = new WebSocket('ws://localhost:' + port + '/ws');
     } catch {
       return resolve(events);
     }
