@@ -1,4 +1,4 @@
--- Rollback for 20261223150000_bounty_visibility_broadcast.sql
+-- Rollback for 20261223170000_bounty_visibility_broadcast.sql
 -- Removes the two triggers and their functions. Open boards go back to
 -- learning about holds on their next full load. App builds that listen on
 -- `bounty-visibility` simply hear nothing.

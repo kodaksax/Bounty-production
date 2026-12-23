@@ -2,7 +2,7 @@
  *
  * Runs two migrations on an in-process PostgreSQL (PGlite):
  *
- *  20261223150000_bounty_visibility_broadcast.sql (#1151)
+ *  20261223170000_bounty_visibility_broadcast.sql (#1151)
  *   - a listing that becomes held (flagged/under_review/hidden/removed) or
  *     released sends its id once on `bounty-visibility`, only while open
  *   - moves between two held states, or two visible ones, send nothing
@@ -11,7 +11,7 @@
  *   - a broken realtime.send never blocks the moderation write
  *   - clients cannot call the broadcast function
  *
- *  20261223140000_moderation_sweep_runs_index_retention.sql (#1230)
+ *  20261223160000_moderation_sweep_runs_index_retention.sql (#1230)
  *   - the run_at index exists, and the daily prune drops sweep runs older
  *     than 90 days while every earlier prune rule still applies
  *
@@ -32,10 +32,10 @@ const req = createRequire(process.env.PGLITE_DIR ? path.join(process.env.PGLITE_
 const { PGlite } = await import(pathToFileURL(req.resolve('@electric-sql/pglite')).href);
 
 const read = rel => fs.readFileSync(path.join(REPO, rel), 'utf8');
-const VIS_UP = read('supabase/migrations/20261223150000_bounty_visibility_broadcast.sql');
-const VIS_DOWN = read('supabase/rollbacks/production/20261223150000_bounty_visibility_broadcast.down.sql');
-const RET_UP = read('supabase/migrations/20261223140000_moderation_sweep_runs_index_retention.sql');
-const RET_DOWN = read('supabase/rollbacks/production/20261223140000_moderation_sweep_runs_index_retention.down.sql');
+const VIS_UP = read('supabase/migrations/20261223170000_bounty_visibility_broadcast.sql');
+const VIS_DOWN = read('supabase/rollbacks/production/20261223170000_bounty_visibility_broadcast.down.sql');
+const RET_UP = read('supabase/migrations/20261223160000_moderation_sweep_runs_index_retention.sql');
+const RET_DOWN = read('supabase/rollbacks/production/20261223160000_moderation_sweep_runs_index_retention.down.sql');
 
 const POSTER = '00000000-0000-4000-8000-0000000000a1';
 const OTHER = '00000000-0000-4000-8000-0000000000b1';

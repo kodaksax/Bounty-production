@@ -252,6 +252,51 @@ describe('resolveDisputeWithOutcome', () => {
     expect(mockRpc).not.toHaveBeenCalled();
   });
 
+  // #1315: staging had fn_close_dispute_hold(integer, text) and a stray
+  // (uuid, text) twin, so PostgREST refused the call with PGRST203. supabase-js
+  // returns that as a plain object, and the admin saw "Unknown error".
+  it.each([
+    ['hunter', 'fn_release_wallet_escrow_for_dispute'],
+    ['poster', 'fn_refund_wallet_escrow_for_dispute'],
+  ] as const)('shows the database refusal of the hold release (%s), and moves nothing', async (winner, settleFn) => {
+    const { updates } = mockTables(OPEN_DISPUTE);
+    bountyService.getById.mockResolvedValue(WALLET_BOUNTY);
+    mockRpc.mockImplementation((fn: string) =>
+      Promise.resolve(
+        fn === 'fn_close_dispute_hold'
+          ? {
+              data: null,
+              error: {
+                code: 'PGRST203',
+                details: null,
+                hint: 'Try renaming the parameters or the function itself in the database so function overloading can be resolved',
+                message:
+                  'Could not choose the best candidate function between: public.fn_close_dispute_hold(p_dispute_id => uuid, p_new_status => text), public.fn_close_dispute_hold(p_dispute_id => integer, p_new_status => text)',
+              },
+            }
+          : { data: null, error: null }
+      )
+    );
+
+    const outcome = await disputeService.resolveDisputeWithOutcome('19', 'Work is done', winner);
+
+    expect(outcome.resolved).toBe(false);
+    expect(outcome.error).not.toBe('Unknown error');
+    expect(outcome.error).toMatch(/Could not choose the best candidate function/);
+    expect(outcome.error).toMatch(/\(PGRST203\)$/);
+    expect(updates).toHaveLength(0);
+    expect(mockRpc.mock.calls.map(([fn]) => fn)).not.toContain(settleFn);
+  });
+
+  it('keeps an Error thrown on the way its own message, without a code suffix', async () => {
+    mockTables(OPEN_DISPUTE);
+    bountyService.getById.mockRejectedValue(new Error('network down'));
+
+    const outcome = await disputeService.resolveDisputeWithOutcome('19', 'Work is done', 'hunter');
+
+    expect(outcome).toEqual(expect.objectContaining({ resolved: false, error: 'network down' }));
+  });
+
   it('reports nothing_held when there is no escrow row to move', async () => {
     mockTables(OPEN_DISPUTE);
     bountyService.getById.mockResolvedValue(WALLET_BOUNTY);

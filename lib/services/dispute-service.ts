@@ -252,6 +252,28 @@ export interface DisputeResolutionOutcome {
   error?: string;
 }
 
+/**
+ * A failure's message for the admin who caused it. supabase-js hands back
+ * plain { message, code } objects, not Errors, so an `instanceof Error` check
+ * alone turned every database refusal into "Unknown error" (#1315).
+ */
+function failureMessage(err: unknown): string {
+  const message =
+    err instanceof Error
+      ? err.message
+      : typeof err === 'string'
+      ? err
+      : typeof err === 'object' && err !== null && typeof (err as { message?: unknown }).message === 'string'
+      ? (err as { message: string }).message
+      : '';
+  const code =
+    typeof err === 'object' && err !== null && typeof (err as { code?: unknown }).code === 'string'
+      ? (err as { code: string }).code
+      : '';
+  const text = message.trim() || 'Unknown error';
+  return code && !text.includes(code) ? `${text} (${code})` : text;
+}
+
 function settlementErrorOutcome(err: unknown): DisputeSettlement {
   const message =
     err instanceof Error
@@ -1140,12 +1162,12 @@ export const disputeService = {
 
       return { resolved: true, settlement };
     } catch (err) {
-      const error = err instanceof Error ? err : new Error('Unknown error');
+      const message = failureMessage(err);
       logger.error('Error in resolveDispute', {
         disputeId,
-        error: { message: error.message },
+        error: { message },
       });
-      return { resolved: false, settlement: { status: 'not_applicable' }, error: error.message };
+      return { resolved: false, settlement: { status: 'not_applicable' }, error: message };
     }
   },
 

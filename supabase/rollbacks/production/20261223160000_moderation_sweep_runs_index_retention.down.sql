@@ -1,4 +1,4 @@
--- Rollback for 20261223140000_moderation_sweep_runs_index_retention.sql
+-- Rollback for 20261223160000_moderation_sweep_runs_index_retention.sql
 -- Restores fn_prune_job_health exactly as 20261021230000 defined it and drops
 -- the index. Rows already pruned are not restored (they were never read).
 

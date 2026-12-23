@@ -10,7 +10,7 @@ import {
 } from 'app/screens/CreateBounty/postStepFields';
 
 const draft = (overrides: Partial<BountyDraft> = {}): BountyDraft => ({
-  title: 'Walk my dog',
+  title: 'Jumpstart my car',
   description: 'Thirty minute walk around the block on Saturday morning',
   amount: 20,
   isForHonor: false,
@@ -23,7 +23,7 @@ describe('fieldForPatch', () => {
   it.each([
     [{ title: 'x' }, 'title'],
     [{ description: 'x' }, 'description'],
-    [{ title: 'Walk my dog', category: 'pets', requirements: undefined, amount: 25 }, 'template'],
+    [{ title: 'Jumpstart my car', category: 'pets', requirements: undefined, amount: 25 }, 'template'],
     [{ category: 'pets', requirements: null }, 'category'],
     [{ workType: 'online' as const }, 'location'],
     [{ latitude: 1, longitude: 2, zipCode: '10001' }, 'location'],
@@ -96,18 +96,18 @@ describe('resumeStepForDraft', () => {
     expect(resumeStepForDraft(draft({ ...pinned, amount: 0 }))).toBe(3);
   });
   it("counts a template's unedited example as a finished task only under that template", () => {
-    const example = 'One 30-minute walk for a friendly lab, Saturday morning';
-    const untouched = draft({ ...pinned, title: 'Walk my dog', description: example, detailExampleId: 'walk_dog' });
+    const example = 'Dead battery in my driveway, I have jumper cables, this morning before 10am';
+    const untouched = draft({ ...pinned, title: 'Jumpstart my car', description: example, detailExampleId: 'jumpstart_car' });
     expect(resumeStepForDraft(untouched)).toBe(3);
     expect(incompleteFieldsForStep('Task', untouched)).toEqual([]);
     // Under a typed title the example describes another job.
-    const retitled = { ...untouched, title: 'Walk my two beagles' };
+    const retitled = { ...untouched, title: 'Jumpstart my old truck' };
     expect(resumeStepForDraft(retitled)).toBe(1);
     expect(incompleteFieldsForStep('Task', retitled)).toEqual(['description']);
   });
 
   it('moves past Task once the example was edited, even to a few words', () => {
-    const edited = draft({ ...pinned, description: 'Sun 8am', detailExampleId: 'walk_dog' });
+    const edited = draft({ ...pinned, description: 'Sun 8am', detailExampleId: 'jumpstart_car' });
     expect(resumeStepForDraft(edited)).toBe(3);
     // Fewer than 3 words across title and details stays on Task.
     expect(resumeStepForDraft({ ...edited, title: 'Beagles walk', description: '' })).toBe(1);

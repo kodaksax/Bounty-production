@@ -19,8 +19,8 @@ import { TASK_TEMPLATES } from 'app/screens/CreateBounty/quick/taskTemplates';
 import { isComposerTemplateDetailsOn } from 'lib/experiments/composer-template-details';
 import { validateDescription } from 'lib/utils/bounty-validation';
 
-const WALK_EXAMPLE = 'One 30-minute walk for a friendly lab, Saturday morning';
-const fromTemplate = { title: 'Walk my dog', detailExampleId: 'walk_dog' };
+const WALK_EXAMPLE = 'Dead battery in my driveway, I have jumper cables, this morning before 10am';
+const fromTemplate = { title: 'Jumpstart my car', detailExampleId: 'jumpstart_car' };
 
 describe('isTemplateExample', () => {
   it('matches any template example, ignoring surrounding whitespace', () => {
@@ -45,7 +45,7 @@ describe('validateTaskDetail', () => {
     expect(validateTaskDetail({ title: 'Fix my bike chain', description: WALK_EXAMPLE })).toBe(
       UNEDITED_EXAMPLE_ERROR
     );
-    expect(validateTaskDetail({ title: 'Help me move in', description: WALK_EXAMPLE, detailExampleId: 'walk_dog' })).toBe(
+    expect(validateTaskDetail({ title: 'Help me move in', description: WALK_EXAMPLE, detailExampleId: 'jumpstart_car' })).toBe(
       UNEDITED_EXAMPLE_ERROR
     );
   });
@@ -71,7 +71,7 @@ describe('validateTaskDetail', () => {
   it('needs 3 words across title and details, and the details may be empty', () => {
     expect(MIN_OWN_WORDS).toBe(3);
     expect(validateTaskDetail({ title: 'Fix my bike chain', description: '' })).toBeNull();
-    expect(validateTaskDetail({ title: 'Walk my dog', description: '   ' })).toBeNull();
+    expect(validateTaskDetail({ title: 'Jumpstart my car', description: '   ' })).toBeNull();
     expect(validateTaskDetail({ title: 'Trash', description: 'two bags' })).toBeNull();
     expect(validateTaskDetail({ title: 'Trash pickup', description: '' })).toBe(FEW_WORDS_ERROR);
     expect(validateTaskDetail({ title: 'Help', description: '' })).toBe(FEW_WORDS_ERROR);
@@ -102,8 +102,8 @@ describe('detailsSourceFor', () => {
   it.each([
     [{ ...fromTemplate, description: WALK_EXAMPLE }, 'template_example'],
     [{ ...fromTemplate, description: 'Sunday 8am' }, 'template_edited'],
-    [{ title: 'Walk my dog', description: 'Sunday 8am, thirty min' }, 'typed'],
-    [{ title: 'Walk my dog', description: '' }, 'typed'],
+    [{ title: 'Jumpstart my car', description: 'Sunday 8am, thirty min' }, 'typed'],
+    [{ title: 'Jumpstart my car', description: '' }, 'typed'],
   ])('%j is %s', (draft, expected) => {
     expect(detailsSourceFor(draft)).toBe(expected);
   });
@@ -120,7 +120,7 @@ describe('composer-template-details flag', () => {
 });
 
 describe('step-1 copy for the example', () => {
-  const base = { title: 'Walk my dog', missingField: 'description' as const };
+  const base = { title: 'Jumpstart my car', missingField: 'description' as const };
 
   it('asks for a change while the example is untouched', () => {
     const input = { ...base, detail: WALK_EXAMPLE, uneditedExample: true };

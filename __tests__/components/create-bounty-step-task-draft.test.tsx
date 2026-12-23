@@ -99,7 +99,7 @@ import { CreateBountyFlow } from 'app/screens/CreateBounty';
 import { analyticsService } from 'lib/services/analytics-service';
 
 const DETAIL_LABEL = 'What exactly, and when?';
-const EXAMPLE = 'One 30-minute walk for a friendly lab, Saturday morning';
+const EXAMPLE = 'Dead battery in my driveway, I have jumper cables, this morning before 10am';
 const DETAIL = 'One 30-minute walk for my beagle, Sunday at 8am';
 
 const savedDraft = () => JSON.parse(mockStore.get('bounty-draft-v1:poster-1') ?? '{}');
@@ -112,14 +112,14 @@ beforeEach(() => {
 describe('step 1 details in the composer draft', () => {
   it('a template tap fills the example and goes to step 2; Edit, Back and a remount keep the details', async () => {
     const first = render(<CreateBountyFlow entryPoint="test" entryKind="tab_visit" isActive />);
-    await waitFor(() => expect(screen.getByLabelText('Walk my dog, suggested $20')).toBeTruthy());
+    await waitFor(() => expect(screen.getByLabelText('Jumpstart my car, suggested $25')).toBeTruthy());
 
-    fireEvent.press(screen.getByLabelText('Walk my dog, suggested $20'));
+    fireEvent.press(screen.getByLabelText('Jumpstart my car, suggested $25'));
 
     // Straight to step 2, with the template's example saved as the details.
     await waitFor(() => expect(screen.getByText('StepWhere')).toBeTruthy());
     expect(savedDraft()).toEqual(
-      expect.objectContaining({ title: 'Walk my dog', description: EXAMPLE, detailExampleId: 'walk_dog', amount: 20 })
+      expect.objectContaining({ title: 'Jumpstart my car', description: EXAMPLE, detailExampleId: 'jumpstart_car', amount: 25 })
     );
     const trackEvent = analyticsService.trackEvent as jest.Mock;
     const completed = trackEvent.mock.calls.filter(([e]) => e === 'post_step_completed');
@@ -128,13 +128,13 @@ describe('step 1 details in the composer draft', () => {
       expect.objectContaining({
         step_index: 1,
         advance_trigger: 'template',
-        template_id: 'walk_dog',
+        template_id: 'jumpstart_car',
         details_source: 'template_example',
         example_edited: false,
       })
     );
     expect(trackEvent.mock.calls.filter(([e]) => e === 'post_title_typed')[0][1]).toEqual(
-      expect.objectContaining({ char_count: 'Walk my dog'.length })
+      expect.objectContaining({ char_count: 'Jumpstart my car'.length })
     );
 
     // Edit on step 2 comes back to step 1 with the example, Next enabled.
@@ -161,7 +161,7 @@ describe('step 1 details in the composer draft', () => {
     first.unmount();
     render(<CreateBountyFlow entryPoint="test" entryKind="tab_visit" />);
     await waitFor(() => expect(screen.getByLabelText(DETAIL_LABEL).props.value).toBe(DETAIL));
-    expect(screen.getByLabelText('What do you need done?').props.value).toBe('Walk my dog');
+    expect(screen.getByLabelText('What do you need done?').props.value).toBe('Jumpstart my car');
   });
 });
 

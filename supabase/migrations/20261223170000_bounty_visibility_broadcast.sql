@@ -1,6 +1,6 @@
 -- Migration: tell open boards when a listing is held or released (#1151)
 -- Date: 2026-12-23
--- Rollback: supabase/rollbacks/production/20261223150000_bounty_visibility_broadcast.down.sql
+-- Rollback: supabase/rollbacks/production/20261223170000_bounty_visibility_broadcast.down.sql
 --
 -- WHY
 --   bounties_select_moderation_hold (RESTRICTIVE) hides a listing from new
