@@ -130,10 +130,17 @@ export function phraseMatches(typed: string, phrase: string | undefined): boolea
   return typed.trim().toLowerCase() === phrase.trim().toLowerCase();
 }
 
-/** The message of a thrown value, or the fallback. Never "[object Object]". */
+/**
+ * The message of a thrown value, or the fallback. Never "[object Object]".
+ * supabase-js errors are plain { message, code } objects, not Errors.
+ */
 export function errorMessage(err: unknown, fallback: string): string {
   if (err instanceof Error && err.message) return err.message;
   if (typeof err === 'string' && err) return err;
+  if (typeof err === 'object' && err !== null) {
+    const message = (err as { message?: unknown }).message;
+    if (typeof message === 'string' && message.trim()) return message;
+  }
   return fallback;
 }
 

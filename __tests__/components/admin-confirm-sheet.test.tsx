@@ -54,6 +54,12 @@ describe('phraseMatches / errorMessage', () => {
     expect(errorMessage('plain', 'x')).toBe('plain');
     expect(errorMessage({ code: 1 }, 'fallback')).toBe('fallback');
     expect(errorMessage(new Error(''), 'fallback')).toBe('fallback');
+    // supabase-js errors are plain objects (#1315).
+    expect(errorMessage({ code: '42501', message: 'permission denied for function x' }, 'fallback')).toBe(
+      'permission denied for function x'
+    );
+    expect(errorMessage({ message: '   ' }, 'fallback')).toBe('fallback');
+    expect(errorMessage(null, 'fallback')).toBe('fallback');
   });
 });
 
