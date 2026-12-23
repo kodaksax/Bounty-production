@@ -62,6 +62,8 @@ import {
 import { withAlpha } from '../lib/utils';
 import { useSingleFlightCallback } from 'hooks/useSingleFlight'
 import { OFFER_COPY } from '../lib/strings/offer-copy'
+import { getPitchPrompt, getPitchRequirement, PITCH_REQUIRED_MIN_LENGTH } from '../lib/utils/pitch-requirement'
+import { resendVerification } from '../lib/services/auth-service'
 import { farOfferMiles } from '../lib/utils/far-offer'
 import { describeTakeHome, offerToldEitherWay } from '../lib/utils/hunter-stage-copy'
 import { releasesToBountyWallet } from '../lib/utils/payment-architecture'
@@ -183,6 +185,17 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
   // Effective bounty used through the component (prefer fetched detail). The
   // distance is the opening card's, which works it out again if the job moves.
   const bounty = detailBounty ? { ...detailBounty, distance: initialBounty.distance } : initialBounty
+  // The same "why you?" rule as the job page's offer sheet (#1168): at $150+
+  // a note of PITCH_REQUIRED_MIN_LENGTH characters is required. The feed sent
+  // blank offers on those jobs because only the job page checked it.
+  const pitchRequired =
+    getPitchRequirement({ amount: Number(bounty.price), is_for_honor: bounty.is_for_honor }) === 'required'
+  const pitchLength = applicationMessage.trim().length
+  const pitchTooShort = pitchRequired && pitchLength < PITCH_REQUIRED_MIN_LENGTH
+  // Shown once they tap Offer with a note that is too short, as on the job page.
+  const [pitchTried, setPitchTried] = useState(false)
+  const pitchError = pitchTried && pitchTooShort ? OFFER_COPY.pitchTooShort(PITCH_REQUIRED_MIN_LENGTH) : null
+  const resendInFlightRef = useRef(false)
   // The sheet outlives changes to the card's place on the board.
   useMarkBountyDetailOpen()
 
@@ -570,12 +583,36 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
     // Email verification gate: Block applying if email is not verified
     if (!isEmailVerified) {
       claimFailed('not_eligible')
+      // Offer the fix in place, as the job page does (#1168): an OK-only alert
+      // left the helper with no way to get another link from here.
+      const email = session?.user?.email
       Alert.alert(
         OFFER_COPY.verifyEmailTitle,
         OFFER_COPY.verifyEmailBody,
-        [
-          { text: OFFER_COPY.ok, style: 'default' }
-        ]
+        email
+          ? [
+              { text: OFFER_COPY.notNow, style: 'cancel' },
+              {
+                text: OFFER_COPY.resendEmail,
+                onPress: async () => {
+                  // Alert buttons can't be disabled; drop repeat taps while a send runs.
+                  if (resendInFlightRef.current) return
+                  resendInFlightRef.current = true
+                  try {
+                    const result = await resendVerification(email)
+                    Alert.alert(
+                      result.success ? OFFER_COPY.resendSentTitle : OFFER_COPY.resendFailTitle,
+                      result.success ? OFFER_COPY.resendSentBody(email) : result.message || OFFER_COPY.resendFailBody
+                    )
+                  } catch {
+                    Alert.alert(OFFER_COPY.resendFailTitle, OFFER_COPY.resendOfflineBody)
+                  } finally {
+                    resendInFlightRef.current = false
+                  }
+                },
+              },
+            ]
+          : [{ text: OFFER_COPY.ok, style: 'default' }]
       )
       return
     }
@@ -604,6 +641,20 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
     // already showing under the box, and the text stays for them to fix.
     if (!messageCheck.ok) {
       claimFailed('validation')
+      return
+    }
+
+    // $150+: a short "why you?" note blocks the send, with the reason under
+    // the box, the same as the job page's sheet (#1168).
+    if (pitchTooShort) {
+      setPitchTried(true)
+      claimFailed('validation')
+      analyticsService.trackEvent('pitch_blocked', {
+        bounty_id: String(bounty.id),
+        amount: typeof bounty.price === 'number' ? bounty.price : undefined,
+        pitch_length: pitchLength,
+        source: 'modal',
+      })
       return
     }
 
@@ -821,7 +872,7 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
               {!hasApplied && (
                 <TextInput
                   style={styles.messageInput}
-                  placeholder={OFFER_COPY.messagePlaceholder}
+                  placeholder={pitchRequired ? getPitchPrompt(bounty.category) : OFFER_COPY.messagePlaceholder}
                   placeholderTextColor={theme.textDisabled}
                   value={applicationMessage}
                   onChangeText={(text) => {
@@ -839,19 +890,37 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
               )}
               {!hasApplied && (
                 <View style={styles.messageMeta}>
-                  <Text style={[styles.messageRules, !!messageError && styles.messageErrorText]} testID="offer-message-error">
-                    {messageError ?? OFFER_COPY.messageRules(APPLICATION_MESSAGE_MAX_LENGTH)}
-                  </Text>
                   <Text
-                    style={[
-                      styles.messageCounter,
-                      messageLength(applicationMessage.trim()) > APPLICATION_MESSAGE_MAX_LENGTH && styles.messageErrorText,
-                    ]}
-                    accessibilityLabel={`${messageLength(applicationMessage.trim())} of ${APPLICATION_MESSAGE_MAX_LENGTH} characters`}
-                    testID="offer-message-counter"
+                    style={[styles.messageRules, !!(messageError ?? pitchError) && styles.messageErrorText]}
+                    testID="offer-message-error"
                   >
-                    {formatMessageCounter(messageLength(applicationMessage.trim()))}
+                    {messageError ??
+                      pitchError ??
+                      (pitchRequired
+                        ? OFFER_COPY.pitchRequiredRule(PITCH_REQUIRED_MIN_LENGTH)
+                        : OFFER_COPY.messageRules(APPLICATION_MESSAGE_MAX_LENGTH))}
                   </Text>
+                  {pitchTooShort ? (
+                    // Under a required note's minimum the counter counts toward it, as on the job page.
+                    <Text
+                      style={[styles.messageCounter, !!pitchError && styles.messageErrorText]}
+                      accessibilityLabel={`${pitchLength} of at least ${PITCH_REQUIRED_MIN_LENGTH} characters`}
+                      testID="offer-message-counter"
+                    >
+                      {`${pitchLength}/${PITCH_REQUIRED_MIN_LENGTH}`}
+                    </Text>
+                  ) : (
+                    <Text
+                      style={[
+                        styles.messageCounter,
+                        messageLength(applicationMessage.trim()) > APPLICATION_MESSAGE_MAX_LENGTH && styles.messageErrorText,
+                      ]}
+                      accessibilityLabel={`${messageLength(applicationMessage.trim())} of ${APPLICATION_MESSAGE_MAX_LENGTH} characters`}
+                      testID="offer-message-counter"
+                    >
+                      {formatMessageCounter(messageLength(applicationMessage.trim()))}
+                    </Text>
+                  )}
                 </View>
               )}
               {!hasApplied && !messageError && detectOffPlatformRisk(applicationMessage) && (
