@@ -167,7 +167,7 @@ export const MessageBubble = memo(({
         <View style={[styles.quoteBar, isUser ? styles.quoteBarUser : styles.quoteBarOther]} />
         <View style={styles.quoteBody}>
           <View style={styles.quoteHeader}>
-            <MaterialIcons name="reply" size={12} color={isUser ? '#DBF0E1' : '#1FAE49'} />
+            <MaterialIcons name="reply" size={12} color={isUser ? '#DBF0E1' : theme.primaryLight} />
             <Text
               style={[styles.quoteSender, isUser ? styles.quoteSenderUser : styles.quoteSenderOther]}
               numberOfLines={1}
@@ -176,7 +176,7 @@ export const MessageBubble = memo(({
             </Text>
           </View>
           <Text
-            style={styles.quoteText}
+            style={[styles.quoteText, !isUser && styles.quoteTextOther]}
             numberOfLines={2}
           >
             {preview}
@@ -204,9 +204,9 @@ export const MessageBubble = memo(({
           <MaterialIcons
             name={mediaFailed ? 'broken-image' : 'insert-drive-file'}
             size={20}
-            color={theme.onPrimary}
+            color={isUser ? theme.onPrimary : otherInk(theme)}
           />
-          <Text style={styles.fileChipText} numberOfLines={1}>
+          <Text style={[styles.fileChipText, !isUser && styles.inkOther]} numberOfLines={1}>
             {mediaFileName(mediaUrl)}
           </Text>
         </TouchableOpacity>
@@ -278,12 +278,11 @@ export const MessageBubble = memo(({
         className={cn('mb-3 px-3 max-w-[80%]', isUser ? 'ml-auto' : 'mr-auto')}
         style={isHighlighted ? styles.highlighted : undefined}
       >
-        <View className={cn(
-          'px-3 py-2 rounded-2xl',
-          isUser
-            ? 'bg-[#008E2A] rounded-br-none'
-            : 'bg-[#2A2E35] rounded-bl-none'
-        )}>
+        <View
+          className={cn('px-3 py-2 rounded-2xl', isUser ? 'rounded-br-none' : 'rounded-bl-none')}
+          style={isUser ? styles.bubbleUser : styles.bubbleOther}
+          testID={isUser ? 'message-bubble-user' : 'message-bubble-other'}
+        >
           {isPinned && (
             <View style={styles.pinnedBadge}>
               <MaterialIcons name="push-pin" size={12} color={theme.warningText} />
@@ -294,7 +293,7 @@ export const MessageBubble = memo(({
           {renderMedia()}
           {/* Attachment-only messages carry empty text — don't render an empty
               Text node, which would add a stray blank line under the image. */}
-          {hasText && <Text style={styles.body}>{text}</Text>}
+          {hasText && <Text style={[styles.body, !isUser && styles.inkOther]}>{text}</Text>}
           {renderStatusIcon()}
         </View>
         {/* Retry button for failed messages */}
@@ -315,8 +314,30 @@ export const MessageBubble = memo(({
 
 MessageBubble.displayName = 'MessageBubble';
 
+/**
+ * Text on the other person's bubble. In light mode that bubble is a white card
+ * on the cream page, like every other surface (#1208); in dark mode it stays
+ * the raised graphite it always was, with white text.
+ */
+function otherInk(theme: AppTheme): string {
+  return theme.isDark ? theme.onPrimary : theme.text;
+}
+
 function makeStyles(theme: AppTheme) {
   return StyleSheet.create({
+  bubbleUser: {
+    backgroundColor: theme.primary,
+  },
+  bubbleOther: theme.isDark
+    ? { backgroundColor: theme.surfaceRaised }
+    : {
+        backgroundColor: theme.surface,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: theme.borderSubtle,
+      },
+  inkOther: {
+    color: otherInk(theme),
+  },
   body: {
     fontSize: MESSAGE_FONT_SIZE.body,
     lineHeight: Math.round(MESSAGE_FONT_SIZE.body * 1.45),
@@ -368,11 +389,14 @@ function makeStyles(theme: AppTheme) {
     color: '#DBF0E1',
   },
   quoteSenderOther: {
-    color: '#1FAE49',
+    color: theme.primaryLight,
   },
   quoteText: {
     fontSize: MESSAGE_FONT_SIZE.quoteText,
     color: withAlpha(theme.onPrimary, 0.85),
+  },
+  quoteTextOther: {
+    color: withAlpha(otherInk(theme), 0.85),
   },
   quoteTextUnavailable: {
     fontStyle: 'italic',
