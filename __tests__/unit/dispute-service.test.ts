@@ -1419,6 +1419,60 @@ describe('DisputeService', () => {
 
       expect(result).toBe(true);
     });
+
+    it('records the platform fee and the helper net on a release (#1181)', async () => {
+      const mockDispute = {
+        id: 'dispute-123',
+        bounty_id: 'bounty-123',
+        initiator_id: 'user-123',
+        reason: 'Test dispute',
+        status: 'under_review',
+        created_at: new Date().toISOString(),
+      };
+      const resolutionInsert = jest.fn().mockReturnValue({
+        select: jest.fn().mockReturnValue({
+          single: jest.fn().mockResolvedValue({ data: { id: 'resolution-123' }, error: null }),
+        }),
+      });
+
+      mockFrom.mockImplementation(table => {
+        if (table === 'bounty_disputes') {
+          return {
+            select: jest.fn().mockReturnValue({
+              eq: jest.fn().mockReturnValue({
+                single: jest.fn().mockResolvedValue({ data: mockDispute, error: null }),
+              }),
+            }),
+            update: jest.fn().mockReturnValue({ eq: jest.fn().mockResolvedValue({ error: null }) }),
+          };
+        }
+        if (table === 'dispute_resolutions') return { insert: resolutionInsert };
+        return { insert: jest.fn().mockResolvedValue({ error: null }) };
+      });
+
+      const { bountyService: mockBountyService } = require('../../lib/services/bounty-service');
+      (mockBountyService.getById as jest.Mock).mockResolvedValue({
+        id: 'bounty-123',
+        user_id: 'poster-123',
+        title: 'Paint a fence',
+        amount: 20, // dollars
+        is_for_honor: false,
+      });
+
+      await disputeService.makeResolutionDecision('dispute-123', 'admin-123', {
+        outcome: 'release',
+        rationale: 'The work was finished',
+        metadata: { note: 'kept' },
+      });
+
+      expect(resolutionInsert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          outcome: 'release',
+          amount_to_hunter: 20,
+          metadata: { note: 'kept', platform_fee: 1.6, net_to_hunter: 18.4 },
+        })
+      );
+    });
   });
 
   describe('calculateSuggestedResolution', () => {

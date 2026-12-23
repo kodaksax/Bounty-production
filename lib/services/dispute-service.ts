@@ -6,6 +6,7 @@ import { analyticsService } from './analytics-service';
 import { reportError } from './monitoring';
 import { isMissingFunction, isTransportFailure, normalizeError } from '../utils/app-error';
 import { failureEventProps } from '../utils/stripe-error';
+import { calculateHunterEarnings } from '../constants/fees';
 import { bountyPaymentsService } from './bounty-payments-service';
 import { bountyService } from './bounty-service';
 import { cancellationService } from './cancellation-service';
@@ -1601,6 +1602,19 @@ export const disputeService = {
         amountToPoster = 0;
       }
 
+      // A helper win is paid like an approval: the amount less the platform fee
+      // (#1181, 20261223200000). amount_to_hunter stays the amount the decision
+      // covers (the job price); the fee and what the helper actually receives go
+      // in metadata so this record explains the ledger instead of disagreeing
+      // with it.
+      const releaseMetadata =
+        decision.outcome === 'release' && !isHonorBounty
+          ? (() => {
+              const { fee, net } = calculateHunterEarnings(amountToHunter);
+              return { platform_fee: fee, net_to_hunter: net };
+            })()
+          : null;
+
       // Create resolution record
       const { error: resolutionError } = await supabase
         .from('dispute_resolutions')
@@ -1611,7 +1625,9 @@ export const disputeService = {
           amount_to_hunter: amountToHunter,
           amount_to_poster: amountToPoster,
           rationale: decision.rationale,
-          metadata: decision.metadata,
+          metadata: releaseMetadata
+            ? { ...(decision.metadata ?? {}), ...releaseMetadata }
+            : decision.metadata,
         })
         .select()
         .single();

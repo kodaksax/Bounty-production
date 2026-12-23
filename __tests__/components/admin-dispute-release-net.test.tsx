@@ -3,7 +3,7 @@
  * less the 8% platform fee (20261223200000). The admin's confirm sheet says
  * what the helper actually receives, not just "The helper (release)".
  */
-import { fireEvent, render, waitFor, within } from '@testing-library/react-native';
+import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import * as React from 'react';
 
 jest.mock('expo-router', () => ({
@@ -61,7 +61,7 @@ async function confirmSheetFor(winnerLabel: string) {
   fireEvent.changeText(screen.getByPlaceholderText('Enter resolution details...'), 'Checked the photos');
   fireEvent.press(screen.getByText('Confirm Resolution'));
   const target = await waitFor(() => screen.getByTestId('admin-sheet-target'));
-  return text(within(target).toJSON?.() ?? target);
+  return text(target);
 }
 
 beforeEach(() => {
