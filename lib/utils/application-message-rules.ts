@@ -34,6 +34,19 @@ const NUMBER_WORDS: Record<string, string> = {
   five: '5', six: '6', seven: '7', eight: '8', nine: '9',
 };
 
+/** "twenty" to "ninety" (and the common misspelling "fourty"): the first of their two digits. */
+const TENS_WORDS: Record<string, string> = {
+  twenty: '2', thirty: '3', forty: '4', fourty: '4', fifty: '5',
+  sixty: '6', seventy: '7', eighty: '8', ninety: '9',
+};
+/** "ten" to "nineteen": two digits each. */
+const TEEN_WORDS: Record<string, string> = {
+  ten: '10', eleven: '11', twelve: '12', thirteen: '13', fourteen: '14',
+  fifteen: '15', sixteen: '16', seventeen: '17', eighteen: '18', nineteen: '19',
+};
+const TENS_RE = Object.keys(TENS_WORDS).join('|');
+const TEENS_RE = Object.keys(TEEN_WORDS).join('|');
+
 /**
  * Top-level domains treated as a link without http:// or www.
  *
@@ -100,10 +113,17 @@ function hasPhone(s: string): boolean {
  * list above does not know). Only runs with at least one number word count,
  * so "sizes 10 12 14 16 18" stays allowed. `raw` is the text before
  * normalizeForContactScan turns the words into digits.
+ *
+ * Two-digit words count for two digits (20261223120000): "eighty" is 80,
+ * "eighty one" or "eighty-one" is 81, "twelve" is 12. The LA poster's Dec 22
+ * message ended "… 8 40 eighty", which read as 8 digits without them.
  */
 function hasSpelledPhone(raw: string): boolean {
   let t = String(raw ?? '').normalize('NFKC').replace(/[\u200b-\u200d\u2060\ufeff]/g, '').toLowerCase();
   t = t.replace(/\b(zero|one|two|three|four|five|six|seven|eight|nine)\b/g, (w) => `#${NUMBER_WORDS[w]}`);
+  t = t.replace(new RegExp(`\\b(${TENS_RE})[ \\t-]+#([1-9])(?!\\d)`, 'g'), (_m, tens: string, one: string) => `#${TENS_WORDS[tens]}${one}`);
+  t = t.replace(new RegExp(`\\b(${TENS_RE})\\b`, 'g'), (w) => `#${TENS_WORDS[w]}0`);
+  t = t.replace(new RegExp(`\\b(${TEENS_RE})\\b`, 'g'), (w) => `#${TEEN_WORDS[w]}`);
   const runs = t.match(/#?\d(?:[ \t().,-]{0,3}#?\d)*/g) ?? [];
   return runs.some((run) => {
     if (!run.includes('#')) return false;

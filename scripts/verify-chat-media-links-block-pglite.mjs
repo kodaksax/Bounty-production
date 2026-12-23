@@ -34,8 +34,8 @@ function extract(file, fn) {
   if (!m) throw new Error(`${fn} not found in ${file}`);
   return m[0];
 }
-// The newest definition: spelled-out phone runs (20261218130200) on top of the review fixes.
-const DETECTOR = extract('20261218130200_contact_scan_spelled_phone_runs.sql', 'fn_application_contact_info_kinds');
+// The newest definition: two-digit number words (20261223120000) on top of spelled-out runs and the review fixes.
+const DETECTOR = extract('20261223120000_contact_scan_two_digit_words.sql', 'fn_application_contact_info_kinds');
 const FUNDING_HELD = extract('20261002180000_bounty_funding_status_read_model.sql', 'fn_bounty_funding_held');
 
 const db = await PGlite.create();

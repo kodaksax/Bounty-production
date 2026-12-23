@@ -50,6 +50,11 @@ describe('findContactDetails', () => {
     '646.241.770three',
     'WhatsApp me on +447700900123.. I have lots of work',
     'please feel free to reach out. (646) 241-7703',
+    // Dec 22 shape with two-digit words (digits made up): 20261223120000.
+    'Five five five 2 three 1 20 ninety \n\nI will be expecting your text',
+    'five five five two three one twenty ninety',
+    'five five five 0 one 9 nine 7 eighty-one',
+    'Five Five Five 2 Three 1 Twelve 90',
   ])('finds a phone number: %s', text => {
     expect(findContactDetails(text)).toContain('phone');
   });
@@ -88,6 +93,9 @@ describe('findContactDetails', () => {
     'You will receive $400 weekly',
     'adjusting 12 male and female watches for 40$?',
     'My venmo information is @Tye1234',
+    'I need twenty bags and ten 2x4 boards, about 30 minutes',
+    'eighty dollars for two hours, 3 to 5 pm',
+    'Ages twelve, fifteen and 18; twenty people, 10 tables',
   ])('leaves ordinary text alone: %s', text => {
     expect(findContactDetails(text)).toEqual([]);
   });
@@ -98,6 +106,7 @@ describe('detectOffPlatformRisk with disguised contact details', () => {
     'janedoe57@gmail. com \n\nwill be expecting your text',
     'janedoe57 at gmail dot com',
     'four one zero 5 five five 01 23 \n\nmessage me',
+    'Five five five 2 three 1 20 ninety \n\nI will be expecting your text',
     'i see, then why have you not messaged me on g mail',
   ])('warns about: %s', text => {
     expect(detectOffPlatformRisk(text)).toBe('contact');

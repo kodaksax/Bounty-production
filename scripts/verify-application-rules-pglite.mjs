@@ -39,6 +39,12 @@ const FOLLOWUP_ROLLBACK = fs.readFileSync(`${REPO}/supabase/rollbacks/production
 const SPELLED = '20261218130200_contact_scan_spelled_phone_runs';
 const SPELLED_SQL = fs.readFileSync(`${REPO}/supabase/migrations/${SPELLED}.sql`, 'utf8');
 const SPELLED_ROLLBACK = fs.readFileSync(`${REPO}/supabase/rollbacks/production/${SPELLED}.down.sql`, 'utf8');
+// Two-digit number words ("eighty", "eighty-one", "twelve") in spelled-out runs.
+const TENS = '20261223120000_contact_scan_two_digit_words';
+const TENS_SQL = fs.readFileSync(`${REPO}/supabase/migrations/${TENS}.sql`, 'utf8');
+const TENS_ROLLBACK = fs.readFileSync(`${REPO}/supabase/rollbacks/production/${TENS}.down.sql`, 'utf8');
+// Same shape as the Dec 22 message, digits changed: "… 1 20 ninety".
+const TENS_SHAPE = 'Five five five 2 three 1 20 ninety \n\nI will be expecting your text';
 const LA_SHAPE = 'Nine seven nine 2 seven 1 73 13 \n\nMessage me';
 // The funding guard as production has it before this migration (last defined
 // in 20260915061000; identical on prod 2026-12-07), so the check covers its
@@ -163,7 +169,8 @@ check('so is lowering one whose only offer was turned down', /locked_by_applicat
 await db.exec(MIGRATION);
 await db.exec(FOLLOWUP);
 await db.exec(SPELLED_SQL);
-console.log('\nMigration + review fixes + spelled-out runs applied');
+await db.exec(TENS_SQL);
+console.log('\nMigration + review fixes + spelled-out runs + two-digit words applied');
 
 console.log('\nContact detection: same fixture as the Jest test');
 for (const c of CASES) {
@@ -299,6 +306,15 @@ r = await asRole('anon', null, `SELECT public.rpc_set_bounty_reward($1, 10, NULL
 check('anon cannot call rpc_set_bounty_reward', r.error === '42501', r);
 
 console.log('\nRollback and re-apply');
+await db.exec(TENS_ROLLBACK);
+check('two-digit rollback restores the spelled-run detector (misses the Dec 22 shape again)', JSON.stringify(await fn(`SELECT public.fn_application_contact_info_kinds($1)`, [TENS_SHAPE])) === '[]');
+check('...and still catches the Dec 17 shape', JSON.stringify(await fn(`SELECT public.fn_application_contact_info_kinds($1)`, [LA_SHAPE])) === '["phone"]');
+await db.exec(TENS_SQL);
+await db.exec(TENS_SQL);
+check('two-digit migration applies twice', JSON.stringify(await fn(`SELECT public.fn_application_contact_info_kinds($1)`, [TENS_SHAPE])) === '["phone"]');
+r = await asRole('authenticated', P, `SELECT public.fn_application_contact_info_kinds('x')`);
+check('authenticated cannot call the detector after the two-digit version', r.error === '42501', r);
+await db.exec(TENS_ROLLBACK);
 await db.exec(SPELLED_ROLLBACK);
 check('spelled-run rollback restores the review-fix detector (misses the LA shape again)', JSON.stringify(await fn(`SELECT public.fn_application_contact_info_kinds($1)`, [LA_SHAPE])) === '[]');
 check('...and keeps its other rules', JSON.stringify(await fn(`SELECT public.fn_application_contact_info_kinds('ASP.NET')`)) === '[]');
