@@ -676,9 +676,7 @@ function makeStyles(theme: AppTheme) {
     primaryButtonText: {
       fontSize: 18,
       fontWeight: '700',
-      // theme.background, not a new near-black hex — every color here comes
-      // from a shipped token (see this file's top comment).
-      color: theme.background,
+      color: theme.onPrimary,
     },
     loginButton: {
       height: 56,

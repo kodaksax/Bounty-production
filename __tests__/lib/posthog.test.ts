@@ -533,11 +533,13 @@ describe('lib/posthog — session replay configuration', () => {
       app_env: 'development',
       platform: 'ios',
       app_build: '1',
+      eas_update_id: 'embedded',
     });
     expect(options.before_send({ event: 'Application Installed' }).properties).toEqual({
       app_env: 'development',
       platform: 'ios',
       app_build: '1',
+      eas_update_id: 'embedded',
     });
   });
 
@@ -628,7 +630,19 @@ describe('lib/posthog — device-level properties survive reset()', () => {
 
   test('platform and app_build are super properties from startup, so SDK events carry them', () => {
     const { startupRegisters } = load();
-    expect(startupRegisters).toEqual([[{ app_env: 'development', platform: 'ios', app_build: '1' }]]);
+    expect(startupRegisters).toEqual([[{ app_env: 'development', platform: 'ios', app_build: '1', eas_update_id: 'embedded' }]]);
+  });
+
+  test('events say which over-the-air update they came from', () => {
+    jest.doMock('expo-updates', () => ({ updateId: '01a2969c-2383-7320-a4b8-feefd2d6f2fb' }));
+    try {
+      const { startupRegisters } = load();
+      expect(startupRegisters[0][0]).toMatchObject({
+        eas_update_id: '01a2969c-2383-7320-a4b8-feefd2d6f2fb',
+      });
+    } finally {
+      jest.dontMock('expo-updates');
+    }
   });
 
   test('reset() re-registers the device properties, and only those on an ordinary device', () => {
@@ -639,6 +653,7 @@ describe('lib/posthog — device-level properties survive reset()', () => {
       app_env: 'development',
       platform: 'ios',
       app_build: '1',
+      eas_update_id: 'embedded',
     });
     expect(client.register).not.toHaveBeenCalledWith({ internal_device: true });
   });

@@ -81,7 +81,7 @@ function fixture() {
       throw new Error(`Unexpected RPC ${name}`)
     }),
   }
-  const fetcher = jest.fn(async () => ({
+  const fetcher = jest.fn(async (_url?: unknown) => ({
     ok: true, json: async () => ({ data: [{ status: 'ok', id: 'ticket' }] }),
   } as Response))
   let claim = 0

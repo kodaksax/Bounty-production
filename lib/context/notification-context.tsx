@@ -66,10 +66,6 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
   // app remount, e.g. on a shared device) instead of staying subscribed
   // to — or filtered on — the previous user.
   const [userId, setUserId] = useState<string | null>(null);
-  // Whether the notifications realtime channel is currently SUBSCRIBED, so
-  // the polling fallback below can skip redundant network calls once
-  // realtime is actually delivering events.
-  const realtimeConnectedRef = useRef(false);
 
   // The bell and the app icon show the same number. Reading a chat clears its
   // notices in the database (useMarkChatRead), and this is how both find out.
@@ -392,7 +388,6 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
   // Rebuilds whenever `userId` changes so a sign-out/sign-in without a full
   // app remount doesn't leave the channel filtered on the previous user.
   useEffect(() => {
-    realtimeConnectedRef.current = false;
     if (!userId) return;
 
     // Shared, reference-counted channel (lib/services/notification-realtime.ts)
@@ -408,20 +403,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
       }
     });
 
-    // isNotificationsChannelConnected reflects the shared channel's join
-    // state; poll it briefly after subscribing so the fallback-poll gate
-    // below reacts once the channel actually reaches SUBSCRIBED.
-    const checkConnected = () => {
-      realtimeConnectedRef.current = isNotificationsChannelConnected(userId);
-    };
-    checkConnected();
-    const connectedCheckInterval = setInterval(checkConnected, 2000);
-
-    return () => {
-      realtimeConnectedRef.current = false;
-      clearInterval(connectedCheckInterval);
-      unsubscribe();
-    };
+    return unsubscribe;
   }, [userId, fetchNotifications, refreshUnreadCount]);
 
   // Track mounted state to prevent setState after unmount
@@ -435,10 +417,11 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
   // actually wired to a published table, this should rarely fire — it skips
   // the network call entirely whenever the realtime channel is SUBSCRIBED,
   // and pauses while the app is backgrounded. It only does real work when
-  // realtime hasn't (yet) connected.
+  // realtime hasn't (yet) connected. The channel is asked when a poll is due,
+  // not watched by a timer of its own (one used to wake every 2s all session).
   useEffect(() => {
     const tick = () => {
-      if (realtimeConnectedRef.current) return;
+      if (userId && isNotificationsChannelConnected(userId)) return;
       if (AppState.currentState !== 'active') return;
       refreshUnreadCount();
     };
@@ -462,7 +445,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
     return () => {
       clearInterval(interval);
     };
-  }, [refreshUnreadCount]);
+  }, [userId, refreshUnreadCount]);
 
   // Memoized so consumers only re-render when notifications/unreadCount/loading
   // actually change, not on every 30s poll tick when the count is unchanged
