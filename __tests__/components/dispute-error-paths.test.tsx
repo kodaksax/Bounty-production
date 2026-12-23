@@ -71,14 +71,6 @@ jest.mock('expo-image-picker', () => ({}));
 // Every icon renders nothing. Listing the icons by name broke this test as
 // soon as the screen gained one (#1062 adds MessageCircle to the dispute
 // screen); which icons a screen draws is not what this test is about.
-jest.mock('lucide-react-native', () => {
-  const Icon = () => null;
-  return new Proxy(
-    { __esModule: true },
-    { get: (target, name) => (name in target || typeof name !== 'string' || name === 'then' ? (target as any)[name] : Icon) }
-  );
-});
-
 import { WorkflowDisputeModal } from '../../components/workflow-dispute-modal';
 import DisputeScreen from '../../app/bounty/[id]/dispute';
 import { DisputeAlreadyActiveError } from '../../lib/services/dispute-service';

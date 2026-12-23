@@ -2415,6 +2415,20 @@ function resolvePoster(args) {
         secondaryActions: []
       });
     case "archived":
+      if (bounty.stale_reason === "poster_absent") {
+        return finalize({
+          status,
+          headline: "Closed: offers went unanswered",
+          explanation: "We closed this bounty because its offers went unanswered for a while, so the hunters who offered could move on.",
+          nextStep: "Still need it done? Post it again, and reply to offers when they come in.",
+          waitingOn: "nobody",
+          needsAttention: false,
+          tone: "neutral",
+          stageIndex: 0,
+          primaryAction: action3("repost", "Post it again"),
+          secondaryActions: []
+        });
+      }
       return finalize({
         status,
         headline: "Archived",

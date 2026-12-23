@@ -45,6 +45,60 @@ describe('storage-service - Upload Optimizations', () => {
     jest.clearAllMocks();
   });
 
+  // #1291: a type the bucket refuses is an answer about the file. It must not
+  // be retried, reported as an app failure, or blamed on the connection.
+  describe('a file type the bucket refuses', () => {
+    it('returns unsupportedType with plain copy, and is not reported as an error', async () => {
+      supabase.storage.upload = jest.fn().mockResolvedValue({
+        data: null,
+        error: new Error('mime type text/xml is not supported'),
+      });
+      global.fetch = jest.fn().mockResolvedValue({
+        arrayBuffer: jest.fn().mockResolvedValue(new ArrayBuffer(16)),
+      });
+      const monitoring = require('../../../lib/services/monitoring');
+      const reportSpy = jest.spyOn(monitoring, 'reportError');
+
+      const result = await storageService.uploadFile('file://feed.xml', {
+        bucket: 'private-media',
+        path: 'messages/feed.xml',
+        contentType: 'text/xml',
+      });
+
+      expect(result).toEqual({
+        success: false,
+        error: expect.stringContaining('photos, videos'),
+        unsupportedType: true,
+      });
+      expect(result.error).not.toMatch(/connection/i);
+      expect(reportSpy).not.toHaveBeenCalled();
+      reportSpy.mockRestore();
+    });
+
+    it('still reports any other refusal, so the spy above is meaningful', async () => {
+      supabase.storage.upload = jest.fn().mockResolvedValue({
+        data: null,
+        error: new Error('new row violates row-level security policy'),
+      });
+      global.fetch = jest.fn().mockResolvedValue({
+        arrayBuffer: jest.fn().mockResolvedValue(new ArrayBuffer(16)),
+      });
+      const monitoring = require('../../../lib/services/monitoring');
+      const reportSpy = jest.spyOn(monitoring, 'reportError');
+
+      const result = await storageService.uploadFile('file://photo.jpg', {
+        bucket: 'private-media',
+        path: 'messages/photo.jpg',
+        contentType: 'image/jpeg',
+      });
+
+      expect(result.success).toBe(false);
+      expect(result.unsupportedType).toBeUndefined();
+      expect(reportSpy).toHaveBeenCalled();
+      reportSpy.mockRestore();
+    });
+  });
+
   describe('withTimeout', () => {
     it('should resolve when promise completes before timeout', async () => {
       const mockUpload = jest.fn().mockResolvedValue({ data: {}, error: null });

@@ -188,9 +188,15 @@ describe('WalletContext — stable wallet error codes', () => {
     expect(walletContextSource).toContain('code: walletApiCode(data)');
   });
 
-  it('handles legacy Stripe release failures by service code, not message regex', () => {
-    expect(walletContextSource).toContain("releaseErrorCode === 'escrow_already_settled'");
-    expect(walletContextSource).toContain("releaseErrorCode === 'connect_not_onboarded'");
+  // #1222: the client-side Stripe capture branch keyed off
+  // bounties.payment_intent_id (not a production column) was removed. Every
+  // release goes through /wallet/release, whose payout-account refusal is
+  // still read by code, never by message.
+  it('releases only through /wallet/release, reading refusals by code', () => {
+    expect(walletContextSource).not.toContain('bountyData?.payment_intent_id');
+    expect(walletContextSource).not.toContain('paymentService.releaseEscrow');
+    expect(walletContextSource).toContain("errCode === 'connect_not_onboarded'");
+    expect(walletContextSource).toContain('${FINANCIAL_API_BASE_URL}/wallet/release');
     expect(walletContextSource).not.toContain(
       '/already (released|captured)|funds already/i.test(stripeErrMsg)'
     );

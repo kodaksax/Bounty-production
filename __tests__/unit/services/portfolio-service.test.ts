@@ -42,6 +42,7 @@ function makeQueryBuilder(result: { data?: any; error?: any; count?: number }) {
 
 const mockFrom = supabase.from as jest.Mock;
 const mockRpc = supabase.rpc as jest.Mock;
+const USER_ID = '6f1c2b9e-4d3a-4f5b-9a8e-1c2d3e4f5a6b';
 
 describe('portfolio-service', () => {
   beforeEach(() => {
@@ -79,7 +80,7 @@ describe('portfolio-service', () => {
     it('returns empty array for a user with no items', async () => {
       mockFrom.mockReturnValue(makeQueryBuilder({ data: [], error: null }));
 
-      const items = await portfolioService.getItems('test-user');
+      const items = await portfolioService.getItems(USER_ID);
 
       expect(items).toEqual([]);
       expect(mockFrom).toHaveBeenCalledWith('portfolio_items');
@@ -89,25 +90,34 @@ describe('portfolio-service', () => {
       mockFrom.mockReturnValue(
         makeQueryBuilder({
           data: [
-            { id: '1', user_id: 'test-user', type: 'image', url: 'url1', thumbnail_url: null, title: null, description: null, category: null, file_name: null, mime_type: null, size_bytes: null, position: 0, created_at: '2024-01-01T00:00:00Z' },
-            { id: '2', user_id: 'test-user', type: 'image', url: 'url2', thumbnail_url: null, title: null, description: null, category: null, file_name: null, mime_type: null, size_bytes: null, position: 1, created_at: '2024-01-02T00:00:00Z' },
+            { id: '1', user_id: USER_ID, type: 'image', url: 'url1', thumbnail_url: null, title: null, description: null, category: null, file_name: null, mime_type: null, size_bytes: null, position: 0, created_at: '2024-01-01T00:00:00Z' },
+            { id: '2', user_id: USER_ID, type: 'image', url: 'url2', thumbnail_url: null, title: null, description: null, category: null, file_name: null, mime_type: null, size_bytes: null, position: 1, created_at: '2024-01-02T00:00:00Z' },
           ],
           error: null,
         })
       );
 
-      const items = await portfolioService.getItems('test-user');
+      const items = await portfolioService.getItems(USER_ID);
 
       expect(items.map((i) => i.id)).toEqual(['1', '2']);
-      expect(items[0].userId).toBe('test-user');
+      expect(items[0].userId).toBe(USER_ID);
     });
 
     it('returns empty array (not throw) on a query error', async () => {
       mockFrom.mockReturnValue(makeQueryBuilder({ data: null, error: { message: 'boom' } }));
 
-      const items = await portfolioService.getItems('test-user');
+      const items = await portfolioService.getItems(USER_ID);
 
       expect(items).toEqual([]);
+    });
+
+    // #1136: the profile screen passed the placeholder 'current-user' until the
+    // signed-in profile loaded, and every one of those reads was a 400.
+    it('does not query with an id that is not a uuid', async () => {
+      const items = await portfolioService.getItems('current-user');
+
+      expect(items).toEqual([]);
+      expect(mockFrom).not.toHaveBeenCalled();
     });
   });
 

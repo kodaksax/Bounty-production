@@ -11,6 +11,11 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
 import type { LocalDisputeEvidence } from '../lib/types';
 import { generateEvidenceId } from '../lib/utils/dispute-helpers';
+import {
+  isUploadMimeAllowed,
+  UNSUPPORTED_FILE_MESSAGE,
+  UNSUPPORTED_FILE_TITLE,
+} from '../lib/utils/upload-file-types';
 import { KeyboardAwareScrollView } from './ui/keyboard-avoiding';
 import { withAlpha } from '../lib/utils';
 import { useAppThemeContext } from '../lib/themes/AppThemeContext';
@@ -97,6 +102,12 @@ export function DisputeSubmissionForm({
 
       if (result.canceled === false && result.assets && result.assets[0]) {
         const asset = result.assets[0];
+        // Evidence goes to a bucket that refuses other types; say so now,
+        // not when the report is sent (#1291).
+        if (!isUploadMimeAllowed(asset.mimeType)) {
+          Alert.alert(UNSUPPORTED_FILE_TITLE, UNSUPPORTED_FILE_MESSAGE);
+          return;
+        }
         const newEvidence: LocalDisputeEvidence = {
           id: generateEvidenceId(),
           type: 'document',

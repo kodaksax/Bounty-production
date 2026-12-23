@@ -48,14 +48,54 @@ function levenshtein(a: string, b: string): number {
 }
 
 /**
- * Suggest a corrected email address when the domain looks like a typo
- * of a common provider (edit distance ≤ 2).
- * Returns the suggested email string, or null if no suggestion.
+ * Real mail domains that are a letter or two away from a common provider.
+ * They are never "corrected": suggesting me.com to someone on msn.com, or
+ * gmail.com to someone on ymail.com, would talk a person out of their own
+ * address.
+ */
+const KNOWN_VALID_EMAIL_DOMAINS = new Set([
+  ...COMMON_EMAIL_DOMAINS,
+  'ymail.com',
+  'rocketmail.com',
+  'mail.com',
+  'gmx.com',
+  'gmx.net',
+  'mac.com',
+  'aim.com',
+  'proton.me',
+  'pm.me',
+  'googlemail.com',
+  'hotmail.co.uk',
+  'yahoo.co.uk',
+  'live.co.uk',
+  'outlook.co.uk',
+  'comcast.net',
+  'verizon.net',
+  'att.net',
+  'sbcglobal.net',
+  'bellsouth.net',
+  'cox.net',
+  'charter.net',
+  'earthlink.net',
+  'fastmail.com',
+  'zoho.com',
+  'yandex.com',
+]);
+
+/**
+ * Suggest a corrected email address when the domain looks like a typo of a
+ * common provider. Returns the suggested email string, or null.
+ *
+ * The closest provider wins (not the first one within reach), and short
+ * domains such as me.com or aol.com only match a one-letter slip, since two
+ * edits turn one short real domain into another.
  *
  * Examples:
  *   "kcw.diy@gmail.comk"      → "kcw.diy@gmail.com"
- *   "user@gmuil.com"          → "user@gmail.com"
+ *   "user@hmail.com"          → "user@gmail.com"   (#1272)
+ *   "user@gmail.con"          → "user@gmail.com"   (#1272)
  *   "user@gmail.com"          → null  (already correct)
+ *   "user@msn.com"            → null  (a real domain, not a typo of me.com)
  */
 export function suggestEmailCorrection(email: string): string | null {
   if (!email || !email.includes('@')) return null;
@@ -64,14 +104,19 @@ export function suggestEmailCorrection(email: string): string | null {
   const localPart = normalized.slice(0, atIndex);
   const domain = normalized.slice(atIndex + 1).trim().toLowerCase();
   if (!localPart || !domain) return null;
+  if (KNOWN_VALID_EMAIL_DOMAINS.has(domain)) return null;
 
+  let best: string | null = null;
+  let bestDistance = Infinity;
   for (const common of COMMON_EMAIL_DOMAINS) {
-    if (domain === common) return null; // already correct
-    if (levenshtein(domain, common) <= 2) {
-      return `${localPart}@${common}`;
+    const maxDistance = common.length >= 8 ? 2 : 1;
+    const distance = levenshtein(domain, common);
+    if (distance <= maxDistance && distance < bestDistance) {
+      best = common;
+      bestDistance = distance;
     }
   }
-  return null;
+  return best ? `${localPart}@${best}` : null;
 }
 
 export function validateEmail(email: string): string | null {
