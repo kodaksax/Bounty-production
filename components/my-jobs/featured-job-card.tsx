@@ -111,7 +111,18 @@ export function FeaturedJobCard({ job, showSideLabel, manageActions, onPrimary, 
         accessibilityHint={FEATURED_CARD_OPEN_HINT}
         testID="featured-job-body"
       >
-        <View style={[s.hero, heroHeight != null && { height: heroHeight }]}>
+        {/* No photo: the band shrinks to its pills, with the category icon at
+            the side, instead of a tall empty band that reads as an image that
+            failed to load (#1213). */}
+        <View
+          style={[
+            s.hero,
+            job.coverUri
+              ? heroHeight != null && { height: heroHeight }
+              : [s.heroNoPhoto, { height: minHeroHeight(!!showSideLabel) }],
+          ]}
+          testID="featured-job-hero"
+        >
           {job.coverUri ? (
             <ExpoImage
               source={{ uri: job.coverUri }}
@@ -120,7 +131,7 @@ export function FeaturedJobCard({ job, showSideLabel, manageActions, onPrimary, 
               accessibilityLabel={job.side === 'posted' ? 'Your photo of the job' : 'Photo of the job'}
             />
           ) : (
-            <MaterialIcons name={job.icon} size={44} color={p.photoInk} />
+            <MaterialIcons name={job.icon} size={32} color={p.photoInk} testID="featured-job-category-icon" />
           )}
           <View style={[s.pill, s.pillTop]} testID="featured-job-flag" accessibilityLabel={flag.text}>
             <MaterialIcons name={flag.icon} size={18} color={flagColor(p, flag.kind)} />
@@ -236,6 +247,7 @@ function makeStyles(t: AppTheme) {
       paddingRight: 13,
       ...t.shadows.sm,
     },
+    heroNoPhoto: { alignItems: 'flex-end', paddingRight: 22 },
     pillTop: { top: 14, left: 14 },
     pillText: { color: p.ink, fontSize: 15, fontWeight: '800' },
     heroSide: { position: 'absolute', bottom: 14, left: 14 },
