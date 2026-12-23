@@ -287,7 +287,11 @@ export default function HunterFlowIndex() {
       if (view.primary?.key === key) trackWorkspacePrimaryTapped({ bountyId: routeBountyId, side: 'doing', screenId: view.screenId, action: key });
       switch (key) {
         case 'back_to_jobs':
-          goBack();
+          // Says "Back to My Jobs", so it goes there, like the payout and
+          // work screens. goBack() returned to wherever the hub was opened
+          // from: after an offer sent from the feed's job sheet, that was the
+          // feed (0 of 15 taps reached My Jobs in the 30 days to 12-17).
+          router.replace(MY_JOBS_ROUTE as never);
           return;
         case 'withdraw':
           handleWithdraw();
@@ -323,7 +327,7 @@ export default function HunterFlowIndex() {
           return;
       }
     },
-    [routeBountyId, view, goBack, handleWithdraw, handlers, handleDiscardApplication, openThread, handleCantDo, router]
+    [routeBountyId, view, handleWithdraw, handlers, handleDiscardApplication, openThread, handleCantDo, router]
   );
 
   if (isAuthLoading || isLoading || forwardTarget) {

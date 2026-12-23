@@ -111,3 +111,14 @@ describe('hub actions for a working stage (HUN-14)', () => {
     expect(mockPush).toHaveBeenCalledWith(expect.stringContaining('wallet'));
   });
 });
+
+describe('"Back to My Jobs" (PostHog Inbox 01a28170-9d80-7caf-a77b-437edb0c89f7)', () => {
+  it('opens My Jobs even when there is history to go back to', () => {
+    // After an offer sent from the feed's job sheet, the history behind the
+    // hub is the feed; router.back() landed there for every tap in 30 days.
+    const { bountyAppTabPath } = jest.requireActual('../../lib/navigation/bounty-app-tab');
+    const props = renderHub();
+    act(() => props.onAction('back_to_jobs'));
+    expect(mockReplace).toHaveBeenCalledWith(bountyAppTabPath('messages', 'inProgress'));
+  });
+});

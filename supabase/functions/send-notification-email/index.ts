@@ -36,6 +36,13 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { emailBountyCta } from '../_shared/web-links.ts'
 import { secretMatches } from '../_shared/secret-compare.ts'
 import { V2_TEMPLATES, buildNoticeSend, buildTeamAlertSend, getTheAppBlock, isDesignV2Enabled } from '../_shared/email-design-v2.ts'
+import { withRateLimitRetry } from '../_shared/rate-limit-retry.ts'
+
+// Resend refuses bursts with 429 (a nearby-bounty dispatch sends one email per
+// hunter back to back). A refused request was not taken, so it is sent again
+// after the wait Resend asks for. Capped so a send still finishes well inside
+// the dispatcher's 20 s timeout (process-notification/targeting-delivery.ts).
+const RESEND_RATE_LIMIT_RETRY = { retries: 2, maxWaitMs: 3000 }
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -170,7 +177,7 @@ async function providerError(label: string, resp: Response): Promise<false> {
 }
 
 async function sendViaResend(apiKey: string, toEmail: string, content: EmailContent, fromEmail: string, replyTo: string = replyToEmail): Promise<boolean> {
-  const resp = await fetch('https://api.resend.com/emails', {
+  const resp = await withRateLimitRetry(() => fetch('https://api.resend.com/emails', {
     method: 'POST',
     headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -183,7 +190,7 @@ async function sendViaResend(apiKey: string, toEmail: string, content: EmailCont
       // unmonitored sending address.
       ...(replyTo ? { reply_to: replyTo } : {}),
     }),
-  })
+  }), RESEND_RATE_LIMIT_RETRY)
   if (!resp.ok) return providerError('Resend', resp)
   return true
 }
@@ -314,14 +321,15 @@ function buildTeamTemplateSend(kind: 'admin' | 'support', title: string, body: s
 //
 // 'rejected' means Resend refused the request outright (400/403/404/422:
 // template missing or unpublished, bad variables), so nothing was sent and the
-// caller may safely send the inline layout instead. 409 (idempotency conflict)
-// and 429/5xx are 'failed': the email may already exist or the retry belongs
-// to the outbox, so no fallback is sent.
+// caller may safely send the inline layout instead. A 429 is sent again after
+// the wait Resend asks for (RESEND_RATE_LIMIT_RETRY); one that persists, 409
+// (idempotency conflict) and 5xx are 'failed': the email may already exist or
+// the retry belongs to the outbox, so no fallback is sent.
 type TemplateResult = 'sent' | 'rejected' | 'failed'
 const REJECTED_STATUSES = new Set([400, 403, 404, 422])
 
 async function sendTemplateViaResend(apiKey: string, toEmail: string, tpl: TemplateSend, replyTo: string = replyToEmail): Promise<TemplateResult> {
-  const resp = await fetch('https://api.resend.com/emails', {
+  const resp = await withRateLimitRetry(() => fetch('https://api.resend.com/emails', {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${apiKey}`,
@@ -334,7 +342,7 @@ async function sendTemplateViaResend(apiKey: string, toEmail: string, tpl: Templ
       ...(tpl.subject ? { subject: tpl.subject } : {}),
       ...(replyTo ? { reply_to: replyTo } : {}),
     }),
-  })
+  }), RESEND_RATE_LIMIT_RETRY)
   if (!resp.ok) {
     await providerError('Resend template', resp)
     return REJECTED_STATUSES.has(resp.status) ? 'rejected' : 'failed'

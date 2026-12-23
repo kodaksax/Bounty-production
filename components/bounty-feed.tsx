@@ -1158,7 +1158,13 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
             workflow: 'bounty',
             userMessage: "Couldn't refresh bounties. Check your connection and try again.",
           });
-          if (bountiesRef.current.length > 0) {
+          // Only a refresh the person asked for (pull, tab re-tap) says so on
+          // screen. A quiet catch-up (back from the background, a realtime
+          // rejoin) runs while they may be on another screen, and right after
+          // a resume the network often isn't back yet: its toast appeared over
+          // the profile or a posting (Replay Vision, 12-09). The next catch-up
+          // or refresh retries; the failure is still reported.
+          if (bountiesRef.current.length > 0 && !quiet) {
             presentError(appError, {
               screen: 'bounty_feed',
               onRetry: () => void loadBountiesRef.current({ reset: true }),
