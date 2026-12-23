@@ -8,6 +8,7 @@ function load(os: string) {
   let value: unknown;
   jest.isolateModules(() => {
     jest.doMock('react-native', () => ({ Platform: { OS: os } }));
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     value = require('../../../lib/web/composer-input').COMPOSER_WEB_ROWS;
   });
   jest.dontMock('react-native');

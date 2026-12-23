@@ -260,6 +260,7 @@ describe('sending an offer', () => {
   // Keep browsing) while the feed's sheet opened the offer, which says
   // "Offer sent to …". Both now do the latter, once the sheet has closed.
   it('a sent offer closes the sheet and opens the offer, with no alert in the way', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     const alert = jest.spyOn(require('react-native').Alert, 'alert').mockImplementation(() => {});
     mockCreate.mockResolvedValue({ success: true, request: { id: 'r1', status: 'pending' } });
     const utils = await openSheet();

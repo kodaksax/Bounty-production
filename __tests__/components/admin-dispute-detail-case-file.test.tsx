@@ -15,6 +15,7 @@ jest.mock('../../lib/admin-context', () => ({ useAdmin: () => ({ isAdmin: true, 
 jest.mock('../../components/admin/AdminHeader', () => ({ AdminHeader: () => null }));
 jest.mock('../../components/disputes/evidence-content', () => ({ EvidenceContent: () => null }));
 jest.mock('../../components/ui/keyboard-avoiding', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { View } = require('react-native');
   return { KeyboardAwareScrollView: ({ children }: any) => <View>{children}</View> };
 });
@@ -39,7 +40,9 @@ jest.mock('../../lib/services/cancellation-service', () => ({
   cancellationService: { getCancellationById: jest.fn(async () => null) },
 }));
 
+// eslint-disable-next-line import/first
 import AdminDisputeDetailScreenRaw from '../../app/admin/disputes/[id]';
+// eslint-disable-next-line import/first
 import { AdminSheetProvider } from '../../components/admin/ConfirmSheet';
 
 // The admin layout provides the confirm/notice sheet every admin screen uses.
