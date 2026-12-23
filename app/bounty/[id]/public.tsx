@@ -37,7 +37,7 @@ import {
   formatBountyStatusLabel,
 } from '../../../lib/utils/bounty-display-status';
 import { StatusPill } from '../../../components/ui/status-pill';
-import { getApplicationSafetyMessage, getOwnerJobSurface, resolveBountyLifecycle } from '../../../lib/utils/bounty-lifecycle';
+import { getOwnerJobSurface, resolveBountyLifecycle } from '../../../lib/utils/bounty-lifecycle';
 import { trustSafetyStrings } from '../../../lib/strings/trust-safety';
 import { TrustSafetyNotice } from '../../../components/ui/trust-safety-notice';
 import { calculateHunterEarnings } from '../../../lib/constants/fees';
@@ -97,6 +97,8 @@ export default function PublicBountyDetail() {
   // sending the offer twice.
   const applyInFlightRef = useRef(false);
   const [showPitchModal, setShowPitchModal] = useState(false);
+  /** Where to go once the offer sheet has finished closing (see onClosed below). */
+  const routeAfterPitchCloseRef = useRef<string | null>(null);
   // Shown inside the offer sheet, which stays open (with the pitch) when
   // sending again could work.
   const [applyError, setApplyError] = useState<string | null>(null);
@@ -491,22 +493,11 @@ export default function PublicBountyDetail() {
           bounty_id: String(bounty.id),
           application_id: applicationId,
         });
-        Alert.alert(
-          'Application sent',
-          getApplicationSafetyMessage({
-            bounty,
-            viewerId: currentUserId,
-            requestStatus: (result as any).request?.status ?? 'pending',
-            submitted: true,
-          }),
-          [
-            {
-              text: 'Track it',
-              onPress: () => router.push(`/in-progress/${bounty.id}/hunter?sent=offer`),
-            },
-            { text: 'Keep browsing', style: 'cancel' },
-          ]
-        );
+        // The same next step as an offer sent from the feed's sheet: once the
+        // sheet has closed, open the offer, which says "Offer sent to …"
+        // (#1168). The sheet itself already said "Don't start until you're
+        // chosen", so no second alert with a third name for it.
+        routeAfterPitchCloseRef.current = `/in-progress/${bounty.id}/hunter?sent=offer`;
       } else {
         // classifyApplyFailure keeps genuinely user-actionable copy (e.g.
         // "no longer accepting applications") and replaces the rest, so a
@@ -858,6 +849,11 @@ export default function PublicBountyDetail() {
             setShowPitchModal(false);
           }}
           onSubmit={submitApplication}
+          onClosed={() => {
+            const next = routeAfterPitchCloseRef.current;
+            routeAfterPitchCloseRef.current = null;
+            if (next) router.push(next as never);
+          }}
           onPitchStarted={() =>
             analyticsService.trackEvent('pitch_started', {
               bounty_id: String(bounty.id),

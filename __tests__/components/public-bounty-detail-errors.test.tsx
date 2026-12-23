@@ -9,7 +9,7 @@
  *    the pitch and says why.
  *  - HUN-21: a double tap on Send sends one offer.
  */
-import { act, fireEvent, render, within } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor, within } from '@testing-library/react-native';
 import * as React from 'react';
 
 const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn() };
@@ -254,6 +254,23 @@ describe('sending an offer', () => {
       fireEvent.press(utils.getByTestId('offer-send'));
     });
     expect(utils.getByTestId('id-requirement')).toBeTruthy();
+  });
+
+  // #1168: the job page said "Application sent" in an alert (Track it /
+  // Keep browsing) while the feed's sheet opened the offer, which says
+  // "Offer sent to …". Both now do the latter, once the sheet has closed.
+  it('a sent offer closes the sheet and opens the offer, with no alert in the way', async () => {
+    const alert = jest.spyOn(require('react-native').Alert, 'alert').mockImplementation(() => {});
+    mockCreate.mockResolvedValue({ success: true, request: { id: 'r1', status: 'pending' } });
+    const utils = await openSheet();
+    fireEvent.changeText(utils.getByLabelText(OFFER_COPY.pitchLabel), 'I mow every weekend');
+    await act(async () => {
+      fireEvent.press(utils.getByTestId('offer-send'));
+    });
+    await waitFor(() => expect(mockRouter.push).toHaveBeenCalledWith('/in-progress/job-1/hunter?sent=offer'));
+    expect(alert.mock.calls.map((c) => c[0])).not.toContain('Application sent');
+    expect(utils.queryByTestId('offer-send')).toBeNull();
+    alert.mockRestore();
   });
 
   it('a double tap on Send sends one offer', async () => {
