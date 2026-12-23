@@ -143,12 +143,18 @@ async function loadCachedMessages(conversationId: string): Promise<Message[]> {
 }
 
 /**
- * Get profile avatar URL from Profilepictures bucket
+ * A profile's avatar as an image URL. Photos uploaded today are stored as the
+ * full public URL (lib/services/avatar-service.ts), which is returned as is;
+ * only a bare path is resolved against the Profilepictures bucket. Wrapping a
+ * full URL built `.../Profilepictures/https://...`, which storage answers with
+ * a 400, so people with a photo showed as initials in the chat list.
  */
 export function getProfileAvatarUrl(avatarPath?: string | null): string | undefined {
-  if (!avatarPath) return undefined;
+  const value = avatarPath?.trim();
+  if (!value) return undefined;
+  if (/^https?:\/\//i.test(value)) return value;
 
-  const { data } = supabase.storage.from('Profilepictures').getPublicUrl(avatarPath);
+  const { data } = supabase.storage.from('Profilepictures').getPublicUrl(value);
 
   return data?.publicUrl;
 }
