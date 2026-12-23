@@ -226,4 +226,34 @@ describe('"About:" labels', () => {
     // Newest first on screen (the list is inverted).
     expect(labels).toEqual(['Other messages', 'About: Fix a dripping kitchen tap', 'About: Pick up my dry cleaning']);
   });
+
+  // #1217: one job, already named by the composer chip, needs no label too.
+  it('a thread about one job, named by the chip, draws no label above the messages', () => {
+    const ui = renderChat([TAP], [], [
+      { id: '1', conversationId: 'tap-thread', createdAt: '2026-11-24T11:00:00Z', senderId: 'ray', text: 'On my way' },
+    ]);
+    expect(ui.getByTestId('chat-job-chip')).toBeTruthy();
+    expect(ui.queryByTestId('chat-job-label')).toBeNull();
+  });
+
+  it('keeps the label when the chip names no job', () => {
+    const ui = renderChat([RAKE], [{ conversationId: 'first-dm', createdAt: '2026-01-01T00:00:00Z' }], [
+      { id: '1', conversationId: 'first-dm', createdAt: '2026-11-24T11:00:00Z', senderId: 'ray', text: 'Hi' },
+      { id: '2', conversationId: 'rake-thread', createdAt: '2026-11-24T12:00:00Z', senderId: 'ray', text: 'Done' },
+    ]);
+    expect(ui.getAllByTestId('chat-job-label')).toHaveLength(2);
+  });
+});
+
+describe('server events (#1217)', () => {
+  it('are drawn as a centred line, not as a bubble in the person\'s name', () => {
+    const ui = renderChat([TAP], [], [
+      { id: '1', conversationId: 'tap-thread', createdAt: '2026-11-24T11:00:00Z', senderId: 'lee', text: 'Applied to this bounty.', messageType: 'system' },
+      { id: '2', conversationId: 'tap-thread', createdAt: '2026-11-24T11:05:00Z', senderId: 'lee', text: 'Can do Tuesday' },
+    ]);
+    const events = ui.getAllByTestId('chat-server-event');
+    expect(events).toHaveLength(1);
+    expect(ui.getByText('Applied to this bounty.')).toBeTruthy();
+    expect(ui.getByText('Can do Tuesday')).toBeTruthy();
+  });
 });

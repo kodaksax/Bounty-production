@@ -124,6 +124,23 @@ export function jobLabelBreaks<M extends { id: string; conversationId?: string |
 }
 
 /**
+ * The "About: [job]" breaks worth drawing in the list (#1217). When the whole
+ * thread is about one job and the composer chip already names that job, the
+ * single break at the top only repeats it, so none is drawn. Breaks stay as
+ * soon as the thread moves between jobs, or when the chip names another job
+ * (or none): then they are the only place the list says which job a message
+ * was about.
+ */
+export function visibleJobLabelBreaks(
+  breaks: ReadonlyMap<string, MessageJobKey>,
+  chipBountyId: string | null | undefined
+): ReadonlyMap<string, MessageJobKey> {
+  if (breaks.size !== 1 || !chipBountyId) return breaks;
+  const [only] = breaks.values();
+  return only.kind === 'job' && only.bountyId === String(chipBountyId) ? new Map() : breaks;
+}
+
+/**
  * The combined view's job threads from the pair's conversations and the jobs
  * behind them. A job with two threads keeps its oldest one, the thread
  * fn_bounty_thread_id returns. A thread whose job can't be read is shown

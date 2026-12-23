@@ -7,6 +7,7 @@ import {
   buildJobChatThreads,
   jobLabelBreaks,
   pickerOptions,
+  visibleJobLabelBreaks,
   resolveChatSendTarget,
   splitPairThreads,
   type JobChatThread,
@@ -142,5 +143,30 @@ describe('splitPairThreads', () => {
     ]);
     expect(tagged.map((t) => t.id)).toEqual(['a']);
     expect(plain).toEqual([{ conversationId: 'b', createdAt: '2026-01-01T00:00:00Z' }]);
+  });
+});
+
+describe('visibleJobLabelBreaks (#1217)', () => {
+  const job = (bountyId: string) => ({ kind: 'job' as const, title: bountyId, bountyId });
+  const one = new Map([['m1', job('tap')]]);
+
+  it('drops the lone label that only repeats the chip', () => {
+    expect(visibleJobLabelBreaks(one, 'tap').size).toBe(0);
+  });
+
+  it('keeps it when the chip names another job or none', () => {
+    expect(visibleJobLabelBreaks(one, 'dry')).toBe(one);
+    expect(visibleJobLabelBreaks(one, null)).toBe(one);
+    expect(visibleJobLabelBreaks(one, undefined)).toBe(one);
+  });
+
+  it('keeps every label once the thread moves between jobs', () => {
+    const two = new Map([['m1', job('tap')], ['m3', job('dry')]]);
+    expect(visibleJobLabelBreaks(two, 'tap')).toBe(two);
+  });
+
+  it('keeps a lone "Other messages" label', () => {
+    const none = new Map([['m1', { kind: 'none' as const }]]);
+    expect(visibleJobLabelBreaks(none, 'tap')).toBe(none);
   });
 });

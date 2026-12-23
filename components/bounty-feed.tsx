@@ -58,6 +58,7 @@ import { useShowTestBounties } from '../hooks/useShowTestBounties';
 import { useAccessibleAnimation } from '../hooks/use-accessible-animation';
 import { useHeldWhileDetailOpen } from '../hooks/useOpenBountyDetail';
 import { duration } from '../lib/motion';
+import { subscribeBountyVisibility } from '../lib/realtime/bounty-visibility';
 import { FloatingFade, LiveCard, liveCue, type LiveCue } from './ui/live-motion';
 import { useValidUserId } from '../hooks/useValidUserId';
 import { consumeIsFirstBountyListViewOfSession } from '../lib/analytics/sessionFlags';
@@ -1774,8 +1775,13 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
         }
       });
 
+    // A moderation hold or a suspended poster hides a listing without an event
+    // this feed may receive (#1151). The database names it; the read decides.
+    const stopVisibility = subscribeBountyVisibility(id => applyLive(() => readBack(id)));
+
     return () => {
       closed = true;
+      stopVisibility();
       if (batchTimer) clearTimeout(batchTimer);
       if (renameTimer) clearTimeout(renameTimer);
       if (countTimer) clearTimeout(countTimer);
