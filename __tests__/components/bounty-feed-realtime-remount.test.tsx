@@ -254,6 +254,13 @@ jest.mock('../../lib/supabase', () => {
   return { supabase: { channel, removeChannel } };
 });
 
+// The shared moderation-hold channel (#1151, lib/realtime/bounty-visibility)
+// is one fixed topic for the whole session, created once and never per mount;
+// these tests count only the feed's own per-mount channel.
+jest.mock('../../lib/realtime/bounty-visibility', () => ({
+  subscribeBountyVisibility: () => () => {},
+}));
+
 // Lazily required after env + mocks are in place.
 let BountyFeed: any;
 let supabase: any;
