@@ -92,6 +92,7 @@ describe('StepTask template tap (SBA-03)', () => {
       isForHonor: false,
       description: 'One IKEA dresser and a bed frame, Sunday after 2pm',
       detailExampleId: 'assemble_furniture',
+      workType: 'in_person',
     });
     expect(mockTrackEvent).toHaveBeenNthCalledWith(
       1,
@@ -114,6 +115,48 @@ describe('StepTask template tap (SBA-03)', () => {
       })
     );
     expect(onNext).not.toHaveBeenCalled();
+  });
+
+  // The online template's example says "done remotely". Without a work type
+  // the tap left the job in person and the Where step asked for an address.
+  it('the online template sets the job to Online and clears any address, as choosing Online does', () => {
+    const { getByLabelText, onUpdate } = renderStep({
+      location: '12 Elm St',
+      latitude: 40.1,
+      longitude: -75.2,
+      neighborhood: 'Elmwood',
+      zipCode: '19104',
+    });
+
+    fireEvent.press(getByLabelText('Help me with an online task, suggested $30'));
+
+    const patch = onUpdate.mock.calls[0][0];
+    expect(patch).toEqual(
+      expect.objectContaining({ title: 'Help me with an online task', category: 'tech', workType: 'online', location: '' })
+    );
+    for (const key of ['latitude', 'longitude', 'neighborhood', 'zipCode']) {
+      expect(patch).toHaveProperty(key, undefined);
+    }
+  });
+
+  it('an in-person template keeps the address the poster gave', () => {
+    const { getByLabelText, onUpdate } = renderStep({ location: '12 Elm St', latitude: 40.1, longitude: -75.2 });
+
+    fireEvent.press(getByLabelText('Paint a room, suggested $120'));
+
+    const patch = onUpdate.mock.calls[0][0];
+    expect(patch.workType).toBe('in_person');
+    for (const key of ['location', 'latitude', 'longitude', 'neighborhood', 'zipCode']) {
+      expect(patch).not.toHaveProperty(key);
+    }
+  });
+
+  it('an in-person template moves a job that was Online back to in person', () => {
+    const { getByLabelText, onUpdate } = renderStep({ workType: 'online', location: '' });
+
+    fireEvent.press(getByLabelText('Do my yard work, suggested $50'));
+
+    expect(onUpdate.mock.calls[0][0].workType).toBe('in_person');
   });
 
   it('focuses the required details field', () => {

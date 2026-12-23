@@ -19,6 +19,9 @@ export interface TaskTemplate {
    * over 20 characters: the server's in-person description rule needs that.
    * With the flag off it is the placeholder. */
   detailExample: string;
+  /** Where the work happens. A tap sets it, so switching templates never
+   * leaves a remote job in person or the other way round. Default in person. */
+  workType?: 'online' | 'in_person';
 }
 
 // One-tap starting points for the jobs people actually post here, in the order
@@ -43,8 +46,8 @@ export const TASK_TEMPLATES: TaskTemplate[] = [
   { id: 'jumpstart_car', title: 'Jumpstart my car', category: 'other', amount: 25, icon: 'battery-charging-full', detailExample: 'Dead battery in my driveway, I have jumper cables, this morning before 10am' },
   { id: 'pickup_dropoff', title: 'Pick up and drop off an item', category: 'delivery', amount: 30, icon: 'directions-car', detailExample: 'Pick up a lamp from a friend across town and bring it to my place, Thursday after 4pm' },
   { id: 'assemble_furniture', title: 'Assemble my furniture', category: 'labor', amount: 40, icon: 'handyman', detailExample: 'One IKEA dresser and a bed frame, Sunday after 2pm' },
-  // Done remotely: the poster still picks "Online" on the Where step.
-  { id: 'online_task', title: 'Help me with an online task', category: 'tech', amount: 30, icon: 'laptop', detailExample: 'Type 100 receipts into a spreadsheet I share, done remotely by Friday' },
+  // Done remotely: the tap sets the job to Online, so the Where step asks for no address.
+  { id: 'online_task', title: 'Help me with an online task', category: 'tech', amount: 30, icon: 'laptop', detailExample: 'Type 100 receipts into a spreadsheet I share, done remotely by Friday', workType: 'online' },
 ];
 
 /** The template this title came from, derived so it survives drafts and Back. */

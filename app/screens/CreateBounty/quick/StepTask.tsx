@@ -450,6 +450,12 @@ export function StepTask({ draft, onUpdate, onNext, onTemplateAdvance, onFieldFo
       amount: template.amount,
       isForHonor: false,
       ...(writeExample ? { description: template.detailExample, detailExampleId: template.id } : {}),
+      // The template says where the work happens. Online clears the address,
+      // as choosing Online on the Where step does; in person keeps any address
+      // the poster already gave, and the Where step asks for one if there is none.
+      ...(template.workType === 'online'
+        ? { workType: 'online' as const, location: '', latitude: undefined, longitude: undefined, neighborhood: undefined, zipCode: undefined }
+        : { workType: 'in_person' as const }),
     };
     const next = { ...draft, ...patch };
     // Advance when the tap leaves step 1 complete: always for a written
