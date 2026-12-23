@@ -109,3 +109,21 @@ temp/
 /supabase/.temp/
 # Generated docs config (created during deploy) - do not commit
 docs/auth/callback/config.json
+
+# Local build/test leftovers that were once committed (#1225). Kept out so a
+# public clone carries no source maps, logs or old native backups.
+*.bak
+android-backup-*/
+ios-backup-*/
+test-results.txt
+test_output.txt
+stripe-connect-failures.txt
+api-log.txt
+tsc-out.txt
+tsc-err.txt
+failed-suites.txt
+todo.txt
+listen-test.js
+/db.js
+.report-progress-trigger
+posthog-self-driving-report.md

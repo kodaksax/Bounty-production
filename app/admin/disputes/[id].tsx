@@ -2,7 +2,7 @@
 import { MaterialIcons } from '@expo/vector-icons';
 import { useAppTheme } from '../../../hooks/use-app-theme';
 import type { AppTheme } from '../../../lib/themes/types';
-import { useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
     ActivityIndicator,
@@ -14,6 +14,7 @@ import {
 } from 'react-native';
 import { AdminCard } from '../../../components/admin/AdminCard';
 import { AdminHeader } from '../../../components/admin/AdminHeader';
+import { AdminStatusBadge } from '../../../components/admin/AdminStatusBadge';
 import {
   errorMessage,
   useAdminSheet,
@@ -122,6 +123,7 @@ interface DisputeDetailData {
 export default function AdminDisputeDetailScreen() {
   const { theme } = useAppTheme();
   const styles = useMemo(() => makeStyles(theme), [theme]);
+  const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
   const { isAdmin, isLoading: isAdminLoading } = useAdmin();
 
@@ -492,8 +494,29 @@ export default function AdminDisputeDetailScreen() {
           </View>
           <View style={styles.infoRow}>
             <Text style={styles.infoLabel}>Status</Text>
-            <Text style={styles.infoValue}>{bounty?.status || 'Unknown'}</Text>
+            {/* The badge every other admin screen uses, not the raw enum ("in_progress", #1081). */}
+            {bounty?.status ? (
+              <View style={styles.infoBadge} testID="dispute-bounty-status">
+                <AdminStatusBadge status={bounty.status} type="bounty" />
+              </View>
+            ) : (
+              <Text style={styles.infoValue}>Unknown</Text>
+            )}
           </View>
+          {/* The job's case file has the timeline, messages, offers and money
+              an admin needs before deciding (#1081). */}
+          {bounty?.id ? (
+            <TouchableOpacity
+              style={styles.caseFileLink}
+              onPress={() => router.push(ROUTES.ADMIN.BOUNTY_DETAIL(bounty.id) as never)}
+              accessibilityRole="link"
+              accessibilityLabel="Open the job's case file"
+              testID="dispute-open-case-file"
+            >
+              <Text style={styles.caseFileLinkText}>{"Open the job's case file"}</Text>
+              <MaterialIcons name="chevron-right" size={20} color={theme.primaryLight} />
+            </TouchableOpacity>
+          ) : null}
         </AdminCard>
 
         {/* Dispute Details */}
@@ -878,6 +901,23 @@ const makeStyles = (theme: AppTheme) =>
     textAlign: 'right',
     flex: 1,
     marginLeft: 16,
+  },
+  infoBadge: {
+    flex: 1,
+    marginLeft: 16,
+    alignItems: 'flex-end',
+  },
+  caseFileLink: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    minHeight: 44,
+    paddingTop: 8,
+  },
+  caseFileLinkText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: theme.primaryLight,
   },
   textSection: {
     marginTop: 12,
