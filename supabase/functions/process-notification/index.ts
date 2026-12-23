@@ -129,6 +129,10 @@ const TYPE_CATEGORY: Record<string, Category> = {
   payment: 'payments', payout_paid: 'payments', payout_failed: 'payments', payout_canceled: 'payments',
   withdrawal_reversed: 'payments', bank_disconnected: 'payments', payout_method_changed: 'payments',
   payout_setup_required: 'payments', release_waiting_on_hunter: 'payments',
+  // "Payout setup complete" (webhooks, v3 card path): money news, so a person
+  // who switched off marketplace alerts still gets it (#1238). The app's
+  // taxonomy already says payments.
+  payout_setup_complete: 'payments',
   balance_update: 'payments',
   dispute_created: 'security', dispute_resolved: 'security', workflow_dispute_created: 'security',
   dispute_escalated: 'security', account_warning: 'security', account_restricted: 'security',
