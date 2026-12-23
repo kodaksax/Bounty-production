@@ -146,6 +146,18 @@ export function WalletScreen({ onBack }: WalletScreenProps = {}) {
   const onTheWayCents = useMemo(() => describeOnTheWay(helper.heldJobs)?.netCents ?? 0, [helper.heldJobs]);
   const reloadHelper = helper.reload;
 
+  // #1211: when nothing can be cashed out, Withdraw steps back to the outline
+  // style so it doesn't read as the next thing to do. It stays tappable: the
+  // Withdraw screen explains why. Unknown (loading, failed, split not read
+  // yet) keeps the filled button rather than guessing $0.
+  const nothingToCashOut =
+    !balanceDisplay.isLoading &&
+    !balanceDisplay.error &&
+    (balanceDisplay.source === 'ledger'
+      ? balanceSplit != null && split.cashOutAvailable <= 0
+      : balanceDisplay.amountCents <= 0);
+  const quietActionColor = theme.primaryLight; // the theme's text green, AA in both modes
+
   const refreshBalance = balanceDisplay.refresh;
 
   // Refresh wallet data from API when user is authenticated. The transaction
@@ -452,18 +464,33 @@ export function WalletScreen({ onBack }: WalletScreenProps = {}) {
                     <Text style={s.actionButtonText} numberOfLines={1}>Add money</Text>
                   </TouchableOpacity>
                   <TouchableOpacity
-                    style={s.actionButton}
+                    style={nothingToCashOut ? [s.actionButton, s.actionButtonQuiet] : s.actionButton}
                     onPress={() => {
                       triggerHaptic('medium');
                       setShowWithdraw(true);
                     }}
                     accessibilityRole="button"
                     accessibilityLabel="Withdraw money from wallet"
-                    accessibilityHint="Transfer funds from your wallet to your bank account"
+                    accessibilityHint={
+                      nothingToCashOut
+                        ? 'Nothing can be cashed out yet. Opens the withdraw screen, which says why.'
+                        : 'Transfer funds from your wallet to your bank account'
+                    }
+                    testID="wallet-withdraw-button"
                   >
                     {/* A bank, not a dropdown chevron: this moves money out, it doesn't expand anything (#1211). */}
-                    <MaterialIcons name="account-balance" size={20} color="#ffffff" accessibilityElementsHidden={true} />
-                    <Text style={s.actionButtonText} numberOfLines={1}>Withdraw</Text>
+                    <MaterialIcons
+                      name="account-balance"
+                      size={20}
+                      color={nothingToCashOut ? quietActionColor : '#ffffff'}
+                      accessibilityElementsHidden={true}
+                    />
+                    <Text
+                      style={nothingToCashOut ? [s.actionButtonText, { color: quietActionColor }] : s.actionButtonText}
+                      numberOfLines={1}
+                    >
+                      Withdraw
+                    </Text>
                   </TouchableOpacity>
                 </View>
 
@@ -820,6 +847,12 @@ function makeStyles(t: AppTheme) { return StyleSheet.create({
     justifyContent: 'center',
     minHeight: SIZING.BUTTON_HEIGHT_DEFAULT,
     gap: 6,
+  },
+  // Same size as actionButton, outline only (#1211).
+  actionButtonQuiet: {
+    backgroundColor: 'transparent',
+    borderWidth: 1.5,
+    borderColor: t.primaryLight,
   },
   actionButtonText: {
     color: '#fff',
