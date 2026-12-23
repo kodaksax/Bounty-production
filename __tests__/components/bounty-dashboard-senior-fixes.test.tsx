@@ -1142,3 +1142,67 @@ describe('Pinned controls: back + Help, and the step 2 person view', () => {
     expect(next.props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
   });
 });
+
+// PR #1311: the stage button "Back to My Jobs" opens My Jobs (the poster's own
+// list, "myPostings"), even when the page was opened from a notification or the
+// feed. The quiet buttons still go back to where the person came from.
+describe('stage buttons that leave the job page', () => {
+  const { bountyAppTabPath } = jest.requireActual('../../lib/navigation/bounty-app-tab');
+  const MY_POSTINGS = bountyAppTabPath('messages', 'myPostings');
+
+  const completed = () => {
+    mockBounty = { ...OPEN_AT_ACCEPT, status: 'completed', accepted_by: 'hunter-1' };
+    mockOtherParty = { id: 'hunter-1', name: 'ana_hunts', avatar: null };
+  };
+
+  it('"Back to My Jobs" opens the poster\'s My Jobs, even with history to go back to', async () => {
+    completed();
+    mockHasRated.mockResolvedValue(true); // nothing left to rate: the primary is Back to My Jobs
+    render(<BountyDashboard />);
+    await screen.findByTestId('stage-action-back_to_jobs');
+    fireEvent.press(screen.getByTestId('stage-action-back_to_jobs'));
+    expect(mockReplace).toHaveBeenCalledTimes(1);
+    expect(mockReplace).toHaveBeenCalledWith(MY_POSTINGS);
+    // router.canGoBack() is true in this harness: going back would land on
+    // whatever opened the page, which is what the button used to do.
+    expect(mockBack).not.toHaveBeenCalled();
+  });
+
+  it('"Skip and go to My Jobs" still goes back to the tab already underneath', async () => {
+    completed();
+    render(<BountyDashboard />);
+    await screen.findByLabelText('Send rating');
+    fireEvent.press(screen.getByTestId('stage-action-skip_rating'));
+    expect(mockBack).toHaveBeenCalledTimes(1);
+    expect(mockReplace).not.toHaveBeenCalled();
+  });
+
+  it('"Keep waiting" still goes back', () => {
+    mockBounty = { ...OPEN_AT_ACCEPT, created_at: new Date(Date.now() - 3 * 24 * 3600 * 1000).toISOString() };
+    render(<BountyDashboard />);
+    fireEvent.press(screen.getByTestId('stage-action-keep_waiting'));
+    expect(mockBack).toHaveBeenCalledTimes(1);
+    expect(mockReplace).not.toHaveBeenCalled();
+  });
+
+  it('with no history, going back falls through to My Jobs', async () => {
+    // The page opened cold (a notification): "Keep waiting" has nothing to go
+    // back to and lands on the same list the button above opens.
+    const router = require('expo-router');
+    const spy = jest.spyOn(router, 'useRouter').mockReturnValue({
+      push: mockPush,
+      replace: mockReplace,
+      back: mockBack,
+      canGoBack: () => false,
+    });
+    try {
+      mockBounty = { ...OPEN_AT_ACCEPT, created_at: new Date(Date.now() - 3 * 24 * 3600 * 1000).toISOString() };
+      render(<BountyDashboard />);
+      fireEvent.press(screen.getByTestId('stage-action-keep_waiting'));
+      expect(mockBack).not.toHaveBeenCalled();
+      expect(mockReplace).toHaveBeenCalledWith(MY_POSTINGS);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});

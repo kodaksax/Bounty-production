@@ -67,6 +67,102 @@ describe('withRateLimitRetry', () => {
   });
 });
 
+describe('withRateLimitRetry: a 429 that is a quota, not a rate limit', () => {
+  // Resend answers 429 for an exhausted daily or monthly quota too. No wait
+  // clears that, so the first answer goes straight back to the caller.
+  type BodyResponse = FakeResponse & {
+    body: { cancel: jest.Mock };
+    clone: () => { text(): Promise<string> };
+    text: () => Promise<string>;
+  };
+  const withBody = (status: number, text: string): BodyResponse => {
+    const base = res(status);
+    return {
+      ...base,
+      body: { cancel: jest.fn(async () => {}) },
+      clone: () => ({ text: async () => text }),
+      text: async () => text,
+    };
+  };
+
+  it.each(['daily_quota_exceeded', 'monthly_quota_exceeded'])('does not retry %s', async (name) => {
+    const sleep = jest.fn(async () => {});
+    const quota = withBody(429, JSON.stringify({ name, message: 'You have reached your quota.', statusCode: 429 }));
+    const send = jest.fn(async () => quota);
+    const out = await withRateLimitRetry(send, { sleep });
+    expect(out).toBe(quota);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(sleep).not.toHaveBeenCalled();
+    // The caller still gets to log what Resend said.
+    expect(quota.body.cancel).not.toHaveBeenCalled();
+    expect(await out.text()).toContain(name);
+  });
+
+  it('still retries a rate_limit_exceeded 429', async () => {
+    const sleep = jest.fn(async () => {});
+    const limited = withBody(429, JSON.stringify({ name: 'rate_limit_exceeded', statusCode: 429 }));
+    const send = jest.fn<Promise<FakeResponse>, []>()
+      .mockResolvedValueOnce(limited)
+      .mockResolvedValueOnce(res(200));
+    expect((await withRateLimitRetry(send, { sleep })).status).toBe(200);
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it('retries a 429 whose body cannot be read', async () => {
+    const sleep = jest.fn(async () => {});
+    const unreadable: FakeResponse & { clone: () => never } = {
+      ...res(429),
+      clone: () => {
+        throw new Error('body already used');
+      },
+    };
+    const send = jest.fn<Promise<FakeResponse>, []>()
+      .mockResolvedValueOnce(unreadable)
+      .mockResolvedValueOnce(res(200));
+    expect((await withRateLimitRetry(send, { sleep })).status).toBe(200);
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('withRateLimitRetry: frees the refused response before it retries', () => {
+  it('cancels the body of each refused response it replaces, not the one it returns', async () => {
+    const sleep = jest.fn(async () => {});
+    const make = (status: number) => ({
+      ...res(status),
+      body: { cancel: jest.fn(async () => {}) },
+      clone: () => ({ text: async () => '{"name":"rate_limit_exceeded"}' }),
+    });
+    const first = make(429);
+    const second = make(429);
+    const third = make(429);
+    const queue = [first, second, third];
+    const send = jest.fn(async () => queue.shift()!);
+    const out = await withRateLimitRetry(send, { sleep, retries: 2 });
+    expect(out).toBe(third);
+    expect(first.body.cancel).toHaveBeenCalledTimes(1);
+    expect(second.body.cancel).toHaveBeenCalledTimes(1);
+    // The last 429 goes back to the caller, who reads it.
+    expect(third.body.cancel).not.toHaveBeenCalled();
+  });
+
+  it('a body that will not cancel does not stop the retry', async () => {
+    const sleep = jest.fn(async () => {});
+    const stuck = {
+      ...res(429),
+      body: {
+        cancel: jest.fn(async () => {
+          throw new Error('locked');
+        }),
+      },
+    };
+    const send = jest.fn<Promise<FakeResponse>, []>()
+      .mockResolvedValueOnce(stuck)
+      .mockResolvedValueOnce(res(200));
+    expect((await withRateLimitRetry(send, { sleep })).status).toBe(200);
+    expect(stuck.body.cancel).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('retryAfterMs', () => {
   it('reads seconds, an HTTP date, or nothing', () => {
     expect(retryAfterMs(res(429, '2'))).toBe(2000);
