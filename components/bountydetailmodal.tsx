@@ -577,22 +577,38 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
     if (!confirmed) {
       // The ZIP prompt (if needed) comes first, so the saved point is on the
       // profile before the insert measures distance from it.
-      void applyLocationGate.run({ bountyId: String(bounty.id), workType: bounty.work_type }, () => {
+      //
+      // A nearby or online job then sends: "Send offer" in the offer step was
+      // the confirmation. That has to continue in this call, because a second
+      // handleApplyForBounty while this one runs is dropped as a double tap.
+      // After the ZIP prompt this call has ended, so there it starts a new one.
+      let inThisCall = true
+      let sendNow = false
+      setIsApplying(true)
+      await applyLocationGate.run({ bountyId: String(bounty.id), workType: bounty.work_type }, () => {
         // In person and over 50 miles away: ask once whether they can get
-        // there, in the dialog they already see. Nothing is blocked.
+        // there. Nothing is blocked.
         const farMiles = farOfferMiles(bounty.work_type, bounty.distance)
-        Alert.alert(
-          farMiles != null ? OFFER_COPY.farConfirmTitle : OFFER_COPY.confirmTitle,
-          farMiles != null
-            ? `${OFFER_COPY.farConfirmBody(farMiles)}\n\n${trustSafetyStrings.beforeAcceptance}`
-            : trustSafetyStrings.beforeAcceptance,
-          [
-            { text: OFFER_COPY.cancel, style: 'cancel' },
-            { text: OFFER_COPY.confirmSend, onPress: () => handleApplyForBounty(true) },
-          ]
-        )
+        if (farMiles != null) {
+          Alert.alert(
+            OFFER_COPY.farConfirmTitle,
+            `${OFFER_COPY.farConfirmBody(farMiles)}\n\n${trustSafetyStrings.beforeAcceptance}`,
+            [
+              { text: OFFER_COPY.cancel, style: 'cancel' },
+              { text: OFFER_COPY.confirmSend, onPress: () => handleApplyForBounty(true) },
+            ]
+          )
+        } else if (inThisCall) {
+          sendNow = true
+        } else {
+          void handleApplyForBounty(true)
+        }
       })
-      return
+      inThisCall = false
+      if (!sendNow) {
+        setIsApplying(false)
+        return
+      }
     }
 
     setIsApplying(true)

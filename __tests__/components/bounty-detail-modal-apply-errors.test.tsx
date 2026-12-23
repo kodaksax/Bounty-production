@@ -33,7 +33,7 @@ jest.mock('../../hooks/useBountyExactLocation', () => ({
   useBountyExactLocation: () => ({ exact: null }),
   formatExactAddress: () => null,
 }));
-// The ZIP step passes straight through to the confirm.
+// The ZIP step passes straight through.
 jest.mock('../../hooks/useApplyLocationGate', () => ({
   useApplyLocationGate: () => ({
     run: (_args: unknown, proceed: () => void) => proceed(),
@@ -101,17 +101,11 @@ async function openStep(utils: ReturnType<typeof render>) {
   });
 }
 
-/** Opens the offer step if needed, sends, confirms, and lets it settle. */
+/** Opens the offer step if needed, sends, and lets it settle. */
 async function sendOffer(utils: ReturnType<typeof render>) {
   if (!utils.queryByTestId('offer-step')) await openStep(utils);
   await act(async () => {
     fireEvent.press(utils.getByTestId('offer-step-send'));
-  });
-  const confirm = alert.mock.calls.find(([title]) => title === OFFER_COPY.confirmTitle);
-  if (!confirm) throw new Error('no confirm alert');
-  const send = (confirm[2] as { text: string; onPress?: () => void }[]).find((b) => b.text === OFFER_COPY.confirmSend);
-  await act(async () => {
-    send?.onPress?.();
   });
   await act(async () => {});
 }
@@ -162,7 +156,7 @@ it('a sent offer closes the sheet and opens the offer, with no alert in the way'
 
   expect(onClose).toHaveBeenCalled();
   expect(mockPush).toHaveBeenCalledWith('/in-progress/job-1/hunter?sent=offer');
-  expect(titles()).toEqual([OFFER_COPY.confirmTitle]);
+  expect(alert).not.toHaveBeenCalled();
 });
 
 it('a row-level security refusal gets offer copy and its code on application_failed', async () => {
@@ -252,7 +246,7 @@ describe('offer message rules on the job detail (#1078)', () => {
     await act(async () => {
       fireEvent.press(utils.getByTestId('offer-step-send'));
     });
-    expect(titles()).not.toContain(OFFER_COPY.confirmTitle);
+    expect(alert).not.toHaveBeenCalled();
     expect(mockCreate).not.toHaveBeenCalled();
     expect(utils.getByTestId('offer-message-input').props.value).toBe('Text me at 443-547-5892');
   });

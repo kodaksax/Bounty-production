@@ -178,6 +178,9 @@ export function OfferStep({
               <Text style={[styles.sendText, { color: theme.onPrimary }]}>{OFFER_COPY.confirmSend}</Text>
             )}
           </TouchableOpacity>
+          <Text style={[d.meta, styles.told, { color: theme.text }]} testID="offer-step-safety">
+            {OFFER_COPY.dontStartYet}
+          </Text>
           {!!toldEitherWay && (
             <Text style={[d.meta, styles.told]} testID="offer-told-either-way">
               {toldEitherWay}
@@ -220,5 +223,5 @@ const styles = StyleSheet.create({
   },
   sendText: { fontSize: 17, fontWeight: '700', textAlign: 'center' },
   off: { opacity: 0.5 },
-  told: { marginTop: 10, textAlign: 'center' },
+  told: { marginTop: 8, textAlign: 'center' },
 });

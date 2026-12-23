@@ -25,15 +25,17 @@ jest.mock('../../hooks/useBountyExactLocation', () => ({
   useBountyExactLocation: (_id: string, allowed: boolean) => ({ exact: allowed ? { street: '12 Elm St' } : null }),
   formatExactAddress: (exact: { street: string } | null) => exact?.street ?? null,
 }));
+const mockGateRun = jest.fn();
 jest.mock('../../hooks/useApplyLocationGate', () => ({
-  useApplyLocationGate: () => ({ run: jest.fn(), visible: false, onCancel: jest.fn(), onSaved: jest.fn() }),
+  useApplyLocationGate: () => ({ run: mockGateRun, visible: false, onCancel: jest.fn(), onSaved: jest.fn() }),
 }));
 const mockTrust = { fundingState: null as string | null, posterLine: '', idVerified: false };
 jest.mock('../../hooks/useBountyTrustSignals', () => ({ useBountyTrustSignals: () => mockTrust }));
 const mockGetAll = jest.fn();
+const mockCreate = jest.fn();
 jest.mock('../../lib/services/bounty-service', () => ({ bountyService: { getById: jest.fn(async () => null) } }));
 jest.mock('../../lib/services/bounty-request-service', () => ({
-  bountyRequestService: { getAll: (...a: unknown[]) => mockGetAll(...a), create: jest.fn() },
+  bountyRequestService: { getAll: (...a: unknown[]) => mockGetAll(...a), create: (...a: unknown[]) => mockCreate(...a) },
 }));
 jest.mock('../../lib/services/analytics-service', () => ({ analyticsService: { trackEvent: jest.fn() } }));
 jest.mock('../../lib/services/storage-service', () => ({ storageService: {} }));
@@ -79,6 +81,8 @@ const show = async (over: Record<string, unknown> = {}, onClose = jest.fn()) => 
 beforeEach(() => {
   jest.clearAllMocks();
   mockGetAll.mockResolvedValue([]);
+  mockCreate.mockResolvedValue({ success: true, request: { id: 'r1', status: 'pending' } });
+  mockGateRun.mockImplementation(async (_job: unknown, proceed: () => void) => proceed());
   mockAuth.isEmailVerified = true;
   Object.assign(mockTrust, { fundingState: null, posterLine: '', idVerified: false });
 });
@@ -208,6 +212,86 @@ describe('the offer step', () => {
     await press(taken);
     expect(alert.mock.calls[0][0]).toBe(OFFER_COPY.takenTitle);
     expect(taken.queryByTestId('offer-step')).toBeNull();
+  });
+});
+
+describe('sending', () => {
+  const send = async (over: Record<string, unknown>) => {
+    const r = await show(over);
+    await act(async () => {
+      fireEvent.press(r.getByText(OFFER_COPY.offer));
+    });
+    await act(async () => {
+      fireEvent.press(r.getByTestId('offer-step-send'));
+    });
+    await act(async () => {});
+    return r;
+  };
+
+  it.each([
+    ['nearby', { distance: 2 }],
+    ['exactly 50 miles away', { distance: 50 }],
+    ['online, however far', { distance: 2000, work_type: 'online' }],
+    ['at an unknown distance', { distance: null }],
+  ])('a job %s sends on "Send offer", with no dialog', async (_name, over) => {
+    await send(over);
+    expect(alert).not.toHaveBeenCalled();
+    expect(mockCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the safety line beside "Send offer"', async () => {
+    const r = await show();
+    await act(async () => {
+      fireEvent.press(r.getByText(OFFER_COPY.offer));
+    });
+    expect(r.getByTestId('offer-step-safety').props.children).toBe(OFFER_COPY.dontStartYet);
+  });
+
+  it('a far-away job asks first, with the full safety notice, and sends on yes', async () => {
+    await send({ distance: 807.6 });
+    expect(mockCreate).not.toHaveBeenCalled();
+    const [title, body, buttons] = alert.mock.calls[0];
+    expect(title).toBe(OFFER_COPY.farConfirmTitle);
+    expect(body).toContain('about 808 miles');
+    expect(body).toContain(trustSafetyStrings.beforeAcceptance);
+    await act(async () => {
+      buttons.find((b: { text: string }) => b.text === OFFER_COPY.confirmSend).onPress();
+    });
+    expect(mockCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits for the ZIP prompt, then sends once', async () => {
+    let zipSaved = () => {};
+    mockGateRun.mockImplementation(async (_job: unknown, proceed: () => void) => {
+      zipSaved = proceed;
+    });
+    const r = await send({ distance: 2 });
+    expect(mockCreate).not.toHaveBeenCalled();
+    // Cancelling the prompt leaves the button usable.
+    expect(r.getByTestId('offer-step-send').props.accessibilityState.disabled).toBe(false);
+    await act(async () => zipSaved());
+    expect(mockCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it('a double tap while the location is being looked up sends once', async () => {
+    let lookedUp = () => {};
+    mockGateRun.mockImplementation(
+      (_job: unknown, proceed: () => void) =>
+        new Promise<void>((resolve) => {
+          lookedUp = () => {
+            proceed();
+            resolve();
+          };
+        })
+    );
+    const r = await send({ distance: 2 });
+    await act(async () => {
+      fireEvent.press(r.getByTestId('offer-step-send'));
+    });
+    await act(async () => lookedUp());
+    await act(async () => {});
+    expect(mockGateRun).toHaveBeenCalledTimes(1);
+    expect(mockCreate).toHaveBeenCalledTimes(1);
   });
 });
 

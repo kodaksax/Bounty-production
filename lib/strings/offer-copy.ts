@@ -18,8 +18,9 @@ export const OFFER_COPY = {
   /** The button while the offer is on its way. */
   sending: 'Sending offer…',
   /**
-   * trustSafetyStrings.beforeAcceptance in one line, pinned under the button.
-   * The full notice still shows in the send confirmation.
+   * trustSafetyStrings.beforeAcceptance in one line: pinned under the job's
+   * button and shown under "Send offer". The full notice is in the far-away
+   * dialog, and the sent offer repeats it.
    */
   dontStartYet: 'Don’t start work until you’re chosen.',
   offerSent: 'Offer sent',
@@ -34,7 +35,7 @@ export const OFFER_COPY = {
   noteOptional: '(optional)',
   notePlaceholder: 'Your experience, or when you’re free',
 
-  confirmTitle: 'Send your offer?',
+  /** The offer step's button, and the far-away dialog's. */
   confirmSend: 'Send offer',
   cancel: 'Cancel',
   /** Confirm dialog when the job is in person and far away (lib/utils/far-offer.ts). */

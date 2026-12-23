@@ -1,11 +1,9 @@
 /**
  * Far-away offer heads-up (overnight audit, 2026-12-13). Pins the 50-mile
  * line (same as the server's is_far), that online jobs and unknown distances
- * never get it, the copy, and by source contract that job detail uses it in
- * the confirm dialog it already shows, without dropping the safety notice.
+ * never get it, and the copy. When job detail asks, and that a nearby offer
+ * sends without asking, is in components/bounty-detail-sheet.test.tsx.
  */
-import * as fs from 'fs';
-import * as path from 'path';
 import { FAR_OFFER_MILES, farOfferMiles } from '../../../lib/utils/far-offer';
 import { OFFER_COPY } from '../../../lib/strings/offer-copy';
 import { JARGON } from '../../helpers/jargon';
@@ -44,25 +42,5 @@ describe('far offer copy', () => {
     expect(body).toContain('someone who can be there');
     expect(OFFER_COPY.farConfirmTitle).not.toMatch(JARGON);
     expect(body).not.toMatch(JARGON);
-  });
-});
-
-describe('job detail confirm dialog', () => {
-  const source = fs.readFileSync(
-    path.join(__dirname, '../../../components/bountydetailmodal.tsx'),
-    'utf8'
-  );
-
-  it('asks with the far copy only when farOfferMiles says so, and keeps the safety notice', () => {
-    const start = source.indexOf('const farMiles = farOfferMiles(bounty.work_type, bounty.distance)');
-    expect(start).toBeGreaterThan(-1);
-    const block = source.slice(start, start + 700);
-    expect(block).toContain('OFFER_COPY.farConfirmTitle');
-    expect(block).toContain('OFFER_COPY.confirmTitle');
-    expect(block).toContain('OFFER_COPY.farConfirmBody(farMiles)');
-    // The safety notice still shows in both cases.
-    expect(block.split('trustSafetyStrings.beforeAcceptance').length - 1).toBe(2);
-    // The send button is unchanged: nothing is blocked.
-    expect(block).toContain('handleApplyForBounty(true)');
   });
 });
