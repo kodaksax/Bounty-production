@@ -22,6 +22,7 @@ import {
 } from '../../../components/admin/ConfirmSheet';
 import { EvidenceContent } from '../../../components/disputes/evidence-content';
 import { ROUTES } from '../../../lib/routes';
+import { calculateHunterEarnings, PLATFORM_FEE_PERCENT } from '../../../lib/constants/fees';
 import { useAdmin } from '../../../lib/admin-context';
 import { bountyService } from '../../../lib/services/bounty-service';
 import { cancellationService } from '../../../lib/services/cancellation-service';
@@ -197,7 +198,14 @@ export default function AdminDisputeDetailScreen() {
       },
       {
         label: 'Money goes to',
-        value: side === 'hunter' ? 'The helper (release)' : 'The poster (refund)',
+        // A helper win is paid like an approval: the amount less the platform
+        // fee (#1181, 20261223200000). Say what they actually receive.
+        value:
+          side === 'hunter'
+            ? amount != null && !data?.bounty?.is_for_honor
+              ? `The helper: $${calculateHunterEarnings(Number(amount)).net.toFixed(2)} after the ${PLATFORM_FEE_PERCENT}% fee (release)`
+              : 'The helper (release)'
+            : 'The poster (refund)',
         tone: 'warning',
       },
       { label: 'Dispute', value: String(data?.dispute.id ?? ''), mono: true },
