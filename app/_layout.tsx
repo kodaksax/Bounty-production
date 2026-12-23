@@ -1,9 +1,6 @@
 // First, so the duplicate-navigation guard is on the shared router before any
 // screen can navigate (lib/navigation/navigation-guard.ts).
 import '../lib/navigation/install-navigation-guard';
-// On web, react-native-web drops every Alert.alert and its button handlers;
-// browser dialogs stand in (#1245). A no-op on iOS and Android.
-import '../lib/web/install-web-alert';
 import { ApplicationAlertBanner } from '../components/applications/application-alert-banner';
 import { AppToastHost } from '../components/ui/app-toast';
 import { AppVersionGate } from '../components/app-version/app-version-gate';
