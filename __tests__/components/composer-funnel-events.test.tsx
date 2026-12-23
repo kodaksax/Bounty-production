@@ -206,19 +206,19 @@ describe('post_next_tapped on Task (step 1)', () => {
 describe('first keystroke events', () => {
   it('post_detail_typed fires once per composer session, across step remounts', () => {
     const telemetry = createComposerTelemetry();
-    const first = render(<StepTaskHarness telemetry={telemetry} initial={{ title: 'Walk my dog' }} />);
+    const first = render(<StepTaskHarness telemetry={telemetry} initial={{ title: 'Jumpstart my car' }} />);
 
     fireEvent.changeText(first.getByLabelText(DETAIL_LABEL), 'S');
     fireEvent.changeText(first.getByLabelText(DETAIL_LABEL), 'Sa');
     first.unmount();
-    const second = render(<StepTaskHarness telemetry={telemetry} initial={{ title: 'Walk my dog' }} />);
+    const second = render(<StepTaskHarness telemetry={telemetry} initial={{ title: 'Jumpstart my car' }} />);
     fireEvent.changeText(second.getByLabelText(DETAIL_LABEL), 'Sat');
 
     expect(eventsNamed('post_detail_typed')).toEqual([
       {
         step_index: 1,
         title_source: 'template',
-        template_id: 'walk_dog',
+        template_id: 'jumpstart_car',
         composer_screen: 'composer_task',
       },
     ]);
@@ -238,7 +238,7 @@ describe('first keystroke events', () => {
 
   it('a template tap is not a keystroke', () => {
     const { getByLabelText } = render(<StepTaskHarness telemetry={createComposerTelemetry()} />);
-    fireEvent.press(getByLabelText('Walk my dog, suggested $20'));
+    fireEvent.press(getByLabelText('Jumpstart my car, suggested $25'));
     expect(eventsNamed('post_title_first_typed')).toEqual([]);
     expect(eventsNamed('post_detail_typed')).toEqual([]);
   });
@@ -248,7 +248,7 @@ describe('post_validation_shown on Task', () => {
   it('stays silent at a template tap, when nothing is on screen yet', () => {
     const { getByLabelText } = render(<StepTaskHarness telemetry={createComposerTelemetry()} />);
 
-    fireEvent.press(getByLabelText('Walk my dog, suggested $20'));
+    fireEvent.press(getByLabelText('Jumpstart my car, suggested $25'));
 
     expect(eventsNamed('post_validation_shown')).toEqual([]);
   });
@@ -259,8 +259,8 @@ describe('post_validation_shown on Task', () => {
     const { getByLabelText, getByTestId } = render(
       <StepTaskHarness telemetry={createComposerTelemetry()} />
     );
-    fireEvent.press(getByLabelText('Walk my dog, suggested $20'));
-    fireEvent.changeText(getByLabelText(TITLE_LABEL), 'Walk my two beagles');
+    fireEvent.press(getByLabelText('Jumpstart my car, suggested $25'));
+    fireEvent.changeText(getByLabelText(TITLE_LABEL), 'Jumpstart my old truck');
 
     fireEvent.press(getByTestId(BLOCKED_TAP));
 
@@ -271,8 +271,8 @@ describe('post_validation_shown on Task', () => {
 
   it('fires template_example when the field loses focus with the example unchanged under a typed title', () => {
     const { getByLabelText } = render(<StepTaskHarness telemetry={createComposerTelemetry()} />);
-    fireEvent.press(getByLabelText('Walk my dog, suggested $20'));
-    fireEvent.changeText(getByLabelText(TITLE_LABEL), 'Walk my two beagles');
+    fireEvent.press(getByLabelText('Jumpstart my car, suggested $25'));
+    fireEvent.changeText(getByLabelText(TITLE_LABEL), 'Jumpstart my old truck');
     expect(eventsNamed('post_validation_shown')).toEqual([]);
 
     fireEvent(getByLabelText(DETAIL_LABEL), 'blur');
@@ -368,7 +368,7 @@ describe('post_validation_shown on Task', () => {
 describe('composer_screen and trust_content_viewed on Task', () => {
   it('tags the template events', () => {
     const { getByLabelText } = render(<StepTaskHarness telemetry={createComposerTelemetry()} />);
-    fireEvent.press(getByLabelText('Walk my dog, suggested $20'));
+    fireEvent.press(getByLabelText('Jumpstart my car, suggested $25'));
     expect(eventsNamed('category_selected')[0]).toMatchObject({ composer_screen: 'composer_task' });
     expect(eventsNamed('post_chip_tapped')[0]).toMatchObject({ composer_screen: 'composer_task' });
   });

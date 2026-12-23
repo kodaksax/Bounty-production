@@ -21,25 +21,30 @@ export interface TaskTemplate {
   detailExample: string;
 }
 
-// A curated set of one-tap starting points, chosen to signal the odd-jobs range
-// of the marketplace — the errands people don't expect to be able to hand off —
-// rather than to cover every BOUNTY_CATEGORIES bucket. Prices are rough market
-// anchors, not quotes, and StepPay shows them as an editable, pre-filled amount.
+// One-tap starting points for the jobs people actually post here, in the order
+// the owner listed them (#1314, from historic demand). Ids of templates that
+// were kept (trash_run, help_move_in, assemble_furniture) are unchanged, so
+// template_id analytics stay comparable. Prices are rough anchors, checked
+// against the median paid price of real posts where there were enough
+// (trash $30, assembly $40, repairs $35); StepPay shows them as an editable,
+// pre-filled amount.
+//
+// Titles and examples must pass moderation_scan_content with no signal (all
+// did on 2026-12-23): avoid "data entry", "pay for my order", "receive
+// packages for", "remote work" and the like, which flag a listing.
 export const TASK_TEMPLATES: TaskTemplate[] = [
-  { id: 'hold_merch_line', title: 'Hold my spot in the merch line', category: 'other', amount: 25, icon: 'confirmation-number', detailExample: 'Saturday from 9am at the arena box office, until doors open at noon' },
-  { id: 'lecture_notes', title: 'Take lecture notes for me', category: 'writing', amount: 20, icon: 'description', detailExample: 'BIO 101 on Tuesday 10-11:15am, typed notes sent the same day' },
-  { id: 'home_haircut', title: 'Cut my hair at my place', category: 'other', amount: 65, icon: 'content-cut', detailExample: 'Short fade and beard trim, Sunday afternoon, I have clippers' },
-  { id: 'mount_tv', title: 'Mount my TV', category: 'labor', amount: 35, icon: 'tv', detailExample: '55-inch TV on drywall, mount included, any weekday after 5pm' },
-  { id: 'explain_insurance', title: 'Explain my insurance policy', category: 'other', amount: 30, icon: 'shield', detailExample: 'A 30-minute call to walk through my renters policy this week' },
-  { id: 'hem_gown', title: 'Hem my gown', category: 'other', amount: 45, icon: 'checkroom', detailExample: 'Take a floor-length gown up about 2 inches, needed by Friday' },
-  { id: 'tagalog_grocery_run', title: 'Tagalog language translator', category: 'other', amount: 55, icon: 'translate', detailExample: 'Translate at a 1-hour doctor visit, Monday at 10am' },
-  { id: 'walk_dog', title: 'Walk my dog', category: 'other', amount: 20, icon: 'pets', detailExample: 'One 30-minute walk for a friendly lab, Saturday morning' },
-  { id: 'clean_closet', title: 'Clean out my closet', category: 'labor', amount: 60, icon: 'cleaning-services', detailExample: 'Sort and bag one walk-in closet, about 2 hours, this weekend' },
-  { id: 'help_move_in', title: 'Help me move in', category: 'labor', amount: 90, icon: 'local-shipping', detailExample: 'Carry boxes and a couch up 2 flights, Saturday 10am to 1pm' },
-  { id: 'design_artwork', title: 'Design an artwork', category: 'design', amount: 100, icon: 'brush', detailExample: 'A square logo for my bakery, 2 drafts, final files by next Friday' },
-  { id: 'assemble_furniture', title: 'Assemble my furniture', category: 'labor', amount: 40, icon: 'handyman', detailExample: 'One IKEA dresser and a bed frame, Sunday after 2pm' },
-  // Real posters ask for trash runs (2026-12), and no other template fits them.
   { id: 'trash_run', title: 'Take my trash to the dump', category: 'labor', amount: 30, icon: 'delete', detailExample: 'Three bags and an old chair by the curb, Monday after 1pm' },
+  { id: 'yard_work', title: 'Do my yard work', category: 'labor', amount: 50, icon: 'grass', detailExample: 'Mow a small front lawn and bag the clippings, Saturday morning' },
+  { id: 'help_move_in', title: 'Help me move in', category: 'labor', amount: 90, icon: 'local-shipping', detailExample: 'Carry boxes and a couch up 2 flights, Saturday 10am to 1pm' },
+  { id: 'clean_home', title: 'Clean my place', category: 'labor', amount: 80, icon: 'cleaning-services', detailExample: 'Clean a 1-bedroom apartment, kitchen and bathroom included, Friday afternoon' },
+  { id: 'paint_room', title: 'Paint a room', category: 'labor', amount: 120, icon: 'format-paint', detailExample: 'One 10x12 bedroom, paint and rollers provided, Saturday 9am to 3pm' },
+  { id: 'store_run', title: 'Make a store run for me', category: 'delivery', amount: 20, icon: 'shopping-cart', detailExample: 'Grab 5 items from the grocery store and bring them to my door by 6pm' },
+  { id: 'home_repair', title: 'Fix something at my place', category: 'labor', amount: 35, icon: 'build', detailExample: 'Tighten a loose cabinet door and patch a small hole in drywall, Sunday afternoon' },
+  { id: 'jumpstart_car', title: 'Jumpstart my car', category: 'other', amount: 25, icon: 'battery-charging-full', detailExample: 'Dead battery in my driveway, I have jumper cables, this morning before 10am' },
+  { id: 'pickup_dropoff', title: 'Pick up and drop off an item', category: 'delivery', amount: 30, icon: 'directions-car', detailExample: 'Pick up a lamp from a friend across town and bring it to my place, Thursday after 4pm' },
+  { id: 'assemble_furniture', title: 'Assemble my furniture', category: 'labor', amount: 40, icon: 'handyman', detailExample: 'One IKEA dresser and a bed frame, Sunday after 2pm' },
+  // Done remotely: the poster still picks "Online" on the Where step.
+  { id: 'online_task', title: 'Help me with an online task', category: 'tech', amount: 30, icon: 'laptop', detailExample: 'Type 100 receipts into a spreadsheet I share, done remotely by Friday' },
 ];
 
 /** The template this title came from, derived so it survives drafts and Back. */

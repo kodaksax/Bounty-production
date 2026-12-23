@@ -68,10 +68,14 @@ SELECT
   round(100.0 * count(*) FILTER (WHERE desc_len >= 20) / NULLIF(count(*), 0), 1) AS pct_with_description_20,
   count(*) FILTER (WHERE desc_len = 0) AS no_description,
   count(*) FILTER (WHERE desc_len = 0 AND btrim(title) IN (
+    -- Templates since 2026-12-23 (#1314)
+    'Take my trash to the dump', 'Do my yard work', 'Help me move in', 'Clean my place',
+    'Paint a room', 'Make a store run for me', 'Fix something at my place', 'Jumpstart my car',
+    'Pick up and drop off an item', 'Assemble my furniture', 'Help me with an online task',
+    -- Retired templates, so earlier weeks still count
     'Hold my spot in the merch line', 'Take lecture notes for me', 'Cut my hair at my place',
     'Mount my TV', 'Explain my insurance policy', 'Hem my gown', 'Tagalog language translator',
-    'Walk my dog', 'Clean out my closet', 'Help me move in', 'Design an artwork',
-    'Assemble my furniture'
+    'Walk my dog', 'Clean out my closet', 'Design an artwork'
   )) AS template_title_only,
   count(*) FILTER (WHERE owner_joined_at > created_at - interval '24 hours') AS first_day_posts,
   sum(apps) AS apps,

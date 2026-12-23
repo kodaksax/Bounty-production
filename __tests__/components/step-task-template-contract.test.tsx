@@ -3,6 +3,7 @@ import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import React, { useState } from 'react';
 import { StepTask } from '../../app/screens/CreateBounty/quick/StepTask';
 import { UNEDITED_EXAMPLE_ERROR } from '../../app/screens/CreateBounty/quick/taskDetails';
+import { TASK_TEMPLATES } from '../../app/screens/CreateBounty/quick/taskTemplates';
 import { CONTACT_INFO_ERROR } from '../../lib/utils/bounty-validation';
 
 // The RN jest preset's AccessibilityInfo mock omits announceForAccessibility,
@@ -119,7 +120,7 @@ describe('StepTask template tap (SBA-03)', () => {
     const { focused, createNodeMock } = focusRecorder();
     const { getByLabelText } = renderStep({}, { createNodeMock });
 
-    fireEvent.press(getByLabelText('Walk my dog, suggested $20'));
+    fireEvent.press(getByLabelText('Jumpstart my car, suggested $25'));
 
     expect(focused).toEqual([DETAIL_LABEL]);
   });
@@ -136,19 +137,18 @@ describe('StepTask template tap (SBA-03)', () => {
     const { getAllByLabelText } = renderStep();
     const rows = getAllByLabelText(/, suggested \$\d+$/).map((r: any) => r.props.accessibilityLabel);
     expect(rows).toEqual([
-      'Hold my spot in the merch line, suggested $25',
-      'Take lecture notes for me, suggested $20',
-      'Cut my hair at my place, suggested $65',
-      'Mount my TV, suggested $35',
-      'Explain my insurance policy, suggested $30',
-      'Hem my gown, suggested $45',
-      'Tagalog language translator, suggested $55',
-      'Walk my dog, suggested $20',
-      'Clean out my closet, suggested $60',
-      'Help me move in, suggested $90',
-      'Design an artwork, suggested $100',
-      'Assemble my furniture, suggested $40',
+      // #1314: the jobs people post, in the owner's order.
       'Take my trash to the dump, suggested $30',
+      'Do my yard work, suggested $50',
+      'Help me move in, suggested $90',
+      'Clean my place, suggested $80',
+      'Paint a room, suggested $120',
+      'Make a store run for me, suggested $20',
+      'Fix something at my place, suggested $35',
+      'Jumpstart my car, suggested $25',
+      'Pick up and drop off an item, suggested $30',
+      'Assemble my furniture, suggested $40',
+      'Help me with an online task, suggested $30',
     ]);
   });
 });
@@ -159,10 +159,10 @@ describe('StepTask "What exactly, and when?" field', () => {
   });
 
   it('shows the label and a placeholder that fits the template', () => {
-    const { getByText, getByLabelText } = renderStep({ title: 'Walk my dog' });
+    const { getByText, getByLabelText } = renderStep({ title: 'Jumpstart my car' });
     expect(getByText(DETAIL_LABEL)).toBeTruthy();
     expect(getByLabelText(DETAIL_LABEL).props.placeholder).toBe(
-      'One 30-minute walk for a friendly lab, Saturday morning'
+      'Dead battery in my driveway, I have jumper cables, this morning before 10am'
     );
   });
 
@@ -174,13 +174,13 @@ describe('StepTask "What exactly, and when?" field', () => {
   });
 
   it('saves what the poster types as the description', () => {
-    const { getByLabelText, onUpdate } = renderStep({ title: 'Walk my dog' });
+    const { getByLabelText, onUpdate } = renderStep({ title: 'Jumpstart my car' });
     fireEvent.changeText(getByLabelText(DETAIL_LABEL), 'Saturday 9am, 30 minutes');
     expect(onUpdate).toHaveBeenCalledWith({ description: 'Saturday 9am, 30 minutes' });
   });
 
   it('shows what is already in the draft (resumed draft, or Back from step 2)', () => {
-    const { getByLabelText } = renderStep({ title: 'Walk my dog', description: 'Saturday 9am, 30 minutes' });
+    const { getByLabelText } = renderStep({ title: 'Jumpstart my car', description: 'Saturday 9am, 30 minutes' });
     expect(getByLabelText(DETAIL_LABEL).props.value).toBe('Saturday 9am, 30 minutes');
   });
 
@@ -218,7 +218,7 @@ describe('StepTask "What exactly, and when?" field', () => {
 
   it('blocks contact details in the details field', () => {
     const { getByLabelText, getByText } = renderStep({
-      title: 'Walk my dog',
+      title: 'Jumpstart my car',
       description: 'Saturday morning, text me at 410-555-1212',
     });
     expect(getByText(CONTACT_INFO_ERROR)).toBeTruthy();
@@ -227,7 +227,7 @@ describe('StepTask "What exactly, and when?" field', () => {
 
   it('moves from the title to the details field on return, rather than advancing', () => {
     const { focused, createNodeMock } = focusRecorder();
-    const { getByLabelText, onNext } = renderStep({ title: 'Walk my dog' }, { createNodeMock });
+    const { getByLabelText, onNext } = renderStep({ title: 'Jumpstart my car' }, { createNodeMock });
 
     fireEvent(getByLabelText('What do you need done?'), 'submitEditing');
 
@@ -290,7 +290,7 @@ function LiveStep({
   );
 }
 
-const WALK_EXAMPLE = 'One 30-minute walk for a friendly lab, Saturday morning';
+const WALK_EXAMPLE = 'Dead battery in my driveway, I have jumper cables, this morning before 10am';
 const MOVE_EXAMPLE = 'Carry boxes and a couch up 2 flights, Saturday 10am to 1pm';
 const EXAMPLE_LABEL = 'Example — change it to your task';
 const OWN_EXAMPLE_LABEL = 'Example from the template — edit anything that’s different';
@@ -311,7 +311,7 @@ describe('StepTask template example as draft text (composer-template-details)', 
     });
     const { getByLabelText, getByText } = render(<LiveStep />, { createNodeMock });
 
-    fireEvent.press(getByLabelText('Walk my dog, suggested $20'));
+    fireEvent.press(getByLabelText('Jumpstart my car, suggested $25'));
 
     const field = getByLabelText(DETAIL_LABEL);
     expect(field.props.value).toBe(WALK_EXAMPLE);
@@ -327,7 +327,7 @@ describe('StepTask template example as draft text (composer-template-details)', 
       <LiveStep initial={{ description: 'abc' }} onPatch={onPatch} />
     );
 
-    fireEvent.press(getByLabelText('Walk my dog, suggested $20'));
+    fireEvent.press(getByLabelText('Jumpstart my car, suggested $25'));
 
     expect(onPatch.mock.calls[0][0]).not.toHaveProperty('description');
     expect(onPatch.mock.calls[0][0]).not.toHaveProperty('detailExampleId');
@@ -337,7 +337,7 @@ describe('StepTask template example as draft text (composer-template-details)', 
 
   it("replaces another template's untouched example", () => {
     const { getByLabelText } = render(<LiveStep />);
-    fireEvent.press(getByLabelText('Walk my dog, suggested $20'));
+    fireEvent.press(getByLabelText('Jumpstart my car, suggested $25'));
 
     fireEvent.press(getByLabelText('Help me move in, suggested $90'));
 
@@ -347,7 +347,7 @@ describe('StepTask template example as draft text (composer-template-details)', 
   it("enables Next with the template's own example untouched (Back from step 2)", () => {
     const onNext = jest.fn();
     const { getByLabelText, getByTestId, getByText } = render(
-      <LiveStep onNext={onNext} initial={{ title: 'Walk my dog', description: `${WALK_EXAMPLE}  `, detailExampleId: 'walk_dog' }} />
+      <LiveStep onNext={onNext} initial={{ title: 'Jumpstart my car', description: `${WALK_EXAMPLE}  `, detailExampleId: 'jumpstart_car' }} />
     );
     expect(getByText(OWN_EXAMPLE_LABEL)).toBeTruthy();
     expect(nextDisabled(getByLabelText)).toBe(false);
@@ -359,8 +359,8 @@ describe('StepTask template example as draft text (composer-template-details)', 
   it('keeps Next disabled for an example left under a typed title, and says why', () => {
     const onNext = jest.fn();
     const { getByLabelText, getByTestId, getByText, queryByText } = render(<LiveStep onNext={onNext} />);
-    fireEvent.press(getByLabelText('Walk my dog, suggested $20'));
-    fireEvent.changeText(getByLabelText('What do you need done?'), 'Walk my two beagles');
+    fireEvent.press(getByLabelText('Jumpstart my car, suggested $25'));
+    fireEvent.changeText(getByLabelText('What do you need done?'), 'Jumpstart my old truck');
 
     expect(getByText(EXAMPLE_LABEL)).toBeTruthy();
     expect(nextDisabled(getByLabelText)).toBe(true);
@@ -378,7 +378,7 @@ describe('StepTask template example as draft text (composer-template-details)', 
   it('enables Next after one edit, even to a few letters', () => {
     const onNext = jest.fn();
     const { getByLabelText, queryByText } = render(<LiveStep onNext={onNext} />);
-    fireEvent.press(getByLabelText('Walk my dog, suggested $20'));
+    fireEvent.press(getByLabelText('Jumpstart my car, suggested $25'));
 
     fireEvent.changeText(getByLabelText(DETAIL_LABEL), 'Sun 8am');
 
@@ -390,7 +390,7 @@ describe('StepTask template example as draft text (composer-template-details)', 
 
   it('a retyped short title still needs 3 words in all', () => {
     const { getByLabelText, getByText } = render(<LiveStep />);
-    fireEvent.press(getByLabelText('Walk my dog, suggested $20'));
+    fireEvent.press(getByLabelText('Jumpstart my car, suggested $25'));
     fireEvent.changeText(getByLabelText(DETAIL_LABEL), 'Sunday');
 
     fireEvent.changeText(getByLabelText('What do you need done?'), 'Beagles');
@@ -411,7 +411,7 @@ describe('StepTask template example as draft text (composer-template-details)', 
     const onPatch = jest.fn();
     const { getByLabelText, queryByText } = render(<LiveStep onPatch={onPatch} />);
 
-    fireEvent.press(getByLabelText('Walk my dog, suggested $20'));
+    fireEvent.press(getByLabelText('Jumpstart my car, suggested $25'));
 
     expect(onPatch.mock.calls[0][0]).not.toHaveProperty('description');
     const field = getByLabelText(DETAIL_LABEL);
@@ -446,16 +446,16 @@ describe('StepTask template tap advances to step 2 (2026-12-07)', () => {
     }
     const { getByLabelText } = render(<Probe />);
 
-    fireEvent.press(getByLabelText('Mount my TV, suggested $35'));
+    fireEvent.press(getByLabelText('Fix something at my place, suggested $35'));
 
     await waitFor(() => expect(seen).toHaveLength(1));
     // The host is called after the filled-in draft rendered, so it reads it.
     expect(seen[0]).toEqual({
-      id: 'mount_tv',
-      title: 'Mount my TV',
-      description: '55-inch TV on drywall, mount included, any weekday after 5pm',
+      id: 'home_repair',
+      title: 'Fix something at my place',
+      description: 'Tighten a loose cabinet door and patch a small hole in drywall, Sunday afternoon',
     });
-    expect(mockTrackEvent).toHaveBeenCalledWith('category_selected', expect.objectContaining({ method: 'template', template_id: 'mount_tv' }));
+    expect(mockTrackEvent).toHaveBeenCalledWith('category_selected', expect.objectContaining({ method: 'template', template_id: 'home_repair' }));
   });
 
   it('does not focus the details or open the keyboard on the way out', async () => {
@@ -463,7 +463,7 @@ describe('StepTask template tap advances to step 2 (2026-12-07)', () => {
     const onTemplateAdvance = jest.fn();
     const { getByLabelText } = render(<LiveStep onTemplateAdvance={onTemplateAdvance} />, { createNodeMock });
 
-    fireEvent.press(getByLabelText('Walk my dog, suggested $20'));
+    fireEvent.press(getByLabelText('Jumpstart my car, suggested $25'));
 
     await waitFor(() => expect(onTemplateAdvance).toHaveBeenCalledTimes(1));
     expect(focused).toEqual([]);
@@ -474,21 +474,16 @@ describe('StepTask template tap advances to step 2 (2026-12-07)', () => {
     const onPatch = jest.fn();
     const { getByLabelText } = render(<LiveStep onTemplateAdvance={onTemplateAdvance} onPatch={onPatch} />);
 
-    fireEvent.press(getByLabelText('Walk my dog, suggested $20'));
+    fireEvent.press(getByLabelText('Jumpstart my car, suggested $25'));
     fireEvent.press(getByLabelText('Help me move in, suggested $90'));
-    fireEvent.press(getByLabelText('Walk my dog, suggested $20'));
+    fireEvent.press(getByLabelText('Jumpstart my car, suggested $25'));
 
     await waitFor(() => expect(onTemplateAdvance).toHaveBeenCalledTimes(1));
-    expect(onTemplateAdvance.mock.calls[0][0].id).toBe('walk_dog');
+    expect(onTemplateAdvance.mock.calls[0][0].id).toBe('jumpstart_car');
     expect(onPatch).toHaveBeenCalledTimes(1);
   });
 
-  it.each([
-    ['Hold my spot in the merch line, suggested $25', 'hold_merch_line'],
-    ['Take lecture notes for me, suggested $20', 'lecture_notes'],
-    ['Help me move in, suggested $90', 'help_move_in'],
-    ['Design an artwork, suggested $100', 'design_artwork'],
-  ])('%s advances', async (label, id) => {
+  it.each(TASK_TEMPLATES.map((t) => [`${t.title}, suggested $${t.amount}`, t.id]))('%s advances', async (label, id) => {
     const onTemplateAdvance = jest.fn();
     const { getByLabelText } = render(<LiveStep onTemplateAdvance={onTemplateAdvance} />);
     fireEvent.press(getByLabelText(label));
@@ -515,7 +510,7 @@ describe('StepTask template tap advances to step 2 (2026-12-07)', () => {
       <LiveStep initial={{ description: 'text me at 410-555-1212' }} onTemplateAdvance={onTemplateAdvance} />,
       { createNodeMock }
     );
-    fireEvent.press(getByLabelText('Walk my dog, suggested $20'));
+    fireEvent.press(getByLabelText('Jumpstart my car, suggested $25'));
     await waitFor(() => expect(focused).toEqual([DETAIL_LABEL]));
     expect(onTemplateAdvance).not.toHaveBeenCalled();
     expect(getByText(CONTACT_INFO_ERROR)).toBeTruthy();
@@ -526,7 +521,7 @@ describe('StepTask template tap advances to step 2 (2026-12-07)', () => {
     const onTemplateAdvance = jest.fn();
     const onPatch = jest.fn();
     const { getByLabelText } = render(<LiveStep onTemplateAdvance={onTemplateAdvance} onPatch={onPatch} />);
-    fireEvent.press(getByLabelText('Walk my dog, suggested $20'));
+    fireEvent.press(getByLabelText('Jumpstart my car, suggested $25'));
     await waitFor(() => expect(onTemplateAdvance).toHaveBeenCalledTimes(1));
     expect(onPatch.mock.calls[0][0]).not.toHaveProperty('description');
   });
