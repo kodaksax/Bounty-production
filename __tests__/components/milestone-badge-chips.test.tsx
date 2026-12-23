@@ -43,3 +43,31 @@ describe('VerificationBadgeChips', () => {
     expect(text).not.toMatch(/ID Verified/i);
   });
 });
+
+// #1212: on your own profile the hunter checklist already lists what is left,
+// so the badge rows beside it show only what is earned (no wall of locks).
+describe('own profile beside the checklist (showLocked={false})', () => {
+  test('milestones: earned only', () => {
+    const { getByText, queryByText } = render(
+      <MilestoneBadgeChips input={{ bounties_posted: 2, bounties_completed: 0, rating_count: 0 }} showLocked={false} />
+    );
+    expect(getByText('First Bounty Posted')).toBeTruthy();
+    expect(queryByText('Top Rated')).toBeNull();
+    expect(queryByText('5 Posted Bounties Completed')).toBeNull();
+  });
+
+  test('verification: earned only, own-profile badges included', () => {
+    const { toJSON } = render(
+      <VerificationBadgeChips showLocked={false} input={{ email_confirmed: true, phone_verified: false } as any} />
+    );
+    const text = JSON.stringify(toJSON());
+    expect(text).toMatch(/Email Confirmed/i);
+    expect(text).not.toMatch(/Phone Verified/i);
+    expect(text).not.toMatch(/ID Verified/i);
+  });
+
+  test('nothing earned: no section', () => {
+    expect(render(<MilestoneBadgeChips input={{}} showLocked={false} />).toJSON()).toBeNull();
+    expect(render(<VerificationBadgeChips showLocked={false} input={{} as any} />).toJSON()).toBeNull();
+  });
+});

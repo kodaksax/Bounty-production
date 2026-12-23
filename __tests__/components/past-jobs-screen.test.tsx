@@ -23,6 +23,12 @@ const mockReviews = jest.fn();
 let mockTransactions: unknown[] = [];
 
 jest.mock('../../hooks/useValidUserId', () => ({ useValidUserId: () => 'me' }));
+// Live refresh is covered in usePastJobs-live.test.ts. Unmocked, it opens the
+// real realtime client, whose teardown throws on Node 20.
+jest.mock('../../hooks/useRealtimeRefresh', () => ({
+  ...jest.requireActual('../../hooks/useRealtimeRefresh'),
+  useRealtimeRefresh: () => {},
+}));
 jest.mock('../../lib/themes/AppThemeContext', () => ({ useAppThemeContext: () => ({ theme: lightTheme }) }));
 jest.mock('../../lib/wallet-context', () => ({ useWallet: () => ({ transactions: mockTransactions }) }));
 jest.mock('react-native-safe-area-context', () => ({

@@ -18,6 +18,12 @@ import { useProfileActivityStats } from "hooks/useProfileActivityStats";
 import { markTrustContentSurface } from "lib/analytics/trust-content";
 import { CURRENT_USER_ID } from "lib/utils/data-utils";
 import { getHunterProfileChecklist, type HunterChecklistInput } from "lib/utils/hunter-profile-checklist";
+import {
+  getMilestoneBadges,
+  getVerificationBadges,
+  type MilestoneBadgeInput,
+  type VerificationBadgeInput,
+} from "lib/utils/verification-badges";
 import { shareProfile as shareProfileLink } from "lib/utils/share-utils";
 // Remove static CURRENT_USER_ID usage; we'll derive from authenticated session
 // import { CURRENT_USER_ID } from "lib/utils/data-utils";
@@ -91,6 +97,29 @@ export function ProfileScreen({ onBack }: { onBack?: () => void } = {}) {
     payouts_enabled: authProfile?.stripe_connect_payouts_enabled,
   }
   const hunterChecklistComplete = getHunterProfileChecklist(hunterChecklistInput).isComplete
+
+  const verificationBadgeInput: VerificationBadgeInput = {
+    email_confirmed: authProfile?.email_confirmed ?? false,
+    phone_verified: authProfile?.phone_verified ?? false,
+    id_verification_status: authProfile?.id_verification_status,
+    selfie_submitted_at: authProfile?.selfie_submitted_at,
+    age_verified: authProfile?.age_verified,
+    stripe_identity_status: authProfile?.stripe_identity_status,
+    username: authProfile?.username,
+    display_name: authProfile?.display_name,
+    avatar_url: authProfile?.avatar,
+    bio: authProfile?.about,
+  }
+  const milestoneBadgeInput: MilestoneBadgeInput = {
+    bounties_posted: activityStats.bountiesPosted,
+    bounties_completed: activityStats.bountiesCompleted,
+    average_rating: activityStats.ratingAvg ?? undefined,
+    rating_count: activityStats.ratingCount,
+  }
+  // With the checklist on screen it lists what is left, so the badge rows show
+  // only what is earned plus one count, not nine locked chips (#1212).
+  const allBadges = [...getVerificationBadges(verificationBadgeInput), ...getMilestoneBadges(milestoneBadgeInput)]
+  const badgesEarned = allBadges.filter((badge) => badge.earned).length
 
   // Debounce guard for refreshes triggered by mount/focus
   const lastRefreshAtRef = useRef<number>(0);
@@ -330,28 +359,13 @@ export function ProfileScreen({ onBack }: { onBack?: () => void } = {}) {
             with EnhancedProfileSection at the top of the hunter-capability
             order (identity -> bounty history -> reviews -> skills -> work samples). */}
         <View style={styles.section}>
-          <VerificationBadgeChips
-            input={{
-              email_confirmed: authProfile?.email_confirmed ?? false,
-              phone_verified: authProfile?.phone_verified ?? false,
-              id_verification_status: authProfile?.id_verification_status,
-              selfie_submitted_at: authProfile?.selfie_submitted_at,
-              age_verified: authProfile?.age_verified,
-              stripe_identity_status: authProfile?.stripe_identity_status,
-              username: authProfile?.username,
-              display_name: authProfile?.display_name,
-              avatar_url: authProfile?.avatar,
-              bio: authProfile?.about,
-            }}
-          />
-          <MilestoneBadgeChips
-            input={{
-              bounties_posted: activityStats.bountiesPosted,
-              bounties_completed: activityStats.bountiesCompleted,
-              average_rating: activityStats.ratingAvg ?? undefined,
-              rating_count: activityStats.ratingCount,
-            }}
-          />
+          <VerificationBadgeChips input={verificationBadgeInput} showLocked={!showHunterChecklist} />
+          <MilestoneBadgeChips input={milestoneBadgeInput} showLocked={!showHunterChecklist} />
+          {showHunterChecklist && (
+            <Text style={styles.badgeCount} testID="profile-badge-count">
+              {`${badgesEarned} of ${allBadges.length} badges earned`}
+            </Text>
+          )}
           {showHunterChecklist && <HunterProfileChecklist input={hunterChecklistInput} />}
           {/* Poster-only accounts: entry point for users who skipped or were
               rejected to complete ID verification later. Hidden once status
@@ -496,6 +510,12 @@ function makeStyles(theme: AppTheme) {
     section: {
       paddingHorizontal: 16,
       paddingVertical: 12,
+    },
+    badgeCount: {
+      fontSize: 13,
+      color: theme.textSecondary,
+      marginTop: 4,
+      marginBottom: 8,
     },
     verifyIdentityRow: {
       flexDirection: 'row',

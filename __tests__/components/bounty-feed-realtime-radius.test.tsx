@@ -570,6 +570,58 @@ describe('BountyFeed realtime INSERT under a radius', () => {
     expect(titles(queryAllByTestId)).toEqual(['Loaded nearby', 'Walk my dog']);
   });
 
+  // #1153: the grid's "N active" badge kept its old number while bounties
+  // came and went live. It now counts again after a live arrival or
+  // departure: once per window, however many changes land in it.
+  describe('the open count', () => {
+    const emit = (event: string, payload: any) =>
+      realtimeHandlers
+        .filter(h => h.event === event)
+        .forEach(h => act(() => h.handler(payload)));
+    /** Past the count window (LIVE_COUNT_REFRESH_MS). */
+    const pastCountWindow = () => act(() => new Promise<void>(r => setTimeout(r, 1100)));
+
+    it('counts again once after a burst of arrivals and departures', async () => {
+      await renderLoaded();
+      await waitFor(() => expect(bountyService.getOpenCount).toHaveBeenCalled());
+      const before = bountyService.getOpenCount.mock.calls.length;
+      bountyService.getOpenCount.mockResolvedValue(7);
+
+      emitInsert({ id: 'b-new', title: 'Posted', work_type: 'online' });
+      emit('DELETE', { old: { id: 'gone' } });
+      emit('UPDATE', { new: { ...nearbyRow({}), status: 'in_progress' } });
+      expect(bountyService.getOpenCount).toHaveBeenCalledTimes(before);
+
+      await pastCountWindow();
+      expect(bountyService.getOpenCount).toHaveBeenCalledTimes(before + 1);
+      // Same category and test setting as the first count.
+      expect(bountyService.getOpenCount.mock.calls[before][0]).toEqual(
+        bountyService.getOpenCount.mock.calls[0][0]
+      );
+    });
+
+    it('does not count again for an edit to a loaded open bounty', async () => {
+      await renderLoaded();
+      await waitFor(() => expect(bountyService.getOpenCount).toHaveBeenCalled());
+      const before = bountyService.getOpenCount.mock.calls.length;
+
+      emit('UPDATE', { new: { ...nearbyRow({}), title: 'Rake the leaves, front too' } });
+      await pastCountWindow();
+      expect(bountyService.getOpenCount).toHaveBeenCalledTimes(before);
+    });
+
+    it('stops counting once the feed is closed', async () => {
+      const { unmount } = await renderLoaded();
+      await waitFor(() => expect(bountyService.getOpenCount).toHaveBeenCalled());
+      const before = bountyService.getOpenCount.mock.calls.length;
+
+      emitInsert({ id: 'b-late', title: 'Posted late', work_type: 'online' });
+      unmount();
+      await pastCountWindow();
+      expect(bountyService.getOpenCount).toHaveBeenCalledTimes(before);
+    });
+  });
+
   describe('staying in step with other devices', () => {
     const emitUpdate = (row: Record<string, unknown>) =>
       realtimeHandlers

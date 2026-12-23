@@ -36,6 +36,11 @@ interface MilestoneBadgeChipsProps {
    * read as a claim (trust-spine audit T23).
    */
   isOwnProfile?: boolean;
+  /**
+   * Self-view only: false shows earned milestones alone, for when a checklist
+   * on the same screen already lists what is left (#1212).
+   */
+  showLocked?: boolean;
 }
 
 /**
@@ -43,10 +48,10 @@ interface MilestoneBadgeChipsProps {
  * earned/muted-with-lock visual pattern as VerificationBadgeChips, but for a
  * conceptually distinct set (real deterministic activity, not identity/KYC).
  */
-export function MilestoneBadgeChips({ input, isOwnProfile = true }: MilestoneBadgeChipsProps) {
+export function MilestoneBadgeChips({ input, isOwnProfile = true, showLocked = true }: MilestoneBadgeChipsProps) {
   const { theme } = useAppThemeContext();
   const styles = useMemo(() => makeStyles(theme), [theme]);
-  const badges = getMilestoneBadges(input).filter((badge) => isOwnProfile || badge.earned);
+  const badges = getMilestoneBadges(input).filter((badge) => (isOwnProfile && showLocked) || badge.earned);
 
   if (badges.length === 0) return null;
 

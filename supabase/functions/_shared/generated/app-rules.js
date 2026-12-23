@@ -994,7 +994,12 @@ function describePosterStage(input) {
         money: honor ? null : { kind: "released", text: `Released to ${helper}${when ? ` ${when}` : ""}. No fees for you.` },
         after: null,
         primary: canRate ? action("send_rating", "Send rating", "primary") : action("back_to_jobs", "Back to My Jobs", "quiet"),
-        secondary: canRate ? [action("skip_rating", "Skip and go to My Jobs", "text")] : [],
+        // Last and quiet, after the rating: puts this job's details back in the
+        // composer for a poster who needs it done again (#1197).
+        secondary: [
+          ...canRate ? [action("skip_rating", "Skip and go to My Jobs", "text")] : [],
+          action("repost_this", "Repost this bounty", "text")
+        ],
         show: { ...NO_BLOCKS, rating: canRate }
       };
     }

@@ -7,7 +7,7 @@
  * the reviews behind it (ratingsService.getByUserId, paged), and refunds from
  * the wallet you already have loaded. Nothing is written.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   buildPastJobs,
   describeRatingFact,
@@ -23,6 +23,7 @@ import { ratingsService } from '../lib/services/ratings';
 import { getBountyPaymentSettlementStates, type BountyPaymentSettlement } from '../lib/services/bounty-payments-service';
 import type { UserRating } from '../lib/types';
 import { useWallet } from '../lib/wallet-context';
+import { inFilter, useRealtimeRefresh } from './useRealtimeRefresh';
 
 /** get_user_reviews returns at most 50 rows per call. */
 const REVIEW_PAGE = 50;
@@ -100,13 +101,18 @@ export function usePastJobs(userId: string | null): PastJobsState {
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
 
-  const reload = useCallback(async () => {
+  // Each read is numbered so a slow one can't overwrite a newer one.
+  const readRef = useRef(0);
+  const load = useCallback(async (quiet: boolean) => {
+    const read = ++readRef.current;
     if (!userId) {
       setLoading(false);
       return;
     }
-    setLoading(true);
-    setFailed(false);
+    if (!quiet) {
+      setLoading(true);
+      setFailed(false);
+    }
     try {
       const [mine, offers, aggregate] = await Promise.all([
         loadPostedPages(userId),
@@ -137,17 +143,44 @@ export function usePastJobs(userId: string | null): PastJobsState {
         const name = chosen?.profile?.username?.trim();
         if (name) helperNames.set(String(b.id), name);
       }
+      if (read !== readRef.current) return;
       setData({ posted, offers, helperNames, reviews, aggregate, paymentStates });
+      setFailed(false);
     } catch {
-      setFailed(true);
+      // A quiet re-read that fails keeps the rows already on screen.
+      if (read === readRef.current && !quiet) setFailed(true);
     } finally {
-      setLoading(false);
+      if (read === readRef.current && !quiet) setLoading(false);
     }
   }, [userId]);
+
+  const reload = useCallback(() => load(false), [load]);
 
   useEffect(() => {
     void reload();
   }, [reload]);
+
+  // An edit, completion or review on another device shows without reopening
+  // the screen (#1154). Jobs you posted are watched by poster; jobs you worked
+  // through your offers, and the bounties behind them.
+  const offerBountyIds = useMemo(
+    () =>
+      [...new Set(data.offers.map((offer) => offer.bounty?.id ?? offer.bounty_id).filter((id) => id != null).map(String))].sort(),
+    [data.offers]
+  );
+  const offerBountiesFilter = inFilter('id', offerBountyIds);
+  useRealtimeRefresh({
+    topic: `past-jobs:${userId ?? 'none'}`,
+    enabled: !!userId,
+    watch: userId
+      ? [
+          { table: 'bounties', filter: `poster_id=eq.${userId}` },
+          { table: 'bounty_requests', filter: `hunter_id=eq.${userId}` },
+          ...(offerBountiesFilter ? [{ table: 'bounties' as const, filter: offerBountiesFilter }] : []),
+        ]
+      : [],
+    onChange: () => void load(true),
+  });
 
   const refunds = useMemo(() => refundsByBounty(transactions), [transactions]);
   const paymentStates = useMemo(() => {

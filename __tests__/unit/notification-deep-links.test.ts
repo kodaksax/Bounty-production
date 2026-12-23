@@ -268,6 +268,37 @@ describe('application_closure_digest (SBA-09)', () => {
   });
 });
 
+// #1238: the v3 "Payout setup complete" push carries data.bountyIds (an
+// array), not a bountyId, and its type was unknown here, so a tap went nowhere.
+describe('resolveNotificationDeepLink: payout_setup_complete', () => {
+  test('is a payments notice', () => {
+    expect(categoryForNotificationType('payout_setup_complete')).toBe('payments');
+  });
+
+  test('one waiting payment opens its payout screen', () => {
+    expect(
+      resolveNotificationDeepLink({ type: 'payout_setup_complete', data: { bountyIds: ['b1'], skipInApp: true } })
+    ).toEqual({ kind: 'route', path: '/in-progress/b1/hunter/payout' });
+  });
+
+  test('several waiting payments open the wallet', () => {
+    expect(
+      resolveNotificationDeepLink({ type: 'payout_setup_complete', data: { bountyIds: ['b1', 'b2'] } })
+    ).toEqual({ kind: 'route', path: '/tabs/bounty-app?tab=wallet' });
+  });
+
+  test('no list still goes somewhere: the wallet', () => {
+    expect(resolveNotificationDeepLink({ type: 'payout_setup_complete', data: {} })).toEqual({
+      kind: 'route',
+      path: '/tabs/bounty-app?tab=wallet',
+    });
+  });
+
+  test('has no Accept / Decline sheet: there is nothing to decide', () => {
+    expect(supportsActionSheet({ type: 'payout_setup_complete', data: { bountyIds: ['b1'] } })).toBe(false);
+  });
+});
+
 describe('resolveNotificationDeepLink: draft_reminder', () => {
   test('opens the Post tab, where the composer offers to continue the draft', () => {
     expect(resolveNotificationDeepLink({ type: 'draft_reminder', data: {} })).toEqual({
