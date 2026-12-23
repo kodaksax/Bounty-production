@@ -932,10 +932,13 @@ function describePosterStage(input) {
           stageKey: "posted",
           step: JOB_STEP.posted,
           stage: stepLine(JOB_STEP.posted),
-          now: "Your bounty is live.",
+          // Straight from posting, the celebration and the confirmation have
+          // both just said it's live (#1304 found the confirmation must), so
+          // the page says what happens next instead of a third time (#1135).
+          now: input.justPosted ? "Hunters can see it now." : "Your bounty is live.",
           // "Let you know", not "send you a notification": the in-app notice,
           // badge and banner always come; a push only if the phone allows it.
-          means: "You're all set for now. Hunters can see it and apply. When someone does, we'll let you know and show them here.",
+          means: input.justPosted ? "When someone applies, we'll let you know and show them here." : "You're all set for now. Hunters can see it and apply. When someone does, we'll let you know and show them here.",
           money: money2,
           after: "You look at who applied and choose one person to hire.",
           // Straight from posting, the button names the place the bounty lives.

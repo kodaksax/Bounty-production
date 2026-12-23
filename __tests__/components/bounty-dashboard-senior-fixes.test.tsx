@@ -412,13 +412,14 @@ describe('#1241: a receipt for a finished job', () => {
 describe('straight from posting', () => {
   const { trackJobWorkspaceViewed } = require('../../lib/services/focus-analytics');
 
-  it('says the bounty is live, and Go to My Jobs goes back to the tab already underneath', () => {
+  it('says what happens next (not "live" a third time, #1135), and Go to My Jobs goes back to the tab already underneath', () => {
     mockParams = { bountyId: 'b1', posted: '1' };
     mockReplace.mockClear();
     mockBack.mockClear();
     (trackJobWorkspaceViewed as jest.Mock).mockClear();
     const view = render(<BountyDashboard />);
-    expect(screen.getByText('Your bounty is live.')).toBeTruthy();
+    expect(screen.getByText('Hunters can see it now.')).toBeTruthy();
+    expect(screen.queryByText('Your bounty is live.')).toBeNull();
     expect(screen.queryByText('Your job is posted.')).toBeNull();
     view.rerender(<BountyDashboard />);
     expect((trackJobWorkspaceViewed as jest.Mock).mock.calls).toEqual([
