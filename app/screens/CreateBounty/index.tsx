@@ -63,6 +63,7 @@ import {
 import { ScreenLoader } from '../../../components/ui/screen-loader';
 import { useAndroidKeyboardOverlap, useKeyboardInset } from '../../../components/ui/keyboard-avoiding';
 import { useTabPager } from '../../../components/ui/tab-pager';
+import { jobContextProps } from 'lib/analytics/job-context';
 
 interface CreateBountyFlowProps {
   onComplete?: (bountyId: string) => void;
@@ -466,6 +467,9 @@ export function CreateBountyFlow({
         // The step-1 details as published: typed, or a template example the
         // poster edited ('template_example' can't pass step 1).
         details_source: publishedDraftRef.current ? detailsSourceFor(publishedDraftRef.current) : null,
+        // What kind of job, from its words, and how complete the listing is.
+        // The stored category is empty for most jobs (no picker; #1147).
+        ...(publishedDraftRef.current ? jobContextProps(publishedDraftRef.current) : {}),
         seconds_total: secondsTotal,
         seconds_capped: secondsCapped,
         variant: POST_FLOW_VARIANT,

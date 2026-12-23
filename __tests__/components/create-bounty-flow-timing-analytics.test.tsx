@@ -1053,7 +1053,13 @@ describe('CreateBountyFlow — abandonment is not the only way out', () => {
     });
 
     expect(eventsNamed('bounty_published')).toHaveLength(1);
-    expect(lastEventNamed('bounty_published')).toMatchObject({ composer_screen: 'composer_pay' });
+    expect(lastEventNamed('bounty_published')).toMatchObject({
+      composer_screen: 'composer_pay',
+      // Job context (#1147): 'Test bounty' says nothing about the kind of job.
+      job_kind: 'other',
+      category_source: expect.any(String),
+      photo_count: expect.any(Number),
+    });
     expect(lastEventNamed('bounty_submitted')).toMatchObject({ composer_screen: 'composer_pay' });
 
     unmount();
