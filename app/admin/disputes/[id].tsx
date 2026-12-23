@@ -513,7 +513,7 @@ export default function AdminDisputeDetailScreen() {
               accessibilityLabel="Open the job's case file"
               testID="dispute-open-case-file"
             >
-              <Text style={styles.caseFileLinkText}>Open the job's case file</Text>
+              <Text style={styles.caseFileLinkText}>{"Open the job's case file"}</Text>
               <MaterialIcons name="chevron-right" size={20} color={theme.primaryLight} />
             </TouchableOpacity>
           ) : null}
