@@ -679,6 +679,7 @@ export type NotificationType =
   | 'balance_update'
   | 'bounty_nearby'
   | 'bounty_expiry'
+  | 'rehire_invite'
   /** Poster-facing: their bounty is missing information hunters look for, or has gotten little response. */
   | 'bounty_quality_nudge'
   /** Poster-facing: their in-person bounty has no location, so no hunter can ever be matched to it. Sent once by fn_escalate_stale_bounty_liquidity. */

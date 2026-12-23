@@ -82,6 +82,7 @@ const TYPE_STAMP: Record<string, [string, Tone]> = {
   bounty_nearby: ['Nearby', 'success'],
   // "The time you set … has passed" (#1237): it has already passed.
   bounty_expiry: ['Time passed', 'action'],
+  rehire_invite: ['Hire again', 'action'],
   stale_bounty: ['Needs a nudge', 'neutral'],
   bounty_quality_nudge: ['Needs a nudge', 'neutral'],
   bounty_location_nudge: ['Needs a nudge', 'neutral'],
