@@ -80,7 +80,8 @@ const TYPE_STAMP: Record<string, [string, Tone]> = {
   application_bounty_closed: ['Closed', 'neutral'],
   application_closure_digest: ['Closed', 'neutral'],
   bounty_nearby: ['Nearby', 'success'],
-  bounty_expiry: ['Closing soon', 'action'],
+  // "The time you set … has passed" (#1237): it has already passed.
+  bounty_expiry: ['Time passed', 'action'],
   stale_bounty: ['Needs a nudge', 'neutral'],
   bounty_quality_nudge: ['Needs a nudge', 'neutral'],
   bounty_location_nudge: ['Needs a nudge', 'neutral'],
