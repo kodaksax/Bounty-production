@@ -47,6 +47,9 @@ export const NOTIFICATION_TYPE_CATEGORY: Record<NotificationType, NotificationCa
   bank_disconnected: 'payments',
   payout_method_changed: 'payments',
   payout_setup_required: 'payments',
+  // Push-only for now (webhooks, v3 onboarding re-check). process-notification
+  // still files it under marketplace: see #1238.
+  payout_setup_complete: 'payments',
   release_waiting_on_hunter: 'payments',
   balance_update: 'payments',
 
