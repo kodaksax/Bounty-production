@@ -1,4 +1,4 @@
-import { isTargetingOutbox, processTargetingOutbox } from '../../supabase/functions/process-notification/targeting-delivery'
+import { isTargetingOutbox, NEARBY_EMAIL_COOLDOWN_MS, processTargetingOutbox } from '../../supabase/functions/process-notification/targeting-delivery'
 import { extractInvalidTokens } from '../../supabase/functions/process-notification/push-receipts'
 
 function fixture() {
@@ -19,7 +19,9 @@ function fixture() {
     bounty_requirements: [],
     hunter_capabilities: [],
     push_tokens: [{ token: 'ExpoPushToken[one]' }],
+    bounty_targeting_deliveries: [],
   }
+  const filters: [string, string, string, unknown][] = []
   const insert = jest.fn(async () => ({ error: null }))
   const prune = jest.fn()
   const events: { event: string; distinct_id: string; properties: Record<string, unknown> }[] = []
@@ -34,7 +36,9 @@ function fixture() {
   const admin = {
     from(table: string) {
       const query: any = {
-        select: () => query, eq: () => query, in: () => query,
+        select: () => query, eq: () => query,
+        in: (column: string, value: unknown) => { filters.push([table, 'in', column, value]); return query },
+        gte: (column: string, value: unknown) => { filters.push([table, 'gte', column, value]); return query },
         maybeSingle: async () => ({ data: tables[table], error: errors[table] ?? null }),
         then(resolve: any) { return Promise.resolve({ data: tables[table], error: errors[table] ?? null }).then(resolve) },
         insert,
@@ -88,13 +92,14 @@ function fixture() {
     isQuiet: () => quiet,
     qualificationMatchingEnabled,
     invalidTokens: extractInvalidTokens,
+    now: () => Date.parse('2026-12-23T15:08:00Z'),
     emitEvent: event => events.push(event),
   })
   const finish = (attemptId: string) => admin.rpc('fn_finish_bounty_targeting_outbox', {
     p_outbox_id: row.id, p_attempt_id: attemptId,
   })
   return { run, states, tables, errors, fetcher, insert, admin, prune, events,
-    attemptIds, finish, getFinishCount: () => finishCount, getOutboxStatus: () => outboxStatus,
+    attemptIds, finish, filters, getFinishCount: () => finishCount, getOutboxStatus: () => outboxStatus,
     setAllowed: (value: boolean) => { allowed = value },
     setQuiet: (value: boolean) => { quiet = value },
     setQualificationMatchingEnabled: (value: boolean) => { qualificationMatchingEnabled = value },
@@ -351,6 +356,39 @@ describe('new bounty-nearby durable delivery claims', () => {
     await f.run()
     expect(f.fetcher).toHaveBeenCalledTimes(4)
     expect(f.states.get('hunter-a:email')?.state).toBe('accepted')
+  })
+
+  it('emails a hunter about nearby jobs at most once an hour, and still sends in-app and push', async () => {
+    const f = fixture()
+    f.tables.notification_channel_preferences = []
+    f.tables.bounty_targeting_deliveries = [{ hunter_id: 'hunter-a' }]
+    f.fetcher.mockImplementation(async (url: any) => ({
+      ok: true,
+      json: async () => String(url).includes('send-notification-email')
+        ? { sent: 1 } : { data: [{ status: 'ok', id: 'ticket' }] },
+    } as Response))
+    expect((await f.run()).ok).toBe(true)
+    expect(f.states.get('hunter-a:email')?.state).toBe('suppressed')
+    expect(f.states.get('hunter-a:push')?.state).toBe('accepted')
+    expect(f.states.get('hunter-a:in_app')?.state).toBe('accepted')
+    expect(f.states.get('hunter-b:email')?.state).toBe('accepted')
+    const emailed = f.fetcher.mock.calls.filter(([url]: any[]) => String(url).includes('send-notification-email'))
+    expect(emailed).toHaveLength(1)
+    const generated = f.events.find(e => e.event === 'notification_generated' && e.distinct_id === 'hunter-a')
+    expect(generated?.properties.channels).toEqual(['in_app', 'push'])
+    // Lost answers count as sent, refused or skipped emails do not.
+    expect(f.filters).toContainEqual(
+      ['bounty_targeting_deliveries', 'in', 'state', ['processing', 'accepted', 'unknown']])
+    expect(f.filters).toContainEqual(['bounty_targeting_deliveries', 'gte', 'attempted_at',
+      new Date(Date.parse('2026-12-23T15:08:00Z') - NEARBY_EMAIL_COOLDOWN_MS).toISOString()])
+  })
+
+  it('sends nothing, and can be retried, when recent emails cannot be looked up', async () => {
+    const f = fixture()
+    f.errors.bounty_targeting_deliveries = { message: 'Lookup failed' }
+    await expect(f.run()).rejects.toThrow('eligibility lookup failed')
+    expect(f.fetcher).not.toHaveBeenCalled()
+    expect(f.states.get('hunter-a:email')?.state).toBe('pending')
   })
 
   it('uses the existing distribution gate RPC contract', async () => {

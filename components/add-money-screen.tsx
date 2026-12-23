@@ -12,6 +12,7 @@ import { hapticFeedback } from '../lib/haptic-feedback'
 import { useAppThemeContext } from '../lib/themes/AppThemeContext'
 import type { AppTheme } from '../lib/themes/types'
 import { getUserFriendlyError } from '../lib/utils/error-messages'
+import { describePaymentFailure } from '../lib/utils/payment-failure-message'
 import { WALLET_COPY } from '../lib/services/wallet-balance-split'
 import { ErrorBanner } from './error-banner'
 import { FeedbackModal } from './ui/feedback-modal'
@@ -79,7 +80,7 @@ export function AddMoneyScreen({ onBack, onAddMoney, initialAmount, headerLabel,
     pendingInfo, setPendingInfo,
     showPaymentMethodsModal, setShowPaymentMethodsModal,
     primaryCardPaymentMethod, stripeLoading, stripeError, loadPaymentMethods,
-    payWithCard, payWithApplePay,
+    payWithCard, payWithApplePay, walletName,
   } = useWalletDeposit({ flow: 'wallet_deposit' })
   const { theme } = useAppThemeContext()
   const insets = useSafeAreaInsets()
@@ -121,6 +122,31 @@ export function AddMoneyScreen({ onBack, onAddMoney, initialAmount, headerLabel,
   }
 
   const numericAmount = Number.parseFloat(amount)
+
+  // A failed charge says exactly what happened (the same copy the hire sheet
+  // shows), not a generic "check your payment details".
+  const paymentFailure = error?.type === 'payment' ? error.failure : undefined
+  const failureCopy =
+    error?.type === 'payment' ? describePaymentFailure(paymentFailure, { walletName }) : null
+  const canRetryPayment =
+    !isBlockedCardFailure(paymentFailure) && failureCopy?.action !== 'check_status'
+  const bannerError = failureCopy
+    ? {
+        type: 'payment' as const,
+        title: failureCopy.title,
+        message: failureCopy.message,
+        action: 'Try Again',
+        retryable: canRetryPayment,
+      }
+    : getUserFriendlyError(error || stripeError)
+  // Retry the method that failed: "Try Again" after Apple Pay must not charge
+  // the saved card instead.
+  const retryPayment = canRetryPayment
+    ? () =>
+        paymentFailure?.payment_method_type === 'apple_pay'
+          ? payWithApplePay(numericAmount)
+          : payWithCard(numericAmount)
+    : undefined
 
   const handleCardPayment = async () => {
     hapticFeedback.light()
@@ -171,7 +197,7 @@ export function AddMoneyScreen({ onBack, onAddMoney, initialAmount, headerLabel,
       >
         {/* Amount Display */}
         <View style={styles.amountSection}>
-          <Text style={styles.amountLabel}>{headerLabel || 'ADD CASh'}</Text>
+          <Text style={styles.amountLabel}>{headerLabel || 'ADD CASH'}</Text>
           <Text
             style={styles.amountText}
             accessibilityRole="text"
@@ -190,13 +216,13 @@ export function AddMoneyScreen({ onBack, onAddMoney, initialAmount, headerLabel,
         {(error || stripeError) && (
           <View style={styles.errorWrapper}>
             <ErrorBanner
-              error={getUserFriendlyError(error || stripeError)}
+              error={bannerError}
               onDismiss={() => {
                 setError(null)
                 if (stripeError) loadPaymentMethods().catch(() => { })
               }}
               onAction={error?.type === 'payment'
-                ? (isBlockedCardFailure(error.failure) ? undefined : () => payWithCard(numericAmount))
+                ? retryPayment
                 : (stripeError ? () => loadPaymentMethods() : undefined)}
             />
           </View>

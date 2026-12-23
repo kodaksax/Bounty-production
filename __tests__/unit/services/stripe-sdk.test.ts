@@ -156,4 +156,68 @@ describe('stripe-sdk: initialize', () => {
     expect(initStripe).not.toHaveBeenCalled();
     expect(stripeSdk.isSDKAvailable()).toBe(false);
   });
+
+  // #1319: one failed start used to disable card payments until a restart.
+  it('tries again after a failed init, and keeps the first success', async () => {
+    const initStripe = jest
+      .fn()
+      .mockRejectedValueOnce(new Error('Native init failed'))
+      .mockResolvedValue(undefined);
+    jest.doMock('@stripe/stripe-react-native', () => ({ initStripe }));
+
+    let stripeSdk: any;
+    jest.isolateModules(() => {
+      stripeSdk = require('../../../lib/services/stripe-sdk').stripeSdk;
+    });
+
+    await stripeSdk.initialize();
+    expect(stripeSdk.isSDKAvailable()).toBe(false);
+    expect(stripeSdk.getApplePayInitError()).toBe('Native init failed');
+
+    await stripeSdk.initialize();
+    expect(stripeSdk.isSDKAvailable()).toBe(true);
+    expect(stripeSdk.getApplePayInitError()).toBeNull();
+
+    await stripeSdk.initialize();
+    expect(initStripe).toHaveBeenCalledTimes(2);
+  });
+
+  it('concurrent callers share one attempt, failed or not', async () => {
+    const initStripe = jest.fn().mockRejectedValue(new Error('Native init failed'));
+    jest.doMock('@stripe/stripe-react-native', () => ({ initStripe }));
+
+    let stripeSdk: any;
+    jest.isolateModules(() => {
+      stripeSdk = require('../../../lib/services/stripe-sdk').stripeSdk;
+    });
+
+    await Promise.all([stripeSdk.initialize(), stripeSdk.initialize(), stripeSdk.initialize()]);
+    expect(initStripe).toHaveBeenCalledTimes(1);
+  });
+
+  it('a production phone reports a failed init, once per launch', async () => {
+    const initStripe = jest.fn().mockRejectedValue(new Error('Native init failed'));
+    jest.doMock('@stripe/stripe-react-native', () => ({ initStripe }));
+    const wasDev = (global as any).__DEV__;
+    (global as any).__DEV__ = false;
+    try {
+      let stripeSdk: any;
+      let logger: any;
+      jest.isolateModules(() => {
+        stripeSdk = require('../../../lib/services/stripe-sdk').stripeSdk;
+        logger = require('../../../lib/utils/error-logger').logger;
+      });
+      logger.error.mockClear();
+      await stripeSdk.initialize();
+      await stripeSdk.initialize();
+      expect(initStripe).toHaveBeenCalledTimes(2);
+      expect(logger.error).toHaveBeenCalledTimes(1);
+      expect(logger.error).toHaveBeenCalledWith(
+        expect.stringContaining('Unable to initialize SDK'),
+        expect.objectContaining({ error: expect.any(Error) })
+      );
+    } finally {
+      (global as any).__DEV__ = wasDev;
+    }
+  });
 });

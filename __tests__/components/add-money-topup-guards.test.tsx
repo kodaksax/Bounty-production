@@ -82,7 +82,8 @@ const decline = (declineCode: string) => ({
 test('a fraudulent decline shows the fixed copy and offers no retry', async () => {
   mockProcessPaymentSecure.mockResolvedValue(decline('fraudulent'));
   const { findByText, queryByLabelText } = await pay('20');
-  expect(await findByText("This card can't be used on Bounty. Try a different card.")).toBeTruthy();
+  expect(await findByText("This card can't be used on Bounty.")).toBeTruthy();
+  expect(await findByText('Try a different card.')).toBeTruthy();
   expect(queryByLabelText('Try Again')).toBeNull();
 });
 
@@ -90,4 +91,37 @@ test('an ordinary decline still offers a retry', async () => {
   mockProcessPaymentSecure.mockResolvedValue(decline('generic_decline'));
   const { findByLabelText } = await pay('20');
   expect(await findByLabelText('Try Again')).toBeTruthy();
+});
+
+test('a decline says why, instead of the generic payment error', async () => {
+  mockProcessPaymentSecure.mockResolvedValue(decline('insufficient_funds'));
+  const { findByText, queryByText } = await pay('20');
+  expect(await findByText("This card doesn't have enough funds.")).toBeTruthy();
+  expect(queryByText(/check your payment details/i)).toBeNull();
+  expect(queryByText('Something Went Wrong')).toBeNull();
+});
+
+test('card payments being unavailable says nothing was charged', async () => {
+  mockProcessPaymentSecure.mockResolvedValue({
+    success: false,
+    failure: { error_code: 'sdk_unavailable', code: 'sdk_unavailable', type: 'api_error', payment_method_type: 'card' },
+  });
+  const { findByText } = await pay('20');
+  expect(await findByText("Card payments aren't available here right now.")).toBeTruthy();
+  expect(await findByText('Nothing was charged. Please try again later.')).toBeTruthy();
+});
+
+test('a payment that may have gone through offers no retry', async () => {
+  mockProcessPaymentSecure.mockResolvedValue({
+    success: false,
+    failure: { error_code: 'payment_intent_unexpected_state', code: 'payment_intent_unexpected_state', type: 'invalid_request_error', payment_method_type: 'card' },
+  });
+  const { findByText, queryByLabelText } = await pay('20');
+  expect(await findByText('Check your wallet before trying again.')).toBeTruthy();
+  expect(queryByLabelText('Try Again')).toBeNull();
+});
+
+test('the amount header reads ADD CASH', () => {
+  const { getByText } = render(<AddMoneyScreen />);
+  expect(getByText('ADD CASH')).toBeTruthy();
 });

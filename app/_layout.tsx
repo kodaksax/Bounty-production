@@ -31,6 +31,7 @@ import { BountyFormatProvider } from '../lib/bounty-format-context';
 import { NotificationProvider } from '../lib/context/notification-context';
 import { ProfileImageViewerProvider } from '../lib/context/ProfileImageViewerContext';
 import { ErrorBoundary } from '../lib/error-boundary';
+import { whenFirstScreenSettled } from '../lib/launch/first-screen-settled';
 import { markLaunchReady, useLaunchScreenVisible } from '../lib/launch/launch-state';
 import { analyticsService } from '../lib/services/analytics-service';
 import { markAppInteractive, wrapWithAppMetrics } from '../lib/services/app-metrics';
@@ -48,10 +49,6 @@ import { RuntimeReporters } from '../providers/runtime-reporters';
 import { WebSocketProvider } from '../providers/websocket-provider';
 import { routeTransitionLayout } from '../components/ui/route-transition';
 import { hideNativeSplashSafely } from './auth/splash';
-import {
-  isInitialNavigationDone,
-  onInitialNavigationDone,
-} from './initial-navigation/initialNavigation';
 
 // Sentry initialization is deferred to RootLayout useEffect to avoid early native module access
 import { getSentry as getSentryFromInit, initializeSentry } from '../lib/services/sentry-init';
@@ -356,16 +353,7 @@ function RootLayout({ children }: { children: React.ReactNode }) {
 
       // Wait for initial navigation (short bounded wait) then mark startup done
       try {
-        if (!isInitialNavigationDone()) {
-          await new Promise<void>(resolve => {
-            const timer = setTimeout(resolve, NAV_MAX_WAIT_MS);
-            const unsub = onInitialNavigationDone(() => {
-              clearTimeout(timer);
-              resolve();
-              if (typeof unsub === 'function') unsub();
-            });
-          });
-        }
+        await whenFirstScreenSettled(NAV_MAX_WAIT_MS);
       } catch {
         // ignore
       }

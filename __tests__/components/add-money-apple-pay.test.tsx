@@ -129,4 +129,35 @@ describe('AddMoneyScreen — Apple Pay discoverability (Guideline 2.1)', () => {
     await waitFor(() => expect(mockProcessPayment).toHaveBeenCalledTimes(1));
     fetchSpy.mockRestore();
   });
+
+  it('"Try Again" after a failed Apple Pay retries Apple Pay, never the saved card', async () => {
+    const processPaymentSecure = jest.fn();
+    (jest.requireMock('../../lib/stripe-context').useStripe as jest.Mock).mockReturnValue({
+      processPaymentSecure,
+      paymentMethods: [
+        { id: 'pm_card_1', type: 'card', card: { brand: 'visa', last4: '4242', exp_month: 1, exp_year: 2030 } },
+      ],
+      isLoading: false,
+      error: null,
+      loadPaymentMethods: jest.fn(),
+    });
+    mockIsAvailable.mockResolvedValue(true);
+    mockProcessPayment.mockResolvedValue({
+      success: false,
+      errorCode: 'card_declined',
+      failure: { code: 'card_declined', decline_code: 'generic_decline', type: 'card_error', payment_method_type: 'apple_pay' },
+    });
+
+    const { getByLabelText, findByLabelText } = render(<AddMoneyScreen initialAmount="20" />);
+    await act(async () => {
+      fireEvent.press(getByLabelText(/Apple Pay/i));
+    });
+    const retry = await findByLabelText('Try Again');
+    await act(async () => {
+      fireEvent.press(retry);
+    });
+
+    await waitFor(() => expect(mockProcessPayment).toHaveBeenCalledTimes(2));
+    expect(processPaymentSecure).not.toHaveBeenCalled();
+  });
 });
