@@ -14,6 +14,9 @@ const mockGetByUserId = jest.fn();
 let mockViewerId: string | null = 'poster-1';
 
 jest.mock('expo-router', () => ({ useRouter: () => ({ push: mockPush }) }));
+// Live refresh is covered in profile-history-live.test.tsx. Unmocked, it opens
+// the real realtime client, whose teardown throws on Node 20.
+jest.mock('../../hooks/useRealtimeRefresh', () => ({ useRealtimeRefresh: () => {} }));
 jest.mock('../../hooks/use-auth-context', () => ({
   useAuthContext: () => ({ session: mockViewerId ? { user: { id: mockViewerId } } : null }),
 }));
