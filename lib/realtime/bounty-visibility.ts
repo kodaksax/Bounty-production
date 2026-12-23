@@ -7,7 +7,7 @@
  * that already shows the listing could never learn it is gone.
  *
  * The database sends the ids on the public broadcast topic `bounty-visibility`
- * (supabase/migrations/20261223150000_bounty_visibility_broadcast.sql). The
+ * (supabase/migrations/20261223170000_bounty_visibility_broadcast.sql). The
  * message says only "look again": each listener reads the row back through
  * RLS, which settles whether it stays, goes or comes back. A forged message
  * therefore costs one read and changes nothing.

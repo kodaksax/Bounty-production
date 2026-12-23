@@ -1,6 +1,6 @@
 -- Migration: index and prune moderation_sweep_runs (#1230)
 -- Date: 2026-12-23
--- Rollback: supabase/rollbacks/production/20261223140000_moderation_sweep_runs_index_retention.down.sql
+-- Rollback: supabase/rollbacks/production/20261223160000_moderation_sweep_runs_index_retention.down.sql
 --
 -- WHY
 --   The job-health probe for moderation-sweep-10min runs
