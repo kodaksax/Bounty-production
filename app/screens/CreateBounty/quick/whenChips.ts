@@ -28,7 +28,8 @@ export const WHEN_CHIPS: readonly WhenChip[] = [
   { id: 'tomorrow', label: 'Tomorrow', phrase: 'tomorrow' },
   { id: 'this_weekend', label: 'This weekend', phrase: 'this weekend' },
   { id: 'this_week', label: 'Any day this week', phrase: 'any day this week' },
-  // Only focuses the details field, for a poster who wants to type the time.
+  // Writes nothing: takes back an earlier chip's time and focuses the details,
+  // for a poster who wants to type the time.
   { id: 'say_time', label: "I'll say a time", phrase: null },
 ];
 
@@ -149,6 +150,43 @@ export function detailFollowingTitle(input: {
   if (before === null || input.detail !== before) return null;
   const after = chipWrittenDetail(input.chipId, input.nextTitle);
   return after !== null && after !== input.detail ? after : null;
+}
+
+/**
+ * The details with a chip's words taken back out, for "Remove" and for
+ * "I'll say a time" (the poster is about to type a different one). Details the
+ * chip wrote by itself become empty; anything the poster wrote is kept. Text
+ * without the chip's phrase comes back unchanged.
+ */
+export function removeWhenChip(input: { chipId: string | null | undefined; title: string; detail: string }): string {
+  const { chipId, title, detail } = input;
+  const chip = findWhenChip(chipId);
+  if (!chip?.phrase) return detail;
+  if (detail === chipWrittenDetail(chip.id, title)) return '';
+  const located = locatePhrase(detail, chip.phrase);
+  if (!located) return detail;
+  const before = detail.slice(0, located.start).trimEnd();
+  const after = detail.slice(located.end).trimStart();
+  if (!after) return before;
+  if (!before) return after;
+  // The clause form carried the sentence's full stop with it.
+  return `${before}${/[.!?]$/.test(before) ? '' : '.'} ${after}`;
+}
+
+/**
+ * The timing a chip set, in words the poster can check: "Sat, Dec 26 – Sun,
+ * Dec 27". Read from the same schedule publishScheduleFromChip sends, so the
+ * line can't promise a date the bounty won't carry. null when nothing is set.
+ */
+export function describeWhenChip(chipId: string | null | undefined, now: Date = new Date()): string | null {
+  const schedule = scheduleForWhenChip(chipId, now);
+  if (!schedule) return null;
+  if (!schedule.startDate) return 'Any day this week';
+  const day = (iso: string) =>
+    new Date(iso).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+  const start = day(schedule.startDate);
+  const end = schedule.endDate ? day(schedule.endDate) : start;
+  return start === end ? start : `${start} – ${end}`;
 }
 
 /** The structured timing a chip stands for, in the fields StepWhen writes. */

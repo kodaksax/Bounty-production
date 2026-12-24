@@ -29,6 +29,7 @@ import {
   View,
 } from 'react-native';
 import { AdminHeader } from '../../components/admin/AdminHeader';
+import { FirstPosterRecoverySection } from '../../components/admin/FirstPosterRecoverySection';
 import { LastNudgeLine, NudgeButton, useNudgeFlow, useNudgeHistory } from '../../components/admin/Nudge';
 import { errorMessage, useAdminSheet } from '../../components/admin/ConfirmSheet';
 import {
@@ -196,6 +197,7 @@ export function TodayInbox({
 
   const header = (
     <View style={{ gap: theme.spacing.sm, marginBottom: theme.spacing.md }}>
+      {filter === 'all' && cls === 'external' ? <FirstPosterRecoverySection reloadKey={data} /> : null}
       {failed.map((f) => (
         <TouchableOpacity
           key={`failed-${f.source}`}

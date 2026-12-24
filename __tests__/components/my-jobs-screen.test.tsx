@@ -423,6 +423,17 @@ describe('My Jobs — managing a job', () => {
     expect(mockCancel.mock.calls[0][0]).toMatchObject({ id: 'b-leaves' });
   });
 
+  it('offers editing instead, by closing the list first, and takes nothing down', async () => {
+    await openLeavesMenu();
+    fireEvent.press(screen.getByTestId('manage-action-take_down'));
+    fireEvent.press(await screen.findByTestId('confirm-dialog-alternative'));
+    // A boolean: printing the element on each failed poll blocks for seconds.
+    await waitFor(() => expect(screen.queryByTestId('job-switcher-sheet') === null).toBe(true), { timeout: 2000 });
+    expect(mockCancel).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('confirm-dialog-yes')).toBeNull();
+    await screen.findByText(/^Editing /, {}, { timeout: 2000 });
+  });
+
   it('a failed refund stops the take-down', async () => {
     mockCancel.mockRejectedValueOnce(new BountyRefundFailedError('nope' as never));
     await openLeavesMenu();

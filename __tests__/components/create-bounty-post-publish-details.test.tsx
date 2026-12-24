@@ -513,7 +513,7 @@ describe('from posting to managing', () => {
   const sent = (event: string) =>
     analyticsService.trackEvent.mock.calls.filter(([name]: [string]) => name === event).map(([, props]: [string, any]) => props);
 
-  it('Manage bounty hands over the new bounty, and both moments are reported once', async () => {
+  it('View my bounty hands over the new bounty, and both moments are reported once', async () => {
     const onComplete = jest.fn();
     const flow = (isActive: boolean) => (
       <CreateBountyFlow entryPoint="test" entryKind="tab_visit" isActive={isActive} onComplete={onComplete} />

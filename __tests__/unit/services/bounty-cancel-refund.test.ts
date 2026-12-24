@@ -167,11 +167,16 @@ describe('describeCancelRefund', () => {
 });
 
 describe('cancelAndRefundBounty', () => {
+  it('passes on where it was taken down from', async () => {
+    await cancelAndRefundBounty(v1, { refundEscrow: jest.fn(), source: 'my_jobs' }, { refundAmount: 0, destination: null });
+    expect(mockDelete).toHaveBeenCalledWith('b1', 'my_jobs');
+  });
+
   it('refunds through the wallet endpoint, then deletes', async () => {
     const refundEscrow = jest.fn().mockResolvedValue(true);
     await cancelAndRefundBounty(v1, { refundEscrow }, { refundAmount: 40, destination: 'wallet' });
     expect(refundEscrow).toHaveBeenCalledWith('b1', 'Fix fence', 100);
-    expect(mockDelete).toHaveBeenCalledWith('b1');
+    expect(mockDelete).toHaveBeenCalledWith('b1', undefined);
     expect(refundEscrow.mock.invocationCallOrder[0]).toBeLessThan(mockDelete.mock.invocationCallOrder[0]);
     expect(mockTrack).toHaveBeenCalledWith('escrow_refunded', expect.objectContaining({ architecture: 'v1' }));
   });
@@ -195,7 +200,7 @@ describe('cancelAndRefundBounty', () => {
     await expect(
       cancelAndRefundBounty(v2, { refundEscrow: jest.fn() }, { refundAmount: 40, destination: 'original_payment_method' })
     ).resolves.toEqual({ refundAmount: 40, destination: 'original_payment_method' });
-    expect(mockDelete).toHaveBeenCalledWith('b2');
+    expect(mockDelete).toHaveBeenCalledWith('b2', undefined);
   });
 
   it('reports nothing refunded when an authorization was only voided', async () => {
@@ -203,7 +208,7 @@ describe('cancelAndRefundBounty', () => {
     await expect(
       cancelAndRefundBounty(v2, { refundEscrow: jest.fn() }, { refundAmount: 40, destination: 'original_payment_method' })
     ).resolves.toEqual({ refundAmount: 0, destination: null });
-    expect(mockDelete).toHaveBeenCalledWith('b2');
+    expect(mockDelete).toHaveBeenCalledWith('b2', undefined);
   });
 
   it('deletes without claiming a refund when the server has no payment for the bounty', async () => {
@@ -212,7 +217,7 @@ describe('cancelAndRefundBounty', () => {
     await expect(
       cancelAndRefundBounty(v2, { refundEscrow: jest.fn() }, { refundAmount: 40, destination: 'original_payment_method' })
     ).resolves.toEqual({ refundAmount: 0, destination: null });
-    expect(mockDelete).toHaveBeenCalledWith('b2');
+    expect(mockDelete).toHaveBeenCalledWith('b2', undefined);
     expect(mockTrack).not.toHaveBeenCalledWith('escrow_refunded', expect.anything());
   });
 
@@ -249,7 +254,7 @@ describe('cancelAndRefundBounty', () => {
     const refundEscrow = jest.fn();
     await expect(cancelAndRefundBounty(v1, { refundEscrow })).resolves.toEqual({ refundAmount: 0, destination: null });
     expect(refundEscrow).not.toHaveBeenCalled();
-    expect(mockDelete).toHaveBeenCalledWith('b1');
+    expect(mockDelete).toHaveBeenCalledWith('b1', undefined);
   });
 
   it('reports a failed delete as an ordinary error', async () => {

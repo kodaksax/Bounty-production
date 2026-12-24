@@ -9,6 +9,7 @@
  * RPCs take (fn_claim_owner_refund), so a refund and a hire can never both
  * win. Only after the refund settles is the bounty deleted.
  */
+import type { BountyDeleteSource } from '../analytics/bounty-deleted';
 import type { Bounty } from './database.types';
 import { analyticsService } from './analytics-service';
 import { withdrawableAfterProps } from './wallet-balance-split';
@@ -35,6 +36,8 @@ type CancellableBounty = Pick<Bounty, 'id' | 'title' | 'amount' | 'is_for_honor'
 export interface CancelRefundDeps {
   /** WalletContext.refundEscrow — resolves false (never throws) on failure. */
   refundEscrow: (bountyId: string | number, title: string, refundPercentage: number) => Promise<boolean>;
+  /** Where the poster took it down from, for bounty_deleted. */
+  source?: BountyDeleteSource;
 }
 
 /** The refund could not be completed, so the bounty was NOT deleted. */
@@ -212,7 +215,7 @@ export async function cancelAndRefundBounty(
     }
   }
 
-  const success = await bountyService.delete(bounty.id);
+  const success = await bountyService.delete(bounty.id, deps.source);
   if (!success) {
     throw new Error('Failed to delete bounty');
   }

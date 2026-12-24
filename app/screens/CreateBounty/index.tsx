@@ -33,6 +33,7 @@ import { ErrorBanner } from 'components/error-banner';
 import { EmailVerificationBanner } from 'components/ui/email-verification-banner';
 import { useAuthContext } from 'hooks/use-auth-context';
 import { useAcquisitionQuestion } from 'hooks/useAcquisitionQuestion';
+import { useHuntersNotified } from 'hooks/useHuntersNotified';
 import { useEmailVerification } from 'hooks/use-email-verification';
 import { useBackHandler } from 'hooks/useBackHandler';
 import type { ComposerEntryKind } from 'lib/analytics/composer-entry';
@@ -527,6 +528,8 @@ export function CreateBountyFlow({
     });
   };
 
+  const huntersNotified = useHuntersNotified(postedBountyId, isActive && !postedHasApplicants);
+
   const keepOnLeave = isSubmitting || !!postedBountyId;
   useEffect(() => {
     onKeepOnLeaveChange?.(keepOnLeave);
@@ -622,10 +625,10 @@ export function CreateBountyFlow({
     handleNext();
   };
 
-  /** Step 2's "Edit" on the task summary: back to step 1, on the details. */
+  /** "Edit" on the task summary (steps 2 and 3): back to step 1, on the details. */
   const handleEditTask = () => {
     setFocusDetailOnOpen(true);
-    handleBack();
+    handleGoToStep(1);
   };
 
   /** Step 2's CTA. Snapshots the draft first — publishing clears it. */
@@ -1191,6 +1194,7 @@ export function CreateBountyFlow({
                 step={3}
                 totalSteps={TOTAL_STEPS}
                 onInsufficientBalance={showInsufficientBalanceFromAmountStep}
+                onEditTask={handleEditTask}
                 ctaLabel="Post Bounty"
                 isSubmitting={isSubmitting}
               />
@@ -1220,6 +1224,7 @@ export function CreateBountyFlow({
                 }
                 hasApplicants={postedHasApplicants}
                 funded={postedFunded}
+                huntersNotified={huntersNotified}
                 acquisitionQuestion={acquisitionQuestion}
                 step={TOTAL_STEPS}
                 totalSteps={TOTAL_STEPS}

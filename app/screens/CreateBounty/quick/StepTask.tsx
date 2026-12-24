@@ -23,6 +23,9 @@ import { paymentPromiseStrings } from '../../../../lib/strings/payment-promise';
 import { validateContactInfo, validateTitle } from '../../../../lib/utils/bounty-validation';
 import { useAppThemeContext } from '../../../../lib/themes/AppThemeContext';
 import type { AppTheme } from '../../../../lib/themes/types';
+import { DIALOG_LEAVE_MS } from '../../../../components/poster/confirm-dialog';
+import { PosterDialog } from '../../../../components/poster/overlays';
+import { PosterButton } from '../../../../components/poster/poster-button';
 import { InfoTooltip } from '../../../../components/ui/tooltip';
 import { trackTrustContentViewed } from '../../../../lib/analytics/trust-content';
 import { composerScreenForStep, type ComposerTelemetry, type MissingField } from '../composerTelemetry';
@@ -32,7 +35,16 @@ import { SuggestionPlaceholder } from './SuggestionPlaceholder';
 import { withAlpha } from '../../../../lib/utils';
 import { findTaskTemplateByTitle, TASK_TEMPLATES, type TaskTemplate } from './taskTemplates';
 import { isOwnTemplateExample, isTemplateExample, validateTaskDetail, wordsMissing } from './taskDetails';
-import { applyWhenChip, detailFollowingTitle, selectedWhenChip, WHEN_CHIPS, type WhenChip } from './whenChips';
+import { planTemplateTap, replacesOwnTitle } from './templateTap';
+import {
+  applyWhenChip,
+  describeWhenChip,
+  detailFollowingTitle,
+  removeWhenChip,
+  selectedWhenChip,
+  WHEN_CHIPS,
+  type WhenChip,
+} from './whenChips';
 import {
   MAX_TITLE_LENGTH as MAX_LENGTH,
   stepTaskBlockedNotice,
@@ -52,6 +64,8 @@ const SUGGESTIONS = [
 
 // Placeholder for a title the poster typed themselves.
 const CUSTOM_DETAIL_EXAMPLE = 'Two boxes from my car up to the 3rd floor, Sunday after 2pm';
+
+const CHECK_DETAILS_HINT = 'Check your details still fit this job';
 
 type Field = 'title' | 'description';
 
@@ -131,7 +145,11 @@ interface StepTaskProps {
  * write the chosen time into the details as an editable sentence ("Take
  * trash to dump, tomorrow."), so a short request in the poster's own words
  * can say when in a tap (quick/whenChips.ts). A chip's words don't count
- * toward the 3.
+ * toward the 3. A line under the chips says the date that was set, with
+ * Remove.
+ *
+ * A template tapped over a title the poster wrote asks first
+ * (quick/templateTap.ts).
  *
  * Unlike the later steps this doesn't use QuickStepLayout: at rest the CTA
  * lives in the card next to the fields. While a field is focused it moves to
@@ -163,6 +181,12 @@ export function StepTask({ draft, onUpdate, onNext, onTemplateAdvance, onFieldFo
   const blurTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // When the focus asked for on open (focusDetailOnOpen) was requested.
   const openFocusAtRef = useRef(0);
+  // The template whose title now sits over details the poster wrote for
+  // another job: Next says to check them until they edit them.
+  const [checkDetailsFor, setCheckDetailsFor] = useState<string | null>(null);
+  // A template waiting for "Use this one instead?", over the poster's own title.
+  const [templateToConfirm, setTemplateToConfirm] = useState<TaskTemplate | null>(null);
+  const [confirmingTemplate, setConfirmingTemplate] = useState(false);
   // Set by a tap on the disabled Next; cleared once Next is enabled.
   const [blockedTapped, setBlockedTapped] = useState(false);
 
@@ -220,6 +244,7 @@ export function StepTask({ draft, onUpdate, onNext, onTemplateAdvance, onFieldFo
 
   const handleDetailChange = (value: string) => {
     telemetry?.detailFirstTyped(step, draft);
+    setCheckDetailsFor(null);
     onUpdate({ description: value });
   };
 
@@ -378,7 +403,7 @@ export function StepTask({ draft, onUpdate, onNext, onTemplateAdvance, onFieldFo
     if (detailMessageShown) telemetry.validationShown({ step, title, field: 'description', rule: detailRule });
   }, [telemetry, step, draft.title, titleErrorShown, contactErrorShown, detailMessageShown, detailRule]);
 
-  const cardHint = blockedNotice ?? stepTaskHint(copyInput);
+  const cardHint = blockedNotice ?? (checkDetailsFor === draft.title ? CHECK_DETAILS_HINT : stepTaskHint(copyInput));
   // While a field is focused the footer is pinned to the bottom of the step,
   // which the flow root holds just above the keyboard.
   const footerPinned = focusedField !== null;
@@ -440,38 +465,45 @@ export function StepTask({ draft, onUpdate, onNext, onTemplateAdvance, onFieldFo
   const handleTemplate = (template: TaskTemplate) => {
     if (pendingAdvanceRef.current || advancedRef.current) return;
     onFieldFocus?.('template');
-    // Only into an empty field, or over another template's untouched example:
-    // anything the poster wrote is kept.
-    const writeExample = templateDetailsOn && (detailLength === 0 || uneditedExample);
-    const patch: Partial<BountyDraft> = {
-      title: template.title,
-      category: template.category,
-      requirements: undefined,
-      amount: template.amount,
-      isForHonor: false,
-      ...(writeExample ? { description: template.detailExample, detailExampleId: template.id } : {}),
-      // The template says where the work happens. Online clears the address,
-      // as choosing Online on the Where step does; in person keeps any address
-      // the poster already gave, and the Where step asks for one if there is none.
-      ...(template.workType === 'online'
-        ? { workType: 'online' as const, location: '', latitude: undefined, longitude: undefined, neighborhood: undefined, zipCode: undefined }
-        : { workType: 'in_person' as const }),
-    };
-    const next = { ...draft, ...patch };
-    // Advance when the tap leaves step 1 complete: always for a written
-    // example; for details the poster typed, only if they already pass.
-    const advance =
-      !!onTemplateAdvance &&
-      !validateTitle(next.title) &&
-      !validateTaskDetail(next) &&
-      !validateContactInfo(next.title, next.description);
+    // The poster has already named their job: ask before replacing it
+    // (quick/templateTap.ts has the bounty this comes from).
+    if (replacesOwnTitle(draft)) {
+      setTemplateToConfirm(template);
+      setConfirmingTemplate(true);
+      trackTemplateReplace('shown', template);
+      return;
+    }
+    applyTemplate(template);
+  };
+
+  const trackTemplateReplace = (action: 'shown' | 'kept' | 'replaced', template: TaskTemplate) => {
+    analyticsService.trackEvent('post_template_replace_prompt', {
+      surface: 'create_flow',
+      action,
+      template_id: template.id,
+      composer_screen: composerScreen,
+    });
+  };
+
+  /** Either answer closes the question; a second tap while it fades does nothing. */
+  const answerTemplateReplace = (replace: boolean) => {
+    if (!confirmingTemplate || !templateToConfirm) return;
+    setConfirmingTemplate(false);
+    trackTemplateReplace(replace ? 'replaced' : 'kept', templateToConfirm);
+    if (replace) applyTemplate(templateToConfirm, { afterDialog: true });
+  };
+
+  const applyTemplate = (template: TaskTemplate, { afterDialog = false } = {}) => {
+    const plan = planTemplateTap(draft, template, { templateDetailsOn });
+    const advance = !!onTemplateAdvance && plan.advance;
+    setCheckDetailsFor(plan.checkDetails ? template.title : null);
     if (advance) {
       pendingAdvanceRef.current = template;
       setTemplateTapSeq((n) => n + 1);
-    } else if (writeExample) {
+    } else if (plan.writesExample) {
       pendingSelectionRef.current = { text: template.detailExample, start: 0, end: template.detailExample.length };
     }
-    onUpdate(patch);
+    onUpdate(plan.patch);
     analyticsService.trackEvent('category_selected', {
       surface: 'create_flow',
       category: template.category,
@@ -488,35 +520,66 @@ export function StepTask({ draft, onUpdate, onNext, onTemplateAdvance, onFieldFo
     });
     if (advance) return;
     // Something on step 1 still needs the poster (contact details in their
-    // own text, since every template title is 3 words or more): stay, and
-    // take them to the details. The
-    // template rows sit below the card, so this also scrolls back up to the
-    // field, and focusing it pins Next above the keyboard.
-    focusDetail();
+    // own text, or details written for another job): stay, and take them to
+    // the details. The template rows sit below the card, so this also scrolls
+    // back up to the field, and focusing it pins Next above the keyboard.
+    if (afterDialog) setTimeout(focusDetail, DIALOG_LEAVE_MS);
+    else focusDetail();
   };
 
   // ---- "When do you need it?" ----
   const selectedWhen = selectedWhenChip(detail, draft.whenChipId);
+  const whenSet = describeWhenChip(selectedWhen);
+
+  /** Puts a chip's edit in the details, caret at the end. */
+  const writeWhenDetail = (next: string, chipId: WhenChip['id'] | null) => {
+    if (next !== detail) pendingSelectionRef.current = { text: next, start: next.length, end: next.length };
+    onUpdate({ description: next, whenChipId: chipId });
+  };
 
   const handleWhenChip = (chip: WhenChip) => {
-    const next = applyWhenChip(chip, {
-      title: draft.title || '',
-      detail,
-      previousChipId: draft.whenChipId,
-      detailIsExample: uneditedExample,
-    });
-    if (next !== null && next !== detail) {
-      pendingSelectionRef.current = { text: next, start: next.length, end: next.length };
-      onUpdate({ description: next, whenChipId: chip.id });
+    const alreadySet = selectedWhen === chip.id;
+    let next = detail;
+    if (!chip.phrase) {
+      // They will type a time, so an earlier chip's time can't stay behind it.
+      next = removeWhenChip({ chipId: draft.whenChipId, title: draft.title || '', detail });
+      if (next !== detail) writeWhenDetail(next, null);
+    } else if (!alreadySet) {
+      next =
+        applyWhenChip(chip, {
+          title: draft.title || '',
+          detail,
+          previousChipId: draft.whenChipId,
+          detailIsExample: uneditedExample,
+        }) ?? detail;
+      writeWhenDetail(next, chip.id);
     }
     // Lengths only: the details can hold an address or a phone number.
     analyticsService.trackEvent('post_when_chip_tapped', {
       surface: 'create_flow',
       chip: chip.id,
-      details_length_after: (next ?? detail).trim().length,
+      // 'already_set' is a second tap on the chosen chip, which changes
+      // nothing: the poster isn't sure the first one took.
+      result: !chip.phrase ? 'typing' : alreadySet ? 'already_set' : selectedWhen ? 'changed' : 'set',
+      details_length_after: next.trim().length,
       composer_screen: composerScreen,
     });
+    const said = chip.phrase ? describeWhenChip(chip.id) : null;
+    if (said) AccessibilityInfo.announceForAccessibility?.(`Set for ${said}`);
     focusDetail();
+  };
+
+  const handleWhenRemove = () => {
+    if (!selectedWhen) return;
+    const next = removeWhenChip({ chipId: selectedWhen, title: draft.title || '', detail });
+    writeWhenDetail(next, null);
+    analyticsService.trackEvent('post_when_removed', {
+      surface: 'create_flow',
+      chip: selectedWhen,
+      details_length_after: next.trim().length,
+      composer_screen: composerScreen,
+    });
+    AccessibilityInfo.announceForAccessibility?.('Time removed');
   };
 
   // Once per open, a beat after the tab switch so the keyboard doesn't open
@@ -705,6 +768,24 @@ export function StepTask({ draft, onUpdate, onNext, onTemplateAdvance, onFieldFo
                 );
               })}
             </View>
+            {/* What the chosen chip means, as the bounty will carry it, and
+                the way to take it back. Without it a tap only lengthened the
+                sentence above, and posters tapped the same chip again. */}
+            {whenSet ? (
+              <View style={styles.whenSet} testID="step-task-when-set">
+                <MaterialIcons name="event-available" size={18} color={theme.primaryLight} />
+                <Text style={styles.whenSetText}>Set for {whenSet}</Text>
+                <TouchableOpacity
+                  onPress={handleWhenRemove}
+                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Remove the time"
+                  testID="step-task-when-remove"
+                >
+                  <Text style={styles.whenSetRemove}>Remove</Text>
+                </TouchableOpacity>
+              </View>
+            ) : null}
           </View>
 
           {footerPinned ? null : <View style={styles.cardFooter}>{footer}</View>}
@@ -752,6 +833,24 @@ export function StepTask({ draft, onUpdate, onNext, onTemplateAdvance, onFieldFo
         <View style={styles.pinnedFooter} testID="step-task-pinned-footer">
           {footer}
         </View>
+      ) : null}
+
+      {templateToConfirm ? (
+        <PosterDialog
+          visible={confirmingTemplate}
+          title="Replace what you wrote?"
+          body={`Your job is “${(draft.title || '').trim()}”. This changes it to “${templateToConfirm.title}” with a suggested price of $${templateToConfirm.amount}.`}
+          onClose={() => answerTemplateReplace(false)}
+          testID="template-replace"
+        >
+          <PosterButton label="Keep mine" onPress={() => answerTemplateReplace(false)} testID="template-replace-keep" />
+          <PosterButton
+            kind="neutral"
+            label="Replace it"
+            onPress={() => answerTemplateReplace(true)}
+            testID="template-replace-confirm"
+          />
+        </PosterDialog>
       ) : null}
 
       {tintStatusBar ? (
@@ -909,6 +1008,9 @@ function makeStyles(theme: AppTheme, scale: number) {
     },
     whenChipLabel: { flexShrink: 1, fontSize: 16, fontWeight: '600', color: theme.text },
     whenChipLabelSelected: { color: '#ffffff' },
+    whenSet: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, marginTop: 6 },
+    whenSetText: { flex: 1, fontSize: 15, lineHeight: 21, color: theme.text },
+    whenSetRemove: { fontSize: 15, fontWeight: '700', color: theme.primaryLight },
     cardFooter: {
       marginTop: 14,
       flexDirection: 'row',

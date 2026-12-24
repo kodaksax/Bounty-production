@@ -490,8 +490,15 @@ export type AnalyticsEvent =
   // A "When do you need it?" chip under step 1's details
   // (app/screens/CreateBounty/quick/whenChips.ts). `chip` is the chip id,
   // `details_length_after` the trimmed details length after the tap. Never
-  // the text. Not `post_chip_tapped`, which counts template taps.
+  // the text. Not `post_chip_tapped`, which counts template taps. `result` is
+  // what the tap did: 'set', 'changed', 'already_set' (a second tap on the
+  // chosen chip) or 'typing' ("I'll say a time").
   | 'post_when_chip_tapped'
+  // "Remove" beside the chosen time: `chip`, `details_length_after`.
+  | 'post_when_removed'
+  // A template tapped over a title the poster wrote asks before replacing it.
+  // `action` is 'shown', 'kept' or 'replaced'; `template_id`. Never the title.
+  | 'post_template_replace_prompt'
   // Canonical terminal event for a live bounty. `post_published` (the old
   // posting-funnel terminal) was folded into this on 2026-08-28 — the two
   // used to BOTH fire on every create_flow publish, which was a duplicate.
@@ -649,10 +656,12 @@ export type AnalyticsEvent =
   // open again with escrow kept, #1112) or 'reject' (hunter keeps the job).
   // Fired by lib/services/cancellation-service.ts once the answer is saved.
   | 'cancellation_request_answered'
-  // Fired once a bounty row is actually removed from the poster's active view
-  // (hard delete, or a soft delete to status='deleted' when payment records
-  // must be preserved). Carries `is_for_honor` and `amount` so a deletion that
-  // stranded escrowed funds is measurable — this had no event before.
+  // Fired once the server has marked a bounty 'deleted'. `source_screen` is
+  // where it was taken down from, `minutes_since_posted` its age,
+  // `within_60m` and `is_first_bounty` find the first posters worth a personal
+  // follow-up (server record: public.first_poster_recoveries). The last three
+  // are null when they couldn't be read. (Until 2026-12-24 it carried only the
+  // bounty id, though this comment said otherwise.)
   | 'bounty_deleted'
   // Bounty browse/discovery events — see docs on the supply-vs-plumbing
   // question these resolve. `bounty_list_viewed` fires whenever a
@@ -841,6 +850,14 @@ export type AnalyticsEvent =
   | 'message_sent'
   | 'conversation_started'
   | 'conversation_viewed'
+  // The messenger finished loading with no conversations. Once per visit.
+  // Not the My Jobs tab, whose `$screen` name is also 'messages'.
+  | 'messages_empty_state_viewed'
+  // Admin console: a person marked a first poster's recovery as contacted
+  // (components/admin/FirstPosterRecoverySection.tsx). `recovery_id`,
+  // `channel`, `hours_since_deleted`. The record itself is
+  // public.first_poster_recoveries.
+  | 'founder_outreach_completed'
   // Profile events. `profile_viewed` fires from app/profile/[userId].tsx once
   // per mounted profile (guarded so a re-render can't refire it), carrying
   // `source` (e.g. 'applicant_card', 'bounty_dashboard', 'unknown' for the

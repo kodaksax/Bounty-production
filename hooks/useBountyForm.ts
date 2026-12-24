@@ -333,7 +333,7 @@ export function useBountyForm({
               setIsSubmitting(false)
               return
             }
-            await bountyService.delete(bounty.id)
+            await bountyService.delete(bounty.id, 'publish_rollback')
             Alert.alert(
               chargeUnknown ? 'Bounty Not Posted' : 'Payment Failed',
               chargeUnknown
@@ -385,7 +385,7 @@ export function useBountyForm({
               // Nothing is held: undo the post through the same path as a
               // poster's own cancel, which refunds anything it finds first.
               try {
-                await cancelAndRefundBounty(bounty, { refundEscrow })
+                await cancelAndRefundBounty(bounty, { refundEscrow, source: 'publish_rollback' })
                 Alert.alert(
                   'Escrow Failed',
                   'Failed to create escrow for this bounty. The bounty has been removed.',

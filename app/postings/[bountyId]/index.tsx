@@ -82,7 +82,7 @@ import { useUnresolvedDeposit } from '../../../hooks/useUnresolvedDeposit';
 import { useRejectRequest } from '../../../hooks/useRejectRequest';
 import { useRequestExpiryPolicy } from '../../../hooks/useRequestExpiryPolicy';
 import { firstName, formatJobAmount, formatJobDay, getBountyCategoryIcon, getBountyCoverUri } from '../../../lib/my-jobs/format';
-import { describeTakeDown, readOpenJobMoney } from '../../../lib/my-jobs/take-down';
+import { describeTakeDown, EDIT_INSTEAD_LABEL, readOpenJobMoney } from '../../../lib/my-jobs/take-down';
 import { useWorksBothSides } from '../../../lib/my-jobs/side-labels-store';
 import type { IconName } from '../../../lib/my-jobs/types';
 import { composerLinkPath } from '../../../lib/analytics/composer-entry';
@@ -638,7 +638,7 @@ export default function BountyDashboard() {
       cancellingRef.current = true;
       setBusyAction('delete');
       try {
-        const resolvedPlan = await cancelAndRefundBounty(target, { refundEscrow }, plan);
+        const resolvedPlan = await cancelAndRefundBounty(target, { refundEscrow, source: 'posting_detail' }, plan);
         markBountyRemovedLocally(target.id);
         const doneTitle = resolvedPlan.destination ? 'Bounty cancelled' : 'Job taken down';
         Alert.alert(doneTitle, describeCancelRefundDone(resolvedPlan), [{ text: 'OK', onPress: goBack }]);
@@ -689,8 +689,12 @@ export default function BountyDashboard() {
     // The confirmation below is modal, so the guard can drop once it shows.
     takeDownCheckRef.current = false;
     const copy = describeTakeDown(bounty, plan, charge);
-    askConfirm({ ...copy, onConfirm: () => void runCancel(bounty, plan) });
-  }, [bounty, runCancel, askConfirm]);
+    askConfirm({
+      ...copy,
+      ...(canEditTerms ? { alternative: { label: EDIT_INSTEAD_LABEL, onPress: () => setShowEditModal(true) } } : {}),
+      onConfirm: () => void runCancel(bounty, plan),
+    });
+  }, [bounty, canEditTerms, runCancel, askConfirm]);
 
   // ── Redirect rather than dead-end a non-poster ────────────────────────────
   React.useEffect(() => {

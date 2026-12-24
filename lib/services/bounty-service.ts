@@ -10,7 +10,7 @@ import { logger } from 'lib/utils/error-logger';
 import { getReachableApiBaseUrl } from 'lib/utils/network';
 import { usableName } from 'lib/utils/placeholder-name';
 import { escapeIlike, quotePostgrestValue } from 'lib/utils/postgrest-utils';
-import { analyticsService } from './analytics-service';
+import { trackBountyDeleted, type BountyDeleteSource } from 'lib/analytics/bounty-deleted';
 import { BountyUpdateError, toBountyUpdateError } from './bounty-update-error';
 import { offlineQueueService } from './offline-queue-service';
 
@@ -1274,8 +1274,8 @@ export const bountyService = {
    * whose payment failed). Resolves true only when the bounty is now
    * status 'deleted'. Never throws.
    */
-  async delete(id: string | number): Promise<boolean> {
-    return (await bountyService.deleteWithOutcome(id)) === 'deleted';
+  async delete(id: string | number, source?: BountyDeleteSource): Promise<boolean> {
+    return (await bountyService.deleteWithOutcome(id, source)) === 'deleted';
   },
 
   /**
@@ -1288,7 +1288,7 @@ export const bountyService = {
    * (SQLSTATE 55000). The poster has to cancel instead, which is the path
    * that returns money. Deleting never refunds anything.
    */
-  async deleteWithOutcome(id: string | number): Promise<BountyDeleteOutcome> {
+  async deleteWithOutcome(id: string | number, source?: BountyDeleteSource): Promise<BountyDeleteOutcome> {
     try {
       if (isSupabaseConfigured) {
         // RLS filters an UPDATE the caller may not make instead of rejecting
@@ -1317,11 +1317,8 @@ export const bountyService = {
         }
       }
 
-      try {
-        await analyticsService.trackEvent('bounty_deleted', { bountyId: String(id) });
-      } catch {
-        /* analytics is best-effort */
-      }
+      // Not awaited: it reads the bounty's age first, and the poster is waiting.
+      void trackBountyDeleted(id, source);
       return 'deleted';
     } catch (err) {
       const error = err instanceof Error ? err : new Error('Unknown error');
@@ -1340,11 +1337,7 @@ export const bountyService = {
     const result = await this.update(id, { status });
 
     if (result && status === 'deleted') {
-      try {
-        await analyticsService.trackEvent('bounty_deleted', { bountyId: String(result.id) });
-      } catch {
-        /* analytics is best-effort */
-      }
+      void trackBountyDeleted(result.id);
     }
 
     // Notify via WebSocket for real-time updates

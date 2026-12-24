@@ -73,7 +73,7 @@ describe('leaving the Post tab and coming back', () => {
     expect(screen.getByText('step 1')).toBeTruthy();
   });
 
-  it('starts fresh after Manage bounty', () => {
+  it('starts fresh after View my bounty', () => {
     const view = render(tab(true));
     fireEvent.press(screen.getByTestId('post'));
     fireEvent.press(screen.getByTestId('finish'));

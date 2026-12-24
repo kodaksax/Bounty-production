@@ -186,10 +186,73 @@ describe('"When do you need it?" chips', () => {
     fireEvent.press(getByTestId('step-task-when-say_time'));
     const events = eventsNamed('post_when_chip_tapped');
     expect(events).toEqual([
-      { surface: 'create_flow', chip: 'tomorrow', details_length_after: 29, composer_screen: 'composer_task' },
-      { surface: 'create_flow', chip: 'say_time', details_length_after: 29, composer_screen: 'composer_task' },
+      { surface: 'create_flow', chip: 'tomorrow', result: 'set', details_length_after: 29, composer_screen: 'composer_task' },
+      { surface: 'create_flow', chip: 'say_time', result: 'typing', details_length_after: 0, composer_screen: 'composer_task' },
     ]);
     expect(JSON.stringify(events)).not.toMatch(/trash/i);
+  });
+});
+
+// 2026-12-23: a first poster tapped "This weekend" three times. The taps after
+// the first did nothing visible, and nothing on screen said a date was set.
+describe('the time a chip set', () => {
+  beforeEach(() => jest.setSystemTime(new Date('2026-12-23T12:00:00')));
+
+  it('is said in words, with the date', () => {
+    const { getByTestId, queryByTestId } = renderStep({ initial: { title: TITLE } });
+    expect(queryByTestId('step-task-when-set')).toBeNull();
+    fireEvent.press(getByTestId('step-task-when-this_weekend'));
+    expect(getByTestId('step-task-when-set')).toHaveTextContent(/Set for Sat, Dec 26 – Sun, Dec 27/);
+    fireEvent.press(getByTestId('step-task-when-tomorrow'));
+    expect(getByTestId('step-task-when-set')).toHaveTextContent(/Set for Thu, Dec 24/);
+  });
+
+  it('stays as it is when the same chip is tapped again', () => {
+    const { getByLabelText, getByTestId } = renderStep({ initial: { title: TITLE } });
+    const chip = () => getByTestId('step-task-when-this_weekend');
+    fireEvent.press(chip());
+    fireEvent.press(chip());
+    fireEvent.press(chip());
+    expect(getByLabelText(DETAIL_LABEL).props.value).toBe('Take trash to dump, this weekend.');
+    expect(chip().props.accessibilityState).toEqual({ selected: true });
+    expect(eventsNamed('post_when_chip_tapped').map((e) => e.result)).toEqual(['set', 'already_set', 'already_set']);
+  });
+
+  it('can be removed, which clears the chip, its words and the line', () => {
+    const { getByLabelText, getByTestId, queryByTestId } = renderStep({
+      initial: { title: TITLE, description: 'Two bags by the door.' },
+    });
+    fireEvent.press(getByTestId('step-task-when-today'));
+    expect(getByLabelText(DETAIL_LABEL).props.value).toBe('Two bags by the door. Today.');
+    fireEvent.press(getByTestId('step-task-when-remove'));
+    expect(getByLabelText(DETAIL_LABEL).props.value).toBe('Two bags by the door.');
+    expect(getByTestId('step-task-when-today').props.accessibilityState).toEqual({ selected: false });
+    expect(queryByTestId('step-task-when-set')).toBeNull();
+    expect(eventsNamed('post_when_removed')).toEqual([
+      { surface: 'create_flow', chip: 'today', details_length_after: 21, composer_screen: 'composer_task' },
+    ]);
+  });
+
+  it('is taken back by "I\'ll say a time", so two times never stand together', () => {
+    const { getByLabelText, getByTestId, queryByTestId } = renderStep({ initial: { title: TITLE, description: 'Two bags.' } });
+    fireEvent.press(getByTestId('step-task-when-today'));
+    fireEvent.press(getByTestId('step-task-when-say_time'));
+    expect(getByLabelText(DETAIL_LABEL).props.value).toBe('Two bags.');
+    expect(queryByTestId('step-task-when-set')).toBeNull();
+  });
+});
+
+describe('a template over details written for another job', () => {
+  it('says to check them, until the title changes again', () => {
+    const { getByLabelText, getByTestId, getByText, queryByText } = renderStep({
+      initial: { title: 'Walk my two dogs', description: 'Both are friendly' },
+    });
+    fireEvent.press(getByLabelText('Paint a room, suggested $120'));
+    fireEvent.press(getByTestId('template-replace-confirm'));
+    expect(latestDraft).toMatchObject({ title: 'Paint a room', description: 'Both are friendly' });
+    expect(getByText('Check your details still fit this job')).toBeTruthy();
+    fireEvent.changeText(getByLabelText('What do you need done?'), 'Paint two rooms');
+    expect(queryByText('Check your details still fit this job')).toBeNull();
   });
 });
 

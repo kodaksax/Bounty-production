@@ -83,7 +83,7 @@ describe('StepPostPublish — What happens next', () => {
     // never do: no promise of speed.
     expect(card().getByText(/It can take a day or more/)).toBeTruthy();
     expect(card().queryByText(/usually apply|few hours/)).toBeNull();
-    expect(card().getByText(/You choose who to hire/)).toBeTruthy();
+    expect(card().getByText(/You choose who to hire\. You'll see each person's ratings and whether their ID was checked/)).toBeTruthy();
     // Same promise StepPay made: charged at hire, held, released on approval.
     expect(
       card().getByText(
@@ -93,6 +93,39 @@ describe('StepPostPublish — What happens next', () => {
     expect(
       card().getByText("If you don't answer an application within 3 days, it closes automatically.")
     ).toBeTruthy();
+  });
+
+  // "Notified" is said only with the server's own delivery count.
+  it.each([
+    [21, "We've told 21 hunters nearby."],
+    [1, "We've told 1 hunter nearby."],
+  ])('says %s were told when the server confirms it', (n, line) => {
+    render(
+      <StepPostPublish draft={baseDraft} onAddDetail={jest.fn()} onManage={jest.fn()} huntersNotified={n} step={4} totalSteps={4} />
+    );
+    expect(card().getByText(new RegExp(line.replace('.', '\\.')))).toBeTruthy();
+  });
+
+  it.each([[null], [0], [undefined]])('claims nobody was told when the count is %s', (n) => {
+    render(
+      <StepPostPublish draft={baseDraft} onAddDetail={jest.fn()} onManage={jest.fn()} huntersNotified={n as any} step={4} totalSteps={4} />
+    );
+    expect(card().getByText(/Hunters can apply now/)).toBeTruthy();
+    expect(card().queryByText(/told|notified/i)).toBeNull();
+  });
+
+  it('does not call them nearby for an online job', () => {
+    render(
+      <StepPostPublish
+        draft={{ ...baseDraft, workType: 'online' }}
+        onAddDetail={jest.fn()}
+        onManage={jest.fn()}
+        huntersNotified={3}
+        step={4}
+        totalSteps={4}
+      />
+    );
+    expect(card().getByText(/We've told 3 hunters about it\./)).toBeTruthy();
   });
 
   it('takes the window from posting_policy_config', async () => {
@@ -180,7 +213,7 @@ describe('managing the posted bounty from the Post tab', () => {
   it('says by itself that the bounty is live and where to find it, not as another step', () => {
     renderStep();
     expect(screen.getByText('Your bounty is live.')).toBeTruthy();
-    expect(screen.getByText(/Find it any time in My Jobs/)).toBeTruthy();
+    expect(screen.getByText(/You'll see who applies in My Jobs/)).toBeTruthy();
     expect(screen.queryByText('4/4')).toBeNull();
     expect(screen.queryByText('Continue')).toBeNull();
   });
@@ -198,7 +231,7 @@ describe('managing the posted bounty from the Post tab', () => {
     render(
       <StepPostPublish draft={baseDraft} onAddDetail={jest.fn()} onManage={onManage} onPostAnother={onPostAnother} step={3} totalSteps={3} />
     );
-    fireEvent.press(screen.getByText('Manage bounty'));
+    fireEvent.press(screen.getByText('View my bounty'));
     fireEvent.press(screen.getByText('Post another bounty'));
     expect(onManage).toHaveBeenCalledTimes(1);
     expect(onPostAnother).toHaveBeenCalledTimes(1);

@@ -32,6 +32,13 @@ export async function readOpenJobMoney(
 }
 
 /**
+ * "Edit it instead", offered while the terms can still change. The 2026-12-23
+ * first poster took their bounty down because its title was wrong; editing was
+ * one row above "Take this job down" and nothing said it would do.
+ */
+export const EDIT_INSTEAD_LABEL = 'Edit it instead';
+
+/**
  * J.4, the take-down confirmation, honest about money by case:
  * - money held: the planner's own "Cancel and refund?" with the amount and
  *   where it goes (describeCancelRefund);

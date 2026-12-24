@@ -7,9 +7,11 @@
  */
 import {
   applyWhenChip,
+  describeWhenChip,
   detailFollowingTitle,
   findWhenChip,
   publishScheduleFromChip,
+  removeWhenChip,
   scheduleForWhenChip,
   selectedWhenChip,
   WHEN_CHIPS,
@@ -251,4 +253,34 @@ describe('publishScheduleFromChip', () => {
     const edited = 'One couch from the living room to the curb, Saturday after lunch.';
     expect(publishScheduleFromChip({ description: edited, whenChipId: 'this_weekend' }, now)).toEqual({});
   });
+});
+
+describe('removeWhenChip', () => {
+  const title = 'Take trash to dump';
+  it.each([
+    ['details the chip wrote by itself', 'Take trash to dump, today.', ''],
+    ['the time after a sentence', 'Two bags. Today.', 'Two bags.'],
+    ['the time after a clause', 'Two bags, today.', 'Two bags'],
+    ['the time before more words', 'Two bags, today. By the door', 'Two bags. By the door'],
+    ['only the time', 'Today.', ''],
+    ['details the poster rewrote', 'Today at noon', 'Today at noon'],
+  ])('%s', (_name, detail, after) => {
+    expect(removeWhenChip({ chipId: 'today', title, detail })).toBe(after);
+  });
+  it('leaves everything alone without a chip', () => {
+    expect(removeWhenChip({ chipId: undefined, title, detail: 'Two bags, today.' })).toBe('Two bags, today.');
+    expect(removeWhenChip({ chipId: 'say_time', title, detail: 'Two bags, today.' })).toBe('Two bags, today.');
+  });
+});
+
+describe('describeWhenChip names the dates the bounty is published with', () => {
+  const now = new Date('2026-12-23T12:00:00');
+  it.each([
+    ['today', 'Wed, Dec 23'],
+    ['tomorrow', 'Thu, Dec 24'],
+    ['this_weekend', 'Sat, Dec 26 – Sun, Dec 27'],
+    ['this_week', 'Any day this week'],
+    ['say_time', null],
+    [undefined, null],
+  ])('%s', (id, text) => expect(describeWhenChip(id, now)).toBe(text));
 });

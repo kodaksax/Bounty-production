@@ -225,6 +225,7 @@ export function MyJobsScreen({ initialTab, linkBountyId, setActiveScreen, isActi
   // question over it, and the row goes when the answer is in. Only the two that
   // are a page of their own close it.
   const backToListRef = useRef(false)
+  const runManageActionRef = useRef<(action: ManageAction, job: MyJob) => void>(() => {})
   const runManageAction = React.useCallback(
     (action: ManageAction, job: MyJob) => {
       // The add-only sheet lives on the job page (#1049); ?openEdit opens it there.
@@ -239,10 +240,15 @@ export function MyJobsScreen({ initialTab, linkBountyId, setActiveScreen, isActi
         setTimeout(() => manage.runJobAction(action, job), SHEET_SLIDE_MS)
         return
       }
-      manage.runJobAction(action, job)
+      const edit = action.key === 'take_down' ? getJobManageActions(job).find((a) => a.key === 'edit') : undefined
+      manage.runJobAction(action, job, edit ? () => runManageActionRef.current(edit, job) : undefined)
     },
     [manage, sheet, router]
   )
+
+  useEffect(() => {
+    runManageActionRef.current = runManageAction
+  }, [runManageAction])
 
   // Saved or cancelled, an edit started from the list returns to it.
   const editing = !!manage.edit.bounty

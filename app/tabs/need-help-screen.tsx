@@ -56,9 +56,9 @@ export function NeedHelpScreen({ activeScreen, setActiveScreen, onBountyPosted, 
   const { theme } = useAppThemeContext()
 
   // Bumping this remounts CreateBountyFlow so leaving the tab — by tab bar,
-  // swipe, cancel or "Manage bounty" — resets it to step 1 instead of dropping
+  // swipe, cancel or "View my bounty" — resets it to step 1 instead of dropping
   // the poster back where they left off. The exception is a posted bounty: its
-  // confirmation screen stays until the poster taps "Manage bounty" or "Post
+  // confirmation screen stays until the poster taps "View my bounty" or "Post
   // another", so a stray tap on Home doesn't lose it. The shell used to unmount this whole
   // screen on leave; now that it stays mounted as a neighbour, the reset
   // happens here instead. The old flow instance unmounts exactly as it did

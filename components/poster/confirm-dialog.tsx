@@ -20,7 +20,16 @@ export interface ConfirmSpec {
   confirmLabel: string;
   cancelLabel: string;
   onConfirm: () => void;
+  /** A gentler way to get what they may really want, offered above the rest. */
+  alternative?: { label: string; onPress: () => void };
 }
+
+/**
+ * How long to let a dialog leave before opening or focusing what comes next.
+ * iOS drops a modal presented while one is still being dismissed, and a field
+ * focused then loses the focus, and the scroll to it.
+ */
+export const DIALOG_LEAVE_MS = 350;
 
 export function useConfirmDialog() {
   const [spec, setSpec] = useState<ConfirmSpec | null>(null);
@@ -42,9 +51,18 @@ export function useConfirmDialog() {
     spec.onConfirm();
   };
 
+  const takeAlternative = () => {
+    if (!openRef.current || !spec?.alternative) return;
+    close();
+    setTimeout(spec.alternative.onPress, DIALOG_LEAVE_MS);
+  };
+
   const dialog = spec ? (
     <PosterDialog visible={visible} title={spec.title} body={spec.body} onClose={close} testID="confirm-dialog">
       {spec.money ? <MoneyLine kind={spec.money.kind} text={spec.money.text} testID="confirm-dialog-money" /> : null}
+      {spec.alternative ? (
+        <PosterButton label={spec.alternative.label} onPress={takeAlternative} testID="confirm-dialog-alternative" />
+      ) : null}
       <PosterButton kind="danger" label={spec.confirmLabel} onPress={confirm} testID="confirm-dialog-yes" />
       <PosterButton kind="neutral" label={spec.cancelLabel} onPress={close} testID="confirm-dialog-no" />
     </PosterDialog>

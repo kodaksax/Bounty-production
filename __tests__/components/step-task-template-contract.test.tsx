@@ -80,7 +80,7 @@ describe('StepTask template tap (SBA-03)', () => {
   });
 
   it('prefills title, category and price, emits both analytics events, and stays on step 1', () => {
-    const { getByLabelText, onUpdate, onNext, onFieldFocus } = renderStep({ title: 'Existing title' });
+    const { getByLabelText, onUpdate, onNext, onFieldFocus } = renderStep();
 
     fireEvent.press(getByLabelText('Assemble my furniture, suggested $40'));
 
@@ -115,6 +115,50 @@ describe('StepTask template tap (SBA-03)', () => {
       })
     );
     expect(onNext).not.toHaveBeenCalled();
+  });
+
+  // 2026-12-23: a first poster typed their own job, tapped a template row, and
+  // it was replaced without a word. It went live as the wrong job.
+  describe('over a title the poster wrote', () => {
+    const OWN = { title: 'Hold my spot at the show', description: 'Doors at 6, I land at 7', amount: 60 };
+    const promptEvents = () =>
+      mockTrackEvent.mock.calls.filter((c) => c[0] === 'post_template_replace_prompt').map((c) => c[1]);
+
+    it('asks first and changes nothing yet', () => {
+      const { getByLabelText, getByTestId, onUpdate, onNext } = renderStep(OWN);
+      fireEvent.press(getByLabelText('Assemble my furniture, suggested $40'));
+      expect(getByTestId('template-replace')).toBeTruthy();
+      expect(onUpdate).not.toHaveBeenCalled();
+      expect(onNext).not.toHaveBeenCalled();
+      expect(mockTrackEvent).not.toHaveBeenCalledWith('category_selected', expect.anything());
+    });
+
+    it('"Keep mine" keeps it all', () => {
+      const { getByLabelText, getByTestId, onUpdate } = renderStep(OWN);
+      fireEvent.press(getByLabelText('Assemble my furniture, suggested $40'));
+      fireEvent.press(getByTestId('template-replace-keep'));
+      expect(onUpdate).not.toHaveBeenCalled();
+      expect(promptEvents().map((e) => e.action)).toEqual(['shown', 'kept']);
+      expect(JSON.stringify(promptEvents())).not.toMatch(/spot|show"/);
+    });
+
+    it('"Replace it" replaces the title but stays here, because the details are about the old job', () => {
+      const { getByLabelText, getByTestId, onUpdate, onNext } = renderStep(OWN);
+      fireEvent.press(getByLabelText('Assemble my furniture, suggested $40'));
+      fireEvent.press(getByTestId('template-replace-confirm'));
+      expect(onUpdate).toHaveBeenCalledTimes(1);
+      expect(onUpdate.mock.calls[0][0]).toEqual(expect.objectContaining({ title: 'Assemble my furniture', amount: 40 }));
+      expect(onUpdate.mock.calls[0][0]).not.toHaveProperty('description');
+      expect(onNext).not.toHaveBeenCalled();
+      expect(promptEvents().map((e) => e.action)).toEqual(['shown', 'replaced']);
+    });
+
+    it('does not ask when the title came from another template', () => {
+      const { getByLabelText, queryByTestId, onUpdate } = renderStep({ title: 'Paint a room' });
+      fireEvent.press(getByLabelText('Assemble my furniture, suggested $40'));
+      expect(queryByTestId('template-replace')).toBeNull();
+      expect(onUpdate).toHaveBeenCalledTimes(1);
+    });
   });
 
   // The online template's example says "done remotely". Without a work type

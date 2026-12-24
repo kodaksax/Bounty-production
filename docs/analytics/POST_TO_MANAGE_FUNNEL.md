@@ -20,7 +20,7 @@ Count bounties, not people, and join every step on `bounty_id`.
 | `bounty_details_added` | none | Added or changed details |
 
 The page the composer opens (`just_posted = true`) and the My Jobs card behind
-it do not count: everyone who taps "Manage bounty" gets both without choosing
+it do not count: everyone who taps "View my bounty" gets both without choosing
 to manage anything.
 
 ## Funnel
@@ -84,3 +84,47 @@ There is no "abandoned" event. An abandoned handoff is a
 - `$screen` for My Jobs is also sent when the tab is prepared underneath the
   bounty's page. Use `featured_job_viewed`, which waits until it can be seen.
 - Volumes are small. Read counts next to every percentage.
+
+## First poster recovery (2026-12-24)
+
+A first poster published, deleted two minutes later, tried again and left. A
+template tap had replaced their title. These say when that happens again.
+
+| Event | Fires | Properties |
+| --- | --- | --- |
+| `post_template_replace_prompt` | A template tapped over a title the poster wrote asks first | `action` (`shown`, `kept`, `replaced`), `template_id` |
+| `post_when_chip_tapped` | Now also says what the tap did | `result` (`set`, `changed`, `already_set`, `typing`) |
+| `post_when_removed` | "Remove" beside the chosen time | `chip`, `details_length_after` |
+| `messages_empty_state_viewed` | The messenger loaded with no conversations. Once per visit | none |
+| `bounty_deleted` | Now also says from where, how old, and whether it was their first | `source_screen`, `minutes_since_posted`, `within_60m`, `is_first_bounty` |
+| `founder_outreach_completed` | An admin recorded a personal contact | `recovery_id`, `channel`, `hours_since_deleted` |
+
+A first bounty taken down within the hour is `bounty_deleted` with
+`is_first_bounty = true` and `within_60m = true`. Leave out
+`source_screen = publish_rollback`: that is the app undoing a post whose
+payment failed. The last three `bounty_deleted` properties are null when they
+could not be read, which is not the same as false.
+
+The record of who to follow up with is the database, not PostHog:
+`public.first_poster_recoveries`, shown at the top of the admin Today screen.
+Whether the poster came back or posted again is worked out there.
+
+### Names asked for, and what already answers them
+
+| Asked for | Use |
+| --- | --- |
+| `bounty_composer_opened`, `messages_composer_auto_opened`, `messages_composer_opened` | `composer_opened` (`entry_kind` and `entry_point` say how; the messenger has no way into the composer) |
+| `bounty_submission_started` | `bounty_submitted` |
+| `bounty_publication_confirmed`, `bounty_publication_state_viewed` | `posted_confirmation_viewed` |
+| `post_publish_destination_viewed` | `job_workspace_viewed` with `just_posted = true` |
+| `my_bounties_opened` | `featured_job_viewed` (`side = posted`) |
+| `bounty_application_received`, `bounty_application_viewed` | `application_submitted`, `application_viewed` |
+| `schedule_option_selected`, `schedule_value_selected`, `schedule_value_saved` | `post_when_chip_tapped` (a chip sets and saves in one tap) |
+| `schedule_picker_dismissed` | `post_when_removed` (there is no picker to dismiss on step 1) |
+| `bounty_repost_started`, `bounty_repost_completed`, `poster_returned_after_recovery` | `first_poster_recoveries.reposted_at`, and `returned` in its admin list |
+| `first_bounty_deleted_within_60m` | `bounty_deleted`, filtered as above |
+| `first_bounty_recovery_eligible`, `founder_outreach_created` | a row in `first_poster_recoveries` |
+
+`$screen` named `messages` is the My Jobs tab, for history's sake. A poster
+seen on `messages` right after posting is looking at their bounty, not an empty
+inbox.

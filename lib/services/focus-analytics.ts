@@ -87,3 +87,21 @@ export function trackJobWorkspaceViewed(args: {
     just_posted: args.justPosted,
   });
 }
+
+/** The messenger loaded with no conversations to show. */
+export function trackMessagesEmptyStateViewed(): void {
+  fire('messages_empty_state_viewed', {});
+}
+
+/** An admin recorded that they personally contacted a first poster. */
+export function trackFounderOutreachCompleted(args: {
+  recoveryId: string;
+  channel: string;
+  hoursSinceDeleted: number;
+}): void {
+  fire('founder_outreach_completed', {
+    recovery_id: args.recoveryId,
+    channel: args.channel,
+    hours_since_deleted: args.hoursSinceDeleted,
+  });
+}

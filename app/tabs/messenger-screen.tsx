@@ -41,6 +41,7 @@ import { useConversations } from "../../hooks/useConversations"
 import { useNormalizedProfile } from "../../hooks/useNormalizedProfile"
 import { useValidUserId } from "../../hooks/useValidUserId"
 
+import { trackMessagesEmptyStateViewed } from "../../lib/services/focus-analytics"
 import { messageService } from "../../lib/services/message-service"
 import { logClientError as _logClientError } from "../../lib/services/monitoring"
 import { generateInitials } from "../../lib/services/supabase-messaging"
@@ -83,6 +84,16 @@ export function MessengerScreen({
     () => buildVisibleConversationRows(conversations, currentUserId),
     [conversations, currentUserId]
   )
+
+  // Someone landed here with nobody to talk to yet: counted once per visit,
+  // and only once the list has really loaded (not on the skeleton or an error).
+  const nothingYet = !loading && !error && conversationRows.length === 0
+  const emptyTrackedRef = useRef(false)
+  useEffect(() => {
+    if (!nothingYet || emptyTrackedRef.current) return
+    emptyTrackedRef.current = true
+    trackMessagesEmptyStateViewed()
+  }, [nothingYet])
 
   const [activeConversation, setActiveConversation] = useState<string | null>(null)
   const [isRefreshing, setIsRefreshing] = useState(false)
@@ -315,11 +326,11 @@ export function MessengerScreen({
       <EmptyState
         icon="chat-bubble-outline"
         title="No messages yet"
-        description="You'll talk here with people who offer to help you, and with people you offer to help."
-        actionLabel="Find work nearby"
-        onAction={() => router.replace(bountyAppTabPath('bounty') as never)}
-        secondaryActionLabel="Post a bounty"
-        onSecondaryAction={() => router.replace(bountyAppTabPath('postings') as never)}
+        description="Your conversations will appear here once you're talking with someone about a bounty. Applications to your bounties are in My Jobs."
+        actionLabel="View My Jobs"
+        onAction={() => router.replace(bountyAppTabPath('messages') as never)}
+        secondaryActionLabel="Find work nearby"
+        onSecondaryAction={() => router.replace(bountyAppTabPath('bounty') as never)}
       />
     )
   }, [loading, error, handleRefresh, router])

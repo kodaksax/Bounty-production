@@ -130,6 +130,7 @@ describe('wallet-funded bounty, escrow call failed', () => {
 
     expect(mockCancelAndRefund).toHaveBeenCalledWith(expect.objectContaining({ id: 'b-1' }), {
       refundEscrow: params.refundEscrow,
+      source: 'publish_rollback',
     });
     expect(mockDelete).not.toHaveBeenCalled();
     expect(params.setMyBounties).not.toHaveBeenCalled();
@@ -197,7 +198,7 @@ describe('card-funded bounty, charge result unknown', () => {
     await post(result);
 
     expect(mockCancelBountyPayment).toHaveBeenCalledWith('b-1', { allowRefundPending: true });
-    expect(mockDelete).toHaveBeenCalledWith('b-1');
+    expect(mockDelete).toHaveBeenCalledWith('b-1', 'publish_rollback');
     expect(alertTitles()).toEqual(['Bounty Not Posted']);
   });
 

@@ -1949,7 +1949,7 @@ export function MyPostingExpandable({
                                 onPress: async () => {
                                   try {
                                     setIsProcessing(true);
-                                    const outcome = await bountyService.deleteWithOutcome(bounty.id);
+                                    const outcome = await bountyService.deleteWithOutcome(bounty.id, 'my_postings');
                                     if (outcome === 'money_held') {
                                       Alert.alert("Can't delete this job", BOUNTY_DELETE_MONEY_HELD_MESSAGE, [{ text: 'OK' }]);
                                       return;

@@ -41,6 +41,12 @@ interface StepPostPublishProps {
    * from the publish result, not the draft.
    */
   funded?: boolean;
+  /**
+   * Hunters the server confirms it told about this bounty
+   * (hooks/useHuntersNotified.ts), or null when that isn't known. Never a
+   * guess: with null the screen says only that hunters can apply.
+   */
+  huntersNotified?: number | null;
   /** "How did you hear about Bounty?", rendered only while it is being asked. */
   acquisitionQuestion?: AcquisitionQuestionState;
   step: number;
@@ -102,6 +108,7 @@ export function StepPostPublish({
   onPostAnother,
   hasApplicants = false,
   funded = false,
+  huntersNotified = null,
   acquisitionQuestion,
   step,
   totalSteps,
@@ -176,12 +183,14 @@ export function StepPostPublish({
       icon: 'schedule',
       // No promise of speed: about a third of bounties hear from someone within
       // six hours, and some never do.
-      text: "Hunters can apply now. It can take a day or more, and we'll let you know each time someone does.",
+      text: huntersNotified
+        ? `We've told ${huntersNotified} ${huntersNotified === 1 ? 'hunter' : 'hunters'} ${draft.workType === 'online' ? 'about it' : 'nearby'}. It can take a day or more for someone to apply, and we'll let you know each time.`
+        : "Hunters can apply now. It can take a day or more, and we'll let you know each time someone does.",
     },
     {
       key: 'choose',
       icon: 'how-to-reg',
-      text: 'You choose who to hire. Nobody starts until you accept them.',
+      text: "You choose who to hire. You'll see each person's ratings and whether their ID was checked. Nobody starts until you accept them.",
     },
     {
       key: 'pay',
@@ -211,9 +220,9 @@ export function StepPostPublish({
       subtitle={
         hasApplicants
           ? 'See who they are, then choose who to hire.'
-          : "You're all set for now. Find it any time in My Jobs, at the bottom of the screen."
+          : "You're all set for now. You'll see who applies in My Jobs, at the bottom of the screen."
       }
-      ctaLabel={hasApplicants ? 'See who applied' : 'Manage bounty'}
+      ctaLabel={hasApplicants ? 'See who applied' : 'View my bounty'}
       onCta={onManage}
     >
       {!isComplete && !hasApplicants && (
@@ -331,7 +340,7 @@ function makeStyles(theme: AppTheme) {
     },
     sectionLabelSpaced: { marginTop: 24 },
     sectionHint: { marginTop: -4, marginBottom: 10, fontSize: 14, lineHeight: 20, color: theme.textSecondary },
-    // Text only: "Manage bounty" is the one button this screen leads with.
+    // Text only: "View my bounty" is the one button this screen leads with.
     postAnother: { minHeight: 48, marginTop: 8, alignItems: 'center', justifyContent: 'center' },
     postAnotherText: { fontSize: 16, fontWeight: '600', color: theme.primaryLight },
     acquisitionThanks: { marginTop: 24, fontSize: 15, color: theme.textSecondary },

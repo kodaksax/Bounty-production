@@ -20,6 +20,7 @@ import {
 } from '../../../../lib/utils/bounty-amount-input';
 import { useWallet } from '../../../../lib/wallet-context';
 import { QuickStepLayout } from './QuickStepLayout';
+import { TaskRecap } from './TaskRecap';
 import { describePayBody } from './payCopy';
 import { trustSafetyStrings } from '../../../../lib/strings/trust-safety';
 import { TrustSafetyNotice } from '../../../../components/ui/trust-safety-notice';
@@ -50,6 +51,8 @@ interface StepPayProps {
    * rather than advancing.
    */
   ctaLabel?: string;
+  /** Back to step 1 to change what is being posted. Omit to hide the recap. */
+  onEditTask?: () => void;
   /** Publish in flight — shows the CTA spinner and blocks a second tap. */
   isSubmitting?: boolean;
   /** Drop-off events. Omitted while the flow is preloaded off-screen. */
@@ -83,6 +86,7 @@ export function StepPay({
   totalSteps,
   ctaLabel = 'Continue',
   isSubmitting = false,
+  onEditTask,
   telemetry,
 }: StepPayProps) {
   const router = useRouter();
@@ -325,6 +329,17 @@ export function StepPay({
           : undefined
       }
     >
+      {/* What "Post Bounty" is about to publish. */}
+      {onEditTask && draft.title.trim() ? (
+        <TaskRecap
+          title={draft.title.trim()}
+          description={draft.description}
+          onEdit={onEditTask}
+          disabled={isSubmitting || cardGate.checking}
+          testID="step-pay"
+        />
+      ) : null}
+
       {/* Amount display / custom entry */}
       <View style={styles.amountRow}>
         <Text

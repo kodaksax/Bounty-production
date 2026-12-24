@@ -62,6 +62,10 @@ jest.mock('../../lib/services/supabase-messaging', () => ({
 jest.mock('../../lib/services/message-service', () => ({
   messageService: { markAsRead: jest.fn().mockResolvedValue(undefined) },
 }));
+const mockEmptyViewed = jest.fn();
+jest.mock('../../lib/services/focus-analytics', () => ({
+  trackMessagesEmptyStateViewed: () => mockEmptyViewed(),
+}));
 jest.mock('../../lib/services/monitoring', () => ({ logClientError: jest.fn() }));
 
 jest.mock('react-native-safe-area-context', () => ({
@@ -153,12 +157,38 @@ afterEach(() => {
 describe('an empty inbox (#1198)', () => {
   it.each([
     ['Find work nearby', '/tabs/bounty-app?tab=bounty'],
-    ['Post a bounty', '/tabs/bounty-app?tab=postings'],
+    ['View My Jobs', '/tabs/bounty-app?tab=messages'],
   ])('"%s" goes there', (label, path) => {
     mockReplace.mockReset();
     const view = render(<MessengerScreen activeScreen="messages" onNavigate={jest.fn()} />);
     fireEvent.press(view.getByText(label));
     expect(mockReplace).toHaveBeenCalledWith(path);
+  });
+});
+
+// First Poster Experience Recovery: a poster who has just posted and looks here
+// for applications is pointed to them, and is never handed a second composer.
+describe('an empty inbox, for someone waiting on their first conversation', () => {
+  it('offers no way into the composer and opens nothing by itself', () => {
+    mockReplace.mockReset();
+    const view = render(<MessengerScreen activeScreen="messages" onNavigate={jest.fn()} />);
+    expect(view.getByText('No messages yet')).toBeTruthy();
+    expect(view.queryByText(/post a bounty/i)).toBeNull();
+    expect(mockReplace).not.toHaveBeenCalled();
+    expect(mockPush).not.toHaveBeenCalled();
+  });
+
+  it('is counted once per visit, and not when there is someone to talk to', () => {
+    mockEmptyViewed.mockReset();
+    const view = render(<MessengerScreen activeScreen="messages" onNavigate={jest.fn()} />);
+    view.rerender(<MessengerScreen activeScreen="messages" onNavigate={jest.fn()} />);
+    expect(mockEmptyViewed).toHaveBeenCalledTimes(1);
+    view.unmount();
+
+    mockEmptyViewed.mockReset();
+    mockConversations = [conv({ id: 'a1', with: 'alice', lastMessage: 'hi', updatedAt: '2026-09-20T00:00:00Z' })];
+    render(<MessengerScreen activeScreen="messages" onNavigate={jest.fn()} />);
+    expect(mockEmptyViewed).not.toHaveBeenCalled();
   });
 });
 

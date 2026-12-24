@@ -22,7 +22,7 @@ import type { Bounty } from 'lib/services/database.types'
 import { markBountyRemovedLocally } from 'lib/utils/bounty-visibility'
 import { useConfirmDialog, withdrawOfferCopy } from '../components/poster/confirm-dialog'
 import type { ManageAction } from '../lib/my-jobs/manage-actions'
-import { describeTakeDown, readOpenJobMoney } from '../lib/my-jobs/take-down'
+import { describeTakeDown, EDIT_INSTEAD_LABEL, readOpenJobMoney } from '../lib/my-jobs/take-down'
 import type { MyJob, MyOffer } from '../lib/my-jobs/types'
 import { saveStructuredBountyEdit } from '../lib/services/bounty-requirements-service'
 import { BountyRefundFailedError, cancelAndRefundBounty } from '../lib/services/bounty-cancel-refund'
@@ -121,7 +121,7 @@ export function useJobManagement(deps: Deps) {
 
   // ── Posted-job actions ──────────────────────────────────────────────────
   const takeDown = React.useCallback(
-    async (bounty: Bounty) => {
+    async (bounty: Bounty, editInstead?: () => void) => {
       const key = String(bounty.id)
       if (takingDownRef.current.has(key)) return
       takingDownRef.current.add(key)
@@ -141,6 +141,7 @@ export function useJobManagement(deps: Deps) {
       }
       ask({
         ...describeTakeDown(bounty, money.plan, money.charge),
+        ...(editInstead ? { alternative: { label: EDIT_INSTEAD_LABEL, onPress: editInstead } } : {}),
         onConfirm: async () => {
           if (takingDownRef.current.has(key)) return
           takingDownRef.current.add(key)
@@ -148,7 +149,7 @@ export function useJobManagement(deps: Deps) {
             // Refund FIRST (when anything is held), then delete — the one
             // path shared with the job screen's "Cancel and refund".
             try {
-              await cancelAndRefundBounty(bounty, { refundEscrow }, money.plan)
+              await cancelAndRefundBounty(bounty, { refundEscrow, source: 'my_jobs' }, money.plan)
             } catch (cancelError) {
               if (cancelError instanceof BountyRefundFailedError) {
                 Alert.alert(
@@ -237,9 +238,14 @@ export function useJobManagement(deps: Deps) {
     [hideForHunter]
   )
 
-  /** Runs a manage action chosen from "Other options" or the switcher's ⋯ menu. */
+  /**
+   * Runs a manage action chosen from "Other options" or the switcher's ⋯ menu.
+   * `editInstead` is what the take-down question offers besides taking it
+   * down: the screen passes its own way into the editor, which closes a sheet
+   * first.
+   */
   const runJobAction = React.useCallback(
-    (action: ManageAction, job: MyJob) => {
+    (action: ManageAction, job: MyJob, editInstead?: () => void) => {
       if (action.disabledReason) {
         Alert.alert('Details are locked', action.disabledReason)
         return
@@ -249,7 +255,7 @@ export function useJobManagement(deps: Deps) {
           setEditingBounty(job.bounty)
           return
         case 'take_down':
-          void takeDown(job.bounty)
+          void takeDown(job.bounty, editInstead)
           return
         case 'discard_cancelled':
           discardCancelled(job.bounty)
