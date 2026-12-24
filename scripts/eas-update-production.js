@@ -19,6 +19,10 @@
  *   npm run update:production
  *   npm run update:production -- --platforms=ios      # only publish/verify iOS
  *   npm run update:production -- --message "fix: ..." # no TTY: skip the prompt
+ *   npm run update:production -- --force-end-active-rollout
+ *       # a staged rollout is in progress on the branch: end it (everyone gets
+ *       # the new update, the rolling-out one stops being served) and publish.
+ *       # Opt-in only; without it eas refuses to supersede the rollout.
  *
  * See docs/deployment/EAS_UPDATE_POLICY.md.
  */
@@ -115,6 +119,7 @@ function parseMessage(argv) {
 function main() {
   const platforms = parsePlatforms(process.argv.slice(2));
   const message = parseMessage(process.argv.slice(2));
+  const forceEndActiveRollout = process.argv.slice(2).includes('--force-end-active-rollout');
 
   console.log('='.repeat(72));
   console.log('[update:production] Publishing a PRODUCTION EAS Update (OTA JS update)');
@@ -127,6 +132,14 @@ function main() {
     }`
   );
   console.log('='.repeat(72));
+
+  if (forceEndActiveRollout) {
+    console.warn(
+      '\n[update:production] NOTE: --force-end-active-rollout is set. Any staged rollout in ' +
+        'progress on this branch will be ended: the new update goes to 100% of users and the ' +
+        'rolling-out update stops being served.'
+    );
+  }
 
   if (platforms.length !== ALL_PLATFORMS.length) {
     const excluded = ALL_PLATFORMS.filter(p => !platforms.includes(p));
@@ -218,6 +231,7 @@ function main() {
             '--non-interactive',
           ]
         : []),
+      ...(forceEndActiveRollout ? ['--force-end-active-rollout'] : []),
     ],
     {
       APP_ENV: ENVIRONMENT,
