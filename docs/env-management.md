@@ -295,10 +295,14 @@ Always apply migrations to dev → staging → production in order:
 ```bash
 # Run pending migrations against the dev project
 supabase db push --db-url "$DATABASE_URL"
-
-# Verify, then apply to staging
-supabase db push --db-url "$STAGING_DATABASE_URL"
 ```
+
+Staging: do not use `supabase db push`. Staging's migration ledger is incomplete
+before `20261211200000`, so a push would re-run old files, including one left
+unapplied on purpose. Once the migration is on `main`, run the **Sync staging
+edge functions** workflow from `main` with `mode: migrate`. It applies each
+missing migration with its ledger row in one transaction, then deploys the
+functions that differ.
 
 ---
 

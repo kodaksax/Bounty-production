@@ -100,7 +100,8 @@ The same separation should be mirrored in **Supabase**: use one Supabase project
    **Android client**
    - Application type: **Android**
    - Package name: `app.bountyfinder.BOUNTYExpo`
-   - SHA-1 fingerprint: from `eas credentials` (or `keytool -list`) for the keystore used by this tier’s build.
+   - SHA-1 fingerprint: of the key the *installed* app is signed with. Google Play re-signs the app, so for production use Play Console → Play app signing → **App signing key certificate**. The key from `eas credentials` covers only EAS builds installed directly. Create a second Android client (same package name) for it.
+   - It must be in the same Google Cloud project as the Web client below.
    - → copy into `EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID`
 
    **Web client** (used by `expo-auth-session` + Supabase)
@@ -119,7 +120,7 @@ The same separation should be mirrored in **Supabase**: use one Supabase project
    - → copy into `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID`
 4. **Supabase → Authentication → Providers → Google**
    - Enable.
-   - Paste the **Web** client ID and client secret from this same Google project.
+   - Paste the **Web** client ID and client secret from this same Google project. In **Client IDs**, list the Web client ID first, then the iOS one, separated by a comma. Android's native picker returns a token issued for the Web client ID, and iOS one issued for the iOS client ID.
    - Save. Supabase exposes the callback as `https://<project>.supabase.co/auth/v1/callback` — it must be in the Google client’s allow list (above).
 
 ---
@@ -183,6 +184,7 @@ Never check real client IDs/secrets into git. The placeholders in `app/auth/sign
 
 ## Troubleshooting
 
+- **Android `DEVELOPER_ERROR` / `google_native_10`** → no Android OAuth client has this package name with the installed app’s signing SHA-1 in the Web client’s project. For Play installs that is the Play **App signing key**, not the upload key. Fix it in Google Cloud; no app update is needed.
 - **`Error 400: invalid_request` / redirect URI mismatch** → see [`GOOGLE_OAUTH_REDIRECT_URI_FIX.md`](./GOOGLE_OAUTH_REDIRECT_URI_FIX.md).
 - **Google button reads “Google setup required”** → none of the three `EXPO_PUBLIC_GOOGLE_*_CLIENT_ID` env vars are set for the current build.
 - **Apple sign-in returns no `identityToken`** → on iOS confirm the Sign In with Apple capability/entitlement is present; on Android confirm the Service ID and return URL env vars match the Apple Developer registration.

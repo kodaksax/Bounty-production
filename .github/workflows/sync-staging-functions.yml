@@ -7,7 +7,11 @@ name: Sync staging edge functions
 #   push to main   deploys every function whose DEPLOYED source or verify_jwt
 #                  differs from main, not only the ones in the push
 #   daily          reports drift and fails, deploys nothing
-#   manual         report, or deploy all or some
+#   manual         report, deploy all or some, or migrate: apply main's missing
+#                  migrations to staging first, then deploy
+#
+# Functions never deploy ahead of the schema, so a push whose migrations are not
+# on staging yet fails here. Run it by hand with mode: migrate to catch up.
 #
 # A separate workflow on purpose: the production workflow diffs from its own last
 # successful run, which a failing staging job would disturb.
@@ -33,9 +37,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'report = change nothing; deploy = make staging match main'
+        description: 'report = change nothing; deploy = make staging functions match main; migrate = apply missing migrations to staging, then deploy'
         type: choice
-        options: [report, deploy]
+        options: [report, deploy, migrate]
         default: report
       functions:
         description: 'Space-separated function names (blank = all)'
@@ -69,13 +73,21 @@ jobs:
         with:
           version: 2.93.1 # same pin as deploy-edge-functions.yml
 
+      - name: Install pg only
+        run: npm install --prefix "$RUNNER_TEMP/pg" --no-audit --no-fund pg@8
+
+      - name: Apply main's missing migrations to staging
+        if: github.event_name == 'workflow_dispatch' && inputs.mode == 'migrate'
+        env:
+          DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
+          NODE_PATH: ${{ runner.temp }}/pg/node_modules
+        run: node scripts/apply-staging-migrations.js
+
       - name: Staging has main's migrations
         env:
           DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
           NODE_PATH: ${{ runner.temp }}/pg/node_modules
-        run: |
-          npm install --prefix "$RUNNER_TEMP/pg" --no-audit --no-fund pg@8
-          node scripts/check-staging-migrations.js
+        run: node scripts/check-staging-migrations.js
 
       - name: Compare with main, and deploy what differs
         # A report is still useful when a migration is missing; a deploy is not safe.
@@ -89,5 +101,5 @@ jobs:
           REQUESTED: ${{ inputs.functions }}
         run: |
           read -ra fns <<< "$REQUESTED"
-          if [ "$MODE" = "deploy" ]; then fns+=(--deploy); fi
+          if [ "$MODE" = "deploy" ] || [ "$MODE" = "migrate" ]; then fns+=(--deploy); fi
           node scripts/sync-staging-functions.mjs "${fns[@]}"

@@ -163,12 +163,41 @@ describe('check-staging-migrations', () => {
     expect(missingMigrations(files, [{ version: '20270101000000', name: 'a' }, { version: '20270109999999', name: 'b' }], '20261211200000')).toEqual([]);
   });
 
-  it('refuses a production database and a missing URL', () => {
+  it.each(['check-staging-migrations.js', 'apply-staging-migrations.js'])('%s refuses production, an unknown database and a missing URL', (script) => {
     const { production } = JSON.parse(fs.readFileSync(path.join(ROOT, 'lib/config/supabase-refs.json'), 'utf8')).byAppEnv;
-    for (const url of [`postgres://postgres.${production}:x@127.0.0.1:1/postgres`, '']) {
-      const r = spawnSync(process.execPath, [path.join(ROOT, 'scripts/check-staging-migrations.js')], { encoding: 'utf8', env: { ...process.env, DATABASE_URL: url } });
-      expect(r.status).toBe(2);
+    for (const url of [`postgres://postgres.${production}:x@127.0.0.1:1/postgres`, 'postgres://postgres:x@127.0.0.1:1/postgres', '']) {
+      const r = spawnSync(process.execPath, [path.join(ROOT, 'scripts', script)], { encoding: 'utf8', env: { ...process.env, DATABASE_URL: url } });
+      expect(r.status).not.toBe(0);
       expect(r.stderr).toMatch(/Refusing|NOT checked/);
     }
+  });
+});
+
+describe('apply-staging-migrations plan', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { planMigrations } = require('../../scripts/apply-staging-migrations.js');
+  const FN = 'CREATE OR REPLACE FUNCTION public.fn_x() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$;\n';
+  const plan = (sql: Record<string, string>, applied: string[] = []) =>
+    planMigrations(Object.keys(sql), applied.map((version) => ({ version, name: '' })), (f: string) => sql[f], '20261211200000');
+
+  it('orders the missing files and drops their own BEGIN and COMMIT', () => {
+    const p = plan({ '20270102000000_b.sql': 'SELECT 2;\n', '20270101000000_a.sql': '-- why\nBEGIN;\nSELECT 1;\nCOMMIT;\n' });
+    expect(p.map((m: { file: string }) => m.file)).toEqual(['20270101000000_a.sql', '20270102000000_b.sql']);
+    expect(p[0].body).toContain('SELECT 1;');
+    expect(p[0].body).not.toMatch(/BEGIN|COMMIT/);
+  });
+
+  it.each([
+    ['CONCURRENTLY', 'CREATE INDEX CONCURRENTLY i ON t (id);\n'],
+    ['two transactions', 'BEGIN;\nSELECT 1;\nCOMMIT;\nBEGIN;\nSELECT 2;\nCOMMIT;\n'],
+    ['work outside the transaction', 'BEGIN;\nSELECT 1;\nCOMMIT;\nSELECT 2;\n'],
+  ])('refuses the whole run for a file with %s', (_what, sql) => {
+    expect(() => plan({ '20270101000000_a.sql': 'SELECT 1;\n', '20270102000000_b.sql': sql })).toThrow(/20270102000000_b\.sql.*by hand/);
+  });
+
+  it('refuses to put back a function a later, already applied migration replaced', () => {
+    const files = { '20270101000000_a.sql': FN, '20270102000000_b.sql': FN };
+    expect(() => plan(files, ['20270102000000'])).toThrow(/redefines fn_x/);
+    expect(plan(files)).toHaveLength(2);
   });
 });
