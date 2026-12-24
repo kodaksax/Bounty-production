@@ -22,6 +22,7 @@ import {
   isDefinitiveRefundFailure,
   isFraudDecline,
   refundableToCard,
+  selfServeCardRefundEnabled,
   walletCardRefundTxId,
 } from '../../supabase/functions/_shared/wallet-balances';
 import { mapWithdrawBalanceError } from '../../supabase/functions/connect/withdrawal-validation';
@@ -127,14 +128,36 @@ describe('card refunds: routing and failure handling', () => {
   });
 });
 
+describe('self-serve card refunds (Dec 24 owner decision)', () => {
+  it('are off unless the secret is exactly true', () => {
+    expect(selfServeCardRefundEnabled(undefined)).toBe(false);
+    expect(selfServeCardRefundEnabled(null)).toBe(false);
+    expect(selfServeCardRefundEnabled('')).toBe(false);
+    expect(selfServeCardRefundEnabled('false')).toBe(false);
+    expect(selfServeCardRefundEnabled('1')).toBe(false);
+    expect(selfServeCardRefundEnabled('true')).toBe(true);
+    expect(selfServeCardRefundEnabled(' TRUE ')).toBe(true);
+  });
+
+  it('the endpoint refuses before reserving or touching Stripe', () => {
+    const src = read('supabase/functions/wallet/index.ts');
+    const route = src.indexOf("subPath === '/refund-to-card'");
+    const gate = src.indexOf("selfServeCardRefundEnabled(Deno.env.get('WALLET_SELF_REFUND_ENABLED'))", route);
+    expect(route).toBeGreaterThan(-1);
+    expect(gate).toBeGreaterThan(route);
+    expect(gate).toBeLessThan(src.indexOf('begin_wallet_card_refund', route));
+    expect(gate).toBeLessThan(src.indexOf("Deno.env.get('STRIPE_SECRET_KEY')", route));
+  });
+});
+
 describe('app copy', () => {
   it('uses the agreed wording', () => {
     expect(WALLET_COPY.cashOutLabel).toBe('Available to cash out');
     expect(WALLET_COPY.walletBalanceLabel).toBe('Wallet balance');
     expect(WALLET_COPY.topUpNote).toBe(
-      'Money you add is for posting bounties. You can get unspent money back to your card anytime; only money you earn can be cashed out.'
+      'Money you add is for posting bounties. Only money you earn can be cashed out. If you need money you added and never spent back on your card, contact support.'
     );
-    expect(WALLET_COPY.refundAction).toBe('Return unspent money to my card');
+    expect(WALLET_COPY.refundAction).toBe('Need unspent money back? Contact support');
   });
 
   it('the withdraw line appears only when part of the wallet cannot be cashed out', () => {

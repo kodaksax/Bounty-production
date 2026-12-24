@@ -37,13 +37,7 @@ import { formatCurrency, formatCurrencyCents } from '../../lib/utils';
 import { describeOnTheWay, titleFromDescription } from '../../lib/wallet/helper-wallet';
 import { useWallet, type WalletTransactionRecord } from '../../lib/wallet-context';
 import { useTabInnerBack } from '../../hooks/useTabInnerBack';
-import {
-  EMPTY_BALANCE_SPLIT,
-  WALLET_COPY,
-  describeRefundToCard,
-  refundUnspentToCard,
-  RefundToCardError,
-} from '../../lib/services/wallet-balance-split';
+import { EMPTY_BALANCE_SPLIT, WALLET_COPY } from '../../lib/services/wallet-balance-split';
 
 
 interface WalletScreenProps {
@@ -121,9 +115,6 @@ export function WalletScreen({ onBack }: WalletScreenProps = {}) {
   const [showTransactionHistory, setShowTransactionHistory] = useState(false)
   const { balance, transactions, isLoading: walletLoading, syncFailed, awaitingFirstSync, refreshFromApi, balanceSplit } = useWallet();
   const split = balanceSplit ?? EMPTY_BALANCE_SPLIT;
-  // "Return unspent money to my card": confirm inline (Alert is a no-op on web).
-  const [refundStep, setRefundStep] = useState<'idle' | 'confirm' | 'working'>('idle');
-  const [refundMessage, setRefundMessage] = useState<string | null>(null);
   // The one authoritative balance path — see hooks/use-wallet-balance-display.
   // Never read useWallet().balance for display; it is the legacy ledger figure
   // and does not reflect Phase 2 earnings held in the Connect account.
@@ -494,73 +485,24 @@ export function WalletScreen({ onBack }: WalletScreenProps = {}) {
                   </TouchableOpacity>
                 </View>
 
-                {/* Return unspent added money to the card it came from. Shown
-                    only when there is some; the server returns 0 for
-                    suspended and banned accounts. */}
-                {balanceDisplay.source === 'ledger' && split.refundableToCard > 0 && refundStep === 'idle' && (
+                {/* Unspent added money goes back to a card through support,
+                    not a one-tap button (Dec 24 owner decision): every
+                    deposit-and-return costs Bounty the Stripe fee and is the
+                    pattern used to test cards. Shown only when there is some;
+                    the server returns 0 for suspended and banned accounts. */}
+                {balanceDisplay.source === 'ledger' && split.refundableToCard > 0 && (
                   <TouchableOpacity
                     style={s.refundLink}
                     onPress={() => {
                       triggerHaptic('light');
-                      setRefundMessage(null);
-                      setRefundStep('confirm');
+                      router.push({ pathname: '/support/contact', params: { entry: 'wallet' } } as never);
                     }}
                     accessibilityRole="button"
-                    accessibilityHint={`Sends ${formatCurrency(split.refundableToCard)} back to the card you paid with`}
-                    testID="wallet-refund-to-card"
+                    accessibilityHint="Opens Bounty support, where you can ask to get money you added and never spent back on your card"
+                    testID="wallet-refund-via-support"
                   >
                     <Text style={s.refundLinkText}>{WALLET_COPY.refundAction}</Text>
                   </TouchableOpacity>
-                )}
-                {refundStep !== 'idle' && (
-                  <View style={s.refundConfirm} testID="wallet-refund-confirm">
-                    <Text style={s.refundConfirmText}>
-                      Send {formatCurrency(split.refundableToCard)} back to the card you paid with?
-                    </Text>
-                    <View style={s.refundConfirmRow}>
-                      <TouchableOpacity
-                        style={[s.refundConfirmButton, s.refundConfirmSecondary]}
-                        onPress={() => setRefundStep('idle')}
-                        disabled={refundStep === 'working'}
-                        accessibilityRole="button"
-                      >
-                        <Text style={s.refundConfirmSecondaryText}>Not now</Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        style={s.refundConfirmButton}
-                        disabled={refundStep === 'working'}
-                        accessibilityRole="button"
-                        accessibilityState={{ busy: refundStep === 'working' }}
-                        onPress={async () => {
-                          setRefundStep('working');
-                          try {
-                            const result = await refundUnspentToCard();
-                            setRefundMessage(describeRefundToCard(result));
-                          } catch (err) {
-                            setRefundMessage(
-                              err instanceof RefundToCardError
-                                ? err.message
-                                : 'Could not return the money to your card. Please try again.'
-                            );
-                          } finally {
-                            setRefundStep('idle');
-                            if (accessToken) {
-                              refreshFromApi(accessToken, { force: true }).catch(() => {});
-                            }
-                          }
-                        }}
-                      >
-                        <Text style={s.actionButtonText}>
-                          {refundStep === 'working' ? 'Sending…' : 'Yes, send it back'}
-                        </Text>
-                      </TouchableOpacity>
-                    </View>
-                  </View>
-                )}
-                {!!refundMessage && refundStep === 'idle' && (
-                  <Text style={s.refundResult} accessibilityLiveRegion="polite">
-                    {refundMessage}
-                  </Text>
                 )}
               </View>
             </View>
@@ -774,42 +716,6 @@ function makeStyles(t: AppTheme) { return StyleSheet.create({
     color: t.primaryLight,
     fontSize: TYPOGRAPHY.SIZE_SMALL,
     fontWeight: '700',
-  },
-  refundConfirm: {
-    marginTop: SPACING.ELEMENT_GAP,
-    gap: SPACING.COMPACT_GAP,
-  },
-  refundConfirmText: {
-    color: t.text,
-    fontSize: TYPOGRAPHY.SIZE_SMALL,
-    textAlign: 'center',
-  },
-  refundConfirmRow: {
-    flexDirection: 'row',
-    gap: SPACING.COMPACT_GAP,
-  },
-  refundConfirmButton: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: t.primary,
-    borderRadius: 12,
-    minHeight: SIZING.BUTTON_HEIGHT_DEFAULT,
-  },
-  refundConfirmSecondary: {
-    backgroundColor: 'transparent',
-    borderWidth: 1,
-    borderColor: t.border ?? t.textSecondary,
-  },
-  refundConfirmSecondaryText: {
-    color: t.text,
-    fontWeight: '600',
-  },
-  refundResult: {
-    color: t.textSecondary,
-    fontSize: TYPOGRAPHY.SIZE_SMALL,
-    textAlign: 'center',
-    marginTop: SPACING.COMPACT_GAP,
   },
   balanceErrorRow: {
     flexDirection: 'row',
