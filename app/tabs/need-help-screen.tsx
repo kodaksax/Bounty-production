@@ -7,7 +7,6 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { View } from "react-native"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 import type { ComposerEntryKind } from "../../lib/analytics/composer-entry"
-import type { TabChangeSource } from "../../lib/analytics/screen-tracking"
 import { getBottomNavBaseClearance } from "../../lib/constants/navigation"
 import { useAppThemeContext } from "../../lib/themes/AppThemeContext"
 
@@ -40,8 +39,6 @@ interface NeedHelpScreenProps {
    * sheet, onboarding or a link; this screen cannot tell.
    */
   entryKind: ComposerEntryKind
-  /** What made the shell's last tab change; see CreateBountyFlow. */
-  getTabChangeSource?: () => TabChangeSource | null
 }
 
 /**
@@ -53,7 +50,7 @@ interface NeedHelpScreenProps {
  * flow owns the full screen so its progress bar sits at the top, matching the
  * design; there is deliberately no branding/wallet header here.
  */
-export function NeedHelpScreen({ activeScreen, setActiveScreen, onBountyPosted, onShowInMyJobs, setShowBottomNav, isActive = true, entryPoint = "need_help_tab", entryKind, getTabChangeSource }: NeedHelpScreenProps) {
+export function NeedHelpScreen({ activeScreen, setActiveScreen, onBountyPosted, onShowInMyJobs, setShowBottomNav, isActive = true, entryPoint = "need_help_tab", entryKind }: NeedHelpScreenProps) {
   const insets = useSafeAreaInsets()
   const router = useRouter()
   const { theme } = useAppThemeContext()
@@ -112,7 +109,6 @@ export function NeedHelpScreen({ activeScreen, setActiveScreen, onBountyPosted, 
         key={flowKey}
         entryPoint={entryPoint}
         entryKind={entryKind}
-        getTabChangeSource={getTabChangeSource}
         // Every flow instance here only becomes active when the poster
         // navigates to the Post tab (tab bar, swipe or an in-app CTA), and
         // CreateBountyFlow fires nothing while inactive — so whenever this

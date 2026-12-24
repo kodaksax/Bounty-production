@@ -291,12 +291,9 @@ function BountyAppInner() {
   pageWidthRef.current = pageWidth
   const lastOffsetXRef = useRef(0)
   const draggingRef = useRef(false)
-  // Set when a finger starts dragging the pager and held through the
-  // momentum that follows, so only a settle a real swipe started can commit
-  // a tab. The pager can also move with no drag: on iOS, focusing a field in
-  // the composer can scroll it, and that animated scroll ends with the same
-  // momentum-end event a swipe does. Without this, tapping the Post tab's
-  // title field could land the poster on Home 0.3 s later.
+  // Held from drag start through the momentum after it: only a settle a
+  // finger started may commit a tab. On iOS, focusing a field in the composer
+  // can also scroll the pager, and that ends with the same momentum-end event.
   const userDragRef = useRef(false)
   // A tap to a tab that isn't mounted yet: committed first (so the target
   // mounts), then the pager jumps there once React has rendered it.
@@ -399,7 +396,7 @@ function BountyAppInner() {
     settlePager(e.nativeEvent.contentOffset.x)
   }, [settlePager])
 
-  // Every programmatic tab change (tab bar taps, a child's onBack, a
+  // Every tab change other than a swipe (tab bar taps, a child's onBack, a
   // navigation intent) goes through here. Like a native tab bar, a tap
   // switches at once — the content is there on the next frame and only the
   // tab bar's capsule slides. Swiping between tabs is the pager's own
@@ -476,8 +473,8 @@ function BountyAppInner() {
     [pagerScrollX, onPagerScroll]
   )
   const tabPager = useMemo<TabPager>(
-    () => ({ gesture: pagerGesture, scrollX: pagerScrollX, pageWidth, order: swipeOrder }),
-    [pagerGesture, pagerScrollX, pageWidth, swipeOrder]
+    () => ({ gesture: pagerGesture, scrollX: pagerScrollX, pageWidth, order: swipeOrder, getTabChangeSource }),
+    [pagerGesture, pagerScrollX, pageWidth, swipeOrder, getTabChangeSource]
   )
 
   // Track total unread message count for the bottom nav badge
@@ -704,10 +701,9 @@ function BountyAppInner() {
         isActive={postIsActive}
         entryPoint={composerEntryPoint}
         entryKind={composerEntryKind}
-        getTabChangeSource={getTabChangeSource}
       />
     ),
-    [setActiveScreen, refreshFeed, showInMyJobs, postIsActive, composerEntryPoint, composerEntryKind, getTabChangeSource]
+    [setActiveScreen, refreshFeed, showInMyJobs, postIsActive, composerEntryPoint, composerEntryKind]
   )
   const pageFor = (key: string): React.ReactNode => {
     switch (key) {

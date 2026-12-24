@@ -36,7 +36,6 @@ import { useAcquisitionQuestion } from 'hooks/useAcquisitionQuestion';
 import { useEmailVerification } from 'hooks/use-email-verification';
 import { useBackHandler } from 'hooks/useBackHandler';
 import type { ComposerEntryKind } from 'lib/analytics/composer-entry';
-import type { TabChangeSource } from 'lib/analytics/screen-tracking';
 import { markPosterActivated } from 'lib/analytics/lifecycle';
 import { authProfileService } from 'lib/services/auth-profile-service';
 import { notifyBountyPublished } from 'lib/moments/publishSignal';
@@ -113,12 +112,6 @@ interface CreateBountyFlowProps {
    * preloaded flow the poster never opens leaves no trace. Defaults to true.
    */
   isActive?: boolean;
-  /**
-   * What made the host's last tab change (a tab bar tap, a swipe, or the app
-   * itself). Read when the flow is left via a tab change, for
-   * `tab_change_source` on post_step_abandoned / post_abandoned.
-   */
-  getTabChangeSource?: () => TabChangeSource | null;
 }
 
 /**
@@ -176,7 +169,6 @@ export function CreateBountyFlow({
   deliberateTap = false,
   topInset = 0,
   isActive = true,
-  getTabChangeSource,
 }: CreateBountyFlowProps) {
   const [currentStep, setCurrentStep] = useState(1);
   // 1 = advancing, -1 = going back. Read by each step's layout to pick the side
@@ -286,7 +278,11 @@ export function CreateBountyFlow({
   // In the tab shell's pager, step 1's status-bar tint slides with this
   // page, so it may be up while the flow is preloaded beside the current
   // tab (it is off-screen then). Anywhere else it must wait for isActive.
-  const inTabPager = useTabPager() !== null;
+  const tabPager = useTabPager();
+  const inTabPager = tabPager !== null;
+  // Read by the unmount effect for post_step_abandoned's tab_change_source.
+  const getTabChangeSourceRef = useRef(tabPager?.getTabChangeSource);
+  getTabChangeSourceRef.current = tabPager?.getTabChangeSource;
 
   // Posting-funnel bookkeeping. These stay local to this orchestrator;
   // `publishedRef` (below) comes from useBountyPublish so post_abandoned
@@ -374,8 +370,6 @@ export function CreateBountyFlow({
   // the host screen switching bottom-nav tabs while this flow is still
   // mounted) — that residual case reads as 'tab'.
   const exitMethodRef = useRef<'back' | 'close' | 'tab' | 'background' | null>(null);
-  const getTabChangeSourceRef = useRef(getTabChangeSource);
-  getTabChangeSourceRef.current = getTabChangeSource;
   // Tracks whether the app itself is foregrounded, independent of in-app
   // navigation, so an abandon that happens while backgrounded is attributed
   // to 'background' rather than whatever in-app exit path happens to run
@@ -1047,8 +1041,7 @@ export function CreateBountyFlow({
       // handleCancel at all).
       const exitMethod: 'back' | 'close' | 'tab' | 'background' =
         appStateRef.current !== 'active' ? 'background' : (exitMethodRef.current ?? 'tab');
-      // 'none' unless the exit was a tab change; 'unknown' when the host
-      // doesn't say (a call site outside the tab shell).
+      // 'none' unless the exit was a tab change; 'unknown' outside the tab shell.
       const tabChangeSource =
         exitMethod === 'tab' ? (getTabChangeSourceRef.current?.() ?? 'unknown') : 'none';
       const { seconds, capped } = capSeconds(stepTimerRef.current.elapsedSeconds());

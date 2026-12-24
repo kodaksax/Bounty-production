@@ -241,6 +241,8 @@ import { authProfileService } from 'lib/services/auth-profile-service';
 import { bountyService } from 'app/services/bountyService';
 import { useBackHandler } from 'hooks/useBackHandler';
 import { useFormSubmission } from 'hooks/useFormSubmission';
+import { TabPagerContext, type TabPager } from 'components/ui/tab-pager';
+import type { TabChangeSource } from 'lib/analytics/screen-tracking';
 
 // require, not `import * as` — under esModuleInterop the latter yields a COPY
 // of the mocked module's exports, so mutating it wouldn't be visible to the
@@ -286,6 +288,10 @@ function restorePerformanceNow() {
 }
 
 const trackEvent = analyticsService.trackEvent as jest.Mock;
+
+// Just enough of the tab shell's pager for the flow to read the tab change source.
+const fakeTabPager = (source: TabChangeSource) =>
+  ({ getTabChangeSource: () => source }) as unknown as TabPager;
 
 function eventsNamed(name: string) {
   return trackEvent.mock.calls.filter(call => call[0] === name).map(call => call[1] ?? {});
@@ -932,7 +938,9 @@ describe('CreateBountyFlow — bounty_started means composer intent, not navigat
 
     it('carries what changed the tab as tab_change_source on a tab exit', () => {
       const { unmount } = render(
-        <CreateBountyFlow deliberateTap getTabChangeSource={() => 'programmatic'} />
+        <TabPagerContext.Provider value={fakeTabPager('programmatic')}>
+          <CreateBountyFlow deliberateTap />
+        </TabPagerContext.Provider>
       );
       fireEvent(screen.getByLabelText('stub-title-input'), 'focus');
       unmount();
@@ -952,7 +960,11 @@ describe('CreateBountyFlow — bounty_started means composer intent, not navigat
       first.unmount();
       expect(lastEventNamed('post_step_abandoned')).toMatchObject({ tab_change_source: 'unknown' });
 
-      const second = render(<CreateBountyFlow getTabChangeSource={() => 'tap'} />);
+      const second = render(
+        <TabPagerContext.Provider value={fakeTabPager('tap')}>
+          <CreateBountyFlow />
+        </TabPagerContext.Provider>
+      );
       setAppState('background');
       second.unmount();
       expect(lastEventNamed('post_step_abandoned')).toMatchObject({
