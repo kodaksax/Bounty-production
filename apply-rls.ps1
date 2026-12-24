@@ -4,7 +4,11 @@
 # Database connection details from your .env
 $SUPABASE_HOST = "db.xwlwqzzphmmhghiqvkeu.supabase.co"
 $DB_USER = "postgres"
-$DB_PASSWORD = "slFAaRGFlbONQW5K"
+$DB_PASSWORD = $env:PGPASSWORD
+if (-not $DB_PASSWORD) {
+    Write-Host "Set the PGPASSWORD environment variable to the database password first." -ForegroundColor Red
+    exit 1
+}
 $DB_NAME = "postgres"
 $DB_PORT = 5432
 
