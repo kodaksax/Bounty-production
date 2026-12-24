@@ -3,7 +3,8 @@
 
 SUPABASE_URL="https://xwlwqzzphmmhghiqvkeu.supabase.co"
 PROJECT_ID="xwlwqzzphmmhghiqvkeu"
-DB_PASSWORD="slFAaRGFlbONQW5K"
+: "${PGPASSWORD:?Set PGPASSWORD to the database password first}"
+export PGPASSWORD
 
 # SQL to execute
 SQL='
