@@ -11,8 +11,9 @@ import * as React from 'react';
 
 jest.mock('@expo/vector-icons/MaterialIcons', () => () => null);
 jest.mock('@expo/vector-icons', () => ({ MaterialIcons: () => null }));
+const mockRouterPush = jest.fn();
 jest.mock('expo-router', () => ({
-  useRouter: () => ({ push: jest.fn(), back: jest.fn(), replace: jest.fn() }),
+  useRouter: () => ({ push: mockRouterPush, back: jest.fn(), replace: jest.fn() }),
   useFocusEffect: () => {},
 }));
 jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
@@ -117,6 +118,7 @@ beforeEach(() => {
   mockSplit = { withdrawableBalance: 10, cashOutAvailable: 10, refundableToCard: 13.75 };
   mockServerCashOut = 10;
   mockRefundUnspentToCard.mockReset();
+  mockRouterPush.mockClear();
   mockRefresh.mockClear();
 });
 
@@ -128,30 +130,20 @@ describe('Wallet screen', () => {
     expect(allText(screen)).toContain('Available to cash out: $10.00');
   });
 
-  it('offers to return unspent added money only when there is some', () => {
+  it('points to support for unspent added money only when there is some', () => {
     expect(render(<WalletScreen />).queryByText(WALLET_COPY.refundAction)).toBeTruthy();
     mockSplit = { withdrawableBalance: 23.75, cashOutAvailable: 23.75, refundableToCard: 0 };
     expect(render(<WalletScreen />).queryByText(WALLET_COPY.refundAction)).toBeNull();
   });
 
-  it('confirms, sends, and reports the result in plain words', async () => {
-    mockRefundUnspentToCard.mockResolvedValue({
-      refundedAmount: 13.75, pendingAmount: 0, failedAmount: 0, supportAmount: 0, newBalance: 10, withdrawableBalance: 10,
-    });
+  // Dec 24 owner decision: no one-tap return to card. The link opens support
+  // and never calls the refund endpoint itself.
+  it('opens support with the wallet entry and sends no refund', () => {
     const screen = render(<WalletScreen />);
-    fireEvent.press(screen.getByText(WALLET_COPY.refundAction));
-    expect(screen.getByText('Send $13.75 back to the card you paid with?')).toBeTruthy();
-    fireEvent.press(screen.getByText('Yes, send it back'));
-    await waitFor(() => expect(mockRefundUnspentToCard).toHaveBeenCalledWith());
-    await waitFor(() => expect(allText(screen)).toContain('$13.75 is on its way back to your card'));
-    expect(mockRefresh).toHaveBeenCalledWith('tok', { force: true });
-  });
-
-  it('"Not now" sends nothing', () => {
-    const screen = render(<WalletScreen />);
-    fireEvent.press(screen.getByText(WALLET_COPY.refundAction));
-    fireEvent.press(screen.getByText('Not now'));
+    fireEvent.press(screen.getByTestId('wallet-refund-via-support'));
+    expect(mockRouterPush).toHaveBeenCalledWith({ pathname: '/support/contact', params: { entry: 'wallet' } });
     expect(mockRefundUnspentToCard).not.toHaveBeenCalled();
+    expect(screen.queryByText('Yes, send it back')).toBeNull();
   });
 
   // #1211: a filled Withdraw next to "Available to cash out: $0.00" read as

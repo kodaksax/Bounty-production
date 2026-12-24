@@ -45,9 +45,11 @@ import { PLATFORM_FEE_REFUSAL_MESSAGE, readPlatformFeeSetting, splitPlatformFeeD
 import {
     CARD_REFUND_WINDOW_DAYS,
     WALLET_CARD_REFUND_PURPOSE,
+    SELF_REFUND_OFF_MESSAGE,
     cashOutAvailable,
     isDefinitiveRefundFailure,
     refundableToCard,
+    selfServeCardRefundEnabled,
 } from '../_shared/wallet-balances.ts';
 import { openSupportCase } from '../_shared/support-cases.ts';
 
@@ -675,6 +677,11 @@ Deno.serve(async (req: Request) => {
       // Deposits older than CARD_REFUND_WINDOW_DAYS are not refunded here; the
       // response reports that amount and a support case is opened for it.
       if (req.method === 'POST' && subPath === '/refund-to-card') {
+        // Self-serve refunds are off by default (see selfServeCardRefundEnabled).
+        // Nothing is reserved, debited or sent to Stripe on this path.
+        if (!selfServeCardRefundEnabled(Deno.env.get('WALLET_SELF_REFUND_ENABLED'))) {
+          return jsonResponse(errorPayload(SELF_REFUND_OFF_MESSAGE, 'card_refund_via_support'), 403);
+        }
         let body: { amount?: unknown } = {};
         try {
           body = await req.json();

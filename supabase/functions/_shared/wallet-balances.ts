@@ -19,6 +19,22 @@ export const WALLET_CARD_REFUND_PURPOSE = 'wallet_refund_to_card'
  */
 export const CARD_REFUND_WINDOW_DAYS = 180
 
+/**
+ * Whether POST /wallet/refund-to-card serves the signed-in person themselves.
+ * Off unless WALLET_SELF_REFUND_ENABLED is exactly "true" (Dec 24 owner
+ * decision: no one-tap return to card; support handles refunds of money that
+ * was never spent). Older app builds still show the button, so the endpoint
+ * itself refuses; flipping the secret back to "true" restores self-serve
+ * refunds without a code change.
+ */
+export function selfServeCardRefundEnabled(flag: string | null | undefined): boolean {
+  return typeof flag === 'string' && flag.trim().toLowerCase() === 'true'
+}
+
+/** What an older app build shows when it taps the removed button. */
+export const SELF_REFUND_OFF_MESSAGE =
+  'To get money you added and never spent back on your card, contact Bounty support from the Help screen and a person will take care of it.'
+
 export interface WalletProfileLike {
   balance?: number | string | null
   withdrawable_balance?: number | string | null

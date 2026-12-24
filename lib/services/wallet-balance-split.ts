@@ -51,8 +51,8 @@ export const WALLET_COPY = {
   cashOutLabel: 'Available to cash out',
   walletBalanceLabel: 'Wallet balance',
   topUpNote:
-    'Money you add is for posting bounties. You can get unspent money back to your card anytime; only money you earn can be cashed out.',
-  refundAction: 'Return unspent money to my card',
+    'Money you add is for posting bounties. Only money you earn can be cashed out. If you need money you added and never spent back on your card, contact support.',
+  refundAction: 'Need unspent money back? Contact support',
 } as const;
 
 const usd = (n: number) => `$${n.toFixed(2)}`;
@@ -65,7 +65,7 @@ export function cashOutExplanation(walletBalance: number, cashOut: number): stri
   const balance = money(walletBalance);
   const available = money(cashOut);
   if (available >= balance) return null;
-  return `${usd(balance - available)} of your wallet can't be cashed out: only money you earn from completed bounties can. You can spend it on bounties or return money you added to your card.`;
+  return `${usd(balance - available)} of your wallet can't be cashed out: only money you earn from completed bounties can. You can spend it on bounties, or contact support to get money you added and never spent back on your card.`;
 }
 
 // ─── Analytics ───────────────────────────────────────────────────────────────
