@@ -776,9 +776,9 @@ export function SignUpForm() {
             accessibilityState={{ disabled: emailCodeSending, busy: emailCodeSending }}
           >
             {emailCodeSending ? (
-              <ActivityIndicator color={theme.background} />
+              <ActivityIndicator color={theme.onPrimary} />
             ) : (
-              <Text style={{ color: theme.background, fontSize: 18, fontWeight: '700' }}>
+              <Text style={{ color: theme.onPrimary, fontSize: 18, fontWeight: '700' }}>
                 Email me a code
               </Text>
             )}
@@ -831,7 +831,7 @@ export function SignUpForm() {
             accessibilityRole="button"
             accessibilityLabel="Go to sign in"
           >
-            <Text style={{ color: theme.background, fontSize: 18, fontWeight: '700' }}>Sign In</Text>
+            <Text style={{ color: theme.onPrimary, fontSize: 18, fontWeight: '700' }}>Sign In</Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -1177,7 +1177,7 @@ export function SignUpForm() {
             accessibilityLabel="Create account"
             accessibilityState={{ disabled: isLoading, busy: isLoading }}
           >
-            {isLoading && <ActivityIndicator color={theme.background} style={styles.buttonIcon} />}
+            {isLoading && <ActivityIndicator color={theme.onPrimary} style={styles.buttonIcon} />}
             <Text style={styles.submitButtonText}>Create Account</Text>
           </TouchableOpacity>
 
@@ -1524,7 +1524,7 @@ function makeLayout(
         elevation: 8,
       },
       submitButtonText: {
-        color: theme.background,
+        color: theme.onPrimary,
         fontSize: t(17),
         fontWeight: '700',
       },

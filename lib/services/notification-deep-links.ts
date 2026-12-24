@@ -165,6 +165,11 @@ export function resolveNotificationDeepLink(ctx: NotificationDeepLinkContext): D
       if (ctx.type === 'application_pending_reminder' && bountyId) {
         return { kind: 'route', path: `/postings/${bountyId}` };
       }
+      // "The time you set for <job> has passed. Change the time or take it
+      // down." (#1237): the poster's own job page, where both actions are.
+      if (ctx.type === 'bounty_expiry' && bountyId) {
+        return { kind: 'route', path: `/postings/${bountyId}` };
+      }
       // Poster-facing "you never rated your hunter" nudge: the poster's own
       // bounty screen with ?openReview=true, which opens PosterReviewModal on
       // its rating step (unless this hunter was already rated for this job).

@@ -187,7 +187,7 @@ export default function OnboardingIndex() {
         </Text>
         <TouchableOpacity accessibilityRole="button" style={styles.retryButton} onPress={handleManualRetry} disabled={retrying}>
           {retrying ? (
-            <ActivityIndicator size="small" color={theme.background} />
+            <ActivityIndicator size="small" color={theme.onPrimary} />
           ) : (
             <Text style={styles.retryButtonText}>Try again</Text>
           )}
@@ -232,10 +232,7 @@ function makeStyles(theme: AppTheme) {
       alignSelf: 'center',
     },
     retryButtonText: {
-      // theme.background, not a fixed dark green: it's the on-primary colour
-      // and inverts with the theme, dark-on-green in dark mode and
-      // light-on-green in light mode. Matches role-select's continue button.
-      color: theme.background,
+      color: theme.onPrimary,
       fontSize: 16,
       fontWeight: 'bold',
     },

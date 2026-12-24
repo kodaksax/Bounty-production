@@ -37,7 +37,7 @@ import { useBountyDraftInProgress } from '../hooks/useBountyDraft'
 import { useAdmin } from '../../lib/admin-context'
 import { ROUTES } from '../../lib/routes'
 import { screenNameForBountyAppTab } from '../../lib/analytics/screen-name'
-import { clearShellTab, trackShellTabView } from '../../lib/analytics/screen-tracking'
+import { clearShellTab, trackShellTabView, type TabChangeSource } from '../../lib/analytics/screen-tracking'
 import { ReplayMask } from '../../components/replay-mask'
 import { API_TIMEOUTS } from '../../lib/config/network'
 import { authProfileService } from '../../lib/services/auth-profile-service'
@@ -232,15 +232,16 @@ function BountyAppInner() {
   // 'notification' when opened from a notification deep link, 'push'
   // otherwise; later same-session tab switches are always 'tab').
   const isFirstActiveScreenReport = useRef(true)
-  // Set when the pager (a swipe) commits the tab, cleared once reported, so
-  // the report below says 'swipe' rather than 'tab' for it.
-  const committedBySwipeRef = useRef(false)
+  // What made the last tab change (set by commitScreen). The report below
+  // says 'swipe' for a swipe and 'tab' for anything else; the composer
+  // carries the full value on post_step_abandoned as tab_change_source.
+  const tabChangeSourceRef = useRef<TabChangeSource | null>(null)
+  const getTabChangeSource = useCallback(() => tabChangeSourceRef.current, [])
   useEffect(() => {
     const navSource = isFirstActiveScreenReport.current
       ? (source === 'notification' ? 'notification' : 'push')
-      : committedBySwipeRef.current ? 'swipe' : 'tab'
+      : tabChangeSourceRef.current === 'swipe' ? 'swipe' : 'tab'
     isFirstActiveScreenReport.current = false
-    committedBySwipeRef.current = false
     trackShellTabView(screenNameForBountyAppTab(activeScreen), { source: navSource })
     // Only the tab identity should retrigger this — `source` is read once,
     // on the very first report.
@@ -290,6 +291,10 @@ function BountyAppInner() {
   pageWidthRef.current = pageWidth
   const lastOffsetXRef = useRef(0)
   const draggingRef = useRef(false)
+  // Held from drag start through the momentum after it: only a settle a
+  // finger started may commit a tab. On iOS, focusing a field in the composer
+  // can also scroll the pager, and that ends with the same momentum-end event.
+  const userDragRef = useRef(false)
   // A tap to a tab that isn't mounted yet: committed first (so the target
   // mounts), then the pager jumps there once React has rendered it.
   const [pendingJump, setPendingJump] = useState<string | null>(null)
@@ -321,10 +326,11 @@ function BountyAppInner() {
     setBarScreen(key)
   }, [])
 
-  const commitScreen = useCallback((key: string) => {
+  const commitScreen = useCallback((key: string, changeSource: TabChangeSource) => {
     setBar(key)
     if (activeRef.current === key) return
     activeRef.current = key
+    tabChangeSourceRef.current = changeSource
     setActiveScreenState(key)
   }, [setBar])
 
@@ -332,15 +338,35 @@ function BountyAppInner() {
   const commitIndex = useCallback((idx: number) => {
     const key = swipeOrderRef.current[idx]
     if (!key) return
-    if (activeRef.current !== key) committedBySwipeRef.current = true
-    commitScreen(key)
+    commitScreen(key, 'swipe')
   }, [commitScreen])
 
   const scrollToIndex = useCallback((idx: number, animated: boolean) => {
     const x = idx * pageWidthRef.current
     lastOffsetXRef.current = x
+    // A jump supersedes any swipe still settling.
+    userDragRef.current = false
     pagerRef.current?.scrollTo?.({ x, y: 0, animated })
   }, [])
+
+  // The pager came to rest at `x`. After a swipe that commits the page it
+  // rests on; after any other move it goes back to the current tab.
+  const settlePager = useCallback((x: number) => {
+    const width = pageWidthRef.current
+    if (width <= 0) return
+    const idx = Math.round(x / width)
+    if (userDragRef.current) {
+      // A finger back on the pager means this settle belongs to the swipe
+      // before it; the new swipe still has to commit when it lands.
+      if (!draggingRef.current) userDragRef.current = false
+      commitIndex(idx)
+      return
+    }
+    const activeIdx = swipeOrderRef.current.indexOf(activeRef.current)
+    if (activeIdx === -1) return
+    setBar(activeRef.current)
+    if (idx !== activeIdx) scrollToIndex(activeIdx, false)
+  }, [commitIndex, setBar, scrollToIndex])
 
   const onPagerScroll = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
     const x = e.nativeEvent.contentOffset.x
@@ -353,6 +379,7 @@ function BountyAppInner() {
 
   const onPagerScrollBeginDrag = useCallback(() => {
     draggingRef.current = true
+    userDragRef.current = true
     Keyboard.dismiss()
   }, [])
 
@@ -364,21 +391,19 @@ function BountyAppInner() {
     const width = pageWidthRef.current
     if (width <= 0) return
     const idx = Math.round(x / width)
-    if (Math.abs(x - idx * width) < 1) commitIndex(idx)
-  }, [commitIndex])
+    if (Math.abs(x - idx * width) < 1) settlePager(x)
+  }, [settlePager])
 
   const onPagerSettled = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const width = pageWidthRef.current
-    if (width <= 0) return
-    commitIndex(Math.round(e.nativeEvent.contentOffset.x / width))
-  }, [commitIndex])
+    settlePager(e.nativeEvent.contentOffset.x)
+  }, [settlePager])
 
-  // Every programmatic tab change (tab bar taps, a child's onBack, a
+  // Every tab change other than a swipe (tab bar taps, a child's onBack, a
   // navigation intent) goes through here. Like a native tab bar, a tap
   // switches at once — the content is there on the next frame and only the
   // tab bar's capsule slides. Swiping between tabs is the pager's own
   // gesture and is unaffected.
-  const setActiveScreen = useCallback((next: string) => {
+  const switchTab = useCallback((next: string, changeSource: TabChangeSource) => {
     const prev = activeRef.current
     if (next === prev) return
     Keyboard.dismiss()
@@ -387,14 +412,16 @@ function BountyAppInner() {
     // mounted in the same render as the commit and jumped to once it has
     // rendered, so the pager never lands on an empty page.
     if (toIdx !== -1 && mountedTabsRef.current.has(next)) {
-      commitScreen(next)
+      commitScreen(next, changeSource)
       scrollToIndex(toIdx, false)
       return
     }
     mountAround(next)
-    commitScreen(next)
+    commitScreen(next, changeSource)
     if (toIdx !== -1) setPendingJump(next)
   }, [scrollToIndex, commitScreen, mountAround])
+  // Everything but a tab bar tap: a child's onBack, a CTA, a link, Android back.
+  const setActiveScreen = useCallback((next: string) => switchTab(next, 'programmatic'), [switchTab])
 
   // Jump once the target tab has rendered (it may have just mounted), so the
   // pager never lands on an empty page.
@@ -448,8 +475,8 @@ function BountyAppInner() {
     [pagerScrollX, onPagerScroll]
   )
   const tabPager = useMemo<TabPager>(
-    () => ({ gesture: pagerGesture, scrollX: pagerScrollX, pageWidth, order: swipeOrder }),
-    [pagerGesture, pagerScrollX, pageWidth, swipeOrder]
+    () => ({ gesture: pagerGesture, scrollX: pagerScrollX, pageWidth, order: swipeOrder, getTabChangeSource }),
+    [pagerGesture, pagerScrollX, pageWidth, swipeOrder, getTabChangeSource]
   )
 
   // Track total unread message count for the bottom nav badge
@@ -550,8 +577,8 @@ function BountyAppInner() {
       if (showAdminTab) router.push(ROUTES.ADMIN.TODAY)
       return
     }
-    setActiveScreen(next)
-  }, [showAdminTab, router, setActiveScreen])
+    switchTab(next, 'tap')
+  }, [showAdminTab, router, switchTab])
 
   // Android hardware back returns to the feed from the other tabs, instead
   // of closing the app. See useTabBackToFeed for why it is focus-scoped.
@@ -645,7 +672,7 @@ function BountyAppInner() {
     setComposerEntryPoint(entryPoint)
     setComposerEntryKind('cta')
     mountAround('postings')
-    commitScreen('postings')
+    commitScreen('postings', 'programmatic')
     setPendingJump('postings')
   }, [mountAround, commitScreen])
   useFocusEffect(

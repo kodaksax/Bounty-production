@@ -8,6 +8,14 @@ type Channel = 'push' | 'in_app' | 'email'
 type State = 'accepted' | 'suppressed' | 'failed' | 'unknown'
 type Admin = { from: (table: string) => any; rpc: (name: string, args: any) => any }
 
+/**
+ * One nearby-job email per hunter per hour. Every email of the app, sign-in
+ * codes and payout notices included, shares one daily Resend quota, and three
+ * jobs posted within seven minutes sent the same people three emails each
+ * (2026-12-23). In-app and push still announce every job.
+ */
+export const NEARBY_EMAIL_COOLDOWN_MS = 60 * 60 * 1000
+
 function isDefiniteTransactionRollback(error: unknown): boolean {
   return error !== null && typeof error === 'object'
     && ['40001', '40P01'].includes(String((error as { code?: unknown }).code))
@@ -26,6 +34,7 @@ export async function processTargetingOutbox(options: {
   fetcher: typeof fetch
   newClaimId: () => string
   attemptId?: string
+  now?: () => number
   isValidToken: (token: unknown) => boolean
   isQuiet: (start: number | null, end: number | null, timezone: string | null) => boolean
   invalidTokens: (tokens: string[], response: unknown) => string[]
@@ -98,11 +107,17 @@ export async function processTargetingOutbox(options: {
     .select('user_id, channel, enabled').in('user_id', recipients).eq('category', 'marketplace')
   const { data: requests, error: requestError } = await admin.from('bounty_requests')
     .select('hunter_id').eq('bounty_id', bountyId).in('hunter_id', recipients)
+  // 'unknown' counts: most of those emails did arrive, only the answer was lost.
+  const { data: recentEmails, error: recentEmailError } = await admin.from('bounty_targeting_deliveries')
+    .select('hunter_id').eq('channel', 'email').in('state', ['processing', 'accepted', 'unknown'])
+    .gte('attempted_at', new Date((options.now ?? Date.now)() - NEARBY_EMAIL_COOLDOWN_MS).toISOString())
+    .in('hunter_id', recipients)
   // Recruitment must not fail open on a failed privacy/preference lookup.
-  if (profileError || preferenceError || requestError) throw new Error('Targeting eligibility lookup failed')
+  if (profileError || preferenceError || requestError || recentEmailError) throw new Error('Targeting eligibility lookup failed')
   const profileMap = new Map<string, any>((profiles ?? []).map((p: any) => [p.id, p]))
   const applicantIds = new Set((requests ?? []).map((r: any) => r.hunter_id))
   const prefMap = new Map<string, boolean>((preferences ?? []).map((p: any) => [`${p.user_id}:${p.channel}`, p.enabled]))
+  const recentlyEmailed = new Set<string>((recentEmails ?? []).map((d: any) => d.hunter_id))
   let acceptedPushRecipients = 0
   const attemptId = options.attemptId ?? options.newClaimId()
 
@@ -140,6 +155,7 @@ export async function processTargetingOutbox(options: {
         const channels = (['in_app', 'push', 'email'] as Channel[]).filter(c =>
           prefMap.get(`${hunterId}:${c}`) !== false
           && !(c === 'in_app' && row.data.skipInApp === true)
+          && !(c === 'email' && recentlyEmailed.has(hunterId))
           && (c === 'in_app' || !options.isQuiet(
             profile.quiet_hours_start, profile.quiet_hours_end, profile.notification_timezone)))
         if (channels.length > 0) options.emitEvent?.({
@@ -229,6 +245,8 @@ export async function processTargetingOutbox(options: {
               reason = 'Push provider response lost; not automatically resent'
             }
           }
+        } else if (recentlyEmailed.has(hunterId)) {
+          reason = 'Already emailed about a nearby job within the last hour'
         } else {
           try {
             const response = await fetcher(`${options.supabaseUrl}/functions/v1/send-notification-email`, {

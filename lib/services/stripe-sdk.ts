@@ -7,6 +7,7 @@
  * `connect-service`) can lazily initialize / access the SDK
  * without duplicating init logic.
  */
+import { Platform } from 'react-native';
 import { logger } from '../utils/error-logger';
 import { merchantId as APPLE_PAY_MERCHANT_ID } from '../config/apple-pay.json';
 
@@ -16,6 +17,7 @@ class StripeSdkManager {
   private stripeSDK: any = null;
   private applePayMerchantId: string = APPLE_PAY_MERCHANT_ID;
   private applePayInitError: string | null = null;
+  private initFailureReported = false;
 
   constructor() {
     // Read from Expo public env (must be prefixed EXPO_PUBLIC_ to reach client bundle)
@@ -30,10 +32,21 @@ class StripeSdkManager {
     }
   }
 
+  /**
+   * Runs once per process on success; concurrent callers share one attempt.
+   * An attempt that threw is not kept: the next payment call tries again, so
+   * one bad start doesn't switch card payments off until the app restarts
+   * (#1319). A missing key or module is not an error here and isn't retried.
+   */
   async initialize(): Promise<void> {
     if (this.initPromise) return this.initPromise;
-    this.initPromise = this._doInitialize();
-    return this.initPromise;
+    const attempt = this._doInitialize().finally(() => {
+      if (!this.stripeSDK && this.applePayInitError !== null && this.initPromise === attempt) {
+        this.initPromise = null;
+      }
+    });
+    this.initPromise = attempt;
+    return attempt;
   }
 
   private async _doInitialize(): Promise<void> {
@@ -72,18 +85,24 @@ class StripeSdkManager {
             urlScheme: DEEP_LINK_SCHEME,
           });
           this.stripeSDK = stripeModule;
+          this.applePayInitError = null;
         }
       } catch (sdkError) {
         this.applePayInitError = sdkError instanceof Error ? sdkError.message : String(sdkError);
-        // SDK initialization may fail in non-native environments (e.g., web, Node)
-        if (__DEV__) {
+        // SDK initialization may fail in non-native environments (e.g., web, Node).
+        // On a phone it means nobody can pay by card, so production reports it,
+        // once per launch.
+        const onDevice = Platform.OS === 'ios' || Platform.OS === 'android';
+        if (__DEV__ || (onDevice && !this.initFailureReported)) {
+          this.initFailureReported = true;
           logger.error(
             '[StripeSdk] Unable to initialize SDK (expected in non-native environments):',
-            { error: sdkError }
+            { error: sdkError, platform: Platform.OS }
           );
         }
       }
     } catch (error) {
+      this.applePayInitError = error instanceof Error ? error.message : String(error);
       logger.error('[StripeSdk] Failed to initialize:', { error });
       throw new Error('Failed to initialize payment service');
     }

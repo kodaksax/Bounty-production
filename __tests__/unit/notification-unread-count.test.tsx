@@ -10,7 +10,7 @@
  */
 import React from 'react';
 import { act, render, waitFor } from '@testing-library/react-native';
-import { Text } from 'react-native';
+import { AppState, Text } from 'react-native';
 
 let mockRows: { id: string; read: boolean; archived?: boolean }[] = [];
 const mockSync = jest.fn(() => Promise.resolve(0));
@@ -97,4 +97,45 @@ it('follows when a notice is cleared elsewhere, and puts the same number on the 
   await act(async () => mockLive?.());
   await waitFor(() => expect(bell.shown()).toBe('0'));
   expect(mockSync).toHaveBeenCalledTimes(1); // the app icon was set from the same read
+});
+
+describe('fallback poll', () => {
+  const { isNotificationsChannelConnected } = jest.requireMock('../../lib/services/notification-realtime');
+
+  async function pollOnce(connected: boolean) {
+    await mount();
+    (AppState as any).currentState = 'active';
+    isNotificationsChannelConnected.mockReturnValue(connected);
+    // The provider's only timer is the 30s poll; run its callback directly.
+    const timers = intervals.filter(([, ms]) => ms === 30000);
+    mockSync.mockClear();
+    await act(async () => timers[timers.length - 1][0]());
+    return mockSync.mock.calls.length;
+  }
+
+  let intervals: [() => void, number][] = [];
+  let spy: jest.SpyInstance;
+  beforeEach(() => {
+    intervals = [];
+    const real = global.setInterval;
+    spy = jest.spyOn(global, 'setInterval').mockImplementation(((fn: () => void, ms: number) => {
+      intervals.push([fn, ms]);
+      return real(fn, ms);
+    }) as any);
+  });
+  afterEach(() => {
+    spy.mockRestore();
+    isNotificationsChannelConnected.mockReturnValue(true);
+  });
+
+  it('asks the server only while realtime is down, as of the moment it is due', async () => {
+    expect(await pollOnce(true)).toBe(0);
+    expect(await pollOnce(false)).toBe(1);
+  });
+
+  it('keeps no faster timer running for the whole session', async () => {
+    mockLive = null;
+    await mount();
+    expect(intervals.filter(([, ms]) => ms === 2000)).toHaveLength(0);
+  });
 });

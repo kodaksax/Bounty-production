@@ -21,6 +21,8 @@ export const NOTIFICATION_TYPE_CATEGORY: Record<NotificationType, NotificationCa
   update: 'marketplace',
   bounty_nearby: 'marketplace',
   bounty_expiry: 'marketplace',
+  // "<poster> posted a job like last time" (#1317, invite_past_helper).
+  rehire_invite: 'marketplace',
   review_needed: 'marketplace',
   bounty_quality_nudge: 'marketplace',
   bounty_location_nudge: 'marketplace',

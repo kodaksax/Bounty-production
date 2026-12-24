@@ -42,6 +42,8 @@ function input(over: Partial<PosterStageInput> = {}): PosterStageInput {
 const HIRED = { status: 'in_progress', amount: 60, is_for_honor: false, accepted_by: 'h1', created_at: '2026-11-16T08:00:00Z', funding_mode: 'at_accept' };
 
 describe('stage A / B — before anyone offers', () => {
+  // #1135: straight from posting, the celebration and the confirmation have
+  // already said it's live; the page says what happens next instead.
   it('A: just posted', () => {
     const v = describePosterStage(input({ justPosted: true }));
     expect(v).toEqual(
@@ -49,8 +51,8 @@ describe('stage A / B — before anyone offers', () => {
         screenId: 'A',
         step: 1,
         stage: 'Step 1 of 5 · Posted',
-        now: 'Your bounty is live.',
-        means: "You're all set for now. Hunters can see it and apply. When someone does, we'll let you know and show them here.",
+        now: 'Hunters can see it now.',
+        means: "When someone applies, we'll let you know and show them here.",
         money: { kind: 'none', text: POSTER_UNPAID },
         after: 'You look at who applied and choose one person to hire.',
       })
@@ -60,6 +62,17 @@ describe('stage A / B — before anyone offers', () => {
 
   it('A, opened again later: nothing to do, so no button asks for attention', () => {
     expect(describePosterStage(input()).primary).toEqual(expect.objectContaining({ key: 'done', label: 'Done', kind: 'quiet' }));
+  });
+
+  it('A, opened again later: says it is live (it is not a repeat then)', () => {
+    const v = describePosterStage(input());
+    expect(v.now).toBe('Your bounty is live.');
+    expect(v.means).toBe("You're all set for now. Hunters can see it and apply. When someone does, we'll let you know and show them here.");
+  });
+
+  it('A, just posted: never says "posted" or "live" again (#1135)', () => {
+    const v = describePosterStage(input({ justPosted: true }));
+    expect(`${v.now} ${v.means}`).not.toMatch(/\b(posted|live)\b/i);
   });
 
   it('A never promises a phone notification: that depends on the permission', () => {

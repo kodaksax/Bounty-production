@@ -112,6 +112,8 @@ const TYPE_CATEGORY: Record<string, Category> = {
   cancellation_request: 'marketplace', cancellation_accepted: 'marketplace', cancellation_rejected: 'marketplace',
   stale_bounty: 'marketplace', stale_bounty_cancelled: 'marketplace', stale_bounty_reposted: 'marketplace',
   update: 'marketplace', bounty_nearby: 'marketplace', bounty_expiry: 'marketplace', review_needed: 'marketplace',
+  // "<poster> posted a job like last time" (#1317, invite_past_helper).
+  rehire_invite: 'marketplace',
   bounty_quality_nudge: 'marketplace',
   bounty_location_nudge: 'marketplace',
   application_pending_reminder: 'marketplace', application_expired: 'marketplace',

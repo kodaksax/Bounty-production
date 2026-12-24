@@ -57,6 +57,19 @@ describe('resolveNotificationDeepLink: application', () => {
     expect(action).toEqual({ kind: 'route', path: '/postings/abc-123' });
   });
 
+  // #1317: "<poster> posted a job like last time" goes to the job itself,
+  // where the helper can offer in one tap.
+  test('routes a rehire invite to the public job page', () => {
+    const action = resolveNotificationDeepLink({ type: 'rehire_invite', data: { bounty_id: 'abc-123' } });
+    expect(action).toEqual({ kind: 'route', path: '/bounty/abc-123?source=notification' });
+  });
+
+  // #1237: "The time you set … has passed. Change the time or take it down."
+  test('routes the time-passed notice to the poster job page, not the public view', () => {
+    const action = resolveNotificationDeepLink({ type: 'bounty_expiry', data: { bounty_id: 'abc-123' } });
+    expect(action).toEqual({ kind: 'route', path: '/postings/abc-123' });
+  });
+
   test('never falls through to the public bounty view, even though category is marketplace', () => {
     const action = resolveNotificationDeepLink({
       type: 'application',

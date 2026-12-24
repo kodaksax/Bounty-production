@@ -47,6 +47,7 @@ import {
   requirePoolSecret,
 } from './lib/accounts.mjs';
 import { installRunPersonas, removeRunPersonas } from './lib/run-personas.mjs';
+import { errorReasons, readDashboardEvents, testedNothing } from './lib/run-verdict.mjs';
 
 const argv = process.argv.slice(2);
 const has = (f) => argv.includes('--' + f);
@@ -465,6 +466,10 @@ async function runSwarm() {
         'Killing the swarm.\n  Raise the ceiling with --timeout-ms if this was legitimate.',
     );
   }
+  // The dashboard dies with the swarm, and it alone knows why an agent errored.
+  if (!result.timedOut && existsSync(reportPath)) {
+    result.reasons = errorReasons(await readDashboardEvents(opt('port', String(config.defaults.port))));
+  }
   if (result.killed) cleanup();
   // Give the OS a moment to reap the tree before we report on the artifacts.
   await new Promise((r) => setTimeout(r, 500));
@@ -511,4 +516,11 @@ const report = spawnSync(
   [join(QA_ROOT, 'bin', 'report.mjs'), '--run', runDir],
   { stdio: 'inherit', env: process.env },
 );
+
+for (const r of res.reasons ?? []) console.error('  ' + r.count + ' agent(s) errored: ' + redact(r.reason));
+const shoalReport = join(runDir, 'shoal-report.json');
+if (testedNothing(existsSync(shoalReport) ? JSON.parse(readFileSync(shoalReport, 'utf8')).summary : null)) {
+  console.error('\n  FAILED: every agent errored, so this run says nothing about the app.\n');
+  process.exit(1);
+}
 process.exit(report.status ?? 0);

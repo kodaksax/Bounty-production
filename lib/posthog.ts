@@ -33,6 +33,18 @@ const resolveAppBuild = (): string => {
   }
 };
 
+// Which over-the-air update is running, named as in Sentry's tags. app_build
+// can't tell: every update runs on the same store builds.
+const resolveUpdateId = (): string => {
+  if (Platform.OS === 'web') return 'none';
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires, global-require
+    return require('expo-updates').updateId || 'embedded';
+  } catch {
+    return 'unknown';
+  }
+};
+
 let _deviceSuperProperties: Record<string, string> | null = null;
 
 // Sent with every event, including the SDK's own ($screen, $set, Application *),
@@ -43,6 +55,7 @@ const deviceSuperProperties = (): Record<string, string> => {
       app_env: APP_ENVIRONMENT,
       platform: Platform.OS,
       app_build: resolveAppBuild(),
+      eas_update_id: resolveUpdateId(),
     };
   }
   return _deviceSuperProperties;

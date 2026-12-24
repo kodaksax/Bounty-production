@@ -438,6 +438,12 @@ export type AnalyticsEvent =
   // field edited, and `incomplete_fields` the required fields on the exit
   // step that would still have blocked them. Earlier events have none of the
   // three, so split on that date.
+  //
+  // `tab_change_source` (added 2026-12-24, on both post_step_abandoned and
+  // post_abandoned) says what caused an `exit_method: 'tab'` exit: 'tap' (the
+  // tab bar), 'swipe' (a drag on the shell's pager), 'programmatic' (the app
+  // itself: a CTA, a back button, a link), 'unknown' outside the tab shell,
+  // and 'none' for any other exit_method.
   // Canonical: composer reached on purpose (was `post_flow_started`).
   // "On purpose" includes every settled visit to the Post tab, so it is not
   // intent by itself: split on `entry_kind` (tab_visit | post_onboarding |
