@@ -40,6 +40,12 @@ import { screen as posthogScreen } from '../posthog';
 // not be told from a tap on Home.
 export type NavigationSource = 'tab' | 'swipe' | 'push' | 'deep_link' | 'back' | 'notification';
 
+// What changed the tab shell's tab: a tab bar tap, a swipe on its pager, or
+// the app itself (a CTA, a screen's back button, a link, Android back). The
+// composer reports it on post_step_abandoned / post_abandoned as
+// `tab_change_source`, so a bounce off the Post tab can be traced to its cause.
+export type TabChangeSource = 'tap' | 'swipe' | 'programmatic';
+
 /**
  * How long a screen must stay on top to count as a view. 750 ms is the
  * lowest value that, replayed over the 30 days to 2026-11-24, brings

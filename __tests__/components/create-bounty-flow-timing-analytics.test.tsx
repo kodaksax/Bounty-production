@@ -930,6 +930,37 @@ describe('CreateBountyFlow — bounty_started means composer intent, not navigat
       });
     });
 
+    it('carries what changed the tab as tab_change_source on a tab exit', () => {
+      const { unmount } = render(
+        <CreateBountyFlow deliberateTap getTabChangeSource={() => 'programmatic'} />
+      );
+      fireEvent(screen.getByLabelText('stub-title-input'), 'focus');
+      unmount();
+
+      expect(lastEventNamed('post_step_abandoned')).toMatchObject({
+        exit_method: 'tab',
+        tab_change_source: 'programmatic',
+      });
+      expect(lastEventNamed('post_abandoned')).toMatchObject({
+        exit_method: 'tab',
+        tab_change_source: 'programmatic',
+      });
+    });
+
+    it('reports tab_change_source "unknown" without a host source and "none" for other exits', () => {
+      const first = render(<CreateBountyFlow />);
+      first.unmount();
+      expect(lastEventNamed('post_step_abandoned')).toMatchObject({ tab_change_source: 'unknown' });
+
+      const second = render(<CreateBountyFlow getTabChangeSource={() => 'tap'} />);
+      setAppState('background');
+      second.unmount();
+      expect(lastEventNamed('post_step_abandoned')).toMatchObject({
+        exit_method: 'background',
+        tab_change_source: 'none',
+      });
+    });
+
     it('attributes a teardown while backgrounded to "background", not "tab"', () => {
       const { unmount } = render(<CreateBountyFlow />);
       fireEvent(screen.getByLabelText('stub-title-input'), 'focus');
