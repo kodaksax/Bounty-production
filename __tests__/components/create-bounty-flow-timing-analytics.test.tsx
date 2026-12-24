@@ -241,6 +241,8 @@ import { authProfileService } from 'lib/services/auth-profile-service';
 import { bountyService } from 'app/services/bountyService';
 import { useBackHandler } from 'hooks/useBackHandler';
 import { useFormSubmission } from 'hooks/useFormSubmission';
+import { TabPagerContext, type TabPager } from 'components/ui/tab-pager';
+import type { TabChangeSource } from 'lib/analytics/screen-tracking';
 
 // require, not `import * as` — under esModuleInterop the latter yields a COPY
 // of the mocked module's exports, so mutating it wouldn't be visible to the
@@ -286,6 +288,10 @@ function restorePerformanceNow() {
 }
 
 const trackEvent = analyticsService.trackEvent as jest.Mock;
+
+// Just enough of the tab shell's pager for the flow to read the tab change source.
+const fakeTabPager = (source: TabChangeSource) =>
+  ({ getTabChangeSource: () => source }) as unknown as TabPager;
 
 function eventsNamed(name: string) {
   return trackEvent.mock.calls.filter(call => call[0] === name).map(call => call[1] ?? {});
@@ -927,6 +933,43 @@ describe('CreateBountyFlow — bounty_started means composer intent, not navigat
         exit_method: 'tab',
         entry_point: 'need_help_tab',
         step: 1,
+      });
+    });
+
+    it('carries what changed the tab as tab_change_source on a tab exit', () => {
+      const { unmount } = render(
+        <TabPagerContext.Provider value={fakeTabPager('programmatic')}>
+          <CreateBountyFlow deliberateTap entryKind="tab_visit" />
+        </TabPagerContext.Provider>
+      );
+      fireEvent(screen.getByLabelText('stub-title-input'), 'focus');
+      unmount();
+
+      expect(lastEventNamed('post_step_abandoned')).toMatchObject({
+        exit_method: 'tab',
+        tab_change_source: 'programmatic',
+      });
+      expect(lastEventNamed('post_abandoned')).toMatchObject({
+        exit_method: 'tab',
+        tab_change_source: 'programmatic',
+      });
+    });
+
+    it('reports tab_change_source "unknown" without a host source and "none" for other exits', () => {
+      const first = render(<CreateBountyFlow entryKind="tab_visit" />);
+      first.unmount();
+      expect(lastEventNamed('post_step_abandoned')).toMatchObject({ tab_change_source: 'unknown' });
+
+      const second = render(
+        <TabPagerContext.Provider value={fakeTabPager('tap')}>
+          <CreateBountyFlow entryKind="tab_visit" />
+        </TabPagerContext.Provider>
+      );
+      setAppState('background');
+      second.unmount();
+      expect(lastEventNamed('post_step_abandoned')).toMatchObject({
+        exit_method: 'background',
+        tab_change_source: 'none',
       });
     });
 

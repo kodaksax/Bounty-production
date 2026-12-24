@@ -1,6 +1,7 @@
 import { createContext, useContext } from 'react'
 import type { Animated } from 'react-native'
 import type { Gesture } from 'react-native-gesture-handler'
+import type { TabChangeSource } from '../../lib/analytics/screen-tracking'
 import { useStatusBarStyle, type BarStyle } from '../../lib/system-bars'
 
 type NativeGesture = ReturnType<typeof Gesture.Native>
@@ -14,6 +15,8 @@ type NativeGesture = ReturnType<typeof Gesture.Native>
  *   pager waits for that pan to fail before it starts scrolling.
  * - `scrollX` (natively driven) plus `pageWidth` / `order` describe where
  *   the pager is, frame by frame.
+ * - `getTabChangeSource` says what made the last tab change (null before
+ *   the first one), for analytics.
  *
  * Null outside the shell (tests, any other host).
  */
@@ -22,6 +25,7 @@ export type TabPager = {
   scrollX: Animated.Value
   pageWidth: number
   order: readonly string[]
+  getTabChangeSource: () => TabChangeSource | null
 }
 
 export const TabPagerContext = createContext<TabPager | null>(null)

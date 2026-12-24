@@ -278,7 +278,11 @@ export function CreateBountyFlow({
   // In the tab shell's pager, step 1's status-bar tint slides with this
   // page, so it may be up while the flow is preloaded beside the current
   // tab (it is off-screen then). Anywhere else it must wait for isActive.
-  const inTabPager = useTabPager() !== null;
+  const tabPager = useTabPager();
+  const inTabPager = tabPager !== null;
+  // Read by the unmount effect for post_step_abandoned's tab_change_source.
+  const getTabChangeSourceRef = useRef(tabPager?.getTabChangeSource);
+  getTabChangeSourceRef.current = tabPager?.getTabChangeSource;
 
   // Posting-funnel bookkeeping. These stay local to this orchestrator;
   // `publishedRef` (below) comes from useBountyPublish so post_abandoned
@@ -1037,6 +1041,9 @@ export function CreateBountyFlow({
       // handleCancel at all).
       const exitMethod: 'back' | 'close' | 'tab' | 'background' =
         appStateRef.current !== 'active' ? 'background' : (exitMethodRef.current ?? 'tab');
+      // 'none' unless the exit was a tab change; 'unknown' outside the tab shell.
+      const tabChangeSource =
+        exitMethod === 'tab' ? (getTabChangeSourceRef.current?.() ?? 'unknown') : 'none';
       const { seconds, capped } = capSeconds(stepTimerRef.current.elapsedSeconds());
       // Fold in the still-open background segment when the flow is torn down
       // while backgrounded — the common case for exit_method: 'background'.
@@ -1052,6 +1059,7 @@ export function CreateBountyFlow({
         background_seconds: Math.round(backgroundMs / 1000),
         composer_screen: composerScreenForStep(currentStepRef.current),
         exit_method: exitMethod,
+        tab_change_source: tabChangeSource,
         variant: POST_FLOW_VARIANT,
         deliberate_entry: deliberateTapRef.current,
         composer_started: composerStartedRef.current,
@@ -1079,6 +1087,7 @@ export function CreateBountyFlow({
         // real composition via the tab bar" on at least one event, rather
         // than only ever appearing on mounts nobody engaged with.
         exit_method: exitMethod,
+        tab_change_source: tabChangeSource,
         entry_point: entryPointRef.current,
         deliberate_entry: deliberateTapRef.current,
       });
