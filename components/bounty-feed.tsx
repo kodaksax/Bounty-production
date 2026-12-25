@@ -58,6 +58,7 @@ import { useShowTestBounties } from '../hooks/useShowTestBounties';
 import { useAccessibleAnimation } from '../hooks/use-accessible-animation';
 import { useHeldWhileDetailOpen } from '../hooks/useOpenBountyDetail';
 import { duration } from '../lib/motion';
+import { subscribeBountyVisibility } from '../lib/realtime/bounty-visibility';
 import { FloatingFade, LiveCard, liveCue, type LiveCue } from './ui/live-motion';
 import { useValidUserId } from '../hooks/useValidUserId';
 import { consumeIsFirstBountyListViewOfSession } from '../lib/analytics/sessionFlags';
@@ -157,6 +158,8 @@ const MAX_SYNC_ROWS = 100;
  * Splitting a batch into smaller steps was measured: it dropped more frames.
  */
 const LIVE_BATCH_MS = 150;
+// How long live changes are gathered before the "N active" count is read again.
+const LIVE_COUNT_REFRESH_MS = 1000;
 /** Keeps the first visible row where it is when rows above it change. */
 const HOLD_POSITION = { minIndexForVisible: 0 };
 /** Scrolled less than this counts as being at the top. */
@@ -1156,7 +1159,13 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
             workflow: 'bounty',
             userMessage: "Couldn't refresh bounties. Check your connection and try again.",
           });
-          if (bountiesRef.current.length > 0) {
+          // Only a refresh the person asked for (pull, tab re-tap) says so on
+          // screen. A quiet catch-up (back from the background, a realtime
+          // rejoin) runs while they may be on another screen, and right after
+          // a resume the network often isn't back yet: its toast appeared over
+          // the profile or a posting (Replay Vision, 12-09). The next catch-up
+          // or refresh retries; the failure is still reported.
+          if (bountiesRef.current.length > 0 && !quiet) {
             presentError(appError, {
               screen: 'bounty_feed',
               onRetry: () => void loadBountiesRef.current({ reset: true }),
@@ -1242,6 +1251,17 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
     refreshActiveCount();
   }, [refreshActiveCount]);
 
+  // Re-read the open count without blanking the number on screen. The
+  // realtime handler is bound once per mount, so it calls this through a ref
+  // that always has the current category and test-bounty setting (#1153).
+  const refreshActiveCountQuietRef = useRef<() => void>(() => {});
+  refreshActiveCountQuietRef.current = () => {
+    bountyService
+      .getOpenCount({ category: countCategory, includeTest: includeTestBounties })
+      .then(setActiveCount)
+      .catch(err => console.error('Failed to refresh active count:', err));
+  };
+
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
     try {
@@ -1273,10 +1293,7 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
   useRefreshOnReturn(() => {
     loadUserApplications().catch(err => console.error('Failed to refresh user applications:', err));
     loadMyActiveBounties().catch(err => console.error('Failed to refresh active bounties:', err));
-    bountyService
-      .getOpenCount({ category: countCategory, includeTest: includeTestBounties })
-      .then(setActiveCount)
-      .catch(err => console.error('Failed to refresh active count:', err));
+    refreshActiveCountQuietRef.current();
   });
 
   // Per-mount id that makes the realtime topic unique to this instance.
@@ -1336,6 +1353,18 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
       }
       openBatch();
       apply();
+    };
+
+    // The "N active" count covers every open bounty, not just the loaded
+    // rows, so a live arrival or departure only says when to count again.
+    // At most one quiet read per window, however many changes land in it.
+    let countTimer: ReturnType<typeof setTimeout> | null = null;
+    const countMayHaveChanged = () => {
+      if (countTimer) return;
+      countTimer = setTimeout(() => {
+        countTimer = null;
+        if (!closed) refreshActiveCountQuietRef.current();
+      }, LIVE_COUNT_REFRESH_MS);
     };
 
     const addLiveRow = (row: LiveBounty, radiusSearch: boolean) => {
@@ -1694,11 +1723,22 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
         payload => {
           const receivedAt = Date.now();
           const trimmed = !!payload.errors?.length;
+          countMayHaveChanged();
           applyLive(() => onInsert(payload.new as Bounty, receivedAt, trimmed));
         }
       )
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'bounties' }, payload => {
         const changed = payload.new as Bounty;
+        // An edit to a loaded open bounty leaves the count alone. Anything
+        // else may be one leaving the open list or coming back to it.
+        const loaded = bountiesRef.current.find(b => String(b.id) === String(changed.id));
+        if (
+          !isBountyVisibleInOpenFeed(changed) ||
+          !loaded ||
+          (changed.is_test !== undefined && !!changed.is_test !== !!loaded.is_test)
+        ) {
+          countMayHaveChanged();
+        }
         // `errors`: the record was too big to send whole, so what is missing
         // from it may be exactly what changed.
         applyLive(() =>
@@ -1707,6 +1747,7 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
       })
       .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'bounties' }, payload => {
         const deletedId = (payload.old as Partial<Bounty>)?.id;
+        countMayHaveChanged();
         if (deletedId != null) applyLive(() => onDelete(deletedId));
       })
       // The server has started listening. Anything that changed after the rows
@@ -1734,10 +1775,16 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
         }
       });
 
+    // A moderation hold or a suspended poster hides a listing without an event
+    // this feed may receive (#1151). The database names it; the read decides.
+    const stopVisibility = subscribeBountyVisibility(id => applyLive(() => readBack(id)));
+
     return () => {
       closed = true;
+      stopVisibility();
       if (batchTimer) clearTimeout(batchTimer);
       if (renameTimer) clearTimeout(renameTimer);
+      if (countTimer) clearTimeout(countTimer);
       waiting = [];
       try {
         supabase.removeChannel(channel);

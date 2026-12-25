@@ -47,6 +47,13 @@ export const OFFER_COPY = {
 
   verifyEmailTitle: 'Check your email first',
   verifyEmailBody: "Please confirm your email before you offer to do a job. We've sent a link to your inbox.",
+  notNow: 'Not now',
+  resendEmail: 'Resend email',
+  resendSentTitle: 'Email sent',
+  resendSentBody: (email: string) => `Check ${email} (and your spam folder) for the link.`,
+  resendFailTitle: "Couldn't send email",
+  resendFailBody: 'Please try again in a minute.',
+  resendOfflineBody: 'Check your connection and try again.',
   genericFailTitle: "Couldn't send your offer",
   genericFailBody: 'Please try again.',
   ownJobTitle: 'This is your job',
@@ -67,6 +74,9 @@ export const OFFER_COPY = {
   /** Offer sheet (H.2) pitch field. */
   pitchEncouraged: 'Offers with a note get chosen more often.',
   pitchTooShort: (min: number) => `Write at least ${min} characters to send this offer.`,
+  /** Under the feed sheet's note when the job needs one ($150+): before they type. */
+  pitchRequiredRule: (min: number) =>
+    `This job needs a note of at least ${min} characters. No phone numbers, emails or links until you're chosen.`,
   pitchLabel: 'Your note to the poster',
   pitchPlaceholder: 'Share your experience with the poster…',
   /** Under the offer-message prompt (#1078): the limit and the contact rule, before they type. */

@@ -49,6 +49,12 @@ export interface ApplicationPitchModalProps {
   onPitchSubmitted?: (pitch: string) => void;
   /** Fired when the primary action is pressed but the pitch is still too short. */
   onPitchBlocked?: (pitchLength: number) => void;
+  /**
+   * After the sheet's close animation has finished. Navigate here, not while
+   * it is still closing: a push over a closing sheet could leave a blank
+   * screen on Android (#1168, same as the feed's sheet).
+   */
+  onClosed?: () => void;
   /** For "Offer to do …" and "If Jordan chooses you" (Focus-first H.2). */
   jobTitle?: string;
   posterName?: string | null;
@@ -75,6 +81,7 @@ export function ApplicationPitchModal({
   onPitchStarted,
   onPitchSubmitted,
   onPitchBlocked,
+  onClosed,
   jobTitle,
   posterName,
   releasesToWallet = false,
@@ -154,7 +161,7 @@ export function ApplicationPitchModal({
   const primaryLabel = sheet.send;
 
   return (
-    <AppModal visible={visible} onRequestClose={onCancel} variant="sheet" dismissable={!isSubmitting}>
+    <AppModal visible={visible} onRequestClose={onCancel} onClosed={onClosed} variant="sheet" dismissable={!isSubmitting}>
       <SheetCard style={styles.card}>
         <ScrollView
           style={styles.scroll}

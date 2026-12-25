@@ -123,7 +123,7 @@ describe('a tap on the disabled Next', () => {
 
   it.each([
     ['the title', { title: 'Call 410-555-1212 now', description: TWENTY }, TITLE_LABEL],
-    ['the details', { title: 'Walk my dog', description: 'Saturday, text me at 410-555-1212' }, DETAIL_LABEL],
+    ['the details', { title: 'Jumpstart my car', description: 'Saturday, text me at 410-555-1212' }, DETAIL_LABEL],
   ])('goes to %s when that is where the contact details are', (_where, initial, label) => {
     const { getByTestId, focused } = renderStep(initial);
     fireEvent.press(getByTestId(BLOCKED_TAP));
@@ -147,7 +147,7 @@ describe('a tap on the disabled Next', () => {
   });
 
   it('keeps the details input in view, not the "when" chips, when the block is taller than the space', () => {
-    const { getByTestId, getByLabelText, scrolls } = renderStep({ title: 'Walk my dog', description: 'Saturday' });
+    const { getByTestId, getByLabelText, scrolls } = renderStep({ title: 'Jumpstart my car', description: 'Saturday' });
     // Largest text: 150pt left above the keyboard. The details block (label,
     // input, chips) is 400pt tall, 120pt into a card that starts 150pt down;
     // the input is 30–110pt into the block.
@@ -200,7 +200,7 @@ describe('Next while a field is focused', () => {
   });
 
   it('stays pinned when focus moves from the title to the details', () => {
-    const { getByLabelText, getByTestId } = renderStep({ title: 'Walk my dog' });
+    const { getByLabelText, getByTestId } = renderStep({ title: 'Jumpstart my car' });
     fireEvent(getByLabelText(TITLE_LABEL), 'focus');
     fireEvent(getByLabelText(TITLE_LABEL), 'blur');
     fireEvent(getByLabelText(DETAIL_LABEL), 'focus');
@@ -209,7 +209,7 @@ describe('Next while a field is focused', () => {
   });
 
   it('goes back into the card once nothing is focused', () => {
-    const { getByLabelText, queryByTestId } = renderStep({ title: 'Walk my dog' });
+    const { getByLabelText, queryByTestId } = renderStep({ title: 'Jumpstart my car' });
     fireEvent(getByLabelText(DETAIL_LABEL), 'focus');
     fireEvent(getByLabelText(DETAIL_LABEL), 'blur');
     act(() => jest.runOnlyPendingTimers());
@@ -220,7 +220,7 @@ describe('Next while a field is focused', () => {
     const onNext = jest.fn();
     const recorder = nodeRecorder();
     const { getByLabelText, getByTestId } = render(
-      <Harness initial={{ title: 'Walk my dog' }} onNext={onNext} />,
+      <Harness initial={{ title: 'Jumpstart my car' }} onNext={onNext} />,
       { createNodeMock: recorder.createNodeMock }
     );
     fireEvent(getByLabelText(DETAIL_LABEL), 'focus');
@@ -234,8 +234,8 @@ describe('a template tap', () => {
   it('fills the title, focuses the details field, and leaves Next and its hint pinned in view', () => {
     const { getByLabelText, getByTestId, focused } = renderStep();
 
-    fireEvent.press(getByLabelText('Walk my dog, suggested $20'));
-    expect(getByLabelText(TITLE_LABEL).props.value).toBe('Walk my dog');
+    fireEvent.press(getByLabelText('Jumpstart my car, suggested $25'));
+    expect(getByLabelText(TITLE_LABEL).props.value).toBe('Jumpstart my car');
     expect(focused).toEqual([DETAIL_LABEL]);
 
     // The OS reports the focus that focus() asked for.

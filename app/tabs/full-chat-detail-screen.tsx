@@ -50,15 +50,18 @@ import { describeChatContactBlock } from '../../lib/utils/chat-contact-rules';
 import { ChatSafetyWarning } from '../../components/chat-safety-warning';
 import { useChatSendProtection, useChatSendScope } from '../../hooks/use-chat-send-protection';
 import { detectOffPlatformRisk, latestIncomingRisk } from '../../lib/utils/off-platform-risk';
+import { COMPOSER_WEB_ROWS } from '../../lib/web/composer-input';
 import { showToast } from '../../lib/toast';
 import {
  jobLabelBreaks,
  pickerOptions,
+ visibleJobLabelBreaks,
  resolveChatSendTarget,
  type JobChatThread,
  type PlainChatThread,
 } from '../../lib/messaging/job-chat-target';
 import { JOB_CHAT_COPY } from '../../lib/utils/job-chat-copy';
+import { isServerMessage } from '../../lib/utils/hired-phase';
 
 
 interface ChatDetailScreenProps {
@@ -170,9 +173,16 @@ export function FullChatDetailScreen({
  const typingUsersRef = useTypingIndicator(liveConversationId);
  const confirmSend = useChatSendProtection(liveConversationId);
  const captureSendScope = useChatSendScope(liveConversationId);
- // "About: [job]" above the first message and wherever the job changes.
- const jobLabels = useMemo(() => jobLabelBreaks(mergedMessages, jobThreads), [mergedMessages, jobThreads]);
+ // "About: [job]" above the first message and wherever the job changes, except
+ // when it would only repeat the composer's "About" chip (#1217).
+ const chipBountyId = sendTarget.mode === 'fixed' ? sendTarget.job?.bountyId : null;
+ const jobLabels = useMemo(
+   () => visibleJobLabelBreaks(jobLabelBreaks(mergedMessages, jobThreads), chipBountyId),
+   [mergedMessages, jobThreads, chipBountyId]
+ );
  const composerRisk = useMemo(() => detectOffPlatformRisk(inputText), [inputText]);
+ // A boolean, so the list footer below changes only when the warning appears or goes.
+ const composerWarns = !!composerRisk;
  const incomingRisk = useMemo(() => latestIncomingRisk(mergedMessages,
    message => currentUserId !== null && message.senderId !== currentUserId &&
      (!message.conversationId || message.conversationId === conversation.realConversationId ||
@@ -471,7 +481,14 @@ export function FullChatDetailScreen({
  const renderMessage = useCallback(
    ({ item: message }: { item: Message }) => {
      const label = jobLabels.get(message.id);
-     const bubble = (
+     // "Applied to this bounty.", "Accepted the application.": the server's
+     // record of a step, not something this person typed, so a centred line
+     // rather than a bubble in their name (#1217; isServerMessage).
+     const bubble = isServerMessage(message) ? (
+       <View style={s.serverRow} testID="chat-server-event">
+         <Text style={s.serverText}>{message.text}</Text>
+       </View>
+     ) : (
      <MessageBubble
        id={message.id}
        text={message.text}
@@ -508,6 +525,8 @@ export function FullChatDetailScreen({
      jobLabels,
      s.jobLabelRow,
      s.jobLabel,
+     s.serverRow,
+     s.serverText,
      handleLongPress,
      retryMessage,
      handleMediaPress,
@@ -528,7 +547,9 @@ export function FullChatDetailScreen({
      <View>
        {isTyping && <TypingIndicator userName={conversation.name} />}
        {incomingRisk ? (
-         <ChatSafetyWarning risk={incomingRisk.risk} onReport={() => {
+         // While the composer shows its own warning, only the Report link
+         // stays here: the same notice twice crowded out the messages (#1111).
+         <ChatSafetyWarning risk={incomingRisk.risk} reportOnly={composerWarns} onReport={() => {
            setSelectedMessageId(incomingRisk.message.id);
            setShowReportModal(true);
          }} />
@@ -539,7 +560,7 @@ export function FullChatDetailScreen({
        )}
      </View>
    );
- }, [typingUsersRef, conversation.name, s.disclaimer, incomingRisk]);
+ }, [typingUsersRef, conversation.name, s.disclaimer, incomingRisk, composerWarns]);
 
 
 
@@ -819,6 +840,8 @@ export function FullChatDetailScreen({
                }
                placeholderTextColor={theme.textSecondary}
                multiline
+               // One row on web, not the browser's two (#1217).
+               {...COMPOSER_WEB_ROWS}
                textAlignVertical="center"
                accessibilityLabel="Message input field"
                accessibilityHint="Enter your message to send"
@@ -1102,6 +1125,17 @@ function makeStyles(t: AppTheme) {
      alignItems: 'center',
      marginTop: 12,
      marginBottom: 6,
+   },
+   serverRow: {
+     alignItems: 'center',
+     marginVertical: 6,
+     paddingHorizontal: 24,
+   },
+   serverText: {
+     fontSize: 13,
+     lineHeight: 18,
+     color: t.textSecondary,
+     textAlign: 'center',
    },
    jobLabel: {
      fontSize: 14,

@@ -18,7 +18,7 @@ import {
 import { PRIVATE_MEDIA_BUCKET, privateMediaFolder } from 'lib/services/private-media';
 import { getDisputeReasonOptions } from 'lib/utils/dispute-reasons';
 import type { BountyCancellation, BountyDispute, DisputeEvidence, LocalDisputeEvidence } from 'lib/types';
-import { AlertCircle, ArrowLeft, HelpCircle, Mail, MessageCircle, Phone } from 'lucide-react-native';
+import { AlertCircle, ArrowLeft, HelpCircle, Mail, MessageCircle, Phone } from 'components/ui/line-icons';
 import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,

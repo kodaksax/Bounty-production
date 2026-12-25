@@ -1,7 +1,8 @@
 import { useRouter } from 'expo-router';
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useAuthContext } from '../hooks/use-auth-context';
+import { useRealtimeRefresh } from '../hooks/useRealtimeRefresh';
 import { bountyService } from 'lib/services/bounty-service';
 import type { Bounty } from 'lib/services/database.types';
 import { formatPublicLocation } from 'lib/utils/public-location';
@@ -37,37 +38,60 @@ export function ProfileBountyHistorySection({
   const { session } = useAuthContext();
   const currentUserId = session?.user?.id ?? null;
 
+  // Each read is numbered so a slow one can't overwrite a newer one.
+  const readRef = useRef(0);
+  const load = useCallback(
+    (quiet: boolean) => {
+      const read = ++readRef.current;
+      if (!userId) {
+        setLoading(false);
+        return;
+      }
+      if (!quiet) {
+        setLoading(true);
+        setError(null);
+      }
+      bountyService
+        .getByUserId(userId, {
+          statuses: POSTED_STATUSES,
+          limit: VISIBLE_LIMIT,
+          // "Hasn't posted any bounties yet" is a claim about a person: only a
+          // read that worked may make it.
+          throwOnError: true,
+        })
+        .then((result) => {
+          if (read !== readRef.current) return;
+          setBounties(result);
+          setError(null);
+        })
+        .catch((err) => {
+          // A quiet re-read that fails keeps the list already on screen.
+          if (read === readRef.current && !quiet) {
+            setError(err instanceof Error ? err.message : 'Failed to load bounty history');
+          }
+        })
+        .finally(() => {
+          if (read === readRef.current && !quiet) setLoading(false);
+        });
+    },
+    [userId]
+  );
+
   useEffect(() => {
-    let cancelled = false;
-    if (!userId) {
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    setError(null);
-    bountyService
-      .getByUserId(userId, {
-        statuses: POSTED_STATUSES,
-        limit: VISIBLE_LIMIT,
-        // "Hasn't posted any bounties yet" is a claim about a person: only a
-        // read that worked may make it.
-        throwOnError: true,
-      })
-      .then((result) => {
-        if (!cancelled) setBounties(result);
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setError(err instanceof Error ? err.message : 'Failed to load bounty history');
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
+    load(false);
     return () => {
-      cancelled = true;
+      readRef.current += 1; // a read still in flight is for a closed screen
     };
-  }, [userId]);
+  }, [load]);
+
+  // A post, edit or completion on another device shows without reopening the
+  // profile (#1154): any change to this person's bounties re-reads the list.
+  useRealtimeRefresh({
+    topic: `profile-posted:${userId ?? 'none'}`,
+    enabled: !!userId,
+    watch: userId ? [{ table: 'bounties', filter: `poster_id=eq.${userId}` }] : [],
+    onChange: () => load(true),
+  });
 
   if (!userId) return null;
 

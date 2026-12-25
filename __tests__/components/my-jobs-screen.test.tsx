@@ -289,6 +289,37 @@ describe('My Jobs — when the job is', () => {
   });
 });
 
+// #1213: a job with no photo got a tall empty band with one outline icon in
+// the middle, which read as an image that failed to load. Without a photo the
+// band is only as tall as its pills; a photo still gets the full height.
+describe('My Jobs — the photo band', () => {
+  // The jest setup stubs StyleSheet.flatten, so merge the style arrays here.
+  const merge = (style: any): Record<string, any> =>
+    Array.isArray(style) ? Object.assign({}, ...style.map(merge)) : style || {};
+  const heroHeight = async () => {
+    const card = await screen.findByTestId('featured-job-card');
+    return merge(within(card).getByTestId('featured-job-hero').props.style).height;
+  };
+
+  it('no photo: the band shrinks to its pills, the icon moves to the side', async () => {
+    await renderMyJobs();
+    const { minHeroHeight } = require('../../components/my-jobs/featured-job-card');
+    expect([minHeroHeight(false), minHeroHeight(true)]).toContain(await heroHeight());
+    const card = await screen.findByTestId('featured-job-card');
+    expect(within(card).getByTestId('featured-job-category-icon')).toBeTruthy();
+  });
+
+  it('a photo keeps the tall band', async () => {
+    const photo = JSON.stringify([{ remoteUri: 'https://cdn.example/garage.jpg', mimeType: 'image/jpeg' }]);
+    mockGetByUserId.mockResolvedValue([{ ...GARAGE, attachments_json: photo }, LEAVES]);
+    await renderMyJobs();
+    const { minHeroHeight } = require('../../components/my-jobs/featured-job-card');
+    const card = await screen.findByTestId('featured-job-card');
+    await waitFor(() => expect(within(card).queryByTestId('featured-job-category-icon')).toBeNull());
+    expect(await heroHeight()).toBeGreaterThan(minHeroHeight(true));
+  });
+});
+
 describe('My Jobs — the card itself opens the job (E2E-15)', () => {
   const TV = { id: 'b-tv', status: 'in_progress', title: 'Mount a TV', amount: 80, poster_id: 'jordan', username: 'Jordan K.', accepted_by: 'me', created_at: now };
 

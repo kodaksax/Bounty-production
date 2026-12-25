@@ -38,6 +38,11 @@ interface VerificationBadgeChipsProps {
    * this view can actually prove (id_verified, profile_complete) are shown.
    */
   isOwnProfile?: boolean;
+  /**
+   * Self-view only: false shows earned badges alone, for when a checklist on
+   * the same screen already lists what is left (#1212).
+   */
+  showLocked?: boolean;
 }
 
 // Badges that require fields only ever selected for the viewer's own profile
@@ -54,14 +59,16 @@ const OWN_PROFILE_ONLY_BADGES: ReadonlySet<string> = new Set([
  * Earned badges display in full color; unearned badges are muted/outlined
  * with a lock icon overlay.
  */
-export function VerificationBadgeChips({ input, isOwnProfile = true }: VerificationBadgeChipsProps) {
+export function VerificationBadgeChips({ input, isOwnProfile = true, showLocked = true }: VerificationBadgeChipsProps) {
   const { theme } = useAppThemeContext();
   const styles = useMemo(() => makeStyles(theme), [theme]);
   // Cross-user, only EARNED badges render. A locked "ID Verified" chip on a
   // stranger's profile reads as a credential at a glance; the owner sees the
   // locked ones as a to-do list, nobody else needs them (trust-spine T23).
-  const badges = getVerificationBadges(input).filter(
-    (badge) => isOwnProfile || (badge.earned && !OWN_PROFILE_ONLY_BADGES.has(badge.id))
+  const badges = getVerificationBadges(input).filter((badge) =>
+    isOwnProfile
+      ? showLocked || badge.earned
+      : badge.earned && !OWN_PROFILE_ONLY_BADGES.has(badge.id)
   );
 
   if (badges.length === 0) return null;

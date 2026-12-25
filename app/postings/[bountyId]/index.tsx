@@ -827,8 +827,13 @@ export default function BountyDashboard() {
           // (app/tabs/need-help-screen.tsx), on this bounty.
         case 'keep_waiting':
         case 'skip_rating':
-        case 'back_to_jobs':
           goBack();
+          return;
+        case 'back_to_jobs':
+          // Says "Back to My Jobs", so it goes there even when the page was
+          // opened from somewhere else (a notification, the feed), as on the
+          // hunter side.
+          router.replace(MY_JOBS_ROUTE as never);
           return;
         case 'add_details':
           openDetailsEditor();

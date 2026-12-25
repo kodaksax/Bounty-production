@@ -301,7 +301,13 @@ async function seedBounty() {
   let firstTitle;
   for (let i = 0; i < count; i++) {
     const id = randomUUID();
-    const title = '[shoal] Help me move a couch ' + new Date().toISOString().slice(0, 19);
+    // Unique so --race-title can find it, but no long digit run: the posting
+    // policy reads a timestamp like "2026-12-23T21:22:01" as a phone number and
+    // refuses the insert (#1183). Six random letters plus the hour and minute.
+    const letters = Array.from(randomBytes(6), (b) => String.fromCharCode(97 + (b % 26))).join('');
+    const now = new Date();
+    const hhmm = String(now.getUTCHours()).padStart(2, '0') + 'h' + String(now.getUTCMinutes()).padStart(2, '0') + 'm';
+    const title = `[shoal] Help me move a couch (run ${letters}, ${hhmm})`;
     await client.query(
       'insert into bounties (id, title, description, amount, location, poster_id, user_id, status, ' +
         'is_for_honor, created_at, updated_at) ' +

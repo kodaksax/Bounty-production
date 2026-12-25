@@ -172,9 +172,12 @@ export default function HunterFlowIndex() {
 
   const handleDiscardApplication = useCallback(() => {
     if (!routeBountyId) return;
+    // The hide is stored on this device only (lib/utils/hunter-hidden-bounties.ts),
+    // so the job still shows on the website, another phone or after a
+    // reinstall. Say that, rather than "can't be undone" (#1203).
     Alert.alert(
       'Remove from my list?',
-      "This job will be removed from your list. This can't be undone.",
+      "This job won't show in your list on this device. It can still appear if you sign in somewhere else.",
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -284,7 +287,11 @@ export default function HunterFlowIndex() {
       if (view.primary?.key === key) trackWorkspacePrimaryTapped({ bountyId: routeBountyId, side: 'doing', screenId: view.screenId, action: key });
       switch (key) {
         case 'back_to_jobs':
-          goBack();
+          // Says "Back to My Jobs", so it goes there, like the payout and
+          // work screens. goBack() returned to wherever the hub was opened
+          // from: after an offer sent from the feed's job sheet, that was the
+          // feed (0 of 15 taps reached My Jobs in the 30 days to 12-17).
+          router.replace(MY_JOBS_ROUTE as never);
           return;
         case 'withdraw':
           handleWithdraw();
@@ -320,7 +327,7 @@ export default function HunterFlowIndex() {
           return;
       }
     },
-    [routeBountyId, view, goBack, handleWithdraw, handlers, handleDiscardApplication, openThread, handleCantDo, router]
+    [routeBountyId, view, handleWithdraw, handlers, handleDiscardApplication, openThread, handleCantDo, router]
   );
 
   if (isAuthLoading || isLoading || forwardTarget) {

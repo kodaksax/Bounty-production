@@ -1,8 +1,8 @@
 /**
  * "Reward $80 · Change" on the poster's open job, and the sheet behind it
  * (GitHub #1078). Raise or lower with −/+ (steps of $5) or type an amount;
- * the sheet shows the new reward, what the helper takes home, and that
- * nothing is charged now, and its one button says the exact amount.
+ * the sheet says nothing is charged now, and its one button says the exact
+ * amount. The minimum is only mentioned when they go under it.
  *
  * What may change comes from rpc_bounty_reward_status each time the sheet
  * opens; the change goes through rpc_set_bounty_reward, which re-checks
@@ -154,11 +154,29 @@ export function RewardSheet({
 
   const lock = status?.lockedReason ? describeRewardLock(status.lockedReason) : null;
   const preview = canSave && next !== null ? describeRewardChange(current, next, status!.pendingOffers) : null;
+  const hint = status ? describeRewardHint(status) : null;
   const atMin = !!status && (next ?? current) <= (status.canLower ? status.minimumAmount : current);
   const atMax = !!status && (next ?? current) >= status.maximumAmount;
 
   return (
-    <PosterSheet visible title={lock ? lock.title : 'Change the reward'} onClose={onClose} testID="reward-sheet">
+    <PosterSheet
+      visible
+      title={lock ? lock.title : 'Change the reward'}
+      onClose={onClose}
+      testID="reward-sheet"
+      footer={
+        status && !lock ? (
+          <PosterButton
+            label={canSave && next !== null ? `Change reward to ${formatJobAmount(next)}` : 'Change reward'}
+            disabled={!canSave}
+            loading={saving}
+            loadingLabel="Changing the reward"
+            onPress={() => void save()}
+            testID="reward-save"
+          />
+        ) : null
+      }
+    >
       {load.kind === 'loading' ? (
         <View style={s.center} accessibilityLiveRegion="polite">
           <ActivityIndicator color={p.gt} />
@@ -198,7 +216,7 @@ export function RewardSheet({
                 editable={!saving}
                 selectTextOnFocus
                 accessibilityLabel="New reward in dollars"
-                accessibilityHint={describeRewardHint(status)}
+                accessibilityHint={hint ?? undefined}
                 maxLength={9}
                 testID="reward-input"
               />
@@ -206,20 +224,13 @@ export function RewardSheet({
             <StepButton icon="add" label="Raise the reward by $5" disabled={atMax || saving} onPress={() => step(1)} p={p} s={s} testID="reward-plus" />
           </View>
 
-          <Text style={s.was} testID="reward-was">
-            {changed && next !== null
-              ? `Was ${formatJobAmount(current)} · now ${formatJobAmount(next)}`
-              : `Now ${formatJobAmount(current)}`}
-          </Text>
-
           {problem && changed ? (
             <Text style={s.error} accessibilityRole="alert" accessibilityLiveRegion="assertive" testID="reward-problem">
               {problem}
             </Text>
-          ) : preview ? null : (
-            // The preview says the same once an amount is chosen; one place, so the sheet stays short.
-            <Text style={s.muted} testID="reward-hint">{describeRewardHint(status)}</Text>
-          )}
+          ) : hint && !preview ? (
+            <Text style={s.muted} testID="reward-hint">{hint}</Text>
+          ) : null}
 
           {preview ? (
             <View style={s.preview} testID="reward-preview">
@@ -237,15 +248,6 @@ export function RewardSheet({
               {serverError}
             </Text>
           ) : null}
-
-          <PosterButton
-            label={canSave && next !== null ? `Change reward to ${formatJobAmount(next)}` : 'Change reward'}
-            disabled={!canSave}
-            loading={saving}
-            loadingLabel="Changing the reward"
-            onPress={() => void save()}
-            testID="reward-save"
-          />
         </View>
       ) : null}
     </PosterSheet>
@@ -330,7 +332,6 @@ function makeStyles(p: PosterPalette) {
     dollar: { color: p.ink2, fontSize: 28, fontWeight: '700', marginRight: 2 },
     // No web focus outline: the box around it is the field.
     input: { flex: 1, color: p.ink, fontSize: 32, fontWeight: '800', minWidth: 60, textAlign: 'center', paddingVertical: 8, outlineStyle: 'none' } as never,
-    was: { color: p.ink, fontSize: 17, fontWeight: '700', textAlign: 'center' },
     preview: { gap: 8, padding: 12, borderRadius: 14, backgroundColor: p.gtint },
     previewRow: { flexDirection: 'row', gap: 8, alignItems: 'flex-start' },
     previewText: { flex: 1, color: p.ink, fontSize: 15, lineHeight: 22 },

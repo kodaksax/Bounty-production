@@ -79,6 +79,12 @@ import { PosterButton } from '../../../components/poster/poster-button';
 import { CallButton, useCallLauncher } from '../../../components/calls';
 import { callRefreshKey } from '../../../lib/calls/call-refresh-key';
 
+/** Same words, ignoring case, spacing and a final full stop. */
+function sameSentence(a: string | null | undefined, b: string | null | undefined): boolean {
+  const norm = (t: string | null | undefined) => (t ?? '').trim().replace(/\s+/g, ' ').replace(/\.$/, '').toLowerCase();
+  return !!norm(a) && norm(a) === norm(b);
+}
+
 export default function BountyThreadRoute() {
   return (
     <ErrorBoundary boundaryName="bounty_thread">
@@ -658,12 +664,22 @@ function BountyThreadScreen() {
     : null;
   // Waiting on a hired helper: the job page's words, never "working on it"
   // for a helper who hasn't said a word (E2E-04/05).
-  const pinnedCopy =
+  const jobPageCopy =
     describedPin && pinned?.mode === 'waiting' && pinned.event.kind === 'hired' && role === 'poster' && stageView
       ? { ...describedPin, title: stageView.now, text: stageView.money?.text ?? null }
       : describedPin;
+  // The status row under the header already says stageView.now ("Ana is
+  // working on your job."). A waiting card with the same sentence said it
+  // twice on one screen (#1099), so it keeps its label and money line only,
+  // and isn't shown when that leaves nothing to add.
+  const pinnedCopy =
+    jobPageCopy && stageView && sameSentence(jobPageCopy.title, stageView.now)
+      ? { ...jobPageCopy, title: '' }
+      : jobPageCopy;
+  const pinnedSaysSomething =
+    !!pinnedCopy && (!!pinnedCopy.title || !!pinnedCopy.text || (pinned?.mode === 'your_turn' && !!pinnedCopy.button));
   const aboveComposer =
-    pinned && pinnedCopy ? (
+    pinned && pinnedCopy && pinnedSaysSomething ? (
       <PinnedNextStep
         copy={pinnedCopy}
         yourTurn={pinned.mode === 'your_turn'}

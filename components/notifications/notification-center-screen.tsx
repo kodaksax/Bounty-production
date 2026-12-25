@@ -182,7 +182,7 @@ export function NotificationCenterScreen() {
         </TouchableOpacity>
         <Text style={s.headerTitle} numberOfLines={1}>Notifications</Text>
         <TouchableOpacity
-          style={[s.markAllButton, !hasUnread && s.markAllButtonDisabled]}
+          style={s.markAllButton}
           onPress={() => markAllAsRead()}
           disabled={!hasUnread}
           hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
@@ -195,7 +195,7 @@ export function NotificationCenterScreen() {
           <MaterialIcons
             name="done-all"
             size={metrics.actionIconSize}
-            color={hasUnread ? '#FFFFFF' : theme.textDisabled}
+            color={hasUnread ? theme.primaryLight : theme.textDisabled}
           />
           <Text style={[s.markAllText, !hasUnread && s.markAllTextDisabled]} numberOfLines={1}>
             Mark all read
@@ -331,6 +331,9 @@ function makeStyles(t: AppTheme, m: HeaderMetrics) {
     },
     backButton: { padding: 4 },
     headerTitle: { flex: 1, fontSize: m.titleFontSize, fontWeight: '700', color: t.text },
+    // A quiet text action (#1214): the filled pill outweighed the title and
+    // the notifications themselves. Filled buttons are kept for actions that
+    // move a job forward. Same height, so the touch target doesn't shrink.
     markAllButton: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -338,18 +341,8 @@ function makeStyles(t: AppTheme, m: HeaderMetrics) {
       height: m.actionHeight,
       paddingHorizontal: m.actionPaddingH,
       borderRadius: RADIUS.PILL,
-      backgroundColor: t.primary,
-      borderWidth: 1,
-      borderColor: t.primary,
-      ...t.shadows.sm,
     },
-    markAllButtonDisabled: {
-      backgroundColor: t.surfaceSecondary,
-      borderColor: t.border,
-      shadowOpacity: 0,
-      elevation: 0,
-    },
-    markAllText: { fontSize: m.actionFontSize, fontWeight: '700', color: '#FFFFFF' },
+    markAllText: { fontSize: m.actionFontSize, fontWeight: '600', color: t.primaryLight },
     markAllTextDisabled: { color: t.textDisabled },
     searchWrapper: {
       flexDirection: 'row',

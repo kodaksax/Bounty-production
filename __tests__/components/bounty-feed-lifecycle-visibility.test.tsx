@@ -187,6 +187,7 @@ jest.mock('../../lib/services/bounty-service', () => ({
   bountyService: {
     getAll: jest.fn(),
     getById: jest.fn(),
+    getRowsByIds: jest.fn(),
     getOpenCount: jest.fn().mockResolvedValue(0),
     attachPosterProfiles: jest.fn(async (rows: any[]) => rows),
   },
@@ -292,6 +293,7 @@ describe('BountyFeed lifecycle visibility', () => {
     jest.clearAllMocks();
     realtimeHandlers.length = 0;
     resetRemovedBountiesRegistry();
+    require('../../lib/realtime/bounty-visibility').__resetBountyVisibilityForTests();
     bountyRequestService.getAll.mockResolvedValue([]);
     completionService.getLatestSubmissionsForBounties.mockResolvedValue(new Map());
   });
@@ -559,6 +561,70 @@ describe('BountyFeed lifecycle visibility', () => {
       await waitFor(() => expect(progressCalls().length).toBeGreaterThan(loadsBefore));
       await act(async () => {});
       expect(cards(queryAllByTestId)).toEqual(['w1:review']);
+    });
+  });
+
+  // #1151: a moderation hold (or a suspended poster) hides a listing through
+  // RLS without an event this feed may receive. The database broadcasts the
+  // id on `bounty-visibility`; the feed reads it back and the read decides.
+  describe('moderation holds', () => {
+    const HELD = '11111111-1111-4111-8111-111111111111';
+    const KEPT = '22222222-2222-4222-8222-222222222222';
+
+    const loadTwo = async () => {
+      bountyService.getAll.mockResolvedValue([
+        openBounty({ id: KEPT, title: 'Still open' }),
+        openBounty({ id: HELD, title: 'About to be held' }),
+      ]);
+      const view = renderFeed();
+      await waitFor(() => expect(titles(view.queryAllByTestId)).toHaveLength(2));
+      return view;
+    };
+
+    it('drops a listing the viewer can no longer read', async () => {
+      const { queryAllByTestId } = await loadTwo();
+      bountyService.getRowsByIds.mockResolvedValue([]);
+
+      emitRealtime('visibility_changed', { payload: { ids: [HELD] } });
+
+      await waitFor(() => expect(titles(queryAllByTestId)).toEqual(['Still open']));
+      expect(bountyService.getRowsByIds).toHaveBeenCalledWith([HELD]);
+    });
+
+    it('keeps a listing the viewer may still read', async () => {
+      const { queryAllByTestId } = await loadTwo();
+      bountyService.getRowsByIds.mockResolvedValue([
+        openBounty({ id: HELD, title: 'About to be held', description: 'A job' }),
+      ]);
+
+      emitRealtime('visibility_changed', { payload: { ids: [HELD] } });
+
+      await waitFor(() => expect(bountyService.getRowsByIds).toHaveBeenCalledWith([HELD]));
+      await act(async () => {});
+      expect(titles(queryAllByTestId)).toEqual(
+        expect.arrayContaining(['Still open', 'About to be held'])
+      );
+    });
+
+    it('ignores a message without listing ids', async () => {
+      const { queryAllByTestId } = await loadTwo();
+
+      emitRealtime('visibility_changed', { payload: { ids: ['1; drop', 42] } });
+      emitRealtime('visibility_changed', { payload: null });
+      await act(async () => {});
+
+      expect(bountyService.getRowsByIds).not.toHaveBeenCalled();
+      expect(titles(queryAllByTestId)).toHaveLength(2);
+    });
+
+    it('stops listening when the feed unmounts', async () => {
+      const { unmount } = await loadTwo();
+      unmount();
+
+      emitRealtime('visibility_changed', { payload: { ids: [HELD] } });
+      await act(async () => {});
+
+      expect(bountyService.getRowsByIds).not.toHaveBeenCalled();
     });
   });
 });

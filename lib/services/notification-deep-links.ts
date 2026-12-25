@@ -108,7 +108,11 @@ export function supportsActionSheet(ctx: NotificationDeepLinkContext, notificati
     return false;
   }
   if (isOperatorAlert(ctx)) return false;
-  if (ctx.type === 'payout_setup_required' || ctx.type === 'release_waiting_on_hunter') {
+  if (
+    ctx.type === 'payout_setup_required' ||
+    ctx.type === 'payout_setup_complete' ||
+    ctx.type === 'release_waiting_on_hunter'
+  ) {
     return false;
   }
   // Nothing to decide: tapping it opens the job, which says the offer closed.
@@ -159,6 +163,11 @@ export function resolveNotificationDeepLink(ctx: NotificationDeepLinkContext): D
       // applicant management screen (where Accept/Decline live), not the
       // public bounty view -- same reasoning as the quality nudge above.
       if (ctx.type === 'application_pending_reminder' && bountyId) {
+        return { kind: 'route', path: `/postings/${bountyId}` };
+      }
+      // "The time you set for <job> has passed. Change the time or take it
+      // down." (#1237): the poster's own job page, where both actions are.
+      if (ctx.type === 'bounty_expiry' && bountyId) {
         return { kind: 'route', path: `/postings/${bountyId}` };
       }
       // Poster-facing "you never rated your hunter" nudge: the poster's own
@@ -214,6 +223,16 @@ export function resolveNotificationDeepLink(ctx: NotificationDeepLinkContext): D
       // The only thing a hunter can do about it is finish Connect onboarding.
       if (ctx.type === 'payout_setup_required') {
         return { kind: 'route', path: '/wallet/connect/embedded-onboarding' };
+      }
+      // Hunter, after finishing payout setup (#1238): the push carries the
+      // waiting payments as data.bountyIds, not a bountyId. One payment opens
+      // its payout screen; several open the wallet, which lists them all.
+      if (ctx.type === 'payout_setup_complete') {
+        const waiting = Array.isArray(data.bountyIds) ? data.bountyIds.filter((id) => id != null) : [];
+        const only = waiting.length === 1 ? String(waiting[0]) : bountyId;
+        return only
+          ? { kind: 'route', path: `/in-progress/${only}/hunter/payout` }
+          : { kind: 'route', path: WALLET_PATH };
       }
       // Poster: back to their own bounty, where the payout state is shown.
       if (ctx.type === 'release_waiting_on_hunter' && bountyId) {

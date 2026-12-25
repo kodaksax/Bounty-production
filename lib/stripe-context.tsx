@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuthContext } from '../hooks/use-auth-context';
 import {
     CreatePaymentMethodData,
@@ -114,16 +114,16 @@ export const StripeProvider: React.FC<StripeProviderProps> = ({ children }) => {
     }
   }, []);
 
-  const clearError = () => {
+  const clearError = useCallback(() => {
     setErrorSafe(null);
     // Reset the consecutive-401 counter so that a user-initiated retry (e.g.
     // opening PaymentMethodsModal, pressing Retry) gets a fresh attempt.
     // This is safe because clearError() is only called from explicit UI actions,
     // not from the automatic token-change effect that could cause a refresh loop.
     consecutiveJwtFailuresRef.current = 0;
-  };
+  }, [setErrorSafe]);
 
-  const initialize = async () => {
+  const initialize = useCallback(async () => {
     if (isInitialized) return;
     if (initPromiseRef.current) return initPromiseRef.current;
 
@@ -147,9 +147,9 @@ export const StripeProvider: React.FC<StripeProviderProps> = ({ children }) => {
     })();
 
     return initPromiseRef.current;
-  };
+  }, [isInitialized, setLoadingSafe, setInitializedSafe, setErrorSafe]);
 
-  const createPaymentMethod = async (
+  const createPaymentMethod = useCallback(async (
     cardData: CreatePaymentMethodData
   ): Promise<StripePaymentMethod> => {
     // A failure is thrown to the caller, which shows it. It is not written to
@@ -168,9 +168,9 @@ export const StripeProvider: React.FC<StripeProviderProps> = ({ children }) => {
     } finally {
       setLoadingSafe(false);
     }
-  };
+  }, [setLoadingSafe, clearError, appendPaymentMethodSafe]);
 
-  const loadPaymentMethods = async () => {
+  const loadPaymentMethods = useCallback(async () => {
     // Bail early once the session is confirmed permanently invalid (> 2
     // consecutive 401s even after the service-layer internal retry with a fresh
     // token). Without this guard clearError() would wipe the displayed error
@@ -193,6 +193,8 @@ export const StripeProvider: React.FC<StripeProviderProps> = ({ children }) => {
 
       const methods = await stripeService.listPaymentMethods(session?.access_token);
       consecutiveJwtFailuresRef.current = 0; // reset on success
+      // Loaded for this person: a later token refresh need not load again.
+      loadedForUserRef.current = session?.user?.id ?? null;
       setPaymentMethodsSafe(methods);
     } catch (err: unknown) {
       // Any 401 ("Invalid JWT" from the Supabase gateway, or "Authentication
@@ -231,9 +233,9 @@ export const StripeProvider: React.FC<StripeProviderProps> = ({ children }) => {
     } finally {
       setLoadingSafe(false);
     }
-  };
+  }, [session?.access_token, session?.user?.id, setLoadingSafe, setErrorSafe, setPaymentMethodsSafe]);
 
-  const removePaymentMethod = async (paymentMethodId: string) => {
+  const removePaymentMethod = useCallback(async (paymentMethodId: string) => {
     // Thrown to the caller, not written to `error` (see createPaymentMethod).
     try {
       setLoadingSafe(true);
@@ -246,24 +248,9 @@ export const StripeProvider: React.FC<StripeProviderProps> = ({ children }) => {
     } finally {
       setLoadingSafe(false);
     }
-  };
+  }, [session?.access_token, setLoadingSafe, clearError, removePaymentMethodSafe]);
 
-  /**
-   * @deprecated Use processPaymentSecure() directly.
-   */
-  const processPayment = async (
-    amount: number,
-    paymentMethodId?: string
-  ): Promise<ProcessPaymentResult> => {
-    return processPaymentSecure(amount, {
-      flow: 'wallet_deposit',
-      paymentMethodId,
-      purpose: 'wallet_deposit',
-      userId: session?.user?.id,
-    });
-  };
-
-  const processPaymentSecure = async (
+  const processPaymentSecure = useCallback(async (
     amount: number,
     options: { flow: PaymentFlow; userId?: string; purpose?: string; paymentMethodId?: string }
   ): Promise<ProcessPaymentResult> => {
@@ -361,9 +348,24 @@ export const StripeProvider: React.FC<StripeProviderProps> = ({ children }) => {
     } finally {
       setLoadingSafe(false);
     }
-  };
+  }, [session?.access_token, paymentMethods, setLoadingSafe, setErrorSafe, clearError]);
 
-  const createSetupIntent = async (): Promise<StripeSetupIntent | null> => {
+  /**
+   * @deprecated Use processPaymentSecure() directly.
+   */
+  const processPayment = useCallback(async (
+    amount: number,
+    paymentMethodId?: string
+  ): Promise<ProcessPaymentResult> => {
+    return processPaymentSecure(amount, {
+      flow: 'wallet_deposit',
+      paymentMethodId,
+      purpose: 'wallet_deposit',
+      userId: session?.user?.id,
+    });
+  }, [processPaymentSecure, session?.user?.id]);
+
+  const createSetupIntent = useCallback(async (): Promise<StripeSetupIntent | null> => {
     try {
       setLoadingSafe(true);
       clearError();
@@ -375,10 +377,15 @@ export const StripeProvider: React.FC<StripeProviderProps> = ({ children }) => {
     } finally {
       setLoadingSafe(false);
     }
-  };
+  }, [session?.access_token, setLoadingSafe, setErrorSafe, clearError]);
 
   // Track the last access token for which we loaded payment methods
   const lastLoadedAccessTokenRef = React.useRef<string | null>(null);
+  // The user whose payment methods last loaded without an error. The hourly
+  // token refresh used to reload them (a network call and a re-render of every
+  // consumer) although nothing had changed (#1232). A token after a failed
+  // load still retries, which is what the 401 handling below relies on.
+  const loadedForUserRef = React.useRef<string | null>(null);
   // Count consecutive Invalid JWT failures. If the same problem recurs after
   // a token refresh it means the JWT is structurally incompatible (e.g. wrong
   // Supabase project). We stop suppressing after the first failed refresh
@@ -400,6 +407,8 @@ export const StripeProvider: React.FC<StripeProviderProps> = ({ children }) => {
   // redundant calls for repeated token refreshes and debounce slightly.
   useEffect(() => {
     const currentToken = session?.access_token || null;
+    // Signed out: whoever signs in next loads their methods again.
+    if (!currentToken) loadedForUserRef.current = null;
 
     // Wait until the service is ready, there is a token, and auth has finished
     // its initial load (prevents fetching with a stale cached/expired token).
@@ -424,7 +433,9 @@ export const StripeProvider: React.FC<StripeProviderProps> = ({ children }) => {
       return;
     }
 
-    // Skip if we've already loaded payment methods for this token
+    // Skip if payment methods already loaded for this person (a refreshed
+    // token for the same user changes nothing), or this token was already tried.
+    if (session?.user?.id && loadedForUserRef.current === session.user.id) return;
     if (lastLoadedAccessTokenRef.current === currentToken) return;
 
     lastLoadedAccessTokenRef.current = currentToken;
@@ -443,22 +454,40 @@ export const StripeProvider: React.FC<StripeProviderProps> = ({ children }) => {
     }, 1000);
 
     return () => clearTimeout(timeoutId);
-  }, [isInitialized, session?.access_token, isAuthLoading, isAuthStale]);
+  }, [isInitialized, session?.access_token, session?.user?.id, isAuthLoading, isAuthStale]);
 
-  const contextValue: StripeContextType = {
-    isInitialized,
-    isLoading,
-    error,
-    paymentMethods,
-    initialize,
-    createPaymentMethod,
-    loadPaymentMethods,
-    removePaymentMethod,
-    processPayment,
-    processPaymentSecure,
-    createSetupIntent,
-    clearError,
-  };
+  // Memoized like the other root providers: a new object on every render
+  // re-rendered every consumer (#1232).
+  const contextValue: StripeContextType = useMemo(
+    () => ({
+      isInitialized,
+      isLoading,
+      error,
+      paymentMethods,
+      initialize,
+      createPaymentMethod,
+      loadPaymentMethods,
+      removePaymentMethod,
+      processPayment,
+      processPaymentSecure,
+      createSetupIntent,
+      clearError,
+    }),
+    [
+      isInitialized,
+      isLoading,
+      error,
+      paymentMethods,
+      initialize,
+      createPaymentMethod,
+      loadPaymentMethods,
+      removePaymentMethod,
+      processPayment,
+      processPaymentSecure,
+      createSetupIntent,
+      clearError,
+    ]
+  );
 
   return <StripeContext.Provider value={contextValue}>{children}</StripeContext.Provider>;
 };

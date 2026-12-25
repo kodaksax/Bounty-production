@@ -57,6 +57,19 @@ describe('resolveNotificationDeepLink: application', () => {
     expect(action).toEqual({ kind: 'route', path: '/postings/abc-123' });
   });
 
+  // #1317: "<poster> posted a job like last time" goes to the job itself,
+  // where the helper can offer in one tap.
+  test('routes a rehire invite to the public job page', () => {
+    const action = resolveNotificationDeepLink({ type: 'rehire_invite', data: { bounty_id: 'abc-123' } });
+    expect(action).toEqual({ kind: 'route', path: '/bounty/abc-123?source=notification' });
+  });
+
+  // #1237: "The time you set … has passed. Change the time or take it down."
+  test('routes the time-passed notice to the poster job page, not the public view', () => {
+    const action = resolveNotificationDeepLink({ type: 'bounty_expiry', data: { bounty_id: 'abc-123' } });
+    expect(action).toEqual({ kind: 'route', path: '/postings/abc-123' });
+  });
+
   test('never falls through to the public bounty view, even though category is marketplace', () => {
     const action = resolveNotificationDeepLink({
       type: 'application',
@@ -265,6 +278,37 @@ describe('application_closure_digest (SBA-09)', () => {
       type: 'application_expired',
       data: { bountyId: 'b1', applicationId: 'r1', heldForDigest: true },
     })).toEqual({ kind: 'route', path: '/bounty/b1?source=notification' });
+  });
+});
+
+// #1238: the v3 "Payout setup complete" push carries data.bountyIds (an
+// array), not a bountyId, and its type was unknown here, so a tap went nowhere.
+describe('resolveNotificationDeepLink: payout_setup_complete', () => {
+  test('is a payments notice', () => {
+    expect(categoryForNotificationType('payout_setup_complete')).toBe('payments');
+  });
+
+  test('one waiting payment opens its payout screen', () => {
+    expect(
+      resolveNotificationDeepLink({ type: 'payout_setup_complete', data: { bountyIds: ['b1'], skipInApp: true } })
+    ).toEqual({ kind: 'route', path: '/in-progress/b1/hunter/payout' });
+  });
+
+  test('several waiting payments open the wallet', () => {
+    expect(
+      resolveNotificationDeepLink({ type: 'payout_setup_complete', data: { bountyIds: ['b1', 'b2'] } })
+    ).toEqual({ kind: 'route', path: '/tabs/bounty-app?tab=wallet' });
+  });
+
+  test('no list still goes somewhere: the wallet', () => {
+    expect(resolveNotificationDeepLink({ type: 'payout_setup_complete', data: {} })).toEqual({
+      kind: 'route',
+      path: '/tabs/bounty-app?tab=wallet',
+    });
+  });
+
+  test('has no Accept / Decline sheet: there is nothing to decide', () => {
+    expect(supportsActionSheet({ type: 'payout_setup_complete', data: { bountyIds: ['b1'] } })).toBe(false);
   });
 });
 

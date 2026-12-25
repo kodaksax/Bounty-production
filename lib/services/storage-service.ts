@@ -3,6 +3,7 @@ import { decode } from 'base64-arraybuffer'
 import { supabase as supabaseClient } from '../supabase'
 import { normalizeError } from '../utils/app-error'
 import { cacheDirectory, copyTo, readAsBase64, writeBase64ToFile } from '../utils/fs-utils'
+import { isUnsupportedFileTypeError, UNSUPPORTED_FILE_MESSAGE } from '../utils/upload-file-types'
 import { reportError } from './monitoring'
 import { PRIVATE_MEDIA_BUCKET, savedMediaLink } from './private-media'
 
@@ -70,6 +71,11 @@ export interface UploadResult {
   url?: string
   error?: string
   fallbackToLocal?: boolean
+  /**
+   * The bucket refused the file's type. Final: sending it again gets the same
+   * answer, so callers should neither retry nor suggest the connection.
+   */
+  unsupportedType?: boolean
 }
 
 /**
@@ -101,6 +107,13 @@ export const storageService = {
       }
       throw new Error('Supabase storage is not configured')
     } catch (error) {
+      // The person picked a kind of file the buckets don't take. That's an
+      // answer about the file, not a failure of the app or the network, so it
+      // isn't reported as an error and never falls back to a local copy.
+      if (isUnsupportedFileTypeError(error)) {
+        console.warn('[StorageService] File type refused by the bucket:', contentType)
+        return { success: false, error: UNSUPPORTED_FILE_MESSAGE, unsupportedType: true }
+      }
       const appError = normalizeError(error, {
         operation: 'storage.upload',
         workflow: 'storage',

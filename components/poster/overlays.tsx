@@ -55,6 +55,8 @@ function useModalFocus(
   }, [visible, titleRef, returnFocusRef]);
 }
 
+const SHRINK = { flexShrink: 1 } as const;
+
 // ── PosterSheet ──────────────────────────────────────────────────────────
 export function PosterSheet({
   visible,
@@ -64,6 +66,7 @@ export function PosterSheet({
   returnFocusRef,
   testID,
   scroll = true,
+  footer,
 }: {
   visible: boolean;
   title: string;
@@ -77,13 +80,26 @@ export function PosterSheet({
    * clipped by a scroll area that measured smaller than its content.
    */
   scroll?: boolean;
+  /** Pinned under the scrolling body, so the main button is always in view. */
+  footer?: React.ReactNode;
 }) {
   const { p, s } = usePosterStyles();
   const insets = useSafeAreaInsets();
   const titleRef = useRef<Text>(null);
   useModalFocus(visible, titleRef, returnFocusRef);
   return (
-    <AppModal visible={visible} onRequestClose={onClose} variant="sheet" accessibilityViewIsModal>
+    <AppModal
+      visible={visible}
+      onRequestClose={onClose}
+      variant="sheet"
+      accessibilityViewIsModal
+      // The sheet is as tall as its content, and shrinks (the body scrolls)
+      // only when that is more than the room above the keyboard. A percentage
+      // maxHeight can't do this: it resolves against the sheet's own wrapper,
+      // so it cut 8% off the bottom of every sheet.
+      containerStyle={{ paddingTop: insets.top + 16 }}
+      contentStyle={SHRINK}
+    >
       <View style={[s.sheet, { paddingBottom: Math.max(insets.bottom, 16) + 14 }]} testID={testID}>
         <View style={s.handle} />
         <View style={s.sheetHead}>
@@ -107,6 +123,7 @@ export function PosterSheet({
         ) : (
           <View style={s.sheetBody}>{children}</View>
         )}
+        {footer ? <View style={s.sheetFooter}>{footer}</View> : null}
       </View>
     </AppModal>
   );
@@ -225,7 +242,7 @@ function makeStyles(p: PosterPalette) {
       borderTopRightRadius: 28,
       paddingTop: 10,
       paddingHorizontal: 20,
-      maxHeight: '92%',
+      flexShrink: 1,
     },
     handle: { width: 40, height: 5, borderRadius: 3, backgroundColor: p.line, alignSelf: 'center' },
     sheetHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginTop: 10, marginBottom: 6 },
@@ -233,6 +250,7 @@ function makeStyles(p: PosterPalette) {
     close: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },
     sheetScroll: { flexGrow: 0 },
     sheetBody: { gap: 14, paddingBottom: 8 },
+    sheetFooter: { paddingTop: 8 },
     dialog: { backgroundColor: p.card, borderRadius: 24, padding: 24, gap: 16 },
     dialogTitle: { color: p.ink, fontSize: FOCUS.flowTitle, fontWeight: '800', lineHeight: 32, letterSpacing: -0.3 },
     dialogBody: { color: p.ink2, fontSize: 17, lineHeight: 25 },

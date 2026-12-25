@@ -326,6 +326,42 @@ describe('BountyFeed read failures', () => {
     expect(shownTitles(feed)).toEqual(['Fix my bike', 'Walk the dog']);
   });
 
+  it('a failed quiet catch-up (realtime rejoin, resume) keeps the cards and shows no toast', async () => {
+    // PostHog Inbox 01a25afa-3557-79bd-b91b-d86b14d7b7ec: the feed stays
+    // mounted behind other tabs, so this toast landed on the profile or a
+    // posting the person was looking at, for a refresh they never asked for.
+    bountyService.getAll.mockImplementation(async (opts: any) =>
+      opts?.status === 'open' ? [open('1', 'Fix my bike'), open('2', 'Walk the dog')] : []
+    );
+    const feed = renderFeed();
+    await waitFor(() => expect(shownTitles(feed)).toEqual(['Fix my bike', 'Walk the dog']));
+
+    const { supabase } = require('../../lib/supabase');
+    const systemCall = supabase.channel().on.mock.calls.find((c: any[]) => c[0] === 'system');
+    expect(systemCall).toBeTruthy();
+    const onSystem = systemCall[2];
+
+    bountyService.getAll.mockImplementation(async (opts: any) => {
+      if (opts?.status === 'open') throw DROPPED;
+      return [];
+    });
+    const callsBefore = bountyService.getAll.mock.calls.length;
+    await act(async () => {
+      onSystem({ extension: 'postgres_changes', status: 'ok' });
+    });
+
+    await waitFor(() => expect(bountyService.getAll.mock.calls.length).toBeGreaterThan(callsBefore));
+    await waitFor(() => {
+      const { reportError } = require('../../lib/services/monitoring');
+      expect(reportError).toHaveBeenCalledWith(
+        expect.objectContaining({ operation: 'feed.refresh' }),
+        expect.objectContaining({ screen: 'bounty_feed' })
+      );
+    });
+    expect(showToast).not.toHaveBeenCalled();
+    expect(shownTitles(feed)).toEqual(['Fix my bike', 'Walk the dog']);
+  });
+
   it('HUN-18: a failed applications lookup keeps applied bounties filtered out', async () => {
     bountyService.getAll.mockImplementation(async (opts: any) =>
       opts?.status === 'open' ? [open('1', 'Fix my bike'), open('2', 'Walk the dog')] : []

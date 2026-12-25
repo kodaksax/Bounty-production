@@ -45,6 +45,26 @@ const WEBMAIL_AS_CHANNEL = new RegExp(
   'i',
 );
 
+/**
+ * Digits typed as look-alikes that NFKC leaves alone (20261225120000): keycap
+ * emoji ("4" + U+FE0F + U+20E3, shown as a digit in a box), dingbat circled
+ * digits, the "keycap ten" emoji and Arabic-Indic digits. A Dec 24 chat
+ * message gave a phone number as ten keycap emoji and passed every check,
+ * because the emoji parts split the digits apart. Call it after NFKC. Shared
+ * with lib/utils/application-message-rules.ts and the SQL detector.
+ */
+export function foldDigitLookalikes(text: string): string {
+  return String(text ?? '')
+    .replace(/[\uFE0E\uFE0F\u20E3]/g, '')
+    .replace(/\u{1F51F}/gu, '10')
+    .replace(/[\u2776-\u2793]/g, (c) => {
+      const n = ((c.charCodeAt(0) - 0x2776) % 10) + 1;
+      return String(n);
+    })
+    .replace(/[\u0660-\u0669]/g, (c) => String(c.charCodeAt(0) - 0x0660))
+    .replace(/[\u06F0-\u06F9]/g, (c) => String(c.charCodeAt(0) - 0x06f0));
+}
+
 const NUMBER_WORDS: Record<string, string> = {
   zero: '0', oh: '0', one: '1', two: '2', three: '3', four: '4', for: '4', five: '5',
   six: '6', seven: '7', eight: '8', ate: '8', nine: '9',
@@ -52,6 +72,32 @@ const NUMBER_WORDS: Record<string, string> = {
 // "for" and "ate" are common homophones in disguised numbers but also ordinary
 // words, so they only count inside a run that already has other digits.
 const WEAK_NUMBER_WORDS = new Set(['for', 'ate', 'oh']);
+// Two-digit words (20261223120000): "eighty" is 80, "eighty one" or
+// "eighty-one" is 81, "twelve" is 12. The LA poster's Dec 22 message ended
+// "… 8 40 eighty", which read as 9 digits without them.
+const TENS_WORDS: Record<string, string> = {
+  twenty: '2', thirty: '3', forty: '4', fourty: '4', fifty: '5',
+  sixty: '6', seventy: '7', eighty: '8', ninety: '9',
+};
+const TEEN_WORDS: Record<string, string> = {
+  ten: '10', eleven: '11', twelve: '12', thirteen: '13', fourteen: '14',
+  fifteen: '15', sixteen: '16', seventeen: '17', eighteen: '18', nineteen: '19',
+};
+const ONES_WORDS: Record<string, string> = {
+  one: '1', two: '2', three: '3', four: '4', five: '5', six: '6', seven: '7', eight: '8', nine: '9',
+};
+const TENS_RE = Object.keys(TENS_WORDS).join('|');
+const ONES_RE = Object.keys(ONES_WORDS).join('|');
+const TEENS_RE = Object.keys(TEEN_WORDS).join('|');
+
+/** Turns "eighty one", "eighty-one", "eighty" and "twelve" into digits. */
+function twoDigitWords(text: string): string {
+  return text
+    .replace(new RegExp(`\\b(${TENS_RE})[\\s-]+(${ONES_RE})\\b`, 'gi'), (_m, t: string, o: string) =>
+      ` ${TENS_WORDS[t.toLowerCase()]}${ONES_WORDS[o.toLowerCase()]} `)
+    .replace(new RegExp(`\\b(${TENS_RE})\\b`, 'gi'), (w) => ` ${TENS_WORDS[w.toLowerCase()]}0 `)
+    .replace(new RegExp(`\\b(${TEENS_RE})\\b`, 'gi'), (w) => ` ${TEEN_WORDS[w.toLowerCase()]} `);
+}
 const SEPARATOR = /^[\s\-–—.,()/+*_|:]+$/;
 
 // `text` is already lower-cased, so a plain split removes the support address
@@ -66,7 +112,7 @@ function stripOfficial(text: string): string {
 /** Phone numbers written with any mix of digits and number words, split by spaces or punctuation. */
 function hasPhone(text: string): boolean {
   // Split "4four3" into "4 four 3" so mixed tokens are seen.
-  const spaced = text.replace(/(\d)([a-z])/gi, '$1 $2').replace(/([a-z])(\d)/gi, '$1 $2');
+  const spaced = twoDigitWords(text).replace(/(\d)([a-z])/gi, '$1 $2').replace(/([a-z])(\d)/gi, '$1 $2');
   const tokens = spaced.split(/([a-z]+|\d+)/i);
   let digits = '';
   let words = 0;
@@ -114,7 +160,7 @@ function isDateLike(text: string): boolean {
  */
 export function findContactDetails(text: string): ContactDetailKind[] {
   if (!text) return [];
-  const normalized = stripOfficial(text.normalize('NFKC').replace(/[’‘]/g, "'").toLowerCase())
+  const normalized = stripOfficial(foldDigitLookalikes(text.normalize('NFKC')).replace(/[’‘]/g, "'").toLowerCase())
     // Links are judged elsewhere; their path digits are not phone numbers.
     .replace(/\b(?:https?:\/\/|www\.)[^\s<>]+/g, ' ');
   const kinds = new Set<ContactDetailKind>();

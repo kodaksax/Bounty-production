@@ -679,6 +679,7 @@ export type NotificationType =
   | 'balance_update'
   | 'bounty_nearby'
   | 'bounty_expiry'
+  | 'rehire_invite'
   /** Poster-facing: their bounty is missing information hunters look for, or has gotten little response. */
   | 'bounty_quality_nudge'
   /** Poster-facing: their in-person bounty has no location, so no hunter can ever be matched to it. Sent once by fn_escalate_stale_bounty_liquidity. */
@@ -711,6 +712,8 @@ export type NotificationType =
   | 'payout_setup_required'
   /** Poster-facing: they approved the work; the payment releases once the hunter finishes payout setup. */
   | 'release_waiting_on_hunter'
+  /** Hunter-facing, push and email only for now (webhooks' v3 onboarding re-check sends it with skipInApp; not in notifications_type_check). They finished payout setup and data.bountyIds lists the payments now waiting to be released to them. */
+  | 'payout_setup_complete'
   | 'verification_submitted'
   | 'verification_verified'
   | 'verification_rejected'

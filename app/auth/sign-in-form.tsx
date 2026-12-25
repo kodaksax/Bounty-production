@@ -147,6 +147,7 @@ export function SignInForm() {
   // code field instead of asking for a password the person may never have had.
   const [codeHandoff] = useState(() => peekEmailCodeHandoff());
   const emailCodeSourceRef = useRef<EmailCodeSource>(codeHandoff?.source ?? 'sign_in_form');
+  const [verifyPressed, setVerifyPressed] = useState(false);
   const [identifier, setIdentifier] = useState(codeHandoff?.email ?? ''); // email or username
   const [password, setPassword] = useState('');
   const [emailCodeMode, setEmailCodeMode] = useState(Boolean(codeHandoff));
@@ -1470,21 +1471,32 @@ export function SignInForm() {
                   accessibilityLabel="Verify email code"
                   accessibilityState={{ disabled: emailCodeLoading, busy: emailCodeLoading || undefined }}
                   hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                  style={({ pressed }) => ({
-                    minHeight: 48,
+                  onPressIn={() => setVerifyPressed(true)}
+                  onPressOut={() => setVerifyPressed(false)}
+                  // Static style object, not a ({ pressed }) => style function:
+                  // under the NativeWind JSX runtime the function form dropped
+                  // every style on device, leaving white text on the tan page.
+                  style={{
+                    alignSelf: 'stretch',
+                    minHeight: 52,
                     borderRadius: theme.radius.lg,
                     paddingHorizontal: theme.spacing.xl,
                     paddingVertical: theme.spacing.md,
                     alignItems: 'center',
                     justifyContent: 'center',
-                    backgroundColor: theme.primary,
-                    opacity: emailCodeLoading ? 0.5 : pressed ? 0.85 : 1,
-                  })}
+                    backgroundColor: verifyPressed && !emailCodeLoading ? theme.primaryShade : theme.primary,
+                    opacity: emailCodeLoading ? 0.6 : 1,
+                    shadowColor: theme.primaryShade,
+                    shadowOffset: { width: 0, height: 3 },
+                    shadowOpacity: 0.3,
+                    shadowRadius: 6,
+                    elevation: 3,
+                  }}
                 >
                   {emailCodeLoading ? (
                     <ActivityIndicator size="small" color={theme.onPrimary} />
                   ) : (
-                    <Text style={{ color: theme.onPrimary, fontSize: 15, lineHeight: 20, fontWeight: '600' }}>
+                    <Text style={{ color: theme.onPrimary, fontSize: 17, lineHeight: 22, fontWeight: '700', textAlign: 'center' }}>
                       Verify code
                     </Text>
                   )}

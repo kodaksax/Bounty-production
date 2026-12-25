@@ -155,6 +155,26 @@ describe('resolveBountyLifecycle — poster lifecycle', () => {
       expect(s.primaryAction?.key).toBe('repost');
     }
   });
+
+  // #1196: the absent-poster sweep archives a bounty whose offers went
+  // unanswered. The poster must be told why, not shown a bare "Archived".
+  it('a bounty the sweep closed for unanswered offers says so to its poster', () => {
+    const s = resolveBountyLifecycle({
+      bounty: bounty({ status: 'archived', stale_reason: 'poster_absent' }),
+      role: 'poster',
+    });
+    expect(s.headline).toBe('Closed: offers went unanswered');
+    expect(s.explanation).toMatch(/offers went unanswered/);
+    expect(s.group).toBe('past');
+    expect(s.needsAttention).toBe(false);
+    expect(s.primaryAction).toEqual(expect.objectContaining({ key: 'repost', label: 'Post it again' }));
+  });
+
+  it('a bounty the poster archived themselves keeps the plain archived copy', () => {
+    const s = resolveBountyLifecycle({ bounty: bounty({ status: 'archived' }), role: 'poster' });
+    expect(s.headline).toBe('Archived');
+    expect(s.explanation).toBe('This posting is archived and no longer visible to hunters.');
+  });
 });
 
 describe('resolveBountyLifecycle — hunter lifecycle', () => {

@@ -4,7 +4,8 @@
  * @see https://docs.stripe.com/api
  */
 
-import Stripe from 'stripe';
+// Types only: the Stripe Node SDK must never reach the app bundle (#1226).
+import type Stripe from 'stripe';
 
 /**
  * Payment Intent Response

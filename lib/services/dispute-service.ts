@@ -6,6 +6,7 @@ import { analyticsService } from './analytics-service';
 import { reportError } from './monitoring';
 import { isMissingFunction, isTransportFailure, normalizeError } from '../utils/app-error';
 import { failureEventProps } from '../utils/stripe-error';
+import { calculateHunterEarnings } from '../constants/fees';
 import { bountyPaymentsService } from './bounty-payments-service';
 import { bountyService } from './bounty-service';
 import { cancellationService } from './cancellation-service';
@@ -250,6 +251,28 @@ export interface DisputeResolutionOutcome {
   settlement: DisputeSettlement;
   /** Why the resolution itself failed, when resolved is false. */
   error?: string;
+}
+
+/**
+ * A failure's message for the admin who caused it. supabase-js hands back
+ * plain { message, code } objects, not Errors, so an `instanceof Error` check
+ * alone turned every database refusal into "Unknown error" (#1315).
+ */
+function failureMessage(err: unknown): string {
+  const message =
+    err instanceof Error
+      ? err.message
+      : typeof err === 'string'
+      ? err
+      : typeof err === 'object' && err !== null && typeof (err as { message?: unknown }).message === 'string'
+      ? (err as { message: string }).message
+      : '';
+  const code =
+    typeof err === 'object' && err !== null && typeof (err as { code?: unknown }).code === 'string'
+      ? (err as { code: string }).code
+      : '';
+  const text = message.trim() || 'Unknown error';
+  return code && !text.includes(code) ? `${text} (${code})` : text;
 }
 
 function settlementErrorOutcome(err: unknown): DisputeSettlement {
@@ -1140,12 +1163,12 @@ export const disputeService = {
 
       return { resolved: true, settlement };
     } catch (err) {
-      const error = err instanceof Error ? err : new Error('Unknown error');
+      const message = failureMessage(err);
       logger.error('Error in resolveDispute', {
         disputeId,
-        error: { message: error.message },
+        error: { message },
       });
-      return { resolved: false, settlement: { status: 'not_applicable' }, error: error.message };
+      return { resolved: false, settlement: { status: 'not_applicable' }, error: message };
     }
   },
 
@@ -1579,6 +1602,19 @@ export const disputeService = {
         amountToPoster = 0;
       }
 
+      // A helper win is paid like an approval: the amount less the platform fee
+      // (#1181, 20261223200000). amount_to_hunter stays the amount the decision
+      // covers (the job price); the fee and what the helper actually receives go
+      // in metadata so this record explains the ledger instead of disagreeing
+      // with it.
+      const releaseMetadata =
+        decision.outcome === 'release' && !isHonorBounty
+          ? (() => {
+              const { fee, net } = calculateHunterEarnings(amountToHunter);
+              return { platform_fee: fee, net_to_hunter: net };
+            })()
+          : null;
+
       // Create resolution record
       const { error: resolutionError } = await supabase
         .from('dispute_resolutions')
@@ -1589,7 +1625,9 @@ export const disputeService = {
           amount_to_hunter: amountToHunter,
           amount_to_poster: amountToPoster,
           rationale: decision.rationale,
-          metadata: decision.metadata,
+          metadata: releaseMetadata
+            ? { ...(decision.metadata ?? {}), ...releaseMetadata }
+            : decision.metadata,
         })
         .select()
         .single();

@@ -25,6 +25,7 @@
 // verify_jwt = false; the signature check below is the authentication.
 
 import { Webhook } from 'npm:standardwebhooks@1.0.0'
+import { withRateLimitRetry } from '../_shared/rate-limit-retry.ts'
 
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY') ?? ''
 const HOOK_SECRET = (Deno.env.get('SEND_EMAIL_HOOK_SECRET') ?? '').replace('v1,whsec_', '')
@@ -157,8 +158,12 @@ ${codeBlock}${btn}
   return { subject: c.subject, html, text }
 }
 
+// Sign-in codes share Resend's per-team rate limit with notification bursts
+// (a nearby-bounty dispatch drew 429s on 2026-12-21). A refused request was not
+// taken and carries an Idempotency-Key, so it is sent once more after the wait
+// Resend asks for. One short retry only: the Auth email hook times out quickly.
 async function resend(body: Record<string, unknown>, idempotencyKey: string): Promise<Response> {
-  return await fetch('https://api.resend.com/emails', {
+  return await withRateLimitRetry(() => fetch('https://api.resend.com/emails', {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${RESEND_API_KEY}`,
@@ -166,7 +171,7 @@ async function resend(body: Record<string, unknown>, idempotencyKey: string): Pr
       'Idempotency-Key': idempotencyKey,
     },
     body: JSON.stringify(body),
-  })
+  }), { retries: 1, maxWaitMs: 1000 })
 }
 
 async function sendOne(to: string, actionType: string, code: string, tokenHash: string, d: EmailData, idemKey: string): Promise<void> {

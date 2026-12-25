@@ -339,19 +339,24 @@ EXPO_PUBLIC_APPLE_AUTH_REDIRECT_URI=https://bountyfinder.app/auth/callback
 2. Application type: **Android**
 3. Name: `BOUNTY Android`
 4. Package name: `app.bountyfinder.BOUNTYExpo`
-5. Get SHA-1 certificate fingerprint:
+5. Get the SHA-1 certificate fingerprint. **Google Play re-signs the app**, so
+   installs from Play carry Google's key, not the EAS/upload keystore. Create one
+   Android client per key, all with the same package name and all in the same
+   Google Cloud project as the Web client:
 
-```bash
-# For debug builds
-keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android -keypass android
-
-# For release builds
-keytool -list -v -keystore /path/to/your-release-key.keystore
-```
+   | Build | Where its SHA-1 is |
+   |---|---|
+   | Installed from Google Play (every real user) | Play Console → Play app signing → **App signing key certificate** |
+   | EAS build installed directly (preview APK) | `eas credentials` → Android → keystore |
+   | Local debug build | `keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android -keypass android` |
 
 6. Paste SHA-1 fingerprint
 7. Click **Create**
 8. Copy the **Client ID**
+
+If the Play key has no client, Google sign-in fails for every Play install with
+`DEVELOPER_ERROR` (`google_native_10` in PostHog), while other builds can still
+work. No app update is needed after adding it.
 
 #### 2.4 Create Web OAuth Client
 
@@ -659,7 +664,7 @@ eas submit --platform android
 
 **Solutions**:
 1. Verify using correct client ID for platform
-2. Check SHA-1 fingerprint matches (Android)
+2. Check SHA-1 fingerprint matches (Android). For Play installs it is the **App signing key certificate**, not the upload key: see step 2.3
 3. Verify Bundle ID matches (iOS)
 4. Ensure OAuth consent screen is published
 

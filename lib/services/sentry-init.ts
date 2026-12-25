@@ -4,14 +4,29 @@ import * as Application from 'expo-application';
 import Constants from 'expo-constants';
 import * as Updates from 'expo-updates';
 import { isSentryInitSafe } from '../utils/sentry-gate';
+import { resolveReportedEnvironment } from './sentry-environment';
 
 // Sentry configuration
 const SENTRY_DSN = process.env.EXPO_PUBLIC_SENTRY_DSN;
 const ENVIRONMENT = process.env.NODE_ENV || 'development';
-// The build's own environment (development | preview | staging | production).
-// NODE_ENV is 'production' for every release bundle, so preview builds used to
-// report as production. Gating below still uses NODE_ENV.
-const REPORTED_ENVIRONMENT = process.env.EXPO_PUBLIC_ENVIRONMENT || ENVIRONMENT;
+// The environment events are filed under: from the backend this build talks
+// to and its update channel, not only what the build profile declared, which
+// filed preview and emulator builds under production (#1179). Gating below
+// still uses NODE_ENV.
+function reportedEnvironment(): string {
+  let channel: string | null = null;
+  try {
+    channel = Updates.channel ?? null;
+  } catch {
+    channel = null;
+  }
+  return resolveReportedEnvironment({
+    nodeEnv: ENVIRONMENT,
+    declared: process.env.EXPO_PUBLIC_ENVIRONMENT,
+    supabaseUrl: process.env.EXPO_PUBLIC_SUPABASE_URL,
+    channel,
+  });
+}
 
 /** Header names are case-insensitive; strip every spelling of the credential headers. */
 function withoutCredentialHeaders(headers: Record<string, unknown>): Record<string, unknown> {
@@ -117,7 +132,7 @@ export function initializeSentry() {
 
     Sentry.init({
       dsn: SENTRY_DSN,
-      environment: REPORTED_ENVIRONMENT,
+      environment: reportedEnvironment(),
       // Enable tracing
       tracesSampleRate: ENVIRONMENT === 'production' ? 0.2 : 1.0,
       // Set release version

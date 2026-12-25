@@ -25,7 +25,21 @@ interface ConnectionStatusProps {
    * Auto-dismiss duration when back online (ms)
    */
   dismissDelay?: number;
+
+  /**
+   * How long the device must stay offline before the banner shows (ms).
+   */
+  offlineGraceMs?: number;
 }
+
+/**
+ * Coming back from the background, iOS reports the internet unreachable for a
+ * moment while the radio wakes up. Shown at once, that blip put "You're
+ * offline" and then "Back online" on every resume (Replay Vision, 12-14).
+ * Only the banner waits; the network state itself (queues, websocket) still
+ * sees offline immediately.
+ */
+export const OFFLINE_BANNER_GRACE_MS = 2500;
 
 /**
  * Connection status banner component
@@ -34,13 +48,25 @@ interface ConnectionStatusProps {
 export function ConnectionStatus({
   showQueueCount = true,
   dismissDelay = 3000,
+  offlineGraceMs = OFFLINE_BANNER_GRACE_MS,
 }: ConnectionStatusProps = {}) {
   const { theme } = useAppThemeContext();
   const styles = React.useMemo(() => makeStyles(theme), [theme]);
   // Screens are edge-to-edge: the banner meets the top of the display, so its
   // colour runs under the status bar and its text sits below it.
   const insets = useSafeAreaInsets();
-  const { isOnline, queuedItemsCount, checkConnection, isChecking } = useOfflineMode();
+  const { isOnline: deviceOnline, queuedItemsCount, checkConnection, isChecking } = useOfflineMode();
+  // Offline only once it has lasted the grace period; back online at once.
+  const [offlineConfirmed, setOfflineConfirmed] = useState(false);
+  useEffect(() => {
+    if (deviceOnline) {
+      setOfflineConfirmed(false);
+      return;
+    }
+    const timer = setTimeout(() => setOfflineConfirmed(true), offlineGraceMs);
+    return () => clearTimeout(timer);
+  }, [deviceOnline, offlineGraceMs]);
+  const isOnline = !offlineConfirmed;
   const [showStatus, setShowStatus] = useState(false);
   const [wasOffline, setWasOffline] = useState(false);
   const slideAnim = React.useRef(new Animated.Value(-(100 + insets.top))).current;

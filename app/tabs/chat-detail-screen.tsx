@@ -39,6 +39,7 @@ import { describeChatContactBlock } from "../../lib/utils/chat-contact-rules"
 import { ChatSafetyWarning } from "../../components/chat-safety-warning"
 import { useChatSendProtection, useChatSendScope } from "../../hooks/use-chat-send-protection"
 import { detectOffPlatformRisk, latestIncomingRisk } from "../../lib/utils/off-platform-risk"
+import { COMPOSER_WEB_ROWS } from "../../lib/web/composer-input"
 import { withAlpha } from '../../lib/utils';
 import { showToast } from '../../lib/toast';
 import { ChatMessagesListSkeleton } from '../../components/ui/skeleton-loaders';
@@ -164,6 +165,8 @@ export function ChatDetailScreen({
   const confirmSend = useChatSendProtection(conversation.id)
   const captureSendScope = useChatSendScope(conversation.id)
   const composerRisk = useMemo(() => detectOffPlatformRisk(inputText), [inputText])
+  // A boolean, so the list footer below changes only when the warning appears or goes.
+  const composerWarns = !!composerRisk
   const incomingRisk = useMemo(() => latestIncomingRisk(messages,
     message => currentUserId !== null && message.senderId !== currentUserId &&
       (!message.conversationId || message.conversationId === conversation.id)
@@ -476,7 +479,9 @@ export function ChatDetailScreen({
       <View>
         {isTyping && <TypingIndicator userName={nameForText} />}
         {incomingRisk ? (
-          <ChatSafetyWarning risk={incomingRisk.risk} onReport={() => {
+          // While the composer shows its own warning, only the Report link
+          // stays here: the same notice twice crowded out the messages (#1111).
+          <ChatSafetyWarning risk={incomingRisk.risk} reportOnly={composerWarns} onReport={() => {
             setSelectedMessageId(incomingRisk.message.id)
             setShowReportModal(true)
           }} />
@@ -487,7 +492,7 @@ export function ChatDetailScreen({
         )}
       </View>
     )
-  }, [typingUsersRef, nameForText, s.disclaimer, incomingRisk])
+  }, [typingUsersRef, nameForText, s.disclaimer, incomingRisk, composerWarns])
 
   const selectedMessage = messages.find(m => m.id === selectedMessageId)
   const canReplyToSelectedMessage =
@@ -735,6 +740,8 @@ export function ChatDetailScreen({
                     }
                     placeholderTextColor={theme.textSecondary}
                     multiline
+                    // One row on web, not the browser's two (#1217).
+                    {...COMPOSER_WEB_ROWS}
                     textAlignVertical="center"
                     accessibilityLabel="Message input field"
                     accessibilityHint="Enter your message to send"

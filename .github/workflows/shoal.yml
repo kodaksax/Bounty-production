@@ -55,6 +55,34 @@ jobs:
       BOUNTY_SHOAL_HOME: ${{ github.workspace }}/.shoal
       APP_ENV: staging
     steps:
+      # Fails in seconds, naming every missing secret, instead of failing at
+      # the seed step after the build. 102 nightly runs failed on an unset
+      # SHOAL_POOL_SECRET before anyone saw why (#1183).
+      - name: Preflight - required secrets are set
+        env:
+          SHOAL_STAGING_SUPABASE_URL: ${{ secrets.SHOAL_STAGING_SUPABASE_URL }}
+          SHOAL_STAGING_SUPABASE_ANON_KEY: ${{ secrets.SHOAL_STAGING_SUPABASE_ANON_KEY }}
+          SHOAL_STAGING_STRIPE_PUBLISHABLE_KEY: ${{ secrets.SHOAL_STAGING_STRIPE_PUBLISHABLE_KEY }}
+          SHOAL_DATABASE_URL: ${{ secrets.SHOAL_STAGING_DATABASE_URL || secrets.STAGING_DATABASE_URL }}
+          SHOAL_POOL_SECRET: ${{ secrets.SHOAL_POOL_SECRET }}
+          SHOAL_STAGING_SERVICE_ROLE_KEY: ${{ secrets.SHOAL_STAGING_SERVICE_ROLE_KEY }}
+          SHOAL_TEST_EMAIL: ${{ secrets.SHOAL_TEST_EMAIL }}
+          SHOAL_TEST_PASSWORD: ${{ secrets.SHOAL_TEST_PASSWORD }}
+          SHOAL_HUNTER_EMAIL: ${{ secrets.SHOAL_HUNTER_EMAIL }}
+          SHOAL_HUNTER_PASSWORD: ${{ secrets.SHOAL_HUNTER_PASSWORD }}
+          SHOAL_ANTHROPIC_API_KEY: ${{ secrets.SHOAL_ANTHROPIC_API_KEY }}
+        run: |
+          missing=""
+          for name in SHOAL_STAGING_SUPABASE_URL SHOAL_STAGING_SUPABASE_ANON_KEY SHOAL_STAGING_STRIPE_PUBLISHABLE_KEY \
+                      SHOAL_DATABASE_URL SHOAL_POOL_SECRET SHOAL_STAGING_SERVICE_ROLE_KEY SHOAL_TEST_EMAIL \
+                      SHOAL_TEST_PASSWORD SHOAL_HUNTER_EMAIL SHOAL_HUNTER_PASSWORD SHOAL_ANTHROPIC_API_KEY; do
+            if [ -z "${!name}" ]; then missing="$missing $name"; fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Missing repository secrets:$missing (SHOAL_DATABASE_URL means SHOAL_STAGING_DATABASE_URL or STAGING_DATABASE_URL)"
+            exit 1
+          fi
+          echo "All required Shoal secrets are set."
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
@@ -158,6 +186,34 @@ jobs:
       BOUNTY_SHOAL_HOME: ${{ github.workspace }}/.shoal
       APP_ENV: staging
     steps:
+      # Fails in seconds, naming every missing secret, instead of failing at
+      # the seed step after the build. 102 nightly runs failed on an unset
+      # SHOAL_POOL_SECRET before anyone saw why (#1183).
+      - name: Preflight - required secrets are set
+        env:
+          SHOAL_STAGING_SUPABASE_URL: ${{ secrets.SHOAL_STAGING_SUPABASE_URL }}
+          SHOAL_STAGING_SUPABASE_ANON_KEY: ${{ secrets.SHOAL_STAGING_SUPABASE_ANON_KEY }}
+          SHOAL_STAGING_STRIPE_PUBLISHABLE_KEY: ${{ secrets.SHOAL_STAGING_STRIPE_PUBLISHABLE_KEY }}
+          SHOAL_DATABASE_URL: ${{ secrets.SHOAL_STAGING_DATABASE_URL || secrets.STAGING_DATABASE_URL }}
+          SHOAL_POOL_SECRET: ${{ secrets.SHOAL_POOL_SECRET }}
+          SHOAL_STAGING_SERVICE_ROLE_KEY: ${{ secrets.SHOAL_STAGING_SERVICE_ROLE_KEY }}
+          SHOAL_TEST_EMAIL: ${{ secrets.SHOAL_TEST_EMAIL }}
+          SHOAL_TEST_PASSWORD: ${{ secrets.SHOAL_TEST_PASSWORD }}
+          SHOAL_HUNTER_EMAIL: ${{ secrets.SHOAL_HUNTER_EMAIL }}
+          SHOAL_HUNTER_PASSWORD: ${{ secrets.SHOAL_HUNTER_PASSWORD }}
+          SHOAL_ANTHROPIC_API_KEY: ${{ secrets.SHOAL_ANTHROPIC_API_KEY }}
+        run: |
+          missing=""
+          for name in SHOAL_STAGING_SUPABASE_URL SHOAL_STAGING_SUPABASE_ANON_KEY SHOAL_STAGING_STRIPE_PUBLISHABLE_KEY \
+                      SHOAL_DATABASE_URL SHOAL_POOL_SECRET SHOAL_STAGING_SERVICE_ROLE_KEY SHOAL_TEST_EMAIL \
+                      SHOAL_TEST_PASSWORD SHOAL_HUNTER_EMAIL SHOAL_HUNTER_PASSWORD SHOAL_ANTHROPIC_API_KEY; do
+            if [ -z "${!name}" ]; then missing="$missing $name"; fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Missing repository secrets:$missing (SHOAL_DATABASE_URL means SHOAL_STAGING_DATABASE_URL or STAGING_DATABASE_URL)"
+            exit 1
+          fi
+          echo "All required Shoal secrets are set."
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4

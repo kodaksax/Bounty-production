@@ -21,6 +21,8 @@ export const NOTIFICATION_TYPE_CATEGORY: Record<NotificationType, NotificationCa
   update: 'marketplace',
   bounty_nearby: 'marketplace',
   bounty_expiry: 'marketplace',
+  // "<poster> posted a job like last time" (#1317, invite_past_helper).
+  rehire_invite: 'marketplace',
   review_needed: 'marketplace',
   bounty_quality_nudge: 'marketplace',
   bounty_location_nudge: 'marketplace',
@@ -47,6 +49,9 @@ export const NOTIFICATION_TYPE_CATEGORY: Record<NotificationType, NotificationCa
   bank_disconnected: 'payments',
   payout_method_changed: 'payments',
   payout_setup_required: 'payments',
+  // Push-only for now (webhooks, v3 onboarding re-check). process-notification
+  // still files it under marketplace: see #1238.
+  payout_setup_complete: 'payments',
   release_waiting_on_hunter: 'payments',
   balance_update: 'payments',
 
