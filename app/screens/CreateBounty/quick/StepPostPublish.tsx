@@ -41,6 +41,8 @@ interface StepPostPublishProps {
    * from the publish result, not the draft.
    */
   funded?: boolean;
+  /** The past helper who was told about this job (#1317). Omit when nobody was. */
+  toldHelperName?: string | null;
   /** "How did you hear about Bounty?", rendered only while it is being asked. */
   acquisitionQuestion?: AcquisitionQuestionState;
   step: number;
@@ -102,6 +104,7 @@ export function StepPostPublish({
   onPostAnother,
   hasApplicants = false,
   funded = false,
+  toldHelperName,
   acquisitionQuestion,
   step,
   totalSteps,
@@ -171,6 +174,15 @@ export function StepPostPublish({
   // the same thing StepPay said before publishing.
   const amountLabel = `$${draft.amount || 0}`;
   const nextSteps: { key: string; icon: keyof typeof MaterialIcons.glyphMap; text: string }[] = [
+    ...(toldHelperName
+      ? [
+          {
+            key: 'told',
+            icon: 'notifications-active' as const,
+            text: `We told ${toldHelperName} about this job. They can apply like anyone else.`,
+          },
+        ]
+      : []),
     {
       key: 'arrive',
       icon: 'schedule',

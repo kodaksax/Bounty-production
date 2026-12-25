@@ -40,6 +40,7 @@ import { markPosterActivated } from 'lib/analytics/lifecycle';
 import { authProfileService } from 'lib/services/auth-profile-service';
 import { notifyBountyPublished } from 'lib/moments/publishSignal';
 import { analyticsService } from 'lib/services/analytics-service';
+import { invitePastHelper, trackRehireInviteSkipped } from 'lib/services/rehire-invite-service';
 import { trackPostedConfirmationTapped, trackPostedConfirmationViewed } from 'lib/services/focus-analytics';
 import { markDraftAbandoned } from 'lib/storage/abandoned-draft';
 import { useStripe } from 'lib/stripe-context';
@@ -199,6 +200,8 @@ export function CreateBountyFlow({
   const [postedDraft, setPostedDraft] = useState<BountyDraft | null>(null);
   // Whether the reward was charged at publish, per the server's funding_mode.
   const [postedFunded, setPostedFunded] = useState(false);
+  // The past helper who was told about this job (#1317), once the server says so.
+  const [toldHelperName, setToldHelperName] = useState<string | null>(null);
   // Someone has applied, so the terms they applied on can no longer change.
   const [postedHasApplicants, setPostedHasApplicants] = useState(false);
   // The congratulations moment shown once, right after publishing, over the
@@ -497,6 +500,16 @@ export function CreateBountyFlow({
       setPostedDraft(publishedDraftRef.current ?? draft);
       setPostedFunded(meta.funded);
       setCelebrating(true);
+      // Reposting a finished job: tell the helper who did it last time, unless
+      // the poster turned that off. The job is live either way.
+      const { pastHelper, tellPastHelper } = publishedDraftRef.current ?? draft;
+      if (pastHelper && tellPastHelper === false) {
+        trackRehireInviteSkipped(bountyId, 'turned_off');
+      } else if (pastHelper) {
+        void invitePastHelper(bountyId, pastHelper.id).then(result => {
+          if (result === 'sent') setToldHelperName(pastHelper.name);
+        });
+      }
     },
     // Compensation is the last pre-publish step. This was hard-coded to 2
     // from the two-step flow, so once Location became step 2 "Edit amount"
@@ -1220,6 +1233,7 @@ export function CreateBountyFlow({
                 }
                 hasApplicants={postedHasApplicants}
                 funded={postedFunded}
+                toldHelperName={toldHelperName}
                 acquisitionQuestion={acquisitionQuestion}
                 step={TOTAL_STEPS}
                 totalSteps={TOTAL_STEPS}

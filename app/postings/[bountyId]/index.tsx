@@ -865,6 +865,12 @@ export default function BountyDashboard() {
           return;
         case 'repost_this':
           await repostBounty(currentUserId ?? undefined, bounty, {
+            // Only someone who finished the job, and only by name: "Tell your
+            // helper" would leave the poster guessing who hears about it.
+            pastHelper:
+              bounty.status === 'completed' && helperId && helperName
+                ? { id: helperId, name: helperFirst }
+                : null,
             openComposer: () => router.push(POST_BOUNTY_ROUTE as never),
           });
           return;
@@ -878,6 +884,8 @@ export default function BountyDashboard() {
       openDetailsEditor,
       openThread,
       helperId,
+      helperName,
+      helperFirst,
       currentUserId,
       handleReviewSubmission,
       handleLeaveReview,

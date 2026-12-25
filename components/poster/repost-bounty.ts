@@ -59,6 +59,8 @@ export function draftFromBounty(bounty: RepostableBounty): Partial<BountyDraft> 
 }
 
 interface RepostDeps {
+  /** Who finished the job being reposted, so the poster can tell them (#1317). */
+  pastHelper?: BountyDraft['pastHelper'];
   askReplace?: (existingTitle: string, newTitle: string) => Promise<DraftReplaceChoice>;
   /** Called once the draft is in place; sends the poster to the composer. */
   openComposer: () => void;
@@ -67,9 +69,10 @@ interface RepostDeps {
 export async function repostBounty(
   userId: string | undefined,
   bounty: RepostableBounty,
-  { askReplace = askReplaceDraft, openComposer }: RepostDeps
+  { pastHelper, askReplace = askReplaceDraft, openComposer }: RepostDeps
 ): Promise<RepostOutcome> {
   const draft = draftFromBounty(bounty);
+  if (pastHelper) draft.pastHelper = pastHelper;
   const existing = await readBountyDraftInProgress(userId);
 
   if (existing) {
@@ -86,7 +89,7 @@ export async function repostBounty(
 
   const seeded = await seedBountyDraft(userId, draft);
   // A draft appeared between the read and the write: ask rather than overwrite.
-  if (!seeded) return repostBounty(userId, bounty, { askReplace, openComposer });
+  if (!seeded) return repostBounty(userId, bounty, { pastHelper, askReplace, openComposer });
   openComposer();
   return 'started';
 }
