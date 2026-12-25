@@ -42,6 +42,7 @@ import {
 import { writePayoutAudit } from '../_shared/payout-audit.ts';
 import { requireAdmin } from '../_shared/admin-auth.ts';
 import { bearerToken, secretMatches } from '../_shared/secret-compare.ts';
+import { mapWithConcurrency, STRIPE_READ_CONCURRENCY } from '../_shared/bounded-reads.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -577,6 +578,8 @@ async function runStripeBalanceSync(
       .from('profiles')
       .select('id, stripe_connect_account_id')
       .not('stripe_connect_account_id', 'is', null)
+      // Without an order, a second page can repeat or miss accounts.
+      .order('id')
       .range(from, from + PAGE_SIZE - 1);
     if (pageErr) {
       errors.push(pageErr.message ?? 'failed to page profiles');
@@ -584,9 +587,26 @@ async function runStripeBalanceSync(
     }
     if (!pageProfiles || pageProfiles.length === 0) break;
 
-    for (const p of pageProfiles as Array<{ id: string; stripe_connect_account_id: string }>) {
+    const accounts = pageProfiles as Array<{ id: string; stripe_connect_account_id: string }>;
+    // Comparing only reads balances and records what it saw, so several run at
+    // once. Repairs change balances: those stay one account at a time, and only
+    // for accounts whose comparison went through.
+    const compareErrors = await mapWithConcurrency(accounts, STRIPE_READ_CONCURRENCY, async p => {
       try {
         await compareConnectAccountBalance(stripe, supabase, p.id, p.stripe_connect_account_id);
+        return null;
+      } catch (e) {
+        return (e as { message?: string })?.message ?? String(e);
+      }
+    });
+
+    for (const [index, p] of accounts.entries()) {
+      const compareError = compareErrors[index];
+      if (compareError !== null) {
+        errors.push(`user ${p.id}: ${compareError}`);
+        continue;
+      }
+      try {
         const { repaired } = await attemptRecoverableRepair(stripe, supabase, p.id, p.stripe_connect_account_id);
         repairsApplied += repaired;
         accountsChecked++;

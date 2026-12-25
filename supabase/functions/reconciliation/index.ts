@@ -25,6 +25,11 @@ import Stripe from 'https://esm.sh/stripe@14.21.0?target=deno';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { requireAdmin } from '../_shared/admin-auth.ts';
 import { secretMatches } from '../_shared/secret-compare.ts';
+import {
+  listAllPages,
+  mapWithConcurrency,
+  STRIPE_READ_CONCURRENCY,
+} from '../_shared/bounded-reads.ts';
 // The pure decision logic, imported rather than copied. Supabase bundles the whole
 // function directory, and relative local imports resolve fine -- eight other functions in
 // this repo already use them (e.g. notifications/index.ts imports './handler.ts',
@@ -569,14 +574,32 @@ serve(async (req: Request) => {
     // -----------------------------------------------------------------
     // Stripe payouts, per connected account.
     // -----------------------------------------------------------------
-    for (const acct of accounts) {
-      let payouts: Stripe.ApiList<Stripe.Payout>;
+    // Stripe is read for several accounts at once; everything decided from it
+    // below, including the repairs, still runs one account at a time.
+    const created = { gte: windowStartEpoch };
+    const stripeReads = await mapWithConcurrency(accounts, STRIPE_READ_CONCURRENCY, async acct => {
+      const accountId = acct.stripe_connect_account_id;
+      let payouts: { data: Stripe.Payout[]; truncated: boolean };
       try {
-        payouts = await stripe.payouts.list(
-          { limit: 100, created: { gte: windowStartEpoch } },
-          { stripeAccount: acct.stripe_connect_account_id }
+        payouts = await listAllPages<Stripe.Payout>(page =>
+          stripe.payouts.list({ limit: 100, created, ...page }, { stripeAccount: accountId })
         );
       } catch (listError) {
+        return { listError };
+      }
+      try {
+        const transfers = await listAllPages<Stripe.Transfer>(page =>
+          stripe.transfers.list({ destination: accountId, limit: 100, created, ...page })
+        );
+        return { payouts, transfers };
+      } catch (transferError) {
+        return { payouts, transferError };
+      }
+    });
+
+    for (const [acctIndex, acct] of accounts.entries()) {
+      const { payouts, listError, transfers, transferError } = stripeReads[acctIndex];
+      if (!payouts) {
         // An account we cannot read is a gap in coverage, not a clean pass.
         findings.push({
           findingType: 'stripe_account_unreadable',
@@ -591,6 +614,20 @@ serve(async (req: Request) => {
       }
       accountsChecked++;
       payoutsCompared += payouts.data.length;
+      if (payouts.truncated || transfers?.truncated) {
+        findings.push({
+          findingType: 'invariant_sweep_failed',
+          severity: 'WARNING',
+          userId: acct.id,
+          details: {
+            stage: 'stripe_list_truncated',
+            accountId: acct.stripe_connect_account_id,
+            payoutsRead: payouts.data.length,
+            transfersRead: transfers?.data.length ?? 0,
+            note: 'This account has more payouts or transfers in the window than one run reads. The rest were not checked.',
+          },
+        });
+      }
 
       for (const payout of payouts.data) {
         seenPayoutIds.add(payout.id);
@@ -864,12 +901,7 @@ serve(async (req: Request) => {
       // so one sitting unsettled is a much earlier warning sign than a
       // slow payout.
       // ---------------------------------------------------------------
-      try {
-        const transfers = await stripe.transfers.list({
-          destination: acct.stripe_connect_account_id,
-          limit: 100,
-          created: { gte: windowStartEpoch },
-        });
+      if (transfers) {
         transfersCompared += transfers.data.length;
         for (const tr of transfers.data) {
           const ageH = hoursSince(tr.created);
@@ -896,7 +928,7 @@ serve(async (req: Request) => {
             });
           }
         }
-      } catch (transferError) {
+      } else {
         findings.push({
           findingType: 'stripe_transfers_unreadable',
           severity: 'WARNING',
