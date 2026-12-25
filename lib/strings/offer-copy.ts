@@ -33,6 +33,8 @@ export const OFFER_COPY = {
   closeStep: 'Back to the job',
   noteLabel: (posterName: string | null) => `Note to ${posterName ?? 'the poster'}`,
   noteOptional: '(optional)',
+  /** $150+ jobs (lib/utils/pitch-requirement.ts). */
+  noteRequired: '(required)',
   notePlaceholder: 'Your experience, or when you’re free',
 
   /** The offer step's button, and the far-away dialog's. */
@@ -74,7 +76,7 @@ export const OFFER_COPY = {
   /** Offer sheet (H.2) pitch field. */
   pitchEncouraged: 'Offers with a note get chosen more often.',
   pitchTooShort: (min: number) => `Write at least ${min} characters to send this offer.`,
-  /** Under the feed sheet's note when the job needs one ($150+): before they type. */
+  /** Under the offer step's note when the job needs one ($150+): before they type. */
   pitchRequiredRule: (min: number) =>
     `This job needs a note of at least ${min} characters. No phone numbers, emails or links until you're chosen.`,
   pitchLabel: 'Your note to the poster',

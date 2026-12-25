@@ -191,7 +191,7 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
     getPitchRequirement({ amount: Number(bounty.price), is_for_honor: bounty.is_for_honor }) === 'required'
   const pitchLength = applicationMessage.trim().length
   const pitchTooShort = pitchRequired && pitchLength < PITCH_REQUIRED_MIN_LENGTH
-  // Shown once they tap Offer with a note that is too short, as on the job page.
+  // Shown once they tap Send offer with a note that is too short, as on the job page.
   const [pitchTried, setPitchTried] = useState(false)
   const pitchError = pitchTried && pitchTooShort ? OFFER_COPY.pitchTooShort(PITCH_REQUIRED_MIN_LENGTH) : null
   const resendInFlightRef = useRef(false)
@@ -268,9 +268,6 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
 
     // Show 'Anonymous' if we're done loading and still no username
     if (!profileLoading) {
-      // Debug: log when we can't resolve a username
-      if (posterId) {
-      }
       setDisplayUsername('Anonymous')
     } else {
       setDisplayUsername('')
@@ -1072,7 +1069,12 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
                 setApplicationMessage(text)
                 if (messageServerError) setMessageServerError(null)
               }}
-              error={messageError}
+              error={messageError ?? pitchError}
+              required={
+                pitchRequired
+                  ? { min: PITCH_REQUIRED_MIN_LENGTH, length: pitchLength, prompt: getPitchPrompt(bounty.category) }
+                  : null
+              }
               toldEitherWay={takeHomeReady ? toldEitherWay : null}
               sending={isApplying}
               bottomInset={bottomInset}

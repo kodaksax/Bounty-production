@@ -17,7 +17,7 @@ import { makeDetailStyles, SHEET_PADDING } from './styles';
 const SLIDE = 32;
 
 /**
- * The second step of the job detail: an optional note, then "Send offer".
+ * The second step of the job detail: a note (optional under $150), then "Send offer".
  *
  * A panel inside the detail sheet, not another <Modal>: two stacked native
  * modals would each have their own backdrop and keyboard handling. The sheet
@@ -32,6 +32,7 @@ export function OfferStep({
   message,
   onChangeMessage,
   error,
+  required,
   toldEitherWay,
   sending,
   bottomInset,
@@ -46,6 +47,8 @@ export function OfferStep({
   onChangeMessage: (text: string) => void;
   /** The client's or the server's reason this note can't be sent. */
   error: string | null;
+  /** Set when the job needs a note: its minimum, the length so far, and what to ask for. */
+  required: { min: number; length: number; prompt: string } | null;
   toldEitherWay: string | null;
   sending: boolean;
   bottomInset: number;
@@ -76,6 +79,13 @@ export function OfferStep({
 
   const length = messageLength(message.trim());
   const risky = !error && detectOffPlatformRisk(message);
+  // Below a required note's minimum, the counter counts toward it, as on the job page.
+  const short = required && required.length < required.min ? required : null;
+  const label = OFFER_COPY.noteLabel(posterName);
+  const labelSuffix = required ? OFFER_COPY.noteRequired : OFFER_COPY.noteOptional;
+  const rules = required
+    ? OFFER_COPY.pitchRequiredRule(required.min)
+    : OFFER_COPY.messageRules(APPLICATION_MESSAGE_MAX_LENGTH);
   const noteColor = error ? theme.errorText : risky ? theme.warningText : theme.textSecondary;
 
   return (
@@ -121,8 +131,8 @@ export function OfferStep({
             {summary}
           </Text>
           <Text style={[d.strong, styles.label]}>
-            {OFFER_COPY.noteLabel(posterName)}{' '}
-            <Text style={[d.body, { color: theme.textSecondary }]}>{OFFER_COPY.noteOptional}</Text>
+            {label}{' '}
+            <Text style={[d.body, { color: theme.textSecondary }]}>{labelSuffix}</Text>
           </Text>
           <TextInput
             style={[
@@ -133,7 +143,7 @@ export function OfferStep({
                 color: theme.text,
               },
             ]}
-            placeholder={OFFER_COPY.notePlaceholder}
+            placeholder={required?.prompt ?? OFFER_COPY.notePlaceholder}
             placeholderTextColor={theme.textDisabled}
             value={message}
             onChangeText={onChangeMessage}
@@ -142,8 +152,8 @@ export function OfferStep({
             scrollEnabled
             textAlignVertical="top"
             editable={!sending}
-            accessibilityLabel={`${OFFER_COPY.noteLabel(posterName)} ${OFFER_COPY.noteOptional}`}
-            accessibilityHint={OFFER_COPY.messageRules(APPLICATION_MESSAGE_MAX_LENGTH)}
+            accessibilityLabel={`${label} ${labelSuffix}`}
+            accessibilityHint={rules}
             testID="offer-message-input"
           />
           <View style={styles.meta}>
@@ -152,14 +162,18 @@ export function OfferStep({
               accessibilityLiveRegion="polite"
               testID="offer-message-error"
             >
-              {error ?? (risky ? trustSafetyStrings.profile : OFFER_COPY.messageRules(APPLICATION_MESSAGE_MAX_LENGTH))}
+              {error ?? (risky ? trustSafetyStrings.profile : rules)}
             </Text>
             <Text
               style={[d.meta, styles.counter, length > APPLICATION_MESSAGE_MAX_LENGTH && { color: theme.errorText }]}
-              accessibilityLabel={`${length} of ${APPLICATION_MESSAGE_MAX_LENGTH} characters`}
+              accessibilityLabel={
+                short
+                  ? `${short.length} of at least ${short.min} characters`
+                  : `${length} of ${APPLICATION_MESSAGE_MAX_LENGTH} characters`
+              }
               testID="offer-message-counter"
             >
-              {formatMessageCounter(length)}
+              {short ? `${short.length}/${short.min}` : formatMessageCounter(length)}
             </Text>
           </View>
           <TouchableOpacity
