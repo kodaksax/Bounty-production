@@ -17,10 +17,27 @@ export const OFFER_COPY = {
   offer: 'Offer to do this job',
   /** The button while the offer is on its way. */
   sending: 'Sending offer…',
+  /**
+   * trustSafetyStrings.beforeAcceptance in one line: pinned under the job's
+   * button and shown under "Send offer". The full notice is in the far-away
+   * dialog, and the sent offer repeats it.
+   */
+  dontStartYet: 'Don’t start work until you’re chosen.',
   offerSent: 'Offer sent',
-  messagePlaceholder: 'Add a short message to the poster (optional)…',
+  chosen: 'You’re chosen',
+  /** Job detail for the poster, or a helper already chosen: the button goes to their page for the job. */
+  goToYourJob: 'Go to your job',
 
-  confirmTitle: 'Send your offer?',
+  /** The offer step inside the job detail. */
+  stepTitle: 'Send your offer',
+  closeStep: 'Back to the job',
+  noteLabel: (posterName: string | null) => `Note to ${posterName ?? 'the poster'}`,
+  noteOptional: '(optional)',
+  /** $150+ jobs (lib/utils/pitch-requirement.ts). */
+  noteRequired: '(required)',
+  notePlaceholder: 'Your experience, or when you’re free',
+
+  /** The offer step's button, and the far-away dialog's. */
   confirmSend: 'Send offer',
   cancel: 'Cancel',
   /** Confirm dialog when the job is in person and far away (lib/utils/far-offer.ts). */
@@ -59,7 +76,7 @@ export const OFFER_COPY = {
   /** Offer sheet (H.2) pitch field. */
   pitchEncouraged: 'Offers with a note get chosen more often.',
   pitchTooShort: (min: number) => `Write at least ${min} characters to send this offer.`,
-  /** Under the feed sheet's note when the job needs one ($150+): before they type. */
+  /** Under the offer step's note when the job needs one ($150+): before they type. */
   pitchRequiredRule: (min: number) =>
     `This job needs a note of at least ${min} characters. No phone numbers, emails or links until you're chosen.`,
   pitchLabel: 'Your note to the poster',

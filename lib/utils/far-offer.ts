@@ -10,8 +10,8 @@
  *
  * Nothing is blocked: some people do travel, and the poster still sees the
  * distance and the "Not nearby" group (lib/utils/applicant-distance.ts). The
- * helper is only asked once, in the confirm dialog they already see, whether
- * they can really get there.
+ * helper is only asked once, after "Send offer", whether they can really get
+ * there. Nearby and online offers send without a dialog.
  *
  * Same line as the server's is_far (20261019200000): over 50 miles.
  */

@@ -61,6 +61,8 @@ import { BountyDetailModal } from '../../components/bountydetailmodal';
 import { OFFER_COPY } from '../../lib/strings/offer-copy';
 // eslint-disable-next-line import/first
 import { analyticsService } from '../../lib/services/analytics-service';
+// eslint-disable-next-line import/first
+import { getPitchPrompt } from '../../lib/utils/pitch-requirement';
 
 const alert = Alert.alert as jest.Mock;
 const titles = () => alert.mock.calls.map(([title]) => title);
@@ -89,12 +91,10 @@ async function tapOffer(utils: ReturnType<typeof render>) {
   });
 }
 
-async function confirmSend() {
-  const confirm = alert.mock.calls.find(([title]) => title === OFFER_COPY.confirmTitle);
-  if (!confirm) throw new Error('no confirm alert');
-  const send = (confirm[2] as { text: string; onPress?: () => void }[]).find((b) => b.text === OFFER_COPY.confirmSend);
+/** "Send offer" in the offer step. A nearby job sends with no second dialog. */
+async function tapSend(utils: ReturnType<typeof render>) {
   await act(async () => {
-    send?.onPress?.();
+    fireEvent.press(utils.getByTestId('offer-step-send'));
   });
   await act(async () => {});
 }
@@ -109,7 +109,10 @@ describe('a $150+ job from the feed', () => {
   it('asks for a note before anything is typed, not "(optional)"', async () => {
     const utils = render(<BountyDetailModal bounty={bigJob} onClose={jest.fn()} />);
     await act(async () => {});
-    expect(utils.getByTestId('offer-message-input').props.placeholder).not.toMatch(/optional/i);
+    await tapOffer(utils);
+    expect(utils.queryByText(/optional/i)).toBeNull();
+    expect(utils.getByTestId('offer-message-input').props.placeholder).toBe(getPitchPrompt('labor'));
+    expect(utils.getByTestId('offer-message-input').props.accessibilityLabel).toContain(OFFER_COPY.noteRequired);
     expect(utils.getByTestId('offer-message-error')).toHaveTextContent(OFFER_COPY.pitchRequiredRule(20));
     expect(utils.getByTestId('offer-message-counter')).toHaveTextContent('0/20');
   });
@@ -118,8 +121,8 @@ describe('a $150+ job from the feed', () => {
     const utils = render(<BountyDetailModal bounty={bigJob} onClose={jest.fn()} />);
     await act(async () => {});
     await tapOffer(utils);
+    await tapSend(utils);
 
-    expect(titles()).not.toContain(OFFER_COPY.confirmTitle);
     expect(mockCreate).not.toHaveBeenCalled();
     expect(utils.getByTestId('offer-message-error')).toHaveTextContent(OFFER_COPY.pitchTooShort(20));
     expect(analyticsService.trackEvent).toHaveBeenCalledWith(
@@ -131,15 +134,14 @@ describe('a $150+ job from the feed', () => {
   it('blocks a note under 20 characters, then sends once it is long enough', async () => {
     const utils = render(<BountyDetailModal bounty={bigJob} onClose={jest.fn()} />);
     await act(async () => {});
-    fireEvent.changeText(utils.getByTestId('offer-message-input'), 'I can do it');
     await tapOffer(utils);
-    expect(titles()).not.toContain(OFFER_COPY.confirmTitle);
+    fireEvent.changeText(utils.getByTestId('offer-message-input'), 'I can do it');
+    await tapSend(utils);
     expect(mockCreate).not.toHaveBeenCalled();
 
     fireEvent.changeText(utils.getByTestId('offer-message-input'), NOTE);
     expect(utils.getByTestId('offer-message-error')).not.toHaveTextContent(OFFER_COPY.pitchTooShort(20));
-    await tapOffer(utils);
-    await confirmSend();
+    await tapSend(utils);
     expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ bounty_id: 'job-1', message: NOTE }));
   });
 });
@@ -147,9 +149,9 @@ describe('a $150+ job from the feed', () => {
 it('a job under $150 still sends without a note', async () => {
   const utils = render(<BountyDetailModal bounty={smallJob} onClose={jest.fn()} />);
   await act(async () => {});
-  expect(utils.getByTestId('offer-message-input').props.placeholder).toBe(OFFER_COPY.messagePlaceholder);
   await tapOffer(utils);
-  await confirmSend();
+  expect(utils.getByTestId('offer-message-input').props.placeholder).toBe(OFFER_COPY.notePlaceholder);
+  await tapSend(utils);
   expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ message: null }));
 });
 
