@@ -247,6 +247,33 @@ describe('sending an offer', () => {
     expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ message: 'I mow every weekend' }));
   });
 
+  // #1168: the offer can be saved and only the answer lost. Asking for another
+  // send then is wrong, so the page looks before it says anything.
+  it('finds an offer that was saved although the connection dropped', async () => {
+    mockCreate.mockResolvedValue({ success: false, error: 'TypeError: Network request failed' });
+    const utils = await openSheet();
+    fireEvent.changeText(utils.getByLabelText(OFFER_COPY.pitchLabel), 'I mow every weekend');
+    mockGetAll.mockResolvedValue([{ id: 'r1', status: 'pending' }]);
+    await act(async () => {
+      fireEvent.press(utils.getByTestId('offer-send'));
+    });
+    expect(mockGetAll).toHaveBeenLastCalledWith(expect.objectContaining({ userId: 'helper-1', throwOnError: true }));
+    await waitFor(() => expect(mockRouter.push).toHaveBeenCalledWith('/in-progress/job-1/hunter?sent=offer'));
+    expect(mockCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the pitch and the error when the check cannot run either', async () => {
+    mockCreate.mockResolvedValue({ success: false, error: 'TypeError: Network request failed' });
+    const utils = await openSheet();
+    fireEvent.changeText(utils.getByLabelText(OFFER_COPY.pitchLabel), 'I mow every weekend');
+    mockGetAll.mockRejectedValue(new Error('Network request failed'));
+    await act(async () => {
+      fireEvent.press(utils.getByTestId('offer-send'));
+    });
+    expect(utils.getByTestId('offer-send-error').props.children).toBe(APPLY_UNCONFIRMED_COPY.message);
+    expect(utils.getByLabelText(OFFER_COPY.pitchLabel).props.value).toBe('I mow every weekend');
+  });
+
   it('an ID requirement closes the sheet and opens the ID requirement', async () => {
     mockCreate.mockResolvedValue({ success: false, error: 'This poster requires ID verification to apply' });
     const utils = await openSheet();

@@ -451,12 +451,74 @@ export default function PublicBountyDetail() {
     }
   };
 
+  /** The offer is saved: close the sheet and go to it. */
+  const finishSentOffer = (request: { id?: unknown; status?: any } | undefined, pitch: string | null) => {
+    if (!bounty || !currentUserId) return;
+    setShowPitchModal(false);
+    setHasApplied(true);
+    setRequestStatus(request?.status ?? 'pending');
+    const applicationId = request?.id != null ? String(request.id) : undefined;
+    analyticsService.trackEvent('application_submitted', {
+      role: 'hunter',
+      bounty_id: String(bounty.id),
+      application_id: applicationId,
+      amount: typeof bounty.amount === 'number' ? bounty.amount : undefined,
+      is_for_honor: Boolean(bounty.is_for_honor),
+      source: typeof source === 'string' ? source : 'public_route',
+      is_onboarding_demo: false,
+      seconds_from_view_to_submit: Math.max(0, Math.round((Date.now() - viewedAtRef.current) / 1000)),
+      had_message: !!pitch,
+      attachment_count: 0,
+    });
+    // First accepted... no — first SUBMITTED application is the
+    // hunter-activation milestone (there is no guarantee any will
+    // be accepted). Once per device — see lib/analytics/lifecycle.ts.
+    void markHunterActivated(currentUserId, {
+      bounty_id: String(bounty.id),
+      application_id: applicationId,
+    });
+    // The same next step as an offer sent from the feed's sheet: once the
+    // sheet has closed, open the offer, which says "Offer sent to …"
+    // (#1168). The sheet itself already said "Don't start until you're
+    // chosen", so no second alert with a third name for it.
+    routeAfterPitchCloseRef.current = `/in-progress/${bounty.id}/hunter?sent=offer`;
+  };
+
+  /**
+   * After a send whose answer never arrived: the offer, if it was saved after
+   * all. The feed's sheet asks the helper to tap "Check"; here the page looks
+   * by itself. Null when it isn't there or the check couldn't run either.
+   */
+  const findSavedOffer = async () => {
+    if (!bounty || !currentUserId) return null;
+    try {
+      const requests = await bountyRequestService.getAll({
+        bountyId: bounty.id,
+        userId: currentUserId,
+        throwOnError: true,
+      });
+      return requests.find((r) => r.status === 'pending' || r.status === 'accepted') ?? null;
+    } catch {
+      return null;
+    }
+  };
+
   const submitApplication = async (pitch: string | null) => {
     if (!bounty || !currentUserId) return;
     if (applyInFlightRef.current) return;
     applyInFlightRef.current = true;
     setIsApplying(true);
     setApplyError(null);
+    const failSend = async (error: unknown, code?: string | null) => {
+      if (classifyApplyFailure(error, code).kind === 'unconfirmed') {
+        const saved = await findSavedOffer();
+        if (saved) {
+          finishSentOffer(saved, pitch);
+          return;
+        }
+      }
+      handleApplyFailure(error, code);
+    };
     try {
       const result = await bountyRequestService.create({
         bounty_id: bounty.id,
@@ -467,46 +529,16 @@ export default function PublicBountyDetail() {
       } as any);
 
       if (result && (result as any).success) {
-        setShowPitchModal(false);
-        setHasApplied(true);
-        setRequestStatus((result as any).request?.status ?? 'pending');
-        const applicationId =
-          (result as any)?.request?.id != null
-            ? String((result as any).request.id)
-            : undefined;
-        analyticsService.trackEvent('application_submitted', {
-          role: 'hunter',
-          bounty_id: String(bounty.id),
-          application_id: applicationId,
-          amount: typeof bounty.amount === 'number' ? bounty.amount : undefined,
-          is_for_honor: Boolean(bounty.is_for_honor),
-          source: typeof source === 'string' ? source : 'public_route',
-          is_onboarding_demo: false,
-          seconds_from_view_to_submit: Math.max(0, Math.round((Date.now() - viewedAtRef.current) / 1000)),
-          had_message: !!pitch,
-          attachment_count: 0,
-        });
-        // First accepted... no — first SUBMITTED application is the
-        // hunter-activation milestone (there is no guarantee any will
-        // be accepted). Once per device — see lib/analytics/lifecycle.ts.
-        void markHunterActivated(currentUserId, {
-          bounty_id: String(bounty.id),
-          application_id: applicationId,
-        });
-        // The same next step as an offer sent from the feed's sheet: once the
-        // sheet has closed, open the offer, which says "Offer sent to …"
-        // (#1168). The sheet itself already said "Don't start until you're
-        // chosen", so no second alert with a third name for it.
-        routeAfterPitchCloseRef.current = `/in-progress/${bounty.id}/hunter?sent=offer`;
+        finishSentOffer((result as any).request, pitch);
       } else {
         // classifyApplyFailure keeps genuinely user-actionable copy (e.g.
         // "no longer accepting applications") and replaces the rest, so a
         // PostgREST string is never shown.
-        handleApplyFailure((result && (result as any).error) || 'Failed to apply.', (result as any)?.code);
+        await failSend((result && (result as any).error) || 'Failed to apply.', (result as any)?.code);
       }
     } catch (err) {
       console.error('Error applying:', err);
-      handleApplyFailure(err);
+      await failSend(err);
     } finally {
       applyInFlightRef.current = false;
       setIsApplying(false);
