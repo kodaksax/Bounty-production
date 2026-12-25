@@ -72,21 +72,20 @@ describe('checkNewReward', () => {
 });
 
 describe('copy', () => {
-  it('says nothing is charged now, and the helper take-home at 8%', () => {
+  it('says nothing is charged now', () => {
     const change = describeRewardChange(80, 100, 0);
     expect(change.title).toBe('Change the reward from $80 to $100?');
     expect(change.lines).toEqual([
-      'Your helper will get $92 after Bounty’s fee.',
       'You pay the new reward when you choose someone. Nothing is charged now.',
     ]);
   });
 
   it('tells a raiser that the people who offered will see it', () => {
-    expect(describeRewardChange(80, 100, 1).lines[2]).toBe('The person who already offered will see the higher reward.');
+    expect(describeRewardChange(80, 100, 1).lines[1]).toBe('The person who already offered will see the higher reward.');
   });
 
-  it('hints at the minimum, or at the offers', () => {
-    expect(describeRewardHint(OPEN)).toBe('At least $5. You pay the reward when you choose someone, not now.');
+  it('hints only when offers stop it going lower', () => {
+    expect(describeRewardHint(OPEN)).toBeNull();
     expect(describeRewardHint({ ...WITH_OFFERS, pendingOffers: 1 })).toMatch(/^Someone has offered/);
   });
 

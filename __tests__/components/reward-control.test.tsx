@@ -56,9 +56,8 @@ it('raises in $5 steps, shows what changes, then saves with the amount it showed
   fireEvent.press(getByTestId('reward-plus'));
   fireEvent.press(getByTestId('reward-plus'));
   expect(getByTestId('reward-input').props.value).toBe('90');
-  expect(text(getByTestId('reward-was'))).toContain('Was $80 · now $90');
   expect(text(getByTestId('reward-preview'))).toContain('Nothing is charged now.');
-  expect(text(getByTestId('reward-preview'))).toContain('Your helper will get $82.80');
+  expect(text(getByTestId('reward-preview'))).not.toContain('Your helper will get');
 
   fireEvent.press(getByText('Change reward to $90'));
   await waitFor(() => expect(onChanged).toHaveBeenCalledWith(90));
@@ -79,9 +78,11 @@ it('takes a typed amount and lowers it', async () => {
 
 it('refuses under the minimum before asking the server', async () => {
   mockGetStatus.mockResolvedValue(OPEN);
-  const { getByText, getByTestId } = renderRow();
+  const { getByText, getByTestId, queryByText } = renderRow();
   fireEvent.press(getByText('Change'));
   await waitFor(() => getByTestId('reward-input'));
+  // The minimum is only mentioned once they go under it.
+  expect(queryByText(/at least/i)).toBeNull();
   fireEvent.changeText(getByTestId('reward-input'), '3');
   expect(text(getByTestId('reward-problem'))).toContain('The reward has to be at least $5.');
   fireEvent.press(getByTestId('reward-save'));
