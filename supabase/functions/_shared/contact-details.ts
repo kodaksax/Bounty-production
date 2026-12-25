@@ -45,6 +45,26 @@ const WEBMAIL_AS_CHANNEL = new RegExp(
   'i',
 );
 
+/**
+ * Digits typed as look-alikes that NFKC leaves alone (20261225120000): keycap
+ * emoji ("4" + U+FE0F + U+20E3, shown as a digit in a box), dingbat circled
+ * digits, the "keycap ten" emoji and Arabic-Indic digits. A Dec 24 chat
+ * message gave a phone number as ten keycap emoji and passed every check,
+ * because the emoji parts split the digits apart. Call it after NFKC. Shared
+ * with lib/utils/application-message-rules.ts and the SQL detector.
+ */
+export function foldDigitLookalikes(text: string): string {
+  return String(text ?? '')
+    .replace(/[\uFE0E\uFE0F\u20E3]/g, '')
+    .replace(/\u{1F51F}/gu, '10')
+    .replace(/[\u2776-\u2793]/g, (c) => {
+      const n = ((c.charCodeAt(0) - 0x2776) % 10) + 1;
+      return String(n);
+    })
+    .replace(/[\u0660-\u0669]/g, (c) => String(c.charCodeAt(0) - 0x0660))
+    .replace(/[\u06F0-\u06F9]/g, (c) => String(c.charCodeAt(0) - 0x06f0));
+}
+
 const NUMBER_WORDS: Record<string, string> = {
   zero: '0', oh: '0', one: '1', two: '2', three: '3', four: '4', for: '4', five: '5',
   six: '6', seven: '7', eight: '8', ate: '8', nine: '9',
@@ -140,7 +160,7 @@ function isDateLike(text: string): boolean {
  */
 export function findContactDetails(text: string): ContactDetailKind[] {
   if (!text) return [];
-  const normalized = stripOfficial(text.normalize('NFKC').replace(/[’‘]/g, "'").toLowerCase())
+  const normalized = stripOfficial(foldDigitLookalikes(text.normalize('NFKC')).replace(/[’‘]/g, "'").toLowerCase())
     // Links are judged elsewhere; their path digits are not phone numbers.
     .replace(/\b(?:https?:\/\/|www\.)[^\s<>]+/g, ' ');
   const kinds = new Set<ContactDetailKind>();

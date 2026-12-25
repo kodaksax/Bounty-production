@@ -34,8 +34,8 @@ function extract(file, fn) {
   if (!m) throw new Error(`${fn} not found in ${file}`);
   return m[0];
 }
-// The newest definition: two-digit number words (20261223120000) on top of spelled-out runs and the review fixes.
-const DETECTOR = extract('20261223120000_contact_scan_two_digit_words.sql', 'fn_application_contact_info_kinds');
+// The newest definition: look-alike digits (20261225120000) on top of two-digit words, spelled-out runs and the review fixes.
+const DETECTOR = extract('20261225120000_contact_scan_lookalike_digits.sql', 'fn_application_contact_info_kinds');
 const FUNDING_HELD = extract('20261002180000_bounty_funding_status_read_model.sql', 'fn_bounty_funding_held');
 
 const db = await PGlite.create();
