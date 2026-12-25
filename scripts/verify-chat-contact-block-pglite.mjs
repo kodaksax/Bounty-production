@@ -30,8 +30,8 @@ function extract(file, fn) {
   if (!m) throw new Error(`${fn} not found in ${file}`);
   return m[0];
 }
-// The newest definition: two-digit number words (20261223120000) on top of spelled-out runs and the review fixes.
-const DETECTOR = extract('20261223120000_contact_scan_two_digit_words.sql', 'fn_application_contact_info_kinds');
+// The newest definition: look-alike digits (20261225120000) on top of two-digit words, spelled-out runs and the review fixes.
+const DETECTOR = extract('20261225120000_contact_scan_lookalike_digits.sql', 'fn_application_contact_info_kinds');
 const FUNDING_HELD = extract('20261002180000_bounty_funding_status_read_model.sql', 'fn_bounty_funding_held');
 
 const db = await PGlite.create();
@@ -96,7 +96,7 @@ async function send(conv, sender, text, extra = {}) {
 const refused = (r) => typeof r === 'object' && r.code === '23514' && r.message === 'chat_contact_info_before_escrow';
 
 console.log('Before hiring (job open, no money held)');
-for (const t of ['call me 415-555-0123', 'sam@gmail.com', 'sam @gmail . com', 'four one zero 5 five 5 0 one two three', 'Nine seven nine 2 seven 1 73 13 \n\nMessage me', 'Five five five 2 three 1 20 ninety \n\nI will be expecting your text', 'sam at gmail dot com']) {
+for (const t of ['call me 415-555-0123', 'sam@gmail.com', 'sam @gmail . com', 'four one zero 5 five 5 0 one two three', 'Nine seven nine 2 seven 1 73 13 \n\nMessage me', 'Five five five 2 three 1 20 ninety \n\nI will be expecting your text', 'Reach me out ' + [...'5552310190'].map((d) => `${d}\uFE0F\u20E3`).join(''), 'sam at gmail dot com']) {
   check(`refused: ${t}`, refused(await send(C_PA, P, t)));
 }
 const both = await send(C_PA, A, 'text 415.555.0123 or sam@yahoo.com');

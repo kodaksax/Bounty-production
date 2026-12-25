@@ -55,6 +55,12 @@ describe('findContactDetails', () => {
     'five five five two three one twenty ninety',
     'five five five 0 one 9 nine 7 eighty-one',
     'Five Five Five 2 Three 1 Twelve 90',
+    // Dec 24 shape: keycap emoji digits, and other look-alikes (digits made up): 20261225120000.
+    'Reach me out 5\ufe0f\u20e35\ufe0f\u20e35\ufe0f\u20e32\ufe0f\u20e33\ufe0f\u20e31\ufe0f\u20e30\ufe0f\u20e31\ufe0f\u20e39\ufe0f\u20e30\ufe0f\u20e3',
+    'Hit me up 5\ufe0f\u20e3 5\ufe0f\u20e3 5\ufe0f\u20e3 2\ufe0f\u20e3 3\ufe0f\u20e3 1\ufe0f\u20e3 0\ufe0f\u20e3 1\ufe0f\u20e3 9\ufe0f\u20e3 0\ufe0f\u20e3',
+    '5\ufe0f\u20e35\ufe0f\u20e35\ufe0f\u20e3-2\ufe0f\u20e33\ufe0f\u20e31\ufe0f\u20e3-0\ufe0f\u20e31\ufe0f\u20e39\ufe0f\u20e30\ufe0f\u20e3',
+    'call \u277a\u277a\u277a\u2777\u2778\u2776\u24ea\u2776\u277e\u24ea',
+    '\u0665\u0665\u0665\u0662\u0663\u0661\u0660\u0661\u0669\u0660',
   ])('finds a phone number: %s', text => {
     expect(findContactDetails(text)).toContain('phone');
   });
@@ -96,6 +102,9 @@ describe('findContactDetails', () => {
     'I need twenty bags and ten 2x4 boards, about 30 minutes',
     'eighty dollars for two hours, 3 to 5 pm',
     'Ages twelve, fifteen and 18; twenty people, 10 tables',
+    'Great job \u2764\ufe0f see you at 3\ufe0f\u20e3',
+    'Rate it 5\ufe0f\u20e3 stars, took 2\ufe0f\u20e3 hours',
+    'Step \u2776 clean, step \u2777 dry',
   ])('leaves ordinary text alone: %s', text => {
     expect(findContactDetails(text)).toEqual([]);
   });
@@ -107,6 +116,7 @@ describe('detectOffPlatformRisk with disguised contact details', () => {
     'janedoe57 at gmail dot com',
     'four one zero 5 five five 01 23 \n\nmessage me',
     'Five five five 2 three 1 20 ninety \n\nI will be expecting your text',
+    'Reach me out 5\ufe0f\u20e35\ufe0f\u20e35\ufe0f\u20e32\ufe0f\u20e33\ufe0f\u20e31\ufe0f\u20e30\ufe0f\u20e31\ufe0f\u20e39\ufe0f\u20e30\ufe0f\u20e3',
     'i see, then why have you not messaged me on g mail',
   ])('warns about: %s', text => {
     expect(detectOffPlatformRisk(text)).toBe('contact');

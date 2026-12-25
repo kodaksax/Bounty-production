@@ -19,6 +19,7 @@
  * Nothing here strips or rewrites what the hunter typed: it reports what has
  * to be removed, and the hunter removes it.
  */
+import { foldDigitLookalikes } from '../../supabase/functions/_shared/contact-details';
 
 export const APPLICATION_MESSAGE_MAX_LENGTH = 1000;
 
@@ -70,13 +71,14 @@ const EMAIL_PROVIDERS = 'gmail|yahoo|hotmail|outlook|icloud|aol|protonmail|proto
 const PHONE_SHAPES = new Set(['10', '11', '3,3,4', '1,3,3,4', '3,7', '1,3,7', '6,4', '1,10']);
 
 /**
- * Folds look-alike characters (NFKC: full-width digits, ＠), drops zero-width
+ * Folds look-alike characters (NFKC: full-width digits, ＠; foldDigitLookalikes:
+ * keycap emoji and other look-alike digits), drops zero-width
  * characters, and undoes the usual disguises: spelled-out digits, "(at)",
  * "[dot]", "name at site dot com", "site . com". Keeps letter case (see
  * WORD_TLDS); callers lower-case it for everything else.
  */
 export function normalizeForContactScan(text: string): string {
-  let s = String(text ?? '').normalize('NFKC');
+  let s = foldDigitLookalikes(String(text ?? '').normalize('NFKC'));
   s = s.replace(/[\u200b-\u200d\u2060\ufeff]/g, '');
   s = s.replace(/\b(zero|one|two|three|four|five|six|seven|eight|nine)\b/gi, (w) => NUMBER_WORDS[w.toLowerCase()]);
   s = s.replace(/\s*[[({<]\s*(?:at|@)\s*[\])}>]\s*/gi, '@');
@@ -119,7 +121,7 @@ function hasPhone(s: string): boolean {
  * message ended "… 8 40 eighty", which read as 8 digits without them.
  */
 function hasSpelledPhone(raw: string): boolean {
-  let t = String(raw ?? '').normalize('NFKC').replace(/[\u200b-\u200d\u2060\ufeff]/g, '').toLowerCase();
+  let t = foldDigitLookalikes(String(raw ?? '').normalize('NFKC')).replace(/[\u200b-\u200d\u2060\ufeff]/g, '').toLowerCase();
   t = t.replace(/\b(zero|one|two|three|four|five|six|seven|eight|nine)\b/g, (w) => `#${NUMBER_WORDS[w]}`);
   t = t.replace(new RegExp(`\\b(${TENS_RE})[ \\t-]+#([1-9])(?!\\d)`, 'g'), (_m, tens: string, one: string) => `#${TENS_WORDS[tens]}${one}`);
   t = t.replace(new RegExp(`\\b(${TENS_RE})\\b`, 'g'), (w) => `#${TENS_WORDS[w]}0`);
