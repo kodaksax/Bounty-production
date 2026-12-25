@@ -16,6 +16,22 @@ type Admin = { from: (table: string) => any; rpc: (name: string, args: any) => a
  */
 export const NEARBY_EMAIL_COOLDOWN_MS = 60 * 60 * 1000
 
+/**
+ * One person after another, each with two provider calls, a list of thirty
+ * outlived the worker and the rest were never told (#1194). In-app and push go
+ * to everybody first, several people at once. Emails follow more slowly,
+ * because Resend refuses bursts.
+ */
+const PEOPLE_AT_ONCE = 6
+const EMAILS_AT_ONCE = 2
+
+/**
+ * Start nobody new after this long, well inside the platform's limit, so that
+ * nobody is cut off between being claimed and being told. The row keeps its
+ * status and the outbox drain comes back for whoever is left.
+ */
+export const TARGETING_STOP_AFTER_MS = 100_000
+
 function isDefiniteTransactionRollback(error: unknown): boolean {
   return error !== null && typeof error === 'object'
     && ['40001', '40P01'].includes(String((error as { code?: unknown }).code))
@@ -42,6 +58,8 @@ export async function processTargetingOutbox(options: {
   emitEvent?: (event: { event: string; distinct_id: string; properties: Record<string, unknown> }) => void
 }): Promise<{ ok: boolean; acceptedPushRecipients: number }> {
   const { admin, row, fetcher } = options
+  const now = options.now ?? Date.now
+  const stopAt = now() + TARGETING_STOP_AFTER_MS
   if (!isTargetingOutbox(row)) throw new Error('Not a targeting outbox item')
   const recipients = [...new Set(options.recipients)]
   const bountyId = row.data.bountyId
@@ -110,7 +128,7 @@ export async function processTargetingOutbox(options: {
   // 'unknown' counts: most of those emails did arrive, only the answer was lost.
   const { data: recentEmails, error: recentEmailError } = await admin.from('bounty_targeting_deliveries')
     .select('hunter_id').eq('channel', 'email').in('state', ['processing', 'accepted', 'unknown'])
-    .gte('attempted_at', new Date((options.now ?? Date.now)() - NEARBY_EMAIL_COOLDOWN_MS).toISOString())
+    .gte('attempted_at', new Date(now() - NEARBY_EMAIL_COOLDOWN_MS).toISOString())
     .in('hunter_id', recipients)
   // Recruitment must not fail open on a failed privacy/preference lookup.
   if (profileError || preferenceError || requestError || recentEmailError) throw new Error('Targeting eligibility lookup failed')
@@ -121,12 +139,12 @@ export async function processTargetingOutbox(options: {
   let acceptedPushRecipients = 0
   const attemptId = options.attemptId ?? options.newClaimId()
 
-  for (const hunterId of recipients) {
+  const tell = async (hunterId: string, step: Channel[]): Promise<void> => {
     const qualification = qualificationResults.get(hunterId)
     const profile = profileMap.get(hunterId)
     const candidateEligible = Boolean(eligibleBounty && profile && profile.account_status === 'active'
       && !profile.deleted_at && hunterId !== (bounty.poster_id ?? bounty.user_id) && !applicantIds.has(hunterId))
-    if (candidateEligible && qualification) options.emitEvent?.({
+    if (candidateEligible && qualification && step.includes('in_app')) options.emitEvent?.({
       event: 'qualification_match_evaluated',
       distinct_id: hunterId,
       properties: {
@@ -142,7 +160,7 @@ export async function processTargetingOutbox(options: {
       },
     })
     const eligible = candidateEligible && qualification?.eligible !== false
-    for (const channel of ['in_app', 'push', 'email'] as Channel[]) {
+    for (const channel of step) {
       const claimId = options.newClaimId()
       const args = {
         p_outbox_id: row.id, p_hunter_id: hunterId, p_channel: channel,
@@ -289,6 +307,29 @@ export async function processTargetingOutbox(options: {
       }
     }
   }
+
+  /** False when time ran out with people still waiting. */
+  const tellEveryone = async (step: Channel[], atOnce: number): Promise<boolean> => {
+    let next = 0
+    let failure: { error: unknown } | null = null
+    const takeTurns = async () => {
+      while (next < recipients.length && !failure && now() < stopAt) {
+        try {
+          await tell(recipients[next++], step)
+        } catch (error) {
+          // People already in hand are finished; nobody new is started.
+          failure ??= { error }
+        }
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(atOnce, recipients.length) }, takeTurns))
+    if (failure) throw (failure as { error: unknown }).error
+    return next >= recipients.length
+  }
+  // Out of time is not a used-up attempt, so the row is not finalized.
+  if (!await tellEveryone(['in_app', 'push'], PEOPLE_AT_ONCE)
+    || !await tellEveryone(['email'], EMAILS_AT_ONCE)) return { ok: false, acceptedPushRecipients }
+
   const { data: finished, error: finishError } = await admin.rpc('fn_finish_bounty_targeting_outbox', {
     p_outbox_id: row.id, p_attempt_id: attemptId,
   })

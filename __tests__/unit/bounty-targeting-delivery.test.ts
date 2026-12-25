@@ -1,20 +1,22 @@
-import { isTargetingOutbox, NEARBY_EMAIL_COOLDOWN_MS, processTargetingOutbox } from '../../supabase/functions/process-notification/targeting-delivery'
+import {
+  isTargetingOutbox, NEARBY_EMAIL_COOLDOWN_MS, processTargetingOutbox, TARGETING_STOP_AFTER_MS,
+} from '../../supabase/functions/process-notification/targeting-delivery'
 import { extractInvalidTokens } from '../../supabase/functions/process-notification/push-receipts'
 
-function fixture() {
+function fixture(hunters = ['hunter-a', 'hunter-b']) {
   const row = { id: 'outbox', title: 'Nearby', body: 'New work', data: {
     type: 'bounty_nearby', targeting_version: 1, bountyId: 'bounty', stage: 1,
   } }
   const states = new Map<string, { state: string; claim?: string }>()
-  for (const hunter of ['hunter-a', 'hunter-b']) {
+  for (const hunter of hunters) {
     for (const channel of ['push', 'in_app', 'email']) states.set(`${hunter}:${channel}`, { state: 'pending' })
   }
   const tables: Record<string, any> = {
     bounties: { id: 'bounty', status: 'open', is_test: false, poster_id: 'poster' },
-    profiles: ['hunter-a', 'hunter-b'].map(id => ({
+    profiles: hunters.map(id => ({
       id, account_status: 'active', deleted_at: null, quiet_hours_start: null, quiet_hours_end: null,
     })),
-    notification_channel_preferences: ['hunter-a', 'hunter-b'].map(user_id => ({ user_id, channel: 'email', enabled: false })),
+    notification_channel_preferences: hunters.map(user_id => ({ user_id, channel: 'email', enabled: false })),
     bounty_requests: [],
     bounty_requirements: [],
     hunter_capabilities: [],
@@ -85,14 +87,15 @@ function fixture() {
     ok: true, json: async () => ({ data: [{ status: 'ok', id: 'ticket' }] }),
   } as Response))
   let claim = 0
+  let clock = Date.parse('2026-12-23T15:08:00Z')
   const run = () => processTargetingOutbox({
-    admin, row, recipients: ['hunter-a', 'hunter-b', 'hunter-a'],
+    admin, row, recipients: [...hunters, hunters[0]],
     supabaseUrl: 'https://example.invalid', serviceRoleKey: 'test-only',
     fetcher, newClaimId: () => String(++claim), isValidToken: token => typeof token === 'string',
     isQuiet: () => quiet,
     qualificationMatchingEnabled,
     invalidTokens: extractInvalidTokens,
-    now: () => Date.parse('2026-12-23T15:08:00Z'),
+    now: () => clock,
     emitEvent: event => events.push(event),
   })
   const finish = (attemptId: string) => admin.rpc('fn_finish_bounty_targeting_outbox', {
@@ -100,6 +103,7 @@ function fixture() {
   })
   return { run, states, tables, errors, fetcher, insert, admin, prune, events,
     attemptIds, finish, filters, getFinishCount: () => finishCount, getOutboxStatus: () => outboxStatus,
+    advance: (ms: number) => { clock += ms },
     setAllowed: (value: boolean) => { allowed = value },
     setQuiet: (value: boolean) => { quiet = value },
     setQualificationMatchingEnabled: (value: boolean) => { qualificationMatchingEnabled = value },
@@ -389,6 +393,79 @@ describe('new bounty-nearby durable delivery claims', () => {
     await expect(f.run()).rejects.toThrow('eligibility lookup failed')
     expect(f.fetcher).not.toHaveBeenCalled()
     expect(f.states.get('hunter-a:email')?.state).toBe('pending')
+  })
+
+  describe('a long list of people (#1194)', () => {
+    const thirty = Array.from({ length: 30 }, (_, i) => `hunter-${String(i).padStart(2, '0')}`)
+    const isEmail = (url: unknown) => String(url).includes('send-notification-email')
+
+    /** Each provider call takes a turn of the event loop, and the busiest moment is recorded. */
+    function slowProviders(f: ReturnType<typeof fixture>, onCall: (url: unknown) => void = () => {}) {
+      const busy = { push: 0, email: 0 }
+      const most = { push: 0, email: 0 }
+      const order: string[] = []
+      f.fetcher.mockImplementation(async (url: any) => {
+        const kind = isEmail(url) ? 'email' : 'push'
+        order.push(kind)
+        busy[kind]++
+        most[kind] = Math.max(most[kind], busy[kind])
+        onCall(url)
+        await new Promise(resolve => setImmediate(resolve))
+        busy[kind]--
+        return {
+          ok: true,
+          json: async () => kind === 'email' ? { sent: 1 } : { data: [{ status: 'ok', id: 'ticket' }] },
+        } as Response
+      })
+      return { most, order }
+    }
+
+    it('tells several people at once, each exactly once, with emails after everybody was pushed', async () => {
+      const f = fixture(thirty)
+      f.tables.notification_channel_preferences = []
+      const { most, order } = slowProviders(f)
+      expect(await f.run()).toEqual({ ok: true, acceptedPushRecipients: 30 })
+      expect(most).toEqual({ push: 6, email: 2 })
+      expect(order).toEqual([...Array(30).fill('push'), ...Array(30).fill('email')])
+      expect(f.insert).toHaveBeenCalledTimes(30)
+      expect([...f.states.values()].every(s => s.state === 'accepted')).toBe(true)
+    })
+
+    it('stops starting people when time runs out, cuts nobody off, and finishes the rest next time', async () => {
+      const f = fixture(thirty)
+      f.tables.notification_channel_preferences = []
+      let calls = 0
+      slowProviders(f, () => { if (++calls === 8) f.advance(TARGETING_STOP_AFTER_MS) })
+      expect((await f.run()).ok).toBe(false)
+      const states = () => [...f.states.values()].map(s => s.state)
+      expect(states()).not.toContain('processing')
+      expect(states()).toContain('pending')
+      // Not a used-up attempt: the row is left for the drain.
+      expect(f.getFinishCount()).toBe(0)
+      expect(f.getOutboxStatus()).toBe('pending')
+
+      expect((await f.run()).ok).toBe(true)
+      expect(states().every(s => s === 'accepted')).toBe(true)
+      expect(f.fetcher).toHaveBeenCalledTimes(60)
+      expect(f.insert).toHaveBeenCalledTimes(30)
+    })
+
+    it('starts nobody new after a database failure, and finishes the people in hand', async () => {
+      const f = fixture(thirty)
+      slowProviders(f)
+      const rpc = f.admin.rpc.getMockImplementation()!
+      let failed = false
+      f.admin.rpc.mockImplementation(async (name: string, args: any) => {
+        if (!failed && name === 'fn_claim_bounty_targeting_delivery' && args.p_hunter_id === 'hunter-02') {
+          failed = true
+          return { data: null, error: { message: 'Connection lost' } } as any
+        }
+        return rpc(name, args)
+      })
+      await expect(f.run()).rejects.toThrow('channel claim failed')
+      expect(f.insert).toHaveBeenCalledTimes(5)
+      expect([...f.states.values()].map(s => s.state)).not.toContain('processing')
+    })
   })
 
   it('uses the existing distribution gate RPC contract', async () => {
