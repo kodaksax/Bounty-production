@@ -134,14 +134,6 @@ export function PosterReviewModal({
   // sheet closed (or after a newer load started) changes nothing.
   const loadSeqRef = useRef(0);
 
-  const formattedPayoutAmount = useMemo(() => {
-    try {
-      return bountyAmount.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
-    } catch {
-      return `$${Number.isFinite(bountyAmount) ? bountyAmount.toFixed(2) : '0.00'}`;
-    }
-  }, [bountyAmount]);
-
   const displayHunterName = hunterProfile?.username || hunterName || submission?.hunter_id || 'your helper';
 
   // Approve-and-pay copy (Focus-first I / I.2). A for-honor job moves no
@@ -558,12 +550,12 @@ export function PosterReviewModal({
               {isForHonor
                 ? `Work approved. ${displayHunterName} has been told the job is complete.`
                 : architecture === 'v1' || architecture === 'v2'
-                  ? `Work approved. ${formattedPayoutAmount} has been released to ${displayHunterName}.`
-                  : `Work approved. Your ${formattedPayoutAmount} payment to ${displayHunterName} is being processed.`}
+                  ? `Work approved. ${shortAmount} has been released to ${displayHunterName}.`
+                  : `Work approved. Your ${shortAmount} payment to ${displayHunterName} is being processed.`}
             </Text>
           </View>
         )}
-        <MaterialIcons name="star" size={64} color={theme.warningText} />
+        <MaterialIcons name="star" size={64} color={theme.warning} />
         <Text style={s.ratingTitle}>Rate {hunterName}</Text>
         <Text style={s.ratingSubtitle}>How did they do on this job?</Text>
         <View style={s.ratingStarsContainer}>

@@ -44,6 +44,8 @@ export function RatingStars({
   return (
     <View style={styles.container}>
       {label && <Text style={styles.label}>{label}</Text>}
+      {/* As wide as the stars, so the hint centres under them. */}
+      <View style={styles.starsAndHint}>
       <View style={styles.starsContainer}>
         {[1, 2, 3, 4, 5].map(value => {
           const isFilled = value <= rating;
@@ -65,7 +67,8 @@ export function RatingStars({
               <MaterialIcons
                 name={isFilled ? 'star' : 'star-border'}
                 size={starSize}
-                color={isFilled ? theme.warningText : unfilledStarColor}
+                // `warning` is the icon amber; `warningText` is a brown for text.
+                color={isFilled ? theme.warning : unfilledStarColor}
               />
             </StarComponent>
           );
@@ -76,6 +79,7 @@ export function RatingStars({
           {rating === 0 ? 'Tap to rate' : `${rating} star${rating > 1 ? 's' : ''}`}
         </Text>
       )}
+      </View>
     </View>
   );
 }
@@ -92,6 +96,10 @@ function makeStyles(theme: AppTheme) {
       textTransform: 'uppercase',
       letterSpacing: 0.5,
     },
+    starsAndHint: {
+      alignSelf: 'flex-start',
+      gap: 8,
+    },
     starsContainer: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -105,6 +113,7 @@ function makeStyles(theme: AppTheme) {
       color: theme.textSecondary,
       fontSize: 12,
       marginTop: -4,
+      textAlign: 'center',
     },
   });
 }

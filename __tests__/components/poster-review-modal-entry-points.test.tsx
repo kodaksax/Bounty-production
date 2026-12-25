@@ -233,14 +233,14 @@ describe('QA pass 2: accessibility and failure states (2026-11-15)', () => {
     await openPayoutStep();
     await approveAndPay();
     expect(await screen.findByTestId('review-approved-banner')).toBeTruthy();
-    expect(screen.getByText('Work approved. $60.00 has been released to ana_hunts.')).toBeTruthy();
+    expect(screen.getByText('Work approved. $60 has been released to ana_hunts.')).toBeTruthy();
     unmount();
 
     renderModal({ architecture: 'v3' });
     await openPayoutStep();
     await approveAndPay();
     expect(
-      await screen.findByText('Work approved. Your $60.00 payment to ana_hunts is being processed.')
+      await screen.findByText('Work approved. Your $60 payment to ana_hunts is being processed.')
     ).toBeTruthy();
   });
 
