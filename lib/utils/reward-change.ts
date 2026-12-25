@@ -11,7 +11,6 @@
  *  - Someone has a pending offer: raise only (they offered at this reward).
  *  - Someone chosen, money already held, or the job ended: locked, with why.
  */
-import { calculateHunterEarnings } from '../constants/fees';
 import { formatJobAmount } from '../my-jobs/format';
 
 export const REWARD_STEP = 5;
@@ -64,20 +63,15 @@ function lowerBlockedText(pendingOffers: number): string {
   return `${who} to do this for the current reward, so it can’t go lower. You can still raise it, or lower it once you’ve answered their offers.`;
 }
 
-/** The line under the stepper while they choose. */
-export function describeRewardHint(status: RewardStatus): string {
-  if (status.pendingOffers > 0) return lowerBlockedText(status.pendingOffers);
-  return `At least ${money(status.minimumAmount)}. You pay the reward when you choose someone, not now.`;
+/** The line under the stepper while they choose: only why it can't go lower, when it can't. */
+export function describeRewardHint(status: RewardStatus): string | null {
+  return status.pendingOffers > 0 ? lowerBlockedText(status.pendingOffers) : null;
 }
 
 /** What the confirm step says will happen. Nothing here charges or refunds. */
 export function describeRewardChange(from: number, to: number, pendingOffers: number): { title: string; lines: string[] } {
   const up = to > from;
-  const takeHome = calculateHunterEarnings(to).net;
-  const lines = [
-    `Your helper will get ${money(takeHome)} after Bounty’s fee.`,
-    'You pay the new reward when you choose someone. Nothing is charged now.',
-  ];
+  const lines = ['You pay the new reward when you choose someone. Nothing is charged now.'];
   if (up && pendingOffers > 0) {
     lines.push(
       pendingOffers === 1
