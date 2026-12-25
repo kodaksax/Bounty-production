@@ -129,6 +129,26 @@ describe('sign-up failure analytics', () => {
     );
   });
 
+  it('shows the wait and reports rate_limited when sign-ups are throttled', async () => {
+    const error = 'Too many sign-ups from this connection. Please try again in an hour, or use mobile data.';
+    (global as any).fetch = jest.fn().mockResolvedValue({
+      ok: false,
+      status: 429,
+      statusText: 'Too Many Requests',
+      text: async () => JSON.stringify({ error, code: 'rate_limited' }),
+    });
+
+    const utils = render(<SignUpForm />);
+    fillValidForm(utils);
+    fireEvent.press(utils.getByLabelText('Create account'));
+
+    await waitFor(() => expect(utils.getByText(error)).toBeTruthy());
+    expect(trackEvent).toHaveBeenCalledWith(
+      'auth_signup_failed',
+      expect.objectContaining({ method: 'email', status: 429, reason: 'rate_limited' })
+    );
+  });
+
   it('reports a server_error reason on a 500 rejection', async () => {
     (global as any).fetch = jest.fn().mockResolvedValue({
       ok: false,

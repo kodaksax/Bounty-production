@@ -11,6 +11,7 @@ import {
   readDeletionCheck,
   type DeletionCheck,
 } from '../_shared/account-deletion.ts';
+import { isRegisterThrottled } from '../_shared/register-throttle.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -74,6 +75,17 @@ Deno.serve(async (req: Request): Promise<Response> => {
       if (password.length < 6) return jsonResponse({ error: 'Password too short (min 6)' }, 400);
 
       const normalizedEmail = email.trim().toLowerCase();
+
+      // Before the lookup below, which answers whether an address has an account.
+      if (await isRegisterThrottled(supabase, req.headers.get('x-forwarded-for'))) {
+        return jsonResponse(
+          {
+            error: 'Too many sign-ups from this connection. Please try again in an hour, or use mobile data.',
+            code: 'rate_limited',
+          },
+          429
+        );
+      }
 
       // Check for existing email
       const { data: existingEmail, error: emailCheckError } = await supabase
