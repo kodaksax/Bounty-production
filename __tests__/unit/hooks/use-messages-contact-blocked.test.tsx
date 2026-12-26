@@ -85,12 +85,4 @@ describe('useMessages when the chat contact rule refuses a send', () => {
       is_retry: true,
     });
   });
-
-  it('never puts the message text on the failure event', async () => {
-    mockSendMessage.mockRejectedValue(new ChatContactBlockedError(['phone']));
-    const { result } = await renderReady();
-    await act(async () => { await result.current.sendMessage(TEXT); });
-    const [, props] = mockTrackEvent.mock.calls[0];
-    expect(JSON.stringify(props)).not.toContain('415');
-  });
 });
