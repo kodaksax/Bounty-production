@@ -6,7 +6,7 @@
  */
 import * as fs from 'fs';
 import * as path from 'path';
-import { COLUMN_MAX_WIDTH, isColumnRoute, routeDirection } from '../../components/ui/route-transition';
+import { routeDirection } from '../../components/ui/route-transition';
 
 describe('routeDirection', () => {
   it('does not animate the first screen after launch', () => {
@@ -27,21 +27,6 @@ describe('routeDirection', () => {
 
   it('does not replay for the route already on screen', () => {
     expect(routeDirection({ key: 'tabs-1', index: 0 }, { key: 'tabs-1', index: 0 })).toBe('none');
-  });
-});
-
-// #1205: on a desktop window these ran the full width of the screen.
-describe('isColumnRoute', () => {
-  it.each(['auth/sign-in-form', 'auth/sign-up-form', 'auth/reset-password', 'onboarding'])('keeps %s in a column', name => {
-    expect(isColumnRoute(name)).toBe(true);
-  });
-
-  it.each(['tabs', 'index', 'bounty/[id]/index', 'admin', 'auth/environment-error'])('leaves %s full width', name => {
-    expect(isColumnRoute(name)).toBe(false);
-  });
-
-  it('is wider than any phone, so phones are unchanged', () => {
-    expect(COLUMN_MAX_WIDTH).toBeGreaterThan(440);
   });
 });
 

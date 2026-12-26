@@ -50,22 +50,6 @@ export function routeDirection(prev: Shown | null, next: Shown): RouteDirection 
   return 'replace';
 }
 
-/** Room for one form field; wider than any phone, so phones never reach it. */
-export const COLUMN_MAX_WIDTH = 480;
-
-/**
- * Routes that are a single column of fields and buttons: sign-in, sign-up and
- * onboarding. On a desktop window they ran the full width, with a 1,400 px
- * email field (#1205). The signed-in screens keep the whole window for now:
- * some of them size cards from the window's width, so a narrower parent would
- * push those cards out of it. Exported for tests.
- */
-export function isColumnRoute(name: string): boolean {
-  // Paints its own dark page, which would end at the column's edges.
-  if (name === 'auth/environment-error') return false;
-  return name === 'onboarding' || name === 'auth' || name.startsWith('auth/');
-}
-
 type FocusEvents = {
   addListener: (event: 'focus', callback: () => void) => () => void;
 };
@@ -73,12 +57,11 @@ type FocusEvents = {
 type RouteTransitionProps = {
   routeKey: string;
   index: number;
-  column: boolean;
   navigation: FocusEvents;
   children: React.ReactNode;
 };
 
-function RouteTransition({ routeKey, index, column, navigation, children }: RouteTransitionProps) {
+function RouteTransition({ routeKey, index, navigation, children }: RouteTransitionProps) {
   const { theme } = useAppThemeContext();
   const reduceMotion = useReducedMotion();
   // Decided once, on arrival. A later re-render of the same route must not
@@ -166,7 +149,7 @@ function RouteTransition({ routeKey, index, column, navigation, children }: Rout
         // children don't show through each other mid-fade.
         renderToHardwareTextureAndroid={!settled}
       >
-        {column ? <View style={styles.column}>{children}</View> : children}
+        {children}
       </Reanimated.View>
     </View>
   );
@@ -182,12 +165,7 @@ type ScreenLayoutArgs = {
 export function routeTransitionLayout({ route, navigation, children }: ScreenLayoutArgs) {
   const index = navigation.getState().routes.findIndex(r => r.key === route.key);
   return (
-    <RouteTransition
-      routeKey={route.key}
-      index={index}
-      column={isColumnRoute(route.name)}
-      navigation={navigation}
-    >
+    <RouteTransition routeKey={route.key} index={index} navigation={navigation}>
       {children}
     </RouteTransition>
   );
@@ -195,5 +173,4 @@ export function routeTransitionLayout({ route, navigation, children }: ScreenLay
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
-  column: { flex: 1, width: '100%', maxWidth: COLUMN_MAX_WIDTH, alignSelf: 'center' },
 });
