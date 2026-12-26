@@ -28,8 +28,7 @@ describe('isPosterFallbackType', () => {
 })
 
 describe('isEmailFallbackType', () => {
-  test('covers the poster type, the hunter closure notice and chat messages', () => {
-    expect(isEmailFallbackType('message')).toBe(true) // #1192
+  test('covers the poster type plus the hunter closure notice', () => {
     expect(isEmailFallbackType('application')).toBe(true)
     expect(isEmailFallbackType('application_pending_reminder')).toBe(false)
     expect(isEmailFallbackType('application_expired')).toBe(true)

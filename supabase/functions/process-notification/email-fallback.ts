@@ -13,8 +13,6 @@
 // A poster who never hears about an applicant is a dead marketplace
 // transaction, so for these two types only, a failed push is retried by email.
 
-import { MESSAGE_TYPE } from './message-email.ts'
-
 // Only these types get an email when push can't reach the poster. They are
 // excluded from the blanket email fan-out so the fallback is the ONLY email
 // path for them — capped at one email per application (bounty_request).
@@ -38,28 +36,17 @@ export function isPosterFallbackType(type: string): boolean {
 export const CLOSURE_DIGEST_TYPE = 'application_closure_digest'
 export const HUNTER_EMAIL_FALLBACK_TYPES = new Set(['application_expired', CLOSURE_DIGEST_TYPE])
 
-// Chat messages (#1192) follow the same rule, with their own cap: see
-// message-email.ts.
 export function isEmailFallbackType(type: string): boolean {
-  return POSTER_EMAIL_FALLBACK_TYPES.has(type) || HUNTER_EMAIL_FALLBACK_TYPES.has(type) || type === MESSAGE_TYPE
+  return POSTER_EMAIL_FALLBACK_TYPES.has(type) || HUNTER_EMAIL_FALLBACK_TYPES.has(type)
 }
 
 /**
  * Whether a fallback email of `type` needs a bounty to be worth sending. The
  * digest covers several bounties and may have no live alternative to link
- * to, so it is sent without one. A chat need not be about a bounty.
+ * to, so it is sent without one.
  */
 export function fallbackNeedsBounty(type: string): boolean {
-  return type !== CLOSURE_DIGEST_TYPE && type !== MESSAGE_TYPE
-}
-
-/**
- * Quiet hours hold back the push, not the news. The other fallback types wait
- * in the app; a chat message was always emailed at night and still is, since
- * its held-back push is never sent later.
- */
-export function emailsDuringQuietHours(type: string): boolean {
-  return type === MESSAGE_TYPE
+  return type !== CLOSURE_DIGEST_TYPE
 }
 
 // Push and in-app only: never emailed, neither as a fallback nor through the
@@ -277,18 +264,8 @@ export function isLegacyOptedOut(type: string, prefs: LegacyNotificationPreferen
 /** Title/body for a fallback email of `type`, from the outbox payload. */
 export function buildFallbackEmail(
   type: string,
-  params: {
-    bountyTitle: string | null
-    applicantCount: number
-    data: Record<string, unknown>
-    replyHandled?: boolean
-    /** The notice's own words, for types whose email simply repeats them. */
-    notice?: { title: string; body: string }
-  }
+  params: { bountyTitle: string | null; applicantCount: number; data: Record<string, unknown>; replyHandled?: boolean }
 ): { title: string; body: string } {
-  if (type === MESSAGE_TYPE) {
-    return { title: params.notice?.title.trim() || 'New message', body: params.notice?.body ?? '' }
-  }
   if (POSTER_EMAIL_FALLBACK_TYPES.has(type)) {
     return buildPosterFallbackEmail({
       bountyTitle: params.bountyTitle,

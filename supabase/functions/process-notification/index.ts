@@ -25,10 +25,8 @@ import {
   isPosterFallbackType,
   selectFallbackCandidates,
   truncateMessage,
-  emailsDuringQuietHours,
   type LegacyNotificationPreferences,
 } from './email-fallback.ts'
-import { MESSAGE_TYPE, messageEmailClaim } from './message-email.ts'
 import {
   groupKey,
   groupVerdict,
@@ -376,26 +374,12 @@ function sanitizeUuid(value: unknown): string {
 // not deliver, learned ~15 minutes later). Both claim the same
 // notification_email_fallbacks key, so one application is emailed once.
 // ---------------------------------------------------------------------------
-// 'already_read': a chat message the person has seen by now; nothing to email.
-type FallbackResult = 'sent' | 'already_emailed' | 'already_read' | 'opted_out' | 'no_provider' | 'failed' | 'no_bounty'
+type FallbackResult = 'sent' | 'already_emailed' | 'opted_out' | 'no_provider' | 'failed' | 'no_bounty'
 
 interface FallbackContext {
   bountyId: string | null
   bountyTitle: string | null
   applicantCount: number
-}
-
-/**
- * A message notice carries its bounty only on the outbox row, not in `data`;
- * the email links to that bounty's web page.
- */
-function fallbackData(
-  notificationType: string,
-  outboxData: Record<string, unknown>,
-  rowBountyId: string | null | undefined
-): Record<string, unknown> {
-  if (notificationType !== MESSAGE_TYPE || outboxData.bountyId || !rowBountyId) return outboxData
-  return { ...outboxData, bountyId: rowBountyId }
 }
 
 async function loadFallbackContext(
@@ -456,11 +440,9 @@ async function sendFallbackEmail(
     outboxData: Record<string, unknown>
     ctx: FallbackContext
     pushReason: string
-    /** The outbox row's own title and body. */
-    notice: { title: string; body: string }
   }
 ): Promise<{ result: FallbackResult; deliveryError: Record<string, unknown> | null }> {
-  const { userId, notificationType, category, outboxId, outboxData, ctx, pushReason, notice } = a
+  const { userId, notificationType, category, outboxId, outboxData, ctx, pushReason } = a
   const { bountyId, bountyTitle, applicantCount } = ctx
   const posterFallback = isPosterFallbackType(notificationType)
 
@@ -471,12 +453,7 @@ async function sendFallbackEmail(
 
   // Claim first (insert-or-nothing on the dedupe key) so concurrent
   // invocations and outbox retries can never double-send.
-  let dedupeKey = fallbackDedupeKey(outboxData, outboxId, notificationType)
-  if (notificationType === MESSAGE_TYPE) {
-    const claim = await messageEmailClaim(admin, { data: outboxData, userId, outboxId, now: new Date() })
-    if (claim === 'already_read') return { result: 'already_read', deliveryError: null }
-    dedupeKey = claim.key
-  }
+  const dedupeKey = fallbackDedupeKey(outboxData, outboxId, notificationType)
   const { data: claimed, error: claimErr } = await admin
     .from('notification_email_fallbacks')
     .upsert(
@@ -516,7 +493,6 @@ async function sendFallbackEmail(
     applicantCount,
     data: outboxData,
     replyHandled: replyTo !== null,
-    notice,
   })
   let result: FallbackResult = 'failed'
   let emailError: string | null = null
@@ -708,12 +684,9 @@ async function checkPushReceipts(
   }
 
   const posthogEvents: Array<{ event: string; distinct_id: string; properties?: Record<string, unknown> }> = []
-  const outboxCache = new Map<
-    string,
-    { data: Record<string, unknown>; ctx: FallbackContext; notice: { title: string; body: string } } | null
-  >()
+  const outboxCache = new Map<string, { data: Record<string, unknown>; ctx: FallbackContext } | null>()
   const emailPrefCache = new Map<string, Map<string, boolean>>()
-  const summary = { groupsFailed: 0, emailsSent: 0, alreadyEmailed: 0, alreadyRead: 0, optedOut: 0, notSent: 0 }
+  const summary = { groupsFailed: 0, emailsSent: 0, alreadyEmailed: 0, optedOut: 0, notSent: 0 }
 
   for (const seed of touched.values()) {
     const { data: groupData } = await admin
@@ -735,24 +708,11 @@ async function checkPushReceipts(
 
     let cached = outboxCache.get(outboxId)
     if (cached === undefined) {
-      const { data: outboxRow } = await admin
-        .from('notifications_outbox')
-        .select('title, body, bounty_id, data')
-        .eq('id', outboxId)
-        .maybeSingle()
+      const { data: outboxRow } = await admin.from('notifications_outbox').select('data').eq('id', outboxId).maybeSingle()
       if (outboxRow) {
-        const row = outboxRow as { title?: string | null; body?: string | null; bounty_id?: string | null; data?: unknown }
-        const raw = row.data
-        const data = fallbackData(
-          notificationType,
-          normalizeDataKeys(raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}),
-          row.bounty_id
-        )
-        cached = {
-          data,
-          ctx: await loadFallbackContext(admin, notificationType, data),
-          notice: { title: row.title ?? '', body: row.body ?? '' },
-        }
+        const raw = (outboxRow as { data?: unknown }).data
+        const data = normalizeDataKeys(raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {})
+        cached = { data, ctx: await loadFallbackContext(admin, notificationType, data) }
       } else {
         cached = null
       }
@@ -792,7 +752,7 @@ async function checkPushReceipts(
         const sent = await sendFallbackEmail(
           admin,
           env,
-          { userId, notificationType, category, outboxId, outboxData: cached.data, ctx: cached.ctx, pushReason: RECEIPT_FAILURE_REASON, notice: cached.notice }
+          { userId, notificationType, category, outboxId, outboxData: cached.data, ctx: cached.ctx, pushReason: RECEIPT_FAILURE_REASON }
         )
         fallbackResult = sent.result
         deliveryError = sent.deliveryError
@@ -851,8 +811,6 @@ async function checkPushReceipts(
       })
     } else if (fallbackResult === 'already_emailed') {
       summary.alreadyEmailed++
-    } else if (fallbackResult === 'already_read') {
-      summary.alreadyRead++
     } else if (!(transient && retriedGroups.has(groupKey(outboxId, userId)))) {
       // A transient failure is reported once, not on every 5-minute retry.
       if (fallbackResult === 'opted_out') summary.optedOut++
@@ -1165,8 +1123,7 @@ Deno.serve(async (req: Request) => {
     // (application_expired, and since SBA-09 the daily
     // application_closure_digest), get email ONLY as a fallback for a push
     // that could not reach the recipient (see the fallback step below),
-    // capped at one email per application / per digest. Chat messages do the
-    // same, capped per unread chat (message-email.ts, #1192). Every other type
+    // capped at one email per application / per digest. Every other type
     // keeps the blanket fan-out.
     const emailFallback = isEmailFallbackType(notificationType)
     // Admin alerts at critical/high are emailed by public.fn_notify_admins
@@ -1426,22 +1383,17 @@ Deno.serve(async (req: Request) => {
     }
 
     // ── Email fallback ────────────────────────────────────────────────────
-    // For application (poster), application_expired / application_closure_digest
-    // (hunter) and message (either side) only: when push could not reach the
-    // recipient (failed, no token, or push turned off), send ONE email per
-    // application, digest or unread chat, respecting both preference tables.
+    // For application (poster) and application_expired / application_closure_digest
+    // (hunter) only: when push could not reach the recipient (failed, no
+    // token, or push turned off), send ONE email per application (per digest
+    // for the digest), respecting both preference tables.
     const fallbackResult = new Map<string, FallbackResult>()
     if (emailFallback) {
-      const candidates = selectFallbackCandidates(
-        recipients,
-        pushOutcome,
-        emailsDuringQuietHours(notificationType) ? new Set() : quietHoursBlocked
-      )
+      const candidates = selectFallbackCandidates(recipients, pushOutcome, quietHoursBlocked)
 
       if (candidates.length > 0) {
         const legacyOptOut = await loadLegacyOptOut(supabaseAdmin, notificationType, candidates)
-        const emailData = fallbackData(notificationType, outboxData, rows.bounty_id)
-        const fallbackCtx = await loadFallbackContext(supabaseAdmin, notificationType, emailData)
+        const fallbackCtx = await loadFallbackContext(supabaseAdmin, notificationType, outboxData)
 
         for (const userId of candidates) {
           if (!emailRecipients.includes(userId) || legacyOptOut.has(userId)) {
@@ -1449,15 +1401,11 @@ Deno.serve(async (req: Request) => {
             continue
           }
           const outcome = pushOutcome.get(userId)
-          const pushReason =
-            outcome?.status === 'failed' ? outcome.reason : quietHoursBlocked.has(userId) ? 'quiet_hours' : 'push_disabled'
+          const pushReason = outcome?.status === 'failed' ? outcome.reason : 'push_disabled'
           const sentFallback = await sendFallbackEmail(
             supabaseAdmin,
             { supabaseUrl, serviceRoleKey },
-            {
-              userId, notificationType, category, outboxId: id, outboxData: emailData, ctx: fallbackCtx, pushReason,
-              notice: { title: rows.title || '', body: rows.body || '' },
-            }
+            { userId, notificationType, category, outboxId: id, outboxData, ctx: fallbackCtx, pushReason }
           )
           if (sentFallback.deliveryError) deliveryErrors.push(sentFallback.deliveryError)
           fallbackResult.set(userId, sentFallback.result)
@@ -1489,18 +1437,10 @@ Deno.serve(async (req: Request) => {
             ...baseProps,
             channel: 'email',
             notification_delivered_via: 'email',
-            push_failure_reason:
-              outcome?.status === 'failed' ? outcome.reason : quietHoursBlocked.has(userId) ? 'quiet_hours' : 'push_disabled',
+            push_failure_reason: outcome?.status === 'failed' ? outcome.reason : 'push_disabled',
             provider_error_code: outcome?.status === 'failed' ? outcome.code : null,
             provider_error_message: outcome?.status === 'failed' ? outcome.message : null,
           },
-        })
-      } else if (fallback === 'already_read') {
-        // They have the message already, whatever became of the push.
-        posthogEvents.push({
-          event: 'notification_sent',
-          distinct_id: userId,
-          properties: { ...baseProps, channel: 'in_app', notification_delivered_via: 'in_app' },
         })
       } else if (outcome?.status === 'failed') {
         posthogEvents.push({
