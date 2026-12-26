@@ -32,7 +32,12 @@ interface UseMessagesResult {
   pinnedMessage: Message | null;
   /** `replyTo` is the id of the message being quoted, when this is a reply. */
   sendMessage: (text: string, mediaUrl?: string | null, replyTo?: string | null) => Promise<boolean>;
-  retryMessage: (messageId: string) => Promise<void>;
+  /**
+   * Resends a failed message. Resolves to its text when the server refused it
+   * under the chat contact rule: the bubble is gone, so the screen puts the
+   * text back in the composer to be edited.
+   */
+  retryMessage: (messageId: string) => Promise<string | null>;
   pinMessage: (messageId: string) => Promise<void>;
   unpinMessage: (messageId: string) => Promise<void>;
   /** True only when something reached the clipboard. */
@@ -82,6 +87,22 @@ function sendErrorMessage(err: unknown): string {
     unknownOutcomeMessage:
       "We couldn't confirm your message was sent. Tap Try again under it; it won't be sent twice.",
   }).message;
+}
+
+type SendFailureReason = 'contact_blocked' | 'account_status' | 'other';
+
+function sendFailureReason(err: unknown): SendFailureReason {
+  if (err instanceof ChatContactBlockedError) return 'contact_blocked';
+  if (getAccountStatusCopyByMessage(err instanceof Error ? err.message : '')) return 'account_status';
+  return 'other';
+}
+
+function trackSendFailed(reason: SendFailureReason, isRetry: boolean) {
+  analyticsService
+    .trackEvent('message_send_failed', { reason, is_retry: isRetry })
+    .catch(() => {
+      /* analytics is best-effort */
+    });
 }
 
 export function useMessages(conversationId: string): UseMessagesResult {
@@ -171,7 +192,8 @@ export function useMessages(conversationId: string): UseMessagesResult {
     text: string,
     mediaUrl?: string | null,
     replyTo?: string | null,
-    clientMessageId: string = newClientMessageId()
+    clientMessageId: string = newClientMessageId(),
+    isRetry = false
   ) => {
     let tempMessage: Message | undefined;
     try {
@@ -225,6 +247,7 @@ export function useMessages(conversationId: string): UseMessagesResult {
           setMessages(prev => prev.map(m => (m.id === tempMessage!.id ? sentMessage : m)));
           return true;
         } catch (err) {
+          trackSendFailed(sendFailureReason(err), isRetry);
           setError(rejection ?? sendErrorMessage(err));
           // Keep the message in the list marked as failed (instead of removing
           // it) so the user's typed text isn't lost and MessageBubble's retry
@@ -276,7 +299,17 @@ export function useMessages(conversationId: string): UseMessagesResult {
         });
       return true;
     } catch (err) {
+      const reason = sendFailureReason(err);
+      trackSendFailed(reason, isRetry);
       setError(sendErrorMessage(err));
+      if (tempMessage && reason === 'contact_blocked') {
+        // Resending the same text is refused again, so no "Try again": the
+        // bubble goes and the caller puts the text back in the composer.
+        const tempId = tempMessage.id;
+        clientIdsRef.current.delete(tempId);
+        setMessages(prev => prev.filter(m => m.id !== tempId));
+        return 'contact_blocked';
+      }
       // Mark the specific temp message as failed rather than deleting it, so
       // the user's typed text is preserved and the retry button can appear.
       if (tempMessage) {
@@ -290,8 +323,8 @@ export function useMessages(conversationId: string): UseMessagesResult {
   }, [conversationId, currentUserId]);
 
   const sendMessage = useCallback(
-    (text: string, mediaUrl?: string | null, replyTo?: string | null) =>
-      send(text, mediaUrl, replyTo),
+    async (text: string, mediaUrl?: string | null, replyTo?: string | null) =>
+      (await send(text, mediaUrl, replyTo)) === true,
     [send]
   );
 
@@ -307,17 +340,19 @@ export function useMessages(conversationId: string): UseMessagesResult {
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Failed to retry message');
       }
-      return;
+      return null;
     }
     const clientMessageId = clientIdsRef.current.get(messageId);
     clientIdsRef.current.delete(messageId);
     setMessages(prev => prev.filter(m => m.id !== messageId));
-    await send(
+    const outcome = await send(
       failedMessage.text,
       failedMessage.mediaUrl ?? null,
       failedMessage.replyTo ?? null,
-      clientMessageId
+      clientMessageId,
+      true
     );
+    return outcome === 'contact_blocked' ? failedMessage.text : null;
   }, [messages, fetchMessages, send]);
 
   // Pinning has no server support yet. Saying so is not an error, and must

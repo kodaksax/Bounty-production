@@ -321,6 +321,12 @@ export function FullChatDetailScreen({
    setInputText(prev => prev + emoji);
  }, [setInputText]);
 
+ const handleRetry = useCallback(async (messageId: string) => {
+   const refused = await retryMessage(messageId);
+   // Refused for contact details: back in the composer to edit.
+   if (refused) setInputText(prev => (prev.trim() ? `${prev}\n${refused}` : refused));
+ }, [retryMessage, setInputText]);
+
 
  // Focusing the composer means "I want to write" -- bring the thread back to
  // the newest message (offset 0 in the inverted list) if the viewer had
@@ -499,7 +505,7 @@ export function FullChatDetailScreen({
        replyTo={message.replyTo ? quotesById.get(message.id) : undefined}
        isHighlighted={message.id === highlightedMessageId}
        onLongPress={handleLongPress}
-       onRetry={retryMessage}
+       onRetry={handleRetry}
        onMediaPress={handleMediaPress}
        onReplyPress={handleQuotePress}
      />
@@ -528,7 +534,7 @@ export function FullChatDetailScreen({
      s.serverRow,
      s.serverText,
      handleLongPress,
-     retryMessage,
+     handleRetry,
      handleMediaPress,
      handleQuotePress,
      currentUserId,
