@@ -17,6 +17,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { AdminHeader } from '../../../components/admin/AdminHeader';
 import { errorMessage, useAdminSheet, type SheetTargetRow } from '../../../components/admin/ConfirmSheet';
+import { AdminEmailTypoNote } from '../../../components/admin/AdminEmailTypoNote';
 import { AdminStatusBadge } from '../../../components/admin/AdminStatusBadge';
 import { AdminSupportTickets } from '../../../components/admin/AdminSupportTickets';
 import {
@@ -303,6 +304,7 @@ export default function AdminUserDetailScreen() {
         {user.email ? (
           <Text style={{ fontSize: 14, color: theme.textSecondary, marginTop: 2 }}>{user.email}</Text>
         ) : null}
+        <AdminEmailTypoNote email={user.email} />
 
         {user.restrictionReason ? (
           <View

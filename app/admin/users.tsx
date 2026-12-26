@@ -14,6 +14,7 @@ import { useRouter } from 'expo-router';
 import React, { useCallback, useMemo, useState } from 'react';
 import { FlatList, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { AdminHeader } from '../../components/admin/AdminHeader';
+import { AdminEmailTypoNote } from '../../components/admin/AdminEmailTypoNote';
 import { AdminStatusBadge } from '../../components/admin/AdminStatusBadge';
 import {
   AdminEmpty,
@@ -177,6 +178,7 @@ const UserRow = React.memo(function UserRow({
               {item.email}
             </Text>
           ) : null}
+          <AdminEmailTypoNote email={item.email} />
         </View>
         <AdminStatusBadge status={item.status} type="user" />
       </View>
