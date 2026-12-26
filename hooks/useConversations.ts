@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CACHE_KEYS } from '../lib/services/cached-data-service';
 import * as supabaseMessaging from '../lib/services/supabase-messaging';
 import type { Conversation } from '../lib/types';
@@ -168,6 +168,36 @@ export function useConversations(): UseConversationsResult {
       unsubscribe?.();
     };
   }, [currentUserId, refetch]); // Only depend on currentUserId and refetch
+
+  // New messages, for this user's conversations only. The ids come from the
+  // loaded list (not the optimistic one, so deleting a chat doesn't refetch it
+  // back) and are sorted, so a chat moving to the top doesn't resubscribe.
+  const conversationIdsKey = useMemo(
+    () =>
+      hasValidUser && fetchedConversations
+        ? fetchedConversations.map(conv => conv.id).sort().join(',')
+        : null,
+    [fetchedConversations, hasValidUser]
+  );
+  // Whose list was loaded before this one: a later list (a chat was added) has
+  // to catch up on what arrived while switching. An empty inbox counts.
+  const loadedFor = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (conversationIdsKey === null) return;
+    const catchUpOnJoin = loadedFor.current === currentUserId;
+    loadedFor.current = currentUserId;
+    if (!conversationIdsKey) return;
+    return supabaseMessaging.subscribeToConversationRows(
+      conversationIdsKey.split(','),
+      () => {
+        refetch().catch(err =>
+          logger.error('Error refetching conversations on new message', { error: err })
+        );
+      },
+      { catchUpOnJoin }
+    );
+  }, [conversationIdsKey, currentUserId, refetch]);
 
   const totalUnreadCount = useMemo(
     () => conversations.reduce((sum, conv) => sum + (conv.unread ?? 0), 0),

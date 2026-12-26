@@ -44,6 +44,7 @@ jest.mock('../../../lib/supabase', () => {
 import { subscribeToFollowChanges } from '../../../lib/services/follow-realtime';
 import { subscribeToNotifications } from '../../../lib/services/notification-realtime';
 import {
+  subscribeToConversationRows,
   subscribeToConversations,
   subscribeToMessages,
 } from '../../../lib/services/supabase-messaging';
@@ -51,6 +52,7 @@ import { supabase } from '../../../lib/supabase';
 
 const cases: [string, (listener: () => void) => () => void][] = [
   ['subscribeToConversations', l => subscribeToConversations('user-1', l)],
+  ['subscribeToConversationRows', l => subscribeToConversationRows(['conv-1'], l)],
   ['subscribeToMessages', l => subscribeToMessages('conv-1', l)],
   ['subscribeToNotifications', l => subscribeToNotifications('user-1', l)],
   ['subscribeToFollowChanges', l => subscribeToFollowChanges('user-1', l)],
@@ -86,5 +88,52 @@ describe.each(cases)('%s', (_name, subscribe) => {
     expect(second).not.toBe(first);
     expect(second.subscribe).toHaveBeenCalledTimes(1);
     offAgain?.();
+  });
+});
+
+// #1184: an unfiltered listener has the database check every conversation change
+// in the app against every open inbox.
+describe('inbox filters', () => {
+  const channelMock = supabase.channel as jest.Mock;
+  const listenersOf = (index: number) =>
+    (channelMock.mock.results[index].value.on as jest.Mock).mock.calls.map(call => call[1]);
+
+  beforeEach(() => channelMock.mockClear());
+
+  it('every listener is filtered', () => {
+    const offs = [
+      subscribeToConversations('user-f', jest.fn()),
+      subscribeToConversationRows(['b', 'a', 'b'], jest.fn()),
+    ];
+    expect(listenersOf(0)).toEqual([
+      expect.objectContaining({ table: 'conversation_participants', filter: 'user_id=eq.user-f' }),
+    ]);
+    expect(listenersOf(1)).toEqual([
+      expect.objectContaining({ table: 'conversations', filter: 'id=in.(a,b)' }),
+    ]);
+    offs.forEach(off => off());
+  });
+
+  it('splits more than 100 conversations, the most one filter accepts', () => {
+    const ids = Array.from({ length: 205 }, (_, i) => `c${i}`);
+    const off = subscribeToConversationRows(ids, jest.fn());
+    const sizes = listenersOf(0).map(l => l.filter.split(',').length);
+    expect(sizes).toEqual([100, 100, 5]);
+    off();
+  });
+
+  it('opens no channel for an empty inbox', () => {
+    subscribeToConversationRows([], jest.fn())();
+    expect(channelMock).not.toHaveBeenCalled();
+  });
+
+  it('catches up once on joining when asked to', () => {
+    const listener = jest.fn();
+    const off = subscribeToConversationRows(['new-chat'], listener, { catchUpOnJoin: true });
+    const onStatus = channelMock.mock.results[0].value.subscribe.mock.calls[0][0];
+    onStatus('SUBSCRIBED');
+    onStatus('SUBSCRIBED');
+    expect(listener).toHaveBeenCalledTimes(1);
+    off();
   });
 });

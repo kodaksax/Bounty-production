@@ -104,6 +104,40 @@ describe('useConversations', () => {
     await waitFor(() => expect(result.current.totalUnreadCount).toBe(3));
   });
 
+  it('listens to the loaded conversations, and catches up when a chat is added', async () => {
+    const chat = (id: string) => ({ id, name: id, updatedAt: new Date().toISOString() });
+    let onInboxChange = () => {};
+    (dataUtils.getCurrentUserId as jest.Mock).mockReturnValue('rows-user');
+    (supabaseMessaging.fetchConversations as jest.Mock).mockResolvedValue([chat('b'), chat('a')]);
+    (supabaseMessaging.subscribeToConversations as jest.Mock).mockImplementation((_id, cb) => {
+      onInboxChange = cb;
+      return () => {};
+    });
+    const rows = supabaseMessaging.subscribeToConversationRows as jest.Mock;
+
+    renderHook(() => useConversations());
+    await waitFor(() => expect(rows).toHaveBeenCalledTimes(1));
+    expect(rows).toHaveBeenLastCalledWith(['a', 'b'], expect.any(Function), {
+      catchUpOnJoin: false,
+    });
+
+    // The same chats in another order: nothing to resubscribe.
+    (supabaseMessaging.fetchConversations as jest.Mock).mockResolvedValue([chat('a'), chat('b')]);
+    await act(async () => onInboxChange());
+    expect(rows).toHaveBeenCalledTimes(1);
+
+    (supabaseMessaging.fetchConversations as jest.Mock).mockResolvedValue([
+      chat('c'),
+      chat('a'),
+      chat('b'),
+    ]);
+    await act(async () => onInboxChange());
+    await waitFor(() => expect(rows).toHaveBeenCalledTimes(2));
+    expect(rows).toHaveBeenLastCalledWith(['a', 'b', 'c'], expect.any(Function), {
+      catchUpOnJoin: true,
+    });
+  });
+
   it('uses a per-user cache key so conversations cannot leak across accounts', () => {
     // Regression test for "Staging inbox dataleak": the conversations cache key
     // must include the user id so a different user logging in (without a cold
