@@ -19,7 +19,7 @@
  * Nothing here strips or rewrites what the hunter typed: it reports what has
  * to be removed, and the hunter removes it.
  */
-import { foldDigitLookalikes } from '../../supabase/functions/_shared/contact-details';
+import { foldDigitLookalikes, hasSplitPhone } from '../../supabase/functions/_shared/contact-details';
 
 export const APPLICATION_MESSAGE_MAX_LENGTH = 1000;
 
@@ -162,7 +162,7 @@ export function findContactInfo(text: string | null | undefined): ContactInfoKin
   const cased = normalizeForContactScan(text);
   const s = cased.toLowerCase();
   const found = new Set<ContactInfoKind>();
-  if (hasPhone(s) || hasSpelledPhone(text)) found.add('phone');
+  if (hasPhone(s) || hasSpelledPhone(text) || hasSplitPhone(s)) found.add('phone');
   if (hasEmail(s)) found.add('email');
   if (hasLink(cased)) found.add('link');
   return KIND_ORDER.filter((k) => found.has(k));
