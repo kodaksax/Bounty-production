@@ -441,7 +441,7 @@ const DEEP_LINK_CONTENT_TYPES: Record<string, 'bounty' | 'profile'> = {
 function trackDeepLinkOpen(url: string | null) {
   if (!url) return;
   try {
-    const { path, queryParams } = Linking.parse(url);
+    const { path } = Linking.parse(url);
     if (!path) return;
     const [first, second] = path.split('/').filter(Boolean);
     const contentType = first ? DEEP_LINK_CONTENT_TYPES[first] : undefined;
@@ -453,10 +453,6 @@ function trackDeepLinkOpen(url: string | null) {
     analyticsService.trackEvent('deep_link_opened', {
       content_type: contentType,
       content_id: second,
-      // Set on links shared from the app (share-utils.ts), so an open that
-      // skips the website is still counted as coming from a share (#1005).
-      ...(typeof queryParams?.utm_source === 'string' ? { utm_source: queryParams.utm_source.slice(0, 100) } : {}),
-      ...(typeof queryParams?.utm_campaign === 'string' ? { utm_campaign: queryParams.utm_campaign.slice(0, 100) } : {}),
     });
   } catch {
     // Malformed/unexpected URL — nothing to track.
