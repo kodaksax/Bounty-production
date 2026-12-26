@@ -89,8 +89,8 @@ describe('share-utils', () => {
 
       expect(mockShare).toHaveBeenCalledTimes(1);
       const [content] = mockShare.mock.calls[0];
-      expect(content.url).toBe('https://bountyfinder.app/bounty/abc123');
-      expect(content.message).toContain('https://bountyfinder.app/bounty/abc123');
+      expect(content.url).toBe('https://bountyfinder.app/bounty/abc123?utm_source=share&utm_medium=organic&utm_campaign=bounty');
+      expect(content.message).toContain('https://bountyfinder.app/bounty/abc123?utm_source=share&utm_medium=organic&utm_campaign=bounty');
     });
 
     it('omits the separate url param on Android (embedded in message only)', async () => {
@@ -99,7 +99,7 @@ describe('share-utils', () => {
 
       const [content] = mockShare.mock.calls[0];
       expect(content.url).toBeUndefined();
-      expect(content.message).toContain('https://bountyfinder.app/bounty/abc123');
+      expect(content.message).toContain('https://bountyfinder.app/bounty/abc123?utm_source=share&utm_medium=organic&utm_campaign=bounty');
     });
 
     it('shows a dollar reward line for normal bounties', async () => {
@@ -164,7 +164,7 @@ describe('share-utils', () => {
     it('builds a bountyfinder.app/profile/:id link', async () => {
       await shareProfile({ id: 'user1', name: 'Alex Doe' });
       const [content] = mockShare.mock.calls[0];
-      expect(content.url).toBe('https://bountyfinder.app/profile/user1');
+      expect(content.url).toBe('https://bountyfinder.app/profile/user1?utm_source=share&utm_medium=organic&utm_campaign=profile');
     });
 
     it('includes rating and completed-bounty stats when provided', async () => {
@@ -215,7 +215,7 @@ describe('share-utils', () => {
         }
       }
 
-      expect(writeText).toHaveBeenCalledWith('https://bountyfinder.app/profile/user1');
+      expect(writeText).toHaveBeenCalledWith('https://bountyfinder.app/profile/user1?utm_source=share&utm_medium=organic&utm_campaign=profile');
       expect(mockShare).not.toHaveBeenCalled();
       expect(mockTrackEvent).toHaveBeenCalledWith(
         'share_link_copied',
