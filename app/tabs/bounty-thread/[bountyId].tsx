@@ -894,10 +894,10 @@ function ToolChip({
 }) {
   const color =
     tone === 'danger'
-      ? theme.isDark ? '#fca5a5' : '#dc2626'
+      ? theme.errorText
       : tone === 'warning'
-        ? theme.isDark ? '#fcd34d' : '#b45309'
-        : theme.isDark ? '#1FAE49' : theme.primary;
+        ? theme.warningText
+        : theme.isDark ? theme.primaryLight : theme.primary;
   return (
     <TouchableOpacity
       onPress={onPress}
