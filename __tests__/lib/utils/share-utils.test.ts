@@ -223,4 +223,34 @@ describe('share-utils', () => {
       );
     });
   });
+
+  describe('UTM tags (#1005)', () => {
+    const before = process.env.EXPO_PUBLIC_ENVIRONMENT;
+    afterEach(() => {
+      if (before === undefined) delete process.env.EXPO_PUBLIC_ENVIRONMENT;
+      else process.env.EXPO_PUBLIC_ENVIRONMENT = before;
+    });
+    const sharedUrl = () => mockShare.mock.calls[0][0].url;
+
+    it('tags links from a production build, in the url and the message', async () => {
+      process.env.EXPO_PUBLIC_ENVIRONMENT = 'production';
+      await shareBounty({ id: 'abc123', title: 'Mow my lawn', amount: 50 });
+      const url = 'https://bountyfinder.app/bounty/abc123?utm_source=share&utm_medium=organic&utm_campaign=bounty';
+      expect(sharedUrl()).toBe(url);
+      expect(mockShare.mock.calls[0][0].message).toContain(url);
+
+      mockShare.mockClear();
+      await shareProfile({ id: 'user1', name: 'Alex Doe' });
+      expect(sharedUrl()).toBe(
+        'https://bountyfinder.app/profile/user1?utm_source=share&utm_medium=organic&utm_campaign=profile'
+      );
+    });
+
+    it.each(['development', 'staging', 'preview', undefined])('leaves them off in a %s build', async (env) => {
+      if (env === undefined) delete process.env.EXPO_PUBLIC_ENVIRONMENT;
+      else process.env.EXPO_PUBLIC_ENVIRONMENT = env;
+      await shareBounty({ id: 'abc123', title: 'Mow my lawn', amount: 50 });
+      expect(sharedUrl()).toBe('https://bountyfinder.app/bounty/abc123');
+    });
+  });
 });

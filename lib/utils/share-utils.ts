@@ -13,6 +13,20 @@ const APP_SCHEME = 'https://bountyfinder.app';
 
 const DESCRIPTION_TRUNCATE_LENGTH = 140;
 
+/**
+ * The public link, tagged so a visit from it is counted as a share (#1005).
+ * The values are the ones the share page's "Open in Bounty" button already
+ * records (app-link/share/<kind>), so both count as the same source.
+ *
+ * Links always point at the live site, whatever build made them, so staging
+ * and dev builds leave the tags off rather than show up in production numbers.
+ */
+function shareUrl(kind: 'bounty' | 'profile', id: string | number): string {
+    const url = `${APP_SCHEME}/${kind}/${id}`;
+    if (process.env.EXPO_PUBLIC_ENVIRONMENT !== 'production') return url;
+    return `${url}?utm_source=share&utm_medium=organic&utm_campaign=${kind}`;
+}
+
 function truncate(text: string | undefined | null, length: number): string {
     if (!text) return '';
     const trimmed = text.trim();
@@ -116,7 +130,7 @@ export const shareBounty = async ({
     posterName,
 }: ShareBountyOptions) => {
     try {
-        const url = `${APP_SCHEME}/bounty/${id}`;
+        const url = shareUrl('bounty', id);
         const rewardLine = isForHonor ? 'For Honor' : `$${amount.toLocaleString()} reward`;
 
         // Shared text leaves the app: never let a street address through, even
@@ -167,7 +181,7 @@ export const shareProfile = async ({
     completedCount,
 }: ShareProfileOptions) => {
     try {
-        const url = `${APP_SCHEME}/profile/${id}`;
+        const url = shareUrl('profile', id);
         const displayName = name || (username ? `@${username}` : 'this user');
 
         const statParts: string[] = [];
