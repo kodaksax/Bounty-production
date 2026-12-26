@@ -318,3 +318,26 @@ jobs:
             echo "::error::One or more functions failed post-deploy verification — investigate before assuming this deploy is live."
             exit 1
           fi
+
+      # A function deployed by hand or from the dashboard holds production's
+      # secrets but can't be reviewed, diffed or restored from git (#1186:
+      # seven of them in December 2026). Read-only, and never fails a deploy.
+      - name: List live functions that are not in the repo
+        continue-on-error: true
+        run: |
+          HTTP_CODE=$(curl -s -o /tmp/functions.json -w '%{http_code}' \
+            -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" \
+            "https://api.supabase.com/v1/projects/$PROJECT_REF/functions")
+          if [ "$HTTP_CODE" != "200" ]; then
+            echo "::warning::Could not list the live functions (HTTP $HTTP_CODE), so this was not checked."
+            exit 0
+          fi
+          UNLISTED=""
+          while IFS=$'\t' read -r fn jwt; do
+            [ -d "supabase/functions/$fn" ] || UNLISTED="$UNLISTED $fn (verify_jwt=$jwt),"
+          done < <(jq -r '.[] | [.slug, (.verify_jwt | tostring)] | @tsv' /tmp/functions.json | sort)
+          if [ -n "$UNLISTED" ]; then
+            echo "::warning title=Live functions with no source in the repo::${UNLISTED%,}. Add each to supabase/functions or delete it."
+          else
+            echo "Every live function has source in the repo."
+          fi
