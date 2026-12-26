@@ -106,6 +106,7 @@ const MARKETPLACE_EVENT_TYPES = [
   'application.accepted',
   'application.rejected',
   'application.closed',
+  'application.withdrawn',
   'completion.submitted',
   'completion.approved',
   'completion.rejected',

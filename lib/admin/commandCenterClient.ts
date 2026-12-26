@@ -69,6 +69,7 @@ const EVENT_LABELS: Record<string, string> = {
   'application.rejected': 'Application declined by poster',
   // System closure (expiry, absent poster, bounty gone): nobody decided.
   'application.closed': 'Application auto-closed',
+  'application.withdrawn': 'Application withdrawn by helper',
   'completion.submitted': 'Work submitted',
   'completion.approved': 'Work approved',
   'completion.rejected': 'Work rejected',
