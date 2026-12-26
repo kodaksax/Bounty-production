@@ -1,11 +1,12 @@
 "use client"
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { Animated, Dimensions, FlatList, ScrollView, StyleSheet, View } from "react-native"
+import { Animated, FlatList, ScrollView, StyleSheet, View } from "react-native"
 import type { FlatListProps } from "react-native"
 import { SPACING } from '../lib/constants/accessibility'
+import { appWidth } from '../lib/utils/app-width'
 
-export const FEATURED_CARD_WIDTH = Dimensions.get('window').width * 0.78
+export const FEATURED_CARD_WIDTH = appWidth() * 0.78
 import type { Bounty } from '../lib/services/database.types'
 import { formatPublicLocation } from '../lib/utils/public-location'
 import { useAppThemeContext } from '../lib/themes/AppThemeContext'

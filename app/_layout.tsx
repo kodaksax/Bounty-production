@@ -14,6 +14,8 @@ import {
   Inter_800ExtraBold,
 } from '@expo-google-fonts/inter';
 import { useFonts } from 'expo-font';
+import { AppColumn } from 'components/app-column';
+import { utmTags } from 'lib/utils/utm-tags';
 import * as Linking from 'expo-linking';
 import { Stack, useGlobalSearchParams, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
@@ -238,7 +240,7 @@ const LayoutContent = () => {
                         <RuntimeReporters />
                         <ApplicationAlertsProvider>
                           <ProfileImageViewerProvider>
-                            <View style={styles.inner}>
+                            <AppColumn style={styles.inner}>
                               <Stack screenOptions={rootScreenOptions} screenLayout={rootScreenLayout}>
                                 <Stack.Screen name="index" options={handOverOptions} />
                                 <Stack.Screen name="tabs" options={tabsScreenOptions} />
@@ -246,7 +248,7 @@ const LayoutContent = () => {
                               </Stack>
                               <ApplicationAlertBanner />
                               <AppToastHost />
-                            </View>
+                            </AppColumn>
                           </ProfileImageViewerProvider>
                         </ApplicationAlertsProvider>
                       </WebSocketProvider>
@@ -441,7 +443,7 @@ const DEEP_LINK_CONTENT_TYPES: Record<string, 'bounty' | 'profile'> = {
 function trackDeepLinkOpen(url: string | null) {
   if (!url) return;
   try {
-    const { path } = Linking.parse(url);
+    const { path, queryParams } = Linking.parse(url);
     if (!path) return;
     const [first, second] = path.split('/').filter(Boolean);
     const contentType = first ? DEEP_LINK_CONTENT_TYPES[first] : undefined;
@@ -453,6 +455,7 @@ function trackDeepLinkOpen(url: string | null) {
     analyticsService.trackEvent('deep_link_opened', {
       content_type: contentType,
       content_id: second,
+      ...utmTags(queryParams),
     });
   } catch {
     // Malformed/unexpected URL — nothing to track.
