@@ -208,7 +208,10 @@ export function ResetPasswordScreen() {
 
           {/* Error Alert */}
           {error && (
-            <View className="bg-red-500/20 border border-red-400 rounded-lg p-4 mb-4 flex-row items-start">
+            <View
+              className="border rounded-lg p-4 mb-4 flex-row items-start"
+              style={{ backgroundColor: theme.errorTint, borderColor: theme.error }}
+            >
               <MaterialIcons name="error-outline" size={20} color={theme.errorText} style={{ marginTop: 2 }} />
               <View className="ml-3 flex-1">
                 <Text style={{ color: theme.errorText, fontSize: 14 }}>{error}</Text>

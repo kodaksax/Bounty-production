@@ -899,7 +899,7 @@ export function EnhancedProfileSection({
                     </View>
                     {isOwnProfile && !isReordering && (
                       <TouchableOpacity
-                        className="absolute top-1 right-1 bg-red-500 rounded-full p-1"
+                        className="absolute top-1 right-1 rounded-full p-1" style={{ backgroundColor: theme.error }}
                         onPress={() => handleDeletePortfolioItem(item.id)}
                         accessibilityRole="button"
                         accessibilityLabel="Delete portfolio item"
@@ -1236,7 +1236,7 @@ export function PortfolioSection({
                 </View>
                 {isOwnProfile && !isReordering && (
                   <TouchableOpacity accessibilityLabel="Close" accessibilityRole="button"
-                    className="absolute top-1 right-1 bg-red-500 rounded-full p-1"
+                    className="absolute top-1 right-1 rounded-full p-1" style={{ backgroundColor: theme.error }}
                     onPress={() => handleDeletePortfolioItem(item.id)}
                   >
                     <MaterialIcons name="close" size={16} color="white" />
