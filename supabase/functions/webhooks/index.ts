@@ -161,6 +161,8 @@ function disputePayerLookups(supabase: any): DisputePayerLookups {
  * `data.skipInApp: true` so process-notification (picked up within ~1 minute
  * by the `drain-notifications-outbox` pg_cron job) handles push/email fan-out
  * for the *same* notification without inserting a second, duplicate bell row.
+ * A notice with no bell row of its own passes `bell: true`, and
+ * process-notification writes that row too.
  * Best-effort: a failure here must never fail Stripe webhook processing.
  */
 async function enqueuePushEmailFanout(
@@ -172,6 +174,8 @@ async function enqueuePushEmailFanout(
     title: string;
     body: string;
     data: Record<string, unknown>;
+    /** Also write the bell entry; leave off when the caller already did. */
+    bell?: boolean;
   }
 ): Promise<void> {
   try {
@@ -179,7 +183,7 @@ async function enqueuePushEmailFanout(
       recipients: [params.userId],
       title: params.title,
       body: params.body,
-      data: { ...params.data, type: params.type, skipInApp: true },
+      data: { ...params.data, type: params.type, ...(params.bell ? {} : { skipInApp: true }) },
       status: 'pending',
     });
     if (error) {
@@ -474,6 +478,8 @@ async function syncConnectAccountToProfile(
               waiting.length === 1 ? 'A payment is' : `${waiting.length} payments are`
             } ready to be released to you.`,
             data: { bountyIds: waiting.map((w: { bounty_id: string }) => w.bounty_id) },
+            // Nothing else records this in the bell (#1238).
+            bell: true,
           });
         }
       }
