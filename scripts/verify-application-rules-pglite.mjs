@@ -49,6 +49,11 @@ const TENS_SHAPE = 'Five five five 2 three 1 20 ninety \n\nI will be expecting y
 const LOOK = '20261225120000_contact_scan_lookalike_digits';
 const LOOK_SQL = fs.readFileSync(`${REPO}/supabase/migrations/${LOOK}.sql`, 'utf8');
 const LOOK_ROLLBACK = fs.readFileSync(`${REPO}/supabase/rollbacks/production/${LOOK}.down.sql`, 'utf8');
+const SPLIT = '20261227120000_contact_scan_split_phone';
+const SPLIT_SQL = fs.readFileSync(`${REPO}/supabase/migrations/${SPLIT}.sql`, 'utf8');
+const SPLIT_ROLLBACK = fs.readFileSync(`${REPO}/supabase/rollbacks/production/${SPLIT}.down.sql`, 'utf8');
+// Dec 26 shape: nine keycap digits, "and", the last digit (digits made up).
+const SPLIT_SHAPE = '2\uFE0F\u20E31\uFE0F\u20E33\uFE0F\u20E35\uFE0F\u20E35\uFE0F\u20E35\uFE0F\u20E30\uFE0F\u20E31\uFE0F\u20E32\uFE0F\u20E3 and 3\uFE0F\u20E3';
 // Same shape as the Dec 24 message, digits changed: ten keycap emoji.
 const KEYCAP_SHAPE = 'Reach me out ' + [...'5552310190'].map((d) => `${d}\uFE0F\u20E3`).join('');
 const LA_SHAPE = 'Nine seven nine 2 seven 1 73 13 \n\nMessage me';
@@ -177,7 +182,8 @@ await db.exec(FOLLOWUP);
 await db.exec(SPELLED_SQL);
 await db.exec(TENS_SQL);
 await db.exec(LOOK_SQL);
-console.log('\nMigration + review fixes + spelled-out runs + two-digit words + look-alike digits applied');
+await db.exec(SPLIT_SQL);
+console.log('\nMigration + review fixes + spelled-out runs + two-digit words + look-alike digits + split numbers applied');
 
 console.log('\nContact detection: same fixture as the Jest test');
 for (const c of CASES) {
@@ -313,6 +319,15 @@ r = await asRole('anon', null, `SELECT public.rpc_set_bounty_reward($1, 10, NULL
 check('anon cannot call rpc_set_bounty_reward', r.error === '42501', r);
 
 console.log('\nRollback and re-apply');
+await db.exec(SPLIT_ROLLBACK);
+check('split-number rollback restores the look-alike detector (misses the Dec 26 shape again)', JSON.stringify(await fn(`SELECT public.fn_application_contact_info_kinds($1)`, [SPLIT_SHAPE])) === '[]');
+check('...and still catches the Dec 24 shape', JSON.stringify(await fn(`SELECT public.fn_application_contact_info_kinds($1)`, [KEYCAP_SHAPE])) === '["phone"]');
+await db.exec(SPLIT_SQL);
+await db.exec(SPLIT_SQL);
+check('split-number migration applies twice', JSON.stringify(await fn(`SELECT public.fn_application_contact_info_kinds($1)`, [SPLIT_SHAPE])) === '["phone"]');
+r = await asRole('authenticated', P, `SELECT public.fn_application_contact_info_kinds('x')`);
+check('authenticated cannot call the detector after the split-number version', r.error === '42501', r);
+await db.exec(SPLIT_ROLLBACK);
 await db.exec(LOOK_ROLLBACK);
 check('look-alike rollback restores the two-digit detector (misses the Dec 24 shape again)', JSON.stringify(await fn(`SELECT public.fn_application_contact_info_kinds($1)`, [KEYCAP_SHAPE])) === '[]');
 check('...and still catches the Dec 22 shape', JSON.stringify(await fn(`SELECT public.fn_application_contact_info_kinds($1)`, [TENS_SHAPE])) === '["phone"]');
