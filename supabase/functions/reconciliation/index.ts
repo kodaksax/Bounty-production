@@ -57,7 +57,6 @@ import {
   owesTransferReversal,
   type FailedPayoutRow,
 } from '../_shared/failed-payout-reversal.ts';
-import { slowRunDetails } from '../_shared/run-duration.ts';
 
 // @ts-ignore: Deno global is not present in the Node typecheck environment.
 declare const Deno: { env: { get(key: string): string | undefined } };
@@ -1419,14 +1418,6 @@ serve(async (req: Request) => {
     findings.push(...stranded.findings);
     safeRepairs += stranded.confirmed;
     for (const f of stranded.findings) alert(f.severity, f.findingType, f.details);
-
-    // First in the batch: invariant_sweep_failed keeps one open row, and a
-    // check that actually failed this run should be the one it describes.
-    const slowRun = slowRunDetails('reconciliation', Date.now() - startedAt, accountsChecked);
-    if (slowRun) {
-      findings.unshift({ findingType: 'invariant_sweep_failed', severity: 'WARNING', userId: null, details: slowRun });
-      alert('WARNING', 'reconciliation_run_slow', slowRun);
-    }
 
     const deltaCents = totalStripeAmountCents - totalLedgerAmountCents;
     const comparedItems = payoutsCompared + transfersCompared + ledgerCompared + v3Compared + stranded.compared;
