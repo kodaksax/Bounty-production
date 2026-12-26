@@ -43,6 +43,7 @@ import { writePayoutAudit } from '../_shared/payout-audit.ts';
 import { requireAdmin } from '../_shared/admin-auth.ts';
 import { bearerToken, secretMatches } from '../_shared/secret-compare.ts';
 import { mapWithConcurrency, STRIPE_READ_CONCURRENCY } from '../_shared/bounded-reads.ts';
+import { slowRunDetails } from '../_shared/run-duration.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -625,9 +626,25 @@ async function runStripeBalanceSync(
     errors.push(`platform: ${(e as { message?: string })?.message ?? String(e)}`);
   }
 
+  // Never fails the sync: the comparisons above are already recorded.
+  const durationMs = Date.now() - Date.parse(startedAt);
+  const slowRun = slowRunDetails('run_stripe_balance_sync', durationMs, accountsChecked);
+  if (slowRun) {
+    logReconciliationFinding('warning', 'reconciliation_run_slow', slowRun);
+    const { error: slowRunError } = await supabase.rpc('record_reconciliation_finding', {
+      p_finding_type: 'invariant_sweep_failed',
+      p_severity: 'warning',
+      p_user_id: null,
+      p_details: slowRun,
+    });
+    if (slowRunError) {
+      console.error('[admin-withdrawals] failed to record the slow-run finding', { error: slowRunError });
+    }
+  }
+
   const finishedAt = new Date().toISOString();
   console.log(
-    `[admin-withdrawals] run_stripe_balance_sync: checked ${accountsChecked} accounts, ${repairsApplied} auto-repairs, ${errors.length} errors`
+    `[admin-withdrawals] run_stripe_balance_sync: checked ${accountsChecked} accounts, ${repairsApplied} auto-repairs, ${errors.length} errors, ${durationMs} ms`
   );
 
   if (triggeredByAdminId) {
