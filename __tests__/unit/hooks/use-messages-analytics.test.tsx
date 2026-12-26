@@ -5,7 +5,7 @@
 // contract so a future refactor can't silently regress it back to dark:
 //   * exactly one event on a successful send, with properties describing the
 //     message actually sent;
-//   * no event at all when the send fails.
+//   * no message_sent when the send fails.
 
 const mockTrackEvent = jest.fn().mockResolvedValue(undefined);
 const mockSendMessage = jest.fn();
@@ -77,7 +77,7 @@ describe('useMessages sendMessage analytics', () => {
     });
 
     expect(sendResult).toBe(false);
-    expect(mockTrackEvent).not.toHaveBeenCalled();
+    expect(mockTrackEvent).not.toHaveBeenCalledWith('message_sent', expect.anything());
     // The failed message stays in the list (marked failed) rather than vanishing.
     const failed = result.current.messages.find(m => m.text === 'this will fail');
     expect(failed?.status).toBe('failed');

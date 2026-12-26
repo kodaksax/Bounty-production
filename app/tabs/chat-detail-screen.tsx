@@ -323,8 +323,10 @@ export function ChatDetailScreen({
   // render (e.g. every keystroke while composing), forcing every visible
   // message bubble to re-render.
   const handleRetry = useCallback(async (messageId: string) => {
-    await retryMessage(messageId)
-  }, [retryMessage])
+    const refused = await retryMessage(messageId)
+    // Refused for contact details: back in the composer to edit.
+    if (refused) setInputText(prev => (prev.trim() ? `${prev}\n${refused}` : refused))
+  }, [retryMessage, setInputText])
 
   const handleLongPress = useCallback((messageId: string) => {
     setSelectedMessageId(messageId)

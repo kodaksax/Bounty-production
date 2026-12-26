@@ -844,6 +844,10 @@ export type AnalyticsEvent =
   | 'ach_deposit_failed'
   // Messaging events
   | 'message_sent'
+  // A chat send that didn't go: `reason` is contact_blocked (the chat contact
+  // rule), account_status (suspended/banned) or other; `is_retry` is true for
+  // "Try again" on a failed bubble. Never carries the message text.
+  | 'message_send_failed'
   | 'conversation_started'
   | 'conversation_viewed'
   // Profile events. `profile_viewed` fires from app/profile/[userId].tsx once
