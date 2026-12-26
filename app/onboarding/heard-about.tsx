@@ -7,8 +7,9 @@
  * know where those people came from. The answer is self-reported and stays
  * apart from observed attribution (lib/onboarding/acquisition-question.ts).
  *
- * One tap answers and advances; Skip advances without saving. Neither waits
- * for anything: the save runs behind the navigation and may fail freely.
+ * One tap answers and advances. There is no Skip: "Don't remember" is the way
+ * past, and is saved like any answer. The tap waits for nothing: the save runs behind the
+ * navigation and may fail freely.
  *
  * Leaves with replace(), not push(): the question shows at most once, so Back
  * from the next step goes to role select, not to a question already answered.
@@ -21,7 +22,7 @@ import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { AcquisitionOptions, AcquisitionSkip } from '../../components/onboarding/AcquisitionQuestion';
+import { AcquisitionOptions } from '../../components/onboarding/AcquisitionQuestion';
 import {
   ONBOARDING_TOTAL_STEPS,
   OnboardingProgressDots,
@@ -72,12 +73,6 @@ export default function HeardAboutScreen() {
     leave();
   };
 
-  const handleSkip = () => {
-    hapticFeedback.light();
-    question.skip();
-    leave();
-  };
-
   const handleBack = () => {
     hapticFeedback.light();
     router.back();
@@ -112,11 +107,6 @@ export default function HeardAboutScreen() {
           <AcquisitionOptions onSelect={handleSelect} />
         </View>
       </ScrollView>
-
-      {/* Outside the scroll view, so Skip is in sight at any text size. */}
-      <View style={styles.footer}>
-        <AcquisitionSkip onSkip={handleSkip} />
-      </View>
     </View>
   );
 }
@@ -158,11 +148,6 @@ function makeStyles(theme: AppTheme) {
     },
     options: {
       marginTop: 28,
-    },
-    footer: {
-      paddingHorizontal: 24,
-      paddingTop: 4,
-      paddingBottom: 8,
     },
   });
 }

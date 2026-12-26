@@ -17,6 +17,7 @@
 --   * observed_source is what the system recorded. self_reported_source is what
 --     the person said. They can disagree, and both are shown. Never merge them.
 --     'no answer' means no row: never asked, skipped, or on an older app.
+--     'dont_remember' is an answer, not a source.
 --
 -- Scope: external (not profiles.is_internal), active accounts created in the
 -- last 30 days. Test bounties (bounties.is_test) are ignored. The funnel

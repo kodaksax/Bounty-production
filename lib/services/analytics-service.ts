@@ -179,7 +179,6 @@ export type AnalyticsEvent =
   // public.acquisition_self_reports. Never a stand-in for install_source.
   | 'acquisition_question_shown'
   | 'acquisition_question_answered'
-  | 'acquisition_question_skipped'
   // Fired by app/onboarding/welcome.tsx. `variant` was 'poster_first' for the
   // role-CTA design (formerly the 'test' arm of the now-concluded
   // 'welcome-page-redesign' PostHog experiment — the 'control' layout it was

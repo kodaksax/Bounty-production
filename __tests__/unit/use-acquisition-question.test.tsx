@@ -86,10 +86,9 @@ it('saves a late answer under first_post', async () => {
   );
 });
 
-it('never asks again after a second skip', async () => {
+it('never asks again after going unanswered a second time', async () => {
   const first = mount();
   await waitFor(() => expect(first.result.current.status).toBe('ask'));
-  act(() => first.result.current.skip());
   await act(async () => void (await new Promise(resolve => setTimeout(resolve, 0))));
   first.unmount();
   __resetAcquisitionQuestionForTests();

@@ -1,11 +1,11 @@
 /**
  * One asking of "How did you hear about Bounty?" on one surface: decides
- * whether to ask, records that it was shown, and handles the answer or skip.
+ * whether to ask, records that it was shown, and handles the answer.
  * Used by the onboarding step (app/onboarding/heard-about.tsx) and the
  * post-publish confirmation (app/screens/CreateBounty/index.tsx).
  *
- * answer() and skip() return straight away. The save runs behind them and its
- * result changes nothing on screen.
+ * answer() returns straight away. The save runs behind it and its result
+ * changes nothing on screen.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -18,15 +18,14 @@ import {
 import { analyticsService } from '../lib/services/analytics-service';
 
 /**
- * checking: not decided yet. ask: on screen. answered / skipped: done here.
+ * checking: not decided yet. ask: on screen. answered: done here.
  * not_needed: this surface was already used, or there is nothing to ask.
  */
-export type AcquisitionQuestionStatus = 'checking' | 'ask' | 'answered' | 'skipped' | 'not_needed';
+export type AcquisitionQuestionStatus = 'checking' | 'ask' | 'answered' | 'not_needed';
 
 export interface AcquisitionQuestionState {
   status: AcquisitionQuestionStatus;
   answer: (source: AcquisitionSource) => void;
-  skip: () => void;
 }
 
 export function useAcquisitionQuestion({
@@ -81,14 +80,5 @@ export function useAcquisitionQuestion({
     [userId, surface, markShown]
   );
 
-  const skip = useCallback(() => {
-    if (finishedRef.current || !userId) return;
-    finishedRef.current = true;
-    markShown(userId);
-    void analyticsService.trackEvent('acquisition_question_skipped', { surface });
-    void recordAcquisitionSurface(userId, surface, 'skipped');
-    setStatus('skipped');
-  }, [userId, surface, markShown]);
-
-  return { status, answer, skip };
+  return { status, answer };
 }

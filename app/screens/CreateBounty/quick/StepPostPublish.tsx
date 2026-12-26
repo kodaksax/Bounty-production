@@ -6,7 +6,6 @@ import { useAppThemeContext } from '../../../../lib/themes/AppThemeContext';
 import type { AppTheme } from '../../../../lib/themes/types';
 import {
   AcquisitionOptions,
-  AcquisitionSkip,
 } from '../../../../components/onboarding/AcquisitionQuestion';
 import type { AcquisitionQuestionState } from '../../../../hooks/useAcquisitionQuestion';
 import { ACQUISITION_QUESTION } from '../../../../lib/onboarding/acquisition-question';
@@ -319,7 +318,6 @@ export function StepPostPublish({
             {ACQUISITION_QUESTION}
           </Text>
           <AcquisitionOptions onSelect={acquisitionQuestion.answer} />
-          <AcquisitionSkip onSkip={acquisitionQuestion.skip} />
         </View>
       )}
       {acquisitionQuestion?.status === 'answered' && (

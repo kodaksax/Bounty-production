@@ -1,6 +1,6 @@
 /**
- * The answers to "How did you hear about Bounty?", and the Skip that always
- * comes after them. One tap on an answer is the answer: no confirm button.
+ * The answers to "How did you hear about Bounty?". One tap on an answer is the
+ * answer: no confirm button, and no Skip.
  *
  * Shared by the onboarding step and the post-publish card, so both offer the
  * same options in the same order for the whole app session.
@@ -42,22 +42,6 @@ export function AcquisitionOptions({ onSelect }: { onSelect: (source: Acquisitio
   );
 }
 
-export function AcquisitionSkip({ onSkip }: { onSkip: () => void }) {
-  const { theme } = useAppThemeContext();
-  const styles = useMemo(() => makeStyles(theme), [theme]);
-
-  return (
-    <TouchableOpacity
-      style={styles.skip}
-      onPress={onSkip}
-      accessibilityRole="button"
-      accessibilityLabel="Skip this question"
-    >
-      <Text style={styles.skipText}>Skip</Text>
-    </TouchableOpacity>
-  );
-}
-
 function makeStyles(theme: AppTheme) {
   return StyleSheet.create({
     options: {
@@ -80,17 +64,6 @@ function makeStyles(theme: AppTheme) {
       fontSize: 15,
       fontWeight: '600',
       color: theme.text,
-    },
-    skip: {
-      minHeight: ACQUISITION_TAP_TARGET,
-      alignItems: 'center',
-      justifyContent: 'center',
-      paddingVertical: 10,
-    },
-    skipText: {
-      fontSize: 15,
-      fontWeight: '600',
-      color: theme.textSecondary,
     },
   });
 }

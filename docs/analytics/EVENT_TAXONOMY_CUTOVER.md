@@ -910,7 +910,7 @@ the focused field sends no `post_field_focused`; count those from
 | --- | --- |
 | `acquisition_question_shown` | `surface` |
 | `acquisition_question_answered` | `surface`, `source` (the self-reported value) |
-| `acquisition_question_skipped` | `surface` |
+| `acquisition_question_skipped` | `surface`. Only from app versions that still had a Skip button. |
 
 `surface` is `onboarding` or `first_post`. `answered` fires on the tap, before the save, so it can
 run slightly ahead of the rows in `acquisition_self_reports`. Count rows for totals. The person

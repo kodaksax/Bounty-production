@@ -69,17 +69,18 @@ describe('options', () => {
       'Friend or family': 'friend',
       'Through another business': 'partner',
       Other: 'other',
+      "Don't remember": 'dont_remember',
     });
   });
 
   it('stores exactly the values and surfaces the table allows', () => {
-    const sql = readFileSync(
-      join(__dirname, '../../supabase/migrations/20261218120000_acquisition_self_reports.sql'),
-      'utf8'
-    );
+    const migration = (name: string) =>
+      readFileSync(join(__dirname, '../../supabase/migrations', name), 'utf8');
+    const created = migration('20261218120000_acquisition_self_reports.sql');
+    const widened = migration('20261226120000_acquisition_dont_remember.sql');
     const allowed = (column: string) =>
       [
-        ...sql
+        ...(column === 'source' ? widened : created)
           .match(new RegExp(`check \\(${column} in \\(([^)]*)\\)`))![1]
           .matchAll(/'([^']+)'/g),
       ].map(match => match[1]);
@@ -87,13 +88,13 @@ describe('options', () => {
     expect(allowed('surface')).toEqual(expect.arrayContaining(['onboarding', 'first_post']));
   });
 
-  it('shuffles every option and keeps Other last', () => {
+  it('shuffles every option and keeps Other then the no-memory option last', () => {
     const order = shuffleAcquisitionOptions(() => 0);
     expect(order.map(o => o.value)).not.toEqual(ACQUISITION_OPTIONS.map(o => o.value));
     expect(order.map(o => o.value).sort()).toEqual(ACQUISITION_OPTIONS.map(o => o.value).sort());
     for (const random of [() => 0, () => 0.5, () => 0.999]) {
       const shuffled = shuffleAcquisitionOptions(random);
-      expect(shuffled[shuffled.length - 1].value).toBe('other');
+      expect(shuffled.slice(-2).map(o => o.value)).toEqual(['other', 'dont_remember']);
     }
   });
 
