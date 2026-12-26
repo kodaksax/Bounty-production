@@ -363,7 +363,7 @@ describe('Unfunded job (pay when you choose): open → hired → submitted → r
     expect(mockApproveAndRelease.mock.calls[0][0]).toEqual(
       expect.objectContaining({ bountyId: 'b1', hunterId: 'hunter-1', amount: 60, isForHonor: false, architecture: 'v1' })
     );
-    expect(await screen.findByText('Work approved. $60.00 has been released to ana_hunts.')).toBeTruthy();
+    expect(await screen.findByText('Work approved. $60 has been released to ana_hunts.')).toBeTruthy();
 
     // ── 9. Rating ──────────────────────────────────────────────────────────
     expect(screen.getByText('Rate ana_hunts')).toBeTruthy();

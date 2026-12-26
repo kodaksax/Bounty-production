@@ -95,6 +95,7 @@ function classifyRegisterFailure(status: number, backendMessage: string): string
     return 'configuration_error';
   }
   if (status === 404) return 'endpoint_not_found';
+  if (status === 429) return 'rate_limited';
   if (
     status >= 500 ||
     msg.includes('internal server error') ||

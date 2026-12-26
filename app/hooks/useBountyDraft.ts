@@ -203,6 +203,11 @@ export interface BountyDraft {
   // `description` (quick/whenChips.ts), so a second chip swaps the phrase
   // instead of adding another. Client-only: never sent to the server.
   whenChipId?: string | null;
+  // The helper who finished the job this draft reposts (#1317), and whether to
+  // tell them once it is live (on unless the poster turns it off). Client-only:
+  // never sent with the bounty.
+  pastHelper?: { id: string; name: string } | null;
+  tellPastHelper?: boolean;
   amount: number;
   isForHonor: boolean;
   location: string;

@@ -95,6 +95,13 @@ jest.mock('app/services/bountyService', () => ({
   },
 }));
 
+const mockInvite = jest.fn();
+const mockInviteSkipped = jest.fn();
+jest.mock('lib/services/rehire-invite-service', () => ({
+  invitePastHelper: (...a: unknown[]) => mockInvite(...a),
+  trackRehireInviteSkipped: (...a: unknown[]) => mockInviteSkipped(...a),
+}));
+
 const mockGetById = jest.fn();
 const mockGetRequests = jest.fn();
 const mockGetExact = jest.fn();
@@ -188,6 +195,7 @@ jest.mock('app/screens/CreateBounty/quick/StepPostPublish', () => ({
       <View>
         <Text>StepPostPublish</Text>
         <Text>{`title:${props.draft.title} applicants:${props.hasApplicants}`}</Text>
+        <Text>{`told:${props.toldHelperName ?? 'nobody'}`}</Text>
         <Text>{`heard-about:${props.acquisitionQuestion?.status}`}</Text>
         {/* Renders the summary the poster actually sees, so a save that
             didn't land can't masquerade as one that did. */}
@@ -328,6 +336,45 @@ beforeEach(() => {
     created: true,
   });
   mockedService.updateBountyDetails.mockResolvedValue({ id: 'bounty-1' } as any);
+});
+
+describe('telling a past helper about a repost (#1317)', () => {
+  afterEach(() => {
+    delete mockDraft.pastHelper;
+    delete mockDraft.tellPastHelper;
+  });
+
+  it('tells the helper once the job is live, and says so only when the server sent it', async () => {
+    mockDraft.pastHelper = { id: 'helper-1', name: 'Ada' };
+    mockInvite.mockResolvedValue('sent');
+    await publishThenReachConfirmation();
+    expect(mockInvite).toHaveBeenCalledTimes(1);
+    expect(mockInvite).toHaveBeenCalledWith('bounty-1', 'helper-1');
+    await waitFor(() => expect(screen.getByText('told:Ada')).toBeTruthy());
+  });
+
+  it('claims nothing when the helper was not told; the job is still posted', async () => {
+    mockDraft.pastHelper = { id: 'helper-1', name: 'Ada' };
+    mockInvite.mockResolvedValue('not_sent');
+    await publishThenReachConfirmation();
+    expect(mockInvite).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('told:nobody')).toBeTruthy();
+  });
+
+  it('tells nobody when the poster turned it off, or when there is no past helper', async () => {
+    mockDraft.pastHelper = { id: 'helper-1', name: 'Ada' };
+    mockDraft.tellPastHelper = false;
+    await publishThenReachConfirmation();
+    expect(mockInvite).not.toHaveBeenCalled();
+    expect(mockInviteSkipped).toHaveBeenCalledWith('bounty-1', 'turned_off');
+
+    screen.unmount();
+    mockInviteSkipped.mockClear();
+    delete mockDraft.pastHelper;
+    await publishThenReachConfirmation();
+    expect(mockInvite).not.toHaveBeenCalled();
+    expect(mockInviteSkipped).not.toHaveBeenCalled();
+  });
 });
 
 describe('post-publish detail saves', () => {

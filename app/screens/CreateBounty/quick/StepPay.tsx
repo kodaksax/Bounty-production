@@ -473,6 +473,25 @@ export function StepPay({
         </View>
       ) : null}
 
+      {draft.pastHelper ? (
+        <View style={styles.trustCard}>
+          <View style={[styles.trustCardRow, styles.pastHelperRow]}>
+            <Text style={[styles.trustCardToggleLabel, styles.pastHelperLabel]}>
+              Tell {draft.pastHelper.name} about this job
+            </Text>
+            <Switch
+              value={draft.tellPastHelper !== false}
+              onValueChange={(value) => onUpdate({ tellPastHelper: value })}
+              {...switchColors(theme)}
+              accessibilityLabel={`Tell ${draft.pastHelper.name} about this job`}
+            />
+          </View>
+          <Text style={styles.infoBody}>
+            They helped you last time. Everyone else can still see the job and apply.
+          </Text>
+        </View>
+      ) : null}
+
       {showBalanceWarning ? (
         // Informational, not a blocker. Posting is free; the charge lands when
         // the poster accepts someone, so the honest message is "you'll need
@@ -568,6 +587,9 @@ function makeStyles(theme: AppTheme) {
       justifyContent: 'space-between',
     },
     trustCardToggleLabel: { fontSize: 13, fontWeight: '600', color: theme.text },
+    pastHelperRow: { marginTop: 0 },
+    // A long name wraps instead of pushing the switch off the card.
+    pastHelperLabel: { flex: 1, marginRight: 12, fontSize: 14 },
     trustCardDismiss: {
       marginTop: 8,
       fontSize: 12,

@@ -496,6 +496,11 @@ export type AnalyticsEvent =
   // posting-funnel terminal) was folded into this on 2026-08-28 — the two
   // used to BOTH fire on every create_flow publish, which was a duplicate.
   | 'bounty_published'
+  // Reposting a finished job (#1317): the helper who did it last time was told
+  // about the new one, or was not. `reason` on skipped is 'turned_off', one of
+  // invite_past_helper's refusals, or 'error'.
+  | 'rehire_invite_sent'
+  | 'rehire_invite_skipped'
   // NOT YET WIRED — no UI exists for these today. The redesigned fast-path
   // flow they belong to (category chips on the title step, a price-anchor
   // display sourced from historical bounty amounts per category, and a

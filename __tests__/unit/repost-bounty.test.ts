@@ -59,6 +59,19 @@ describe('Repost this bounty', () => {
     expect(openComposer).toHaveBeenCalledTimes(1);
   });
 
+  it('carries the helper who finished the job, so the poster can tell them (#1317)', async () => {
+    read.mockResolvedValue(null);
+    seed.mockResolvedValue({ title: 'Paint my fence' });
+    const pastHelper = { id: 'helper-1', name: 'Ada' };
+    await repostBounty('u1', JOB, { pastHelper, openComposer: jest.fn() });
+    expect(seed).toHaveBeenCalledWith('u1', expect.objectContaining({ pastHelper }));
+
+    // A job nobody finished names nobody.
+    seed.mockClear();
+    await repostBounty('u1', JOB, { pastHelper: null, openComposer: jest.fn() });
+    expect(seed.mock.calls[0][1]).not.toHaveProperty('pastHelper');
+  });
+
   it('asks before replacing an unfinished post, and Keep mine opens theirs untouched', async () => {
     read.mockResolvedValue({ title: 'Walk my dog' });
     const askReplace = jest.fn().mockResolvedValue('keep');
