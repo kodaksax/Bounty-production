@@ -7,7 +7,7 @@
 -- Apply before deploying those two functions, or tagged visits aren't logged
 -- until it is (the pages themselves keep working).
 --
--- Rollback: supabase/rollbacks/production/20261227020000_share_link_utm.down.sql
+-- Rollback: supabase/rollbacks/production/20261227180000_share_link_utm.down.sql
 
 ALTER TABLE public.share_link_events
   ADD COLUMN IF NOT EXISTS utm_source text,

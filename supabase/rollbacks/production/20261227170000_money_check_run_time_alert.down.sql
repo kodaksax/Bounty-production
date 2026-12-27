@@ -1,4 +1,4 @@
--- Rollback for 20261227010000_money_check_run_time_alert.sql
+-- Rollback for 20261227170000_money_check_run_time_alert.sql
 BEGIN;
 
 DELETE FROM public.job_health_expectations

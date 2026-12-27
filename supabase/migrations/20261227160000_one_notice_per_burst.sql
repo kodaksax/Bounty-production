@@ -27,7 +27,7 @@
 --
 -- Same signatures.
 --
--- Rollback: supabase/rollbacks/production/20261227000000_one_notice_per_burst.down.sql
+-- Rollback: supabase/rollbacks/production/20261227160000_one_notice_per_burst.down.sql
 
 BEGIN;
 

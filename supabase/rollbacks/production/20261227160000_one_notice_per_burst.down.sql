@@ -1,4 +1,4 @@
--- Rollback for 20261227000000_one_notice_per_burst.sql
+-- Rollback for 20261227160000_one_notice_per_burst.sql
 --
 -- Restores both functions as they were live on staging on 2026-12-16: every
 -- row goes to the worker as it is written, and a burst merges only while a row

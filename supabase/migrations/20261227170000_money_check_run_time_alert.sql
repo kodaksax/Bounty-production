@@ -17,7 +17,7 @@
 --
 -- Read-only on money tables.
 --
--- Rollback: supabase/rollbacks/production/20261227010000_money_check_run_time_alert.down.sql
+-- Rollback: supabase/rollbacks/production/20261227170000_money_check_run_time_alert.down.sql
 
 BEGIN;
 

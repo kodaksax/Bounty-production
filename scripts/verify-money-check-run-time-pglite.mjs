@@ -1,7 +1,7 @@
 /* scripts/verify-money-check-run-time-pglite.mjs
  *
  * Functional checks, on an in-process PostgreSQL (PGlite), for
- *   supabase/migrations/20261227010000_money_check_run_time_alert.sql (#1231)
+ *   supabase/migrations/20261227170000_money_check_run_time_alert.sql (#1231)
  *
  * Real from the repo: the migration and its rollback, the ops-alert tables
  * (20260925120000) and the live checker (20261208042910). Stubbed:
@@ -29,8 +29,8 @@ function between(text, start, end) {
   return text.slice(a, b);
 }
 
-const MIGRATION = read('migrations/20261227010000_money_check_run_time_alert.sql');
-const ROLLBACK = read('rollbacks/production/20261227010000_money_check_run_time_alert.down.sql');
+const MIGRATION = read('migrations/20261227170000_money_check_run_time_alert.sql');
+const ROLLBACK = read('rollbacks/production/20261227170000_money_check_run_time_alert.down.sql');
 const JOB_HEALTH = read('migrations/20260925120000_job_health_monitoring.sql');
 const ROUTING = read('migrations/20261021230000_admin_alert_routing.sql');
 const LIFECYCLE = read('migrations/20261208042910_ops_alert_lifecycle.sql');

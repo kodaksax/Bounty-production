@@ -1,6 +1,6 @@
 /* scripts/verify-notice-bursts-pglite.mjs
  *
- * Replays message bursts through supabase/migrations/20261227000000_one_notice_per_burst.sql
+ * Replays message bursts through supabase/migrations/20261227160000_one_notice_per_burst.sql
  * (#1192) on an in-process PostgreSQL (PGlite) and counts the pushes a person
  * would get. The message trigger, the bundling, the dispatch trigger and the
  * drain are the shipped SQL; pg_net is a stand-in that records each call, and
@@ -23,8 +23,8 @@ const req = createRequire(process.env.PGLITE_DIR ? path.join(process.env.PGLITE_
 const { PGlite } = await import(pathToFileURL(req.resolve('@electric-sql/pglite')).href);
 const read = (f) => fs.readFileSync(`${REPO}/supabase/${f}`, 'utf8').replace(/\r/g, '');
 
-const MIGRATION = read('migrations/20261227000000_one_notice_per_burst.sql');
-const ROLLBACK = read('rollbacks/production/20261227000000_one_notice_per_burst.down.sql');
+const MIGRATION = read('migrations/20261227160000_one_notice_per_burst.sql');
+const ROLLBACK = read('rollbacks/production/20261227160000_one_notice_per_burst.down.sql');
 
 /** The newest migration that defines a function, and that definition. */
 function shipped(name) {

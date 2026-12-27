@@ -628,7 +628,7 @@ async function runStripeBalanceSync(
   const finishedAt = new Date().toISOString();
 
   // How long the sweep took, so an admin hears before it nears the 150s request
-  // limit (20261227010000, #1231). Best effort: the sweep itself is done.
+  // limit (20261227170000, #1231). Best effort: the sweep itself is done.
   const { error: beatError } = await supabase.rpc('record_job_heartbeat', {
     p_job_name: 'stripe-balance-sync',
     p_detail: { duration_ms: Date.parse(finishedAt) - Date.parse(startedAt), accounts_checked: accountsChecked },
