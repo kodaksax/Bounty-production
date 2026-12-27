@@ -11,6 +11,13 @@ import { publicLocationLabel } from './public-location';
 // app/profile/[userId].tsx) and the .well-known AASA/assetlinks path config.
 const APP_SCHEME = 'https://bountyfinder.app';
 
+// Says a visit came from a link shared in the app (#1005). The share page logs
+// the tags and `deep_link_opened` carries them. The same names app-link uses for
+// its share links (supabase/functions/app-link).
+function shareUrl(contentType: 'bounty' | 'profile', id: string | number): string {
+    return `${APP_SCHEME}/${contentType}/${id}?utm_source=share&utm_medium=organic&utm_campaign=${contentType}`;
+}
+
 const DESCRIPTION_TRUNCATE_LENGTH = 140;
 
 function truncate(text: string | undefined | null, length: number): string {
@@ -116,7 +123,7 @@ export const shareBounty = async ({
     posterName,
 }: ShareBountyOptions) => {
     try {
-        const url = `${APP_SCHEME}/bounty/${id}`;
+        const url = shareUrl('bounty', id);
         const rewardLine = isForHonor ? 'For Honor' : `$${amount.toLocaleString()} reward`;
 
         // Shared text leaves the app: never let a street address through, even
@@ -167,7 +174,7 @@ export const shareProfile = async ({
     completedCount,
 }: ShareProfileOptions) => {
     try {
-        const url = `${APP_SCHEME}/profile/${id}`;
+        const url = shareUrl('profile', id);
         const displayName = name || (username ? `@${username}` : 'this user');
 
         const statParts: string[] = [];

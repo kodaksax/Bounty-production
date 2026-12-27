@@ -110,6 +110,37 @@ describe('app-metrics', () => {
       expect(wrap).toHaveBeenCalledWith(Root);
     });
 
+    test.each([
+      ['a real device reports', true],
+      ['an emulator does not', false],
+    ])('%s, filed under the environment Sentry uses', (_name, isDevice) => {
+      const configure = jest.fn();
+      const { resolveReportedEnvironment } = require('../../../lib/services/sentry-environment');
+      const Device = jest.requireMock('expo-device');
+      const wasDevice = Device.isDevice;
+      Device.isDevice = isDevice;
+      loadWith(() => ({ default: { configure } }));
+      Device.isDevice = wasDevice;
+      expect(configure).toHaveBeenCalledWith({
+        environment: resolveReportedEnvironment({ nodeEnv: process.env.NODE_ENV }),
+        dispatchingEnabled: isDevice,
+      });
+    });
+
+    test('a failing configure does not lose the metrics', () => {
+      const markInteractive = jest.fn();
+      const { markAppInteractive } = loadWith(() => ({
+        default: {
+          configure: () => {
+            throw new Error('native failure');
+          },
+        },
+        AppMetrics: { markInteractive },
+      }));
+      markAppInteractive();
+      expect(markInteractive).toHaveBeenCalledTimes(1);
+    });
+
     test('wrapWithAppMetrics returns the original component when wrap throws', () => {
       const { wrapWithAppMetrics } = loadWith(() => ({
         AppMetrics: { markInteractive: jest.fn() },

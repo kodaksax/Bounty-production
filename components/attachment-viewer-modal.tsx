@@ -24,6 +24,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useMediaLink } from '../hooks/useMediaLink';
 import { useStatusBarStyle } from '../lib/system-bars';
 import { WebView } from 'react-native-webview';
+import { darkTheme } from '../lib/themes/darkTheme'; // always on black, in both modes
 import type { Attachment } from '../lib/types';
 
 interface AttachmentViewerModalProps {
@@ -302,7 +303,7 @@ export function AttachmentViewerModal({
     if (!hasAttachment) {
       return (
         <View style={styles.errorContainer}>
-          <MaterialIcons name="insert-drive-file" size={64} color="#1FAE49" />
+          <MaterialIcons name="insert-drive-file" size={64} color={darkTheme.primaryLight} />
           <Text style={styles.errorText}>No attachment selected</Text>
         </View>
       );
@@ -319,7 +320,7 @@ export function AttachmentViewerModal({
     if (!isUriValid) {
       return (
         <View style={styles.errorContainer}>
-          <MaterialIcons name="error-outline" size={64} color="#ef4444" />
+          <MaterialIcons name="error-outline" size={64} color={darkTheme.error} />
           <Text style={styles.errorText}>Invalid file URI</Text>
         </View>
       );
@@ -328,7 +329,7 @@ export function AttachmentViewerModal({
     if (!isFileSizeReasonable) {
       return (
         <View style={styles.errorContainer}>
-          <MaterialIcons name="warning" size={64} color="#f59e0b" />
+          <MaterialIcons name="warning" size={64} color={darkTheme.warning} />
           <Text style={styles.errorText}>File too large to preview</Text>
           <Text style={styles.errorSubtext}>You can still download it</Text>
         </View>
@@ -362,7 +363,7 @@ export function AttachmentViewerModal({
           <View style={styles.videoContainer}>
             {videoError ? (
               <View style={styles.errorContainer}>
-                <MaterialIcons name="error-outline" size={64} color="#ef4444" />
+                <MaterialIcons name="error-outline" size={64} color={darkTheme.error} />
                 <Text style={styles.errorText}>Unable to play this video</Text>
                 <Text style={styles.errorSubtext}>{videoError}</Text>
               </View>
@@ -393,7 +394,7 @@ export function AttachmentViewerModal({
           // For mobile, show a preview icon and download button
           return (
             <View style={styles.documentPreview}>
-              <MaterialIcons name="picture-as-pdf" size={80} color="#ef4444" />
+              <MaterialIcons name="picture-as-pdf" size={80} color={darkTheme.error} />
               <Text style={styles.documentName}>{displayName}</Text>
               <Text style={styles.documentHint}>Tap download to view this PDF</Text>
             </View>
@@ -403,7 +404,7 @@ export function AttachmentViewerModal({
       case 'document':
         return (
           <View style={styles.documentPreview}>
-            <MaterialIcons name="description" size={80} color="#1FAE49" />
+            <MaterialIcons name="description" size={80} color={darkTheme.primaryLight} />
             <Text style={styles.documentName}>{displayName}</Text>
             <Text style={styles.documentHint}>Tap download to view this document</Text>
           </View>
@@ -413,7 +414,7 @@ export function AttachmentViewerModal({
       default:
         return (
           <View style={styles.documentPreview}>
-            <MaterialIcons name="insert-drive-file" size={80} color="#1FAE49" />
+            <MaterialIcons name="insert-drive-file" size={80} color={darkTheme.primaryLight} />
             <Text style={styles.documentName}>{displayName}</Text>
             <Text style={styles.documentHint}>Tap download to view this file</Text>
           </View>
@@ -588,7 +589,7 @@ const styles = StyleSheet.create({
     padding: 24,
   },
   errorText: {
-    color: '#ef4444',
+    color: darkTheme.errorText,
     fontSize: 18,
     fontWeight: '600',
     marginTop: 16,

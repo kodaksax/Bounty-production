@@ -214,7 +214,9 @@ describe('bounty-funding-service (unit)', () => {
 
     test.each([
       ['accept_in_progress', 'state_conflict'],
-      ['request_not_found', 'state_conflict'],
+      // A withdrawn offer is deleted, so choosing it from a stale list lands here.
+      ['request_not_found', 'offer_gone'],
+      ['bounty_not_found', 'state_conflict'],
       ['network: Aborted', 'network'],
     ])('%s -> %s', (message, expected) => {
       expect(svc().classifyAcceptFundingError(new Error(message))).toBe(expected);
@@ -259,6 +261,7 @@ describe('bounty-funding-service (unit)', () => {
         'insufficient_funds',
         'not_funded',
         'state_conflict',
+        'offer_gone',
         'terms_locked',
         'not_authorized',
         'account_inactive',

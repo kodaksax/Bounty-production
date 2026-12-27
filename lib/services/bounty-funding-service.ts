@@ -57,6 +57,8 @@ export type AcceptFundingFailureReason =
   | 'not_funded'
   /** Someone else's action changed the bounty/request underneath this attempt. */
   | 'state_conflict'
+  /** The offer no longer exists: the hunter withdrew it (a withdrawal deletes the row). */
+  | 'offer_gone'
   /** The poster edited the bounty in a way the price freeze forbids. */
   | 'terms_locked'
   | 'not_authorized'
@@ -284,8 +286,8 @@ function messageOf(err: unknown): string {
  */
 export function classifyAcceptFundingError(err: unknown): AcceptFundingFailureReason {
   const msg = messageOf(err).toLowerCase();
-  // acceptRequest maps the RPC's state refusals to 409 (and a request or
-  // bounty that no longer exists to 404): someone else's action got there
+  // acceptRequest maps the RPC's state refusals to 409 (and a bounty that no
+  // longer exists to 404): someone else's action got there
   // first, whatever the wording.
   const status = (err as { status?: unknown } | null)?.status;
   if (!msg) return status === 409 ? 'state_conflict' : 'unknown';
@@ -303,11 +305,11 @@ export function classifyAcceptFundingError(err: unknown): AcceptFundingFailureRe
   // with $12 being shown an "add funds" screen for a $3 bounty.
   if (msg.includes('bounty_not_funded')) return 'not_funded';
   if (msg.includes('_locked_by_') || msg.includes('funding_mode_is_immutable')) return 'terms_locked';
+  if (msg.includes('request_not_found')) return 'offer_gone';
   if (
     msg.includes('request_not_pending') ||
     msg.includes('bounty_not_open') ||
     msg.includes('accept_in_progress') ||
-    msg.includes('request_not_found') ||
     msg.includes('bounty_not_found') ||
     status === 409
   ) {
@@ -352,6 +354,13 @@ export function describeAcceptFundingFailure(reason: AcceptFundingFailureReason)
       return {
         title: 'Already handled',
         message: 'This bounty was updated somewhere else. Refresh and try again.',
+      };
+    case 'offer_gone':
+      return {
+        title: 'This offer is no longer available',
+        message:
+          'The hunter may have withdrawn it, so nobody was hired. Choose another offer, or wait ' +
+          'for new ones.',
       };
     case 'not_authorized':
       return {

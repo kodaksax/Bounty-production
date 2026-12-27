@@ -151,7 +151,7 @@ export function MyBountyProgressCarousel({
   onTabVisibleChange,
   topInset = 0,
 }: CarouselProps) {
-  const { palette, styles } = useCardStyles();
+  const { theme, palette, styles } = useCardStyles();
   const { applicantsByBounty, newByBounty } = useApplicationAlerts();
   // Off the top of the display, not just the container: the cards start
   // `topInset` below it.
@@ -362,7 +362,14 @@ export function MyBountyProgressCarousel({
 
       <GestureDetector gesture={cardsPan}>
         <Reanimated.View
-          style={[styles.cards, { opacity: concealed ? 0 : 1 }, cardsStyle]}
+          style={[
+            styles.cards,
+            // Opaque, so the search row underneath doesn't show around the card
+            // (#1209). Not over the grid's green banner, where it would cut a hole.
+            transparentTab ? null : { backgroundColor: theme.background },
+            { opacity: concealed ? 0 : 1 },
+            cardsStyle,
+          ]}
           pointerEvents={stashed ? 'none' : 'box-none'}
           importantForAccessibility={stashed ? 'no-hide-descendants' : 'auto'}
           onLayout={e => {

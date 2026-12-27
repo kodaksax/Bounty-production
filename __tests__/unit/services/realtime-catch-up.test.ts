@@ -34,12 +34,14 @@ jest.mock('../../../lib/services/monitoring', () => ({
 import { subscribeToFollowChanges } from '../../../lib/services/follow-realtime';
 import { subscribeToNotifications } from '../../../lib/services/notification-realtime';
 import {
+  subscribeToConversationRows,
   subscribeToConversations,
   subscribeToMessages,
 } from '../../../lib/services/supabase-messaging';
 
 const cases: [string, (listener: (...args: any[]) => void) => () => void][] = [
   ['subscribeToConversations', l => subscribeToConversations('user-catchup', l)],
+  ['subscribeToConversationRows', l => subscribeToConversationRows(['conv-catchup'], l)],
   ['subscribeToMessages', l => subscribeToMessages('conv-catchup', l)],
   ['subscribeToNotifications', l => subscribeToNotifications('user-catchup', l)],
   ['subscribeToFollowChanges', l => subscribeToFollowChanges('user-catchup', l)],

@@ -15,7 +15,10 @@
  * development; in production it is logged and metrics are skipped, because a
  * metrics library must never be what stops the app from starting.
  */
+import * as Device from 'expo-device';
+import * as Updates from 'expo-updates';
 import type { ComponentType } from 'react';
+import { resolveReportedEnvironment } from './sentry-environment';
 
 type WrapFn = <P extends Record<string, unknown>>(
   Component: ComponentType<P>
@@ -32,6 +35,29 @@ export function isMissingNativeModuleError(error: unknown): boolean {
   return MISSING_NATIVE_MODULE.test(message);
 }
 
+/**
+ * Keeps test builds out of the numbers for real users (#1185): an emulator
+ * reports nothing (one QA emulator's 130 s start was the whole p99), and every
+ * other build is filed under the backend it talks to, as Sentry events are.
+ */
+function configureReporting(
+  observe: { configure?: (config: { environment: string; dispatchingEnabled: boolean }) => void } | undefined
+): void {
+  try {
+    observe?.configure?.({
+      environment: resolveReportedEnvironment({
+        nodeEnv: process.env.NODE_ENV,
+        declared: process.env.EXPO_PUBLIC_ENVIRONMENT,
+        supabaseUrl: process.env.EXPO_PUBLIC_SUPABASE_URL,
+        channel: Updates.channel,
+      }),
+      dispatchingEnabled: Device.isDevice,
+    });
+  } catch {
+    // metrics are best-effort
+  }
+}
+
 let appMetrics: AppMetricsApi | null = null;
 let wrapRoot: WrapFn | null = null;
 
@@ -40,6 +66,7 @@ try {
   const observe = require('expo-observe');
   appMetrics = observe.AppMetrics ?? null;
   wrapRoot = observe.AppMetricsRoot?.wrap ?? null;
+  configureReporting(observe.default);
 } catch (e) {
   if (isMissingNativeModuleError(e)) {
     if (__DEV__) {

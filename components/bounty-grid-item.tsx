@@ -4,7 +4,7 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { Image as ExpoImage } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Animated, Dimensions, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Animated, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useNormalizedProfile } from '../hooks/useNormalizedProfile';
 import { useCountdown } from '../hooks/useCountdown';
 import { usePressAnimation } from '../hooks/use-accessible-animation';
@@ -20,8 +20,9 @@ import { useModalOrigin } from './ui/app-modal';
 import { LiveText } from './ui/live-motion';
 import { CountdownBadge, URGENT_CHIP_FILL } from './ui/countdown-badge';
 import { withAlpha } from '../lib/utils';
+import { appWidth } from '../lib/utils/app-width';
 
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
+const SCREEN_WIDTH = appWidth();
 // Must match the grid feed's screen padding (SPACING.SCREEN_HORIZONTAL) and the
 // implicit gap the pair row's space-between leaves between the two columns.
 const H_PAD = 16;

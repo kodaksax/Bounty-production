@@ -971,7 +971,8 @@ export async function markAsRead(conversationId: string, userId: string): Promis
 }
 
 /**
- * Subscribe to realtime updates for conversations.
+ * Subscribe to a user's place in their conversations: added to one, removed,
+ * read, deleted. New messages come from {@link subscribeToConversationRows}.
  *
  * Reference-counted: if another caller is already subscribed to this user's
  * conversations channel, this joins the existing channel rather than creating
@@ -1003,17 +1004,77 @@ export function subscribeToConversations(userId: string, onUpdate: () => void): 
         },
         notify
       )
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'conversations',
-        },
-        notify
-      )
       // Back after a drop: refetch what was missed (lib/services/realtime-health).
       .subscribe(realtimeStatusHandler('conversations', notify));
+
+    entry = { channel, listeners };
+    subscriptions.set(channelName, entry);
+  }
+
+  entry.listeners.add(onUpdate);
+
+  return () => {
+    const current = subscriptions.get(channelName);
+    if (!current) return;
+    current.listeners.delete(onUpdate);
+    if (current.listeners.size === 0) {
+      supabase.removeChannel(current.channel).catch(() => {});
+      subscriptions.delete(channelName);
+    }
+  };
+}
+
+/** The most values Realtime accepts in one `in.(…)` filter. */
+const REALTIME_IN_FILTER_LIMIT = 100;
+
+/**
+ * Subscribe to changes of these conversations only (a new message updates its
+ * conversation). Without a filter, the database checks every conversation
+ * change in the app against every open inbox (#1184).
+ *
+ * Reference-counted like {@link subscribeToConversations}, per set of ids.
+ *
+ * @param catchUpOnJoin also call `onUpdate` once the channel is up. For a set
+ *   that replaces an earlier one: a message sent during the switch, such as the
+ *   first one in a new chat, would otherwise be missed.
+ */
+export function subscribeToConversationRows(
+  conversationIds: string[],
+  onUpdate: () => void,
+  { catchUpOnJoin = false }: { catchUpOnJoin?: boolean } = {}
+): () => void {
+  const ids = [...new Set(conversationIds)].sort();
+  if (ids.length === 0) return () => {};
+  const channelName = `conversation-rows:${ids.join(',')}`;
+
+  let entry = subscriptions.get(channelName);
+  if (!entry) {
+    const listeners = new Set<() => void>();
+    const notify = () => listeners.forEach(fn => fn());
+
+    // The topic is only a label, so it doesn't carry the ids.
+    const channel = supabase.channel(uniqueRealtimeTopic('conversation-rows'));
+    for (let i = 0; i < ids.length; i += REALTIME_IN_FILTER_LIMIT) {
+      channel.on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'conversations',
+          filter: `id=in.(${ids.slice(i, i + REALTIME_IN_FILTER_LIMIT).join(',')})`,
+        },
+        notify
+      );
+    }
+    const onStatus = realtimeStatusHandler('conversation-rows', notify);
+    let joined = false;
+    channel.subscribe((status, err) => {
+      if (status === 'SUBSCRIBED' && !joined) {
+        joined = true;
+        if (catchUpOnJoin) notify();
+      }
+      onStatus(status, err);
+    });
 
     entry = { channel, listeners };
     subscriptions.set(channelName, entry);

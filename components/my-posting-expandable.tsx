@@ -2156,7 +2156,7 @@ function makeStyles(theme: AppTheme) {
       alignItems: 'center',
       justifyContent: 'center',
       gap: 8,
-      backgroundColor: '#0284c7',
+      backgroundColor: theme.info,
       paddingHorizontal: 16,
       paddingVertical: 12,
       borderRadius: 12,
