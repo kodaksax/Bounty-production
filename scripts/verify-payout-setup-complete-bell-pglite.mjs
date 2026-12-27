@@ -1,7 +1,7 @@
 /* scripts/verify-payout-setup-complete-bell-pglite.mjs
  *
  * Functional checks for
- * supabase/migrations/20261226180000_payout_setup_complete_bell.sql (#1238) on
+ * supabase/migrations/20261227130000_payout_setup_complete_bell.sql (#1238) on
  * an in-process PostgreSQL (PGlite): the bell accepts the notice, every type
  * allowed before still is, unknown types are still refused, re-apply, rollback,
  * and the fail-closed guard.
@@ -19,8 +19,8 @@ const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const req = createRequire(process.env.PGLITE_DIR ? path.join(process.env.PGLITE_DIR, 'noop.js') : import.meta.url);
 const { PGlite } = await import(pathToFileURL(req.resolve('@electric-sql/pglite')).href);
 const read = (p) => fs.readFileSync(path.join(REPO, p), 'utf8');
-const UP = read('supabase/migrations/20261226180000_payout_setup_complete_bell.sql');
-const DOWN = read('supabase/rollbacks/production/20261226180000_payout_setup_complete_bell.down.sql');
+const UP = read('supabase/migrations/20261227130000_payout_setup_complete_bell.sql');
+const DOWN = read('supabase/rollbacks/production/20261227130000_payout_setup_complete_bell.down.sql');
 // The check as it stands before this migration.
 const PREVIOUS = read('supabase/migrations/20261223210000_rehire_invite.sql').match(
   /ALTER TABLE public\.notifications ADD CONSTRAINT notifications_type_check[\s\S]*?;/

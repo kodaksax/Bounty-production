@@ -1,7 +1,7 @@
 /* scripts/verify-application-withdrawn-event-pglite.mjs
  *
  * Functional checks for
- * supabase/migrations/20261226190000_application_withdrawn_event.sql (#1171)
+ * supabase/migrations/20261227140000_application_withdrawn_event.sql (#1171)
  * on an in-process PostgreSQL (PGlite), with the real event log, its writer
  * and the real delete policy: a helper's withdrawal is recorded once, other
  * deletes are not, and a broken log never blocks a withdrawal.
@@ -19,8 +19,8 @@ const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const req = createRequire(process.env.PGLITE_DIR ? path.join(process.env.PGLITE_DIR, 'noop.js') : import.meta.url);
 const { PGlite } = await import(pathToFileURL(req.resolve('@electric-sql/pglite')).href);
 const read = (p) => fs.readFileSync(path.join(REPO, p), 'utf8').replace(/\r\n/g, '\n');
-const UP = read('supabase/migrations/20261226190000_application_withdrawn_event.sql');
-const DOWN = read('supabase/rollbacks/production/20261226190000_application_withdrawn_event.down.sql');
+const UP = read('supabase/migrations/20261227140000_application_withdrawn_event.sql');
+const DOWN = read('supabase/rollbacks/production/20261227140000_application_withdrawn_event.down.sql');
 const POLICY = read('supabase/migrations/20260928140000_keep_rejected_applications_undeletable.sql');
 const CENTER = read('supabase/migrations/20260828130000_bounty_events_command_center.sql');
 const cut = (from, to) => {

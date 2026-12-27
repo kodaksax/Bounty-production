@@ -9,7 +9,7 @@
 -- the bell. Either can go first: until this is applied the bell insert is
 -- refused and recorded on the outbox row, and push and email still go out.
 --
--- Rollback: supabase/rollbacks/production/20261226180000_payout_setup_complete_bell.down.sql
+-- Rollback: supabase/rollbacks/production/20261227130000_payout_setup_complete_bell.down.sql
 -- Checked by scripts/verify-payout-setup-complete-bell-pglite.mjs.
 
 BEGIN;

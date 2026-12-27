@@ -1,6 +1,6 @@
 -- Migration: record a withdrawn offer in the job's history
 -- Date: 2026-12-26
--- Rollback: supabase/rollbacks/production/20261226190000_application_withdrawn_event.down.sql
+-- Rollback: supabase/rollbacks/production/20261227140000_application_withdrawn_event.down.sql
 --
 -- WHY (#1171)
 --   Withdrawing an offer deletes its bounty_requests row

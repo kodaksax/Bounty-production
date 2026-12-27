@@ -1,4 +1,4 @@
--- Rollback for 20261226190000_application_withdrawn_event.sql
+-- Rollback for 20261227140000_application_withdrawn_event.sql
 -- Stops recording withdrawals. Rows already written stay: the log is append-only.
 
 BEGIN;
