@@ -552,6 +552,9 @@ export class NotificationService {
    * refreshes ownership and re-enables it (a token previously disabled by
    * delivery failures would otherwise never receive pushes again).
    *
+   * Only columns the table has: it has no `platform`, and sending one made
+   * PostgREST refuse every save (PGRST204).
+   *
    * Returns true when the token was persisted, false otherwise so the caller
    * can cache it for a later retry.
    */
@@ -560,7 +563,6 @@ export class NotificationService {
     token: string,
     deviceId?: string
   ): Promise<boolean> {
-    const platform = Platform.OS === 'ios' || Platform.OS === 'android' ? Platform.OS : undefined;
     const ownerColumns: Array<'profile_id' | 'user_id'> = ['profile_id', 'user_id'];
     for (const ownerColumn of ownerColumns) {
       try {
@@ -572,7 +574,6 @@ export class NotificationService {
         if (deviceId !== undefined) {
           row.device_id = deviceId;
         }
-        if (platform) row.platform = platform;
 
         const { error } = await supabase.from('push_tokens').upsert(row, { onConflict: 'token' });
 

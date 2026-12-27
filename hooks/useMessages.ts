@@ -8,7 +8,7 @@ import * as supabaseMessaging from '../lib/services/supabase-messaging';
 import { showToast } from '../lib/toast';
 import { ChatContactBlockedError } from '../lib/utils/chat-contact-rules';
 import type { Message } from '../lib/types';
-import { getAccountStatusCopyByMessage } from '../lib/utils/account-status-errors';
+import { getAccountStatusCopyByMessage, isRlsViolation } from '../lib/utils/account-status-errors';
 import { normalizeError, type AppError } from '../lib/utils/app-error';
 import { newClientMessageId } from '../lib/utils/client-message-id';
 import { getCurrentUserId } from '../lib/utils/data-utils';
@@ -69,6 +69,9 @@ function withUnsentMessages(
   return unsent.length > 0 ? [...fetched, ...unsent] : fetched;
 }
 
+export const CHAT_CLOSED_MESSAGE =
+  "Your message wasn't sent. This chat can't receive messages right now.";
+
 /** What to tell the sender when a message didn't go. */
 function sendErrorMessage(err: unknown): string {
   const raw = err instanceof Error ? err.message : '';
@@ -76,6 +79,10 @@ function sendErrorMessage(err: unknown): string {
   if (err instanceof ChatContactBlockedError) return raw;
   // Suspended/banned copy is already written for the user.
   if (getAccountStatusCopyByMessage(raw)) return raw;
+  // The server won't take messages in this chat (the other account is inactive,
+  // for one). Resending is refused again, so the copy must not ask for it.
+  // It doesn't say why: that is the other person's business.
+  if (isRlsViolation(err)) return CHAT_CLOSED_MESSAGE;
   return normalizeError(err, {
     operation: 'message.send',
     workflow: 'messaging',
@@ -89,11 +96,12 @@ function sendErrorMessage(err: unknown): string {
   }).message;
 }
 
-type SendFailureReason = 'contact_blocked' | 'account_status' | 'other';
+type SendFailureReason = 'contact_blocked' | 'account_status' | 'chat_closed' | 'other';
 
 function sendFailureReason(err: unknown): SendFailureReason {
   if (err instanceof ChatContactBlockedError) return 'contact_blocked';
   if (getAccountStatusCopyByMessage(err instanceof Error ? err.message : '')) return 'account_status';
+  if (isRlsViolation(err)) return 'chat_closed';
   return 'other';
 }
 

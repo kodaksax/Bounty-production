@@ -548,6 +548,8 @@ describe('NotificationService', () => {
         enabled: true,
       });
       expect(row).not.toHaveProperty('user_id');
+      // push_tokens has no such column: PostgREST refused every row that named it.
+      expect(row).not.toHaveProperty('platform');
       expect(options).toEqual({ onConflict: 'token' });
     });
 

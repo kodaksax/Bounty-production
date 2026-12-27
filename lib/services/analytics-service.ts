@@ -844,8 +844,9 @@ export type AnalyticsEvent =
   // Messaging events
   | 'message_sent'
   // A chat send that didn't go: `reason` is contact_blocked (the chat contact
-  // rule), account_status (suspended/banned) or other; `is_retry` is true for
-  // "Try again" on a failed bubble. Never carries the message text.
+  // rule), account_status (suspended/banned), chat_closed (the server takes no
+  // messages in this chat) or other; `is_retry` is true for "Try again" on a
+  // failed bubble. Never carries the message text.
   | 'message_send_failed'
   | 'conversation_started'
   | 'conversation_viewed'

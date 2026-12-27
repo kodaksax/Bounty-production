@@ -196,9 +196,54 @@ describe('Data Export Service', () => {
       expect(result.data).toHaveProperty('blockedUsers');
       expect(result.data).toHaveProperty('cancellations');
       expect(result.data).toHaveProperty('disputes');
-      expect(result.data).toHaveProperty('completionReady');
+      expect(result.data).toHaveProperty('sectionsNotIncluded', []);
       expect(result.data).toHaveProperty('notifications');
       expect(result.data).toHaveProperty('completions');
+    });
+
+    describe('what each section asks for', () => {
+      const asked: Record<string, string> = {};
+
+      function answer(fail: string[] = []) {
+        mockSupabaseClient.auth.getSession.mockResolvedValue({
+          data: { session: mockSession },
+          error: null,
+        } as any);
+        FileSystem.writeAsStringAsync.mockResolvedValue(undefined);
+        mockSupabaseClient.from.mockImplementation((table: string) => ({
+          select: () => ({
+            eq: (column: string) => {
+              if (table !== 'bounties') asked[table] = column;
+              const result = fail.includes(table)
+                ? { data: null, error: { code: '42703', message: 'column does not exist' } }
+                : { data: [{ id: `${table}-1` }], error: null };
+              const promise = Promise.resolve(result) as any;
+              promise.single = () => Promise.resolve({ data: { id: mockUserId }, error: null });
+              return promise;
+            },
+            in: () => Promise.resolve({ data: [], error: null }),
+          }),
+        }));
+      }
+
+      it('finds messages by sender and applications by hunter, the columns those tables have', async () => {
+        answer();
+        const result = await exportUserData(mockUserId);
+
+        expect(asked.messages).toBe('sender_id');
+        expect(asked.bounty_requests).toBe('hunter_id');
+        expect(result.data?.messages).toEqual([{ id: 'messages-1' }]);
+        expect(result.data?.bounties.applications).toEqual([{ id: 'bounty_requests-1' }]);
+        expect(result.data?.sectionsNotIncluded).toEqual([]);
+      });
+
+      it('names a section it could not read instead of leaving it empty', async () => {
+        answer(['messages']);
+        const result = await exportUserData(mockUserId);
+
+        expect(result.data?.sectionsNotIncluded).toEqual(['messages']);
+        expect(result.message).toContain('messages');
+      });
     });
 
     it('should not include userId in filename for privacy protection', async () => {
