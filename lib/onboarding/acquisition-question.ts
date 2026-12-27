@@ -16,7 +16,7 @@ import { setPersonPropertiesOnce } from '../posthog';
 import { supabase } from '../supabase';
 import { logger } from '../utils/error-logger';
 
-/** Stored values. Must match the check list in 20261226120000_acquisition_dont_remember.sql. */
+/** Stored values. Must match the check list in 20261227150000_acquisition_dont_remember.sql. */
 export type AcquisitionSource =
   | 'web_search'
   | 'app_store'

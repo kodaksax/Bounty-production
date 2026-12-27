@@ -77,7 +77,7 @@ describe('options', () => {
     const migration = (name: string) =>
       readFileSync(join(__dirname, '../../supabase/migrations', name), 'utf8');
     const created = migration('20261218120000_acquisition_self_reports.sql');
-    const widened = migration('20261226120000_acquisition_dont_remember.sql');
+    const widened = migration('20261227150000_acquisition_dont_remember.sql');
     const allowed = (column: string) =>
       [
         ...(column === 'source' ? widened : created)

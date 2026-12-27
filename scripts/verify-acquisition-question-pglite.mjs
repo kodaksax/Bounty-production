@@ -2,7 +2,7 @@
  *
  * Functional checks for
  * supabase/migrations/20261218120000_acquisition_self_reports.sql and
- * 20261226120000_acquisition_dont_remember.sql on an
+ * 20261227150000_acquisition_dont_remember.sql on an
  * in-process PostgreSQL (PGlite): one row per user, written only by that user,
  * and the first answer can't be changed or removed from the app.
  *
@@ -21,7 +21,7 @@ const { PGlite } = await import(pathToFileURL(req.resolve('@electric-sql/pglite'
 const read = (p) => fs.readFileSync(path.join(REPO, 'supabase', p), 'utf8').replace(/\r\n/g, '\n');
 
 const NAME = '20261218120000_acquisition_self_reports';
-const WIDEN = '20261226120000_acquisition_dont_remember';
+const WIDEN = '20261227150000_acquisition_dont_remember';
 const A = '00000000-0000-4000-8000-0000000000a1';
 const B = '00000000-0000-4000-8000-0000000000b1';
 

@@ -4,7 +4,7 @@
 -- Apply to staging and production BEFORE shipping the app update that offers
 -- it. Until then that answer is refused (23514), logged and dropped.
 --
--- Down: supabase/rollbacks/{staging,production}/20261226120000_acquisition_dont_remember.down.sql
+-- Down: supabase/rollbacks/{staging,production}/20261227150000_acquisition_dont_remember.down.sql
 
 begin;
 alter table public.acquisition_self_reports
