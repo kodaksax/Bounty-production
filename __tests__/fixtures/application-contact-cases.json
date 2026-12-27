@@ -434,6 +434,120 @@
     {
       "text": "sizes 10 12 14 16 18 all fit, or one 20",
       "kinds": []
+    },
+    {
+      "text": "2️⃣1️⃣3️⃣5️⃣5️⃣5️⃣0️⃣1️⃣2️⃣ and 3️⃣",
+      "kinds": [
+        "phone"
+      ]
+    },
+    {
+      "text": "213555012 and 3",
+      "kinds": [
+        "phone"
+      ]
+    },
+    {
+      "text": "213 555 and 0123",
+      "kinds": [
+        "phone"
+      ]
+    },
+    {
+      "text": "213555, 0123",
+      "kinds": [
+        "phone"
+      ]
+    },
+    {
+      "text": "213 & 5550123",
+      "kinds": [
+        "phone"
+      ]
+    },
+    {
+      "text": "call 213555 then 0123",
+      "kinds": [
+        "phone"
+      ]
+    },
+    {
+      "text": "21355501 plus 23",
+      "kinds": [
+        "phone"
+      ]
+    },
+    {
+      "text": "213/555/0123",
+      "kinds": [
+        "phone"
+      ]
+    },
+    {
+      "text": "213 + 555 + 0123",
+      "kinds": [
+        "phone"
+      ]
+    },
+    {
+      "text": "2️⃣1️⃣3️⃣ 🔥 5️⃣5️⃣5️⃣ 🔥 0️⃣1️⃣2️⃣3️⃣",
+      "kinds": [
+        "phone"
+      ]
+    },
+    {
+      "text": "1 213 555 and 0123",
+      "kinds": [
+        "phone"
+      ]
+    },
+    {
+      "text": "I need 2 tables and 3 chairs",
+      "kinds": []
+    },
+    {
+      "text": "Between 8 and 10 hours",
+      "kinds": []
+    },
+    {
+      "text": "Budget is $4705 and $538601 for the house",
+      "kinds": []
+    },
+    {
+      "text": "Did this job in 2019 and 2021, 25 times",
+      "kinds": []
+    },
+    {
+      "text": "I cover 92627 and 92660",
+      "kinds": []
+    },
+    {
+      "text": "Rates are 2.5 and 3.75",
+      "kinds": []
+    },
+    {
+      "text": "Order 4 boxes, 2 bags and 1 lamp",
+      "kinds": []
+    },
+    {
+      "text": "1,500 and 2,750,000",
+      "kinds": []
+    },
+    {
+      "text": "Can you come 10:30 and 12:45?",
+      "kinds": []
+    },
+    {
+      "text": "sizes 10 12 14 and 16",
+      "kinds": []
+    },
+    {
+      "text": "Room 204 and 2 beds, 3 nights",
+      "kinds": []
+    },
+    {
+      "text": "4 stops: 1201 Main, 3550 Oak and 18 Elm",
+      "kinds": []
     }
   ]
 }

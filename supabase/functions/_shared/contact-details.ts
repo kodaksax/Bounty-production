@@ -65,6 +65,70 @@ export function foldDigitLookalikes(text: string): string {
     .replace(/[\u06F0-\u06F9]/g, (c) => String(c.charCodeAt(0) - 0x06f0));
 }
 
+// A phone number split into parts (20261227120000). On Dec 26 an account sent
+// nine keycap digits, the word "and", then the last digit, and every check let
+// it through because each one wants the ten digits in one run. Two to four
+// digit groups count as one number when only short joiners sit between them:
+// "and", "n", "then", "plus", or up to six spaces and symbols (",", "&", "/",
+// "+", an emoji). To keep everyday messages allowed, the joined digits must
+// read as a US number (10 digits, or 11 starting with 1; area code and
+// exchange start 2-9), one group has 3 or more digits, and no group is money
+// ("$1500"), a percent, a decimal or comma-grouped number ("1,500", "2.5"), a
+// year (1900-2099), or one of two ZIP codes ("92627 and 92660").
+const SPLIT_PHONE_CONNECTOR = /(^|[^a-z])(?:and|n|then|plus)(?=$|[^a-z])/;
+const SPLIT_PHONE_JOINER_REST = /^[^\p{L}\p{N}]{0,6}$/u;
+
+function isSplitPhoneJoiner(sep: string): boolean {
+  const length = [...sep].length; // code points, like the database's length()
+  if (length === 0 || length > 12) return false;
+  return SPLIT_PHONE_JOINER_REST.test(sep.replace(SPLIT_PHONE_CONNECTOR, '$1'));
+}
+
+function looksLikeSplitUsPhone(groups: string[]): boolean {
+  if (groups.length < 2) return false;
+  const digits = groups.join('');
+  const us = digits.length === 10 ? /^[2-9]\d\d[2-9]/.test(digits)
+    : digits.length === 11 ? /^1[2-9]\d\d[2-9]/.test(digits) : false;
+  if (!us) return false;
+  if (!groups.some((g) => g.length >= 3)) return false;
+  if (groups.length === 2 && groups.every((g) => g.length === 5)) return false; // two ZIP codes
+  return true;
+}
+
+/**
+ * True when `text` (already folded and lower-cased) holds a US phone number
+ * split into 2 to 4 digit groups. Shared by findContactDetails here and
+ * findContactInfo in lib/utils/application-message-rules.ts; the database
+ * mirror is in fn_application_contact_info_kinds.
+ */
+export function hasSplitPhone(text: string): boolean {
+  const tokens = String(text ?? '').toLowerCase().match(/\d+|\D+/g) ?? [];
+  // A group that is money, a percent, a decimal, comma-grouped or a year
+  // can't be part of a split phone number.
+  const usable = (i: number): boolean => {
+    const g = tokens[i];
+    if (!/^\d+$/.test(g)) return false;
+    const before = tokens[i - 1] ?? '';
+    const after = tokens[i + 1] ?? '';
+    if (/[$£€¥]\s?$/.test(before)) return false;
+    if (/^\s?%/.test(after)) return false;
+    if ((before === '.' || before === ',') && i >= 2) return false;
+    if ((after === '.' || after === ',') && i + 2 < tokens.length) return false;
+    if (/^(?:19|20)\d\d$/.test(g)) return false;
+    return true;
+  };
+  for (let i = 0; i < tokens.length; i++) {
+    if (!usable(i)) continue;
+    const groups = [tokens[i]];
+    for (let j = i + 2; j < tokens.length && groups.length < 4; j += 2) {
+      if (!isSplitPhoneJoiner(tokens[j - 1]) || !usable(j)) break;
+      groups.push(tokens[j]);
+      if (looksLikeSplitUsPhone(groups)) return true;
+    }
+  }
+  return false;
+}
+
 const NUMBER_WORDS: Record<string, string> = {
   zero: '0', oh: '0', one: '1', two: '2', three: '3', four: '4', for: '4', five: '5',
   six: '6', seven: '7', eight: '8', ate: '8', nine: '9',
@@ -177,7 +241,7 @@ export function findContactDetails(text: string): ContactDetailKind[] {
   }
   if (BARE_WEBMAIL_EMAIL.test(normalized) || HANDLELESS_WEBMAIL.test(normalized)) kinds.add('email');
   if (WEBMAIL_AS_CHANNEL.test(normalized)) kinds.add('webmail');
-  if (!isDateLike(normalized) && hasPhone(normalized)) kinds.add('phone');
+  if (!isDateLike(normalized) && (hasPhone(normalized) || hasSplitPhone(normalized))) kinds.add('phone');
 
   return [...kinds];
 }
