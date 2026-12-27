@@ -50,14 +50,17 @@ export const StaleBountyAlert: React.FC<StaleBountyAlertProps> = ({
   };
 
   return (
-    <View className="bg-yellow-50 border border-yellow-300 rounded-lg p-4 mb-3">
+    <View
+      className="border rounded-lg p-4 mb-3"
+      style={{ backgroundColor: theme.warningTint, borderColor: theme.warning }}
+    >
       <View className="flex-row items-start mb-3">
         <MaterialIcons name="warning" size={24} color={theme.warningText} />
         <View className="flex-1 ml-3">
-          <Text className="font-semibold text-yellow-900 text-base mb-1">
+          <Text className="font-semibold text-base mb-1" style={{ color: theme.warningText }}>
             Action Required
           </Text>
-          <Text className="text-yellow-800 text-sm">
+          <Text className="text-sm" style={{ color: theme.text }}>
             The hunter who accepted this bounty has deleted their account. Please choose how to proceed:
           </Text>
         </View>
@@ -66,16 +69,18 @@ export const StaleBountyAlert: React.FC<StaleBountyAlertProps> = ({
       <View className="flex-row gap-2">
         <TouchableOpacity accessibilityRole="button"
           onPress={handleCancel}
-          className="flex-1 bg-red-600 rounded-lg py-3 px-4"
+          className="flex-1 rounded-lg py-3 px-4"
+          style={{ backgroundColor: theme.error }}
         >
-          <Text className="text-white text-center font-semibold text-sm">
+          <Text className="text-center font-semibold text-sm" style={{ color: theme.onPrimary }}>
             Cancel & Refund
           </Text>
         </TouchableOpacity>
 
         <TouchableOpacity accessibilityRole="button"
           onPress={handleRepost}
-          className="flex-1 bg-[#008E2A] rounded-lg py-3 px-4"
+          className="flex-1 rounded-lg py-3 px-4"
+          style={{ backgroundColor: theme.primary }}
         >
           <Text className="text-center font-semibold text-sm" style={{ color: theme.onPrimary }}>
             Repost Bounty

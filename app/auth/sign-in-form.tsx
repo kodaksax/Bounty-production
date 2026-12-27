@@ -1309,8 +1309,8 @@ export function SignInForm() {
                   autoCapitalize="none"
                   autoComplete="email"
                   editable={!isSubmitting}
-                  className={`w-full rounded px-3 py-3 ${fieldErrors.identifier ? 'border border-red-400' : ''}`}
-                  style={{ backgroundColor: theme.surfaceSecondary, color: theme.text }}
+                  className={`w-full rounded px-3 py-3 ${fieldErrors.identifier ? 'border' : ''}`}
+                  style={{ backgroundColor: theme.surfaceSecondary, color: theme.text, borderColor: theme.error }}
                   textContentType={Platform.OS === 'ios' ? 'emailAddress' : undefined}
                   placeholderTextColor={theme.textDisabled}
                   returnKeyType="next"
@@ -1372,8 +1372,8 @@ export function SignInForm() {
                       secureTextEntry={!showPassword}
                       autoComplete="password"
                       editable={!isSubmitting}
-                      className={`w-full rounded px-3 py-3 pr-12 ${fieldErrors.password ? 'border border-red-400' : ''}`}
-                      style={{ backgroundColor: theme.surfaceSecondary, color: theme.text }}
+                      className={`w-full rounded px-3 py-3 pr-12 ${fieldErrors.password ? 'border' : ''}`}
+                      style={{ backgroundColor: theme.surfaceSecondary, color: theme.text, borderColor: theme.error }}
                       textContentType={Platform.OS === 'ios' ? 'password' : undefined}
                       placeholderTextColor={theme.textDisabled}
                       returnKeyType="done"

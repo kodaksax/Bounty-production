@@ -13,6 +13,9 @@ import {
 } from '../_shared/account-deletion.ts';
 import { isRegisterThrottled } from '../_shared/register-throttle.ts';
 
+/** Same as PASSWORD_REQUIREMENTS.minLength in lib/utils/password-validation.ts. */
+const MIN_PASSWORD_LENGTH = 8;
+
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
@@ -72,7 +75,12 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
       const emailRegex = /^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/;
       if (!emailRegex.test(email)) return jsonResponse({ error: 'Invalid email' }, 400);
-      if (password.length < 6) return jsonResponse({ error: 'Password too short (min 6)' }, 400);
+      // The app has always asked for 8 at sign-up (lib/utils/password-validation.ts);
+      // a direct call could still create an account with 6 (#1177). Signing in
+      // is unchanged, so an older 6-character password keeps working.
+      if (typeof password !== 'string' || password.length < MIN_PASSWORD_LENGTH) {
+        return jsonResponse({ error: `Password must be at least ${MIN_PASSWORD_LENGTH} characters` }, 400);
+      }
 
       const normalizedEmail = email.trim().toLowerCase();
 

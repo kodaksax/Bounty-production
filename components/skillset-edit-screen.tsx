@@ -309,7 +309,8 @@ export function SkillsetEditScreen({ onBack, onSave }: SkillsetEditScreenProps) 
                     {skill.credentialUrl && (
                       <TouchableOpacity
                         onPress={() => removeCredential(skill.id)}
-                        className="flex-1 px-3 py-2 bg-red-600/70 rounded-lg flex-row items-center justify-center"
+                        className="flex-1 px-3 py-2 rounded-lg flex-row items-center justify-center"
+                        style={{ backgroundColor: theme.error }}
                         accessibilityRole="button"
                         accessibilityLabel="Remove credential file"
                       >

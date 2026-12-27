@@ -409,10 +409,10 @@ export function TransactionHistoryScreen({ onBack }: { onBack: () => void }) {
 
       {/* Error message */}
       {error && (
-        <View className="mx-4 mb-4 p-3 bg-red-500/70 rounded-lg">
-          <Text style={{ color: '#fff', fontSize: 14 }}>{error}</Text>
+        <View className="mx-4 mb-4 p-3 rounded-lg" style={{ backgroundColor: theme.errorTint }}>
+          <Text style={{ color: theme.errorText, fontSize: 14 }}>{error}</Text>
           <TouchableOpacity accessibilityRole="button" style={{ position: 'absolute', right: 8, top: 8, padding: 8 }} onPress={() => setError(null)}>
-            <Text style={{ color: '#fff', fontSize: 16 }}>✕</Text>
+            <Text style={{ color: theme.errorText, fontSize: 16 }}>✕</Text>
           </TouchableOpacity>
         </View>
       )}
