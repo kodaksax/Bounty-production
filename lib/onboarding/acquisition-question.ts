@@ -16,7 +16,7 @@ import { setPersonPropertiesOnce } from '../posthog';
 import { supabase } from '../supabase';
 import { logger } from '../utils/error-logger';
 
-/** Stored values. Must match the check list in 20261218120000_acquisition_self_reports.sql. */
+/** Stored values. Must match the check list in 20261227150000_acquisition_dont_remember.sql. */
 export type AcquisitionSource =
   | 'web_search'
   | 'app_store'
@@ -29,7 +29,8 @@ export type AcquisitionSource =
   | 'flyer'
   | 'friend'
   | 'partner'
-  | 'other';
+  | 'other'
+  | 'dont_remember';
 
 /** Where the app asks. The table also allows 'web', which the website uses. */
 export type AcquisitionSurface = 'onboarding' | 'first_post';
@@ -54,16 +55,20 @@ export const ACQUISITION_OPTIONS: readonly AcquisitionOption[] = [
   { label: 'Friend or family', value: 'friend' },
   { label: 'Through another business', value: 'partner' },
   { label: 'Other', value: 'other' },
+  { label: "Don't remember", value: 'dont_remember' },
 ];
 
-/** A new order with Other kept last, so no source gains from its position. */
+/** Not sources, so they stay at the end in this order. */
+const LAST_OPTIONS: readonly AcquisitionSource[] = ['other', 'dont_remember'];
+
+/** A new order for the sources, so none gains from its position. */
 export function shuffleAcquisitionOptions(random: () => number = Math.random): AcquisitionOption[] {
-  const shuffled = ACQUISITION_OPTIONS.filter(option => option.value !== 'other');
+  const shuffled = ACQUISITION_OPTIONS.filter(option => !LAST_OPTIONS.includes(option.value));
   for (let i = shuffled.length - 1; i > 0; i--) {
     const j = Math.floor(random() * (i + 1));
     [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
   }
-  return [...shuffled, ...ACQUISITION_OPTIONS.filter(option => option.value === 'other')];
+  return [...shuffled, ...ACQUISITION_OPTIONS.filter(option => LAST_OPTIONS.includes(option.value))];
 }
 
 let sessionOptions: AcquisitionOption[] | null = null;
@@ -76,7 +81,10 @@ export function getSessionAcquisitionOptions(): AcquisitionOption[] {
 
 // ── What this device has already asked this account ────────────────────────
 
-/** 'shown' means it was on screen and the app closed before an answer or skip. */
+/**
+ * 'shown' means it was on screen and got no answer. 'skipped' is no longer
+ * written (the Skip button is gone) but is still stored on devices that used it.
+ */
 export type AcquisitionSurfaceState = 'shown' | 'answered' | 'skipped';
 type AskedRecord = Partial<Record<AcquisitionSurface, AcquisitionSurfaceState>>;
 

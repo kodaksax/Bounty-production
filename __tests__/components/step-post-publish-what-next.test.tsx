@@ -139,34 +139,32 @@ describe('StepPostPublish — What happens next', () => {
 });
 
 describe('StepPostPublish — How did you hear about Bounty?', () => {
-  const renderWith = (status?: 'checking' | 'ask' | 'answered' | 'skipped' | 'not_needed') => {
+  const renderWith = (status?: 'checking' | 'ask' | 'answered' | 'not_needed') => {
     const answer = jest.fn();
-    const skip = jest.fn();
     render(
       <StepPostPublish
         draft={baseDraft}
         onAddDetail={jest.fn()}
         onManage={jest.fn()}
-        acquisitionQuestion={status && { status, answer, skip }}
+        acquisitionQuestion={status && { status, answer }}
         step={3}
         totalSteps={3}
       />
     );
-    return { answer, skip };
+    return { answer };
   };
 
-  it.each([undefined, 'checking', 'skipped', 'not_needed'] as const)('is absent when %s', status => {
+  it.each([undefined, 'checking', 'not_needed'] as const)('is absent when %s', status => {
     renderWith(status);
     expect(screen.queryByText('How did you hear about Bounty?')).toBeNull();
     expect(screen.queryByText('Thanks for telling us.')).toBeNull();
   });
 
-  it('answers or skips in one tap', () => {
-    const { answer, skip } = renderWith('ask');
+  it('answers in one tap and offers no Skip', () => {
+    const { answer } = renderWith('ask');
     fireEvent.press(screen.getByLabelText('Nextdoor'));
     expect(answer).toHaveBeenCalledWith('nextdoor');
-    fireEvent.press(screen.getByLabelText('Skip this question'));
-    expect(skip).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('Skip')).toBeNull();
   });
 
   it('is replaced by a thank-you once answered', () => {

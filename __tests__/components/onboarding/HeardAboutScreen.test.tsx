@@ -114,16 +114,15 @@ describe.each(ROLE_STEPS)('%s', (role, nextStep) => {
     ]);
   });
 
-  it('continues without saving on Skip', async () => {
+  it("saves Don't remember as an answer and continues", async () => {
     await renderShown();
-    fireEvent.press(screen.getByLabelText('Skip this question'));
+    fireEvent.press(screen.getByLabelText("Don't remember"));
 
     expect(mockReplace.mock.calls).toEqual([[nextStep]]);
-    expect(events().slice(1)).toEqual([
-      ['acquisition_question_skipped', { surface: 'onboarding' }],
-    ]);
     await settle();
-    expect(mockInsert).not.toHaveBeenCalled();
+    expect(mockInsert.mock.calls).toEqual([
+      [{ user_id: 'user-1', source: 'dont_remember', surface: 'onboarding' }],
+    ]);
   });
 
   it('resumes past the question after the app is killed on it', async () => {
@@ -162,7 +161,7 @@ describe('a save never blocks onboarding', () => {
   it('continues when storage never answers', () => {
     (AsyncStorage.getItem as jest.Mock).mockReturnValueOnce(new Promise(() => {}));
     render(<HeardAboutScreen />);
-    fireEvent.press(screen.getByLabelText('Skip this question'));
+    fireEvent.press(screen.getByLabelText('Other'));
     expect(mockReplace.mock.calls).toEqual([['/onboarding/poster-profile']]);
   });
 });
@@ -171,7 +170,6 @@ it('takes one answer however often it is tapped', async () => {
   await renderShown();
   fireEvent.press(screen.getByLabelText('TikTok'));
   fireEvent.press(screen.getByLabelText('Instagram'));
-  fireEvent.press(screen.getByLabelText('Skip this question'));
   await settle();
   expect(mockInsert).toHaveBeenCalledTimes(1);
   expect(mockInsert.mock.calls[0][0].source).toBe('tiktok');
@@ -193,19 +191,20 @@ it('moves straight on, unasked, when this device already showed it', async () =>
 it('hands back to the gate when opened without a role', async () => {
   mockIntent = null;
   await renderShown();
-  fireEvent.press(screen.getByLabelText('Skip this question'));
+  fireEvent.press(screen.getByLabelText('Other'));
   expect(mockReplace.mock.calls).toEqual([['/onboarding']]);
 });
 
-it('offers every option as a labelled button of at least 44pt, with Other then Skip last', async () => {
+it('offers every option as a labelled button of at least 44pt, with the no-memory option last and no Skip', async () => {
   await renderShown();
   const labels = screen
     .getAllByLabelText(/.+/)
     .filter(element => element.props.accessibilityRole === 'button')
     .map(button => button.props.accessibilityLabel as string)
     .filter(label => label !== 'Go back');
-  expect(labels).toHaveLength(ACQUISITION_OPTIONS.length + 1);
-  expect(labels.slice(-2)).toEqual(['Other', 'Skip this question']);
+  expect(labels).toHaveLength(ACQUISITION_OPTIONS.length);
+  expect(labels.slice(-2)).toEqual(['Other', "Don't remember"]);
+  expect(screen.queryByText('Skip')).toBeNull();
   for (const label of labels) {
     const style = StyleSheet.flatten(screen.getByLabelText(label).props.style);
     expect(style.minHeight).toBeGreaterThanOrEqual(44);

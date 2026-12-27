@@ -1,7 +1,8 @@
 /* scripts/verify-acquisition-question-pglite.mjs
  *
  * Functional checks for
- * supabase/migrations/20261218120000_acquisition_self_reports.sql on an
+ * supabase/migrations/20261218120000_acquisition_self_reports.sql and
+ * 20261227150000_acquisition_dont_remember.sql on an
  * in-process PostgreSQL (PGlite): one row per user, written only by that user,
  * and the first answer can't be changed or removed from the app.
  *
@@ -20,6 +21,7 @@ const { PGlite } = await import(pathToFileURL(req.resolve('@electric-sql/pglite'
 const read = (p) => fs.readFileSync(path.join(REPO, 'supabase', p), 'utf8').replace(/\r\n/g, '\n');
 
 const NAME = '20261218120000_acquisition_self_reports';
+const WIDEN = '20261227150000_acquisition_dont_remember';
 const A = '00000000-0000-4000-8000-0000000000a1';
 const B = '00000000-0000-4000-8000-0000000000b1';
 
@@ -45,6 +47,7 @@ CREATE TABLE supabase_migrations.schema_migrations (version text PRIMARY KEY);
 INSERT INTO auth.users VALUES ('${A}'), ('${B}');
 `);
 await db.exec(read(`migrations/${NAME}.sql`));
+await db.exec(read(`migrations/${WIDEN}.sql`));
 
 /** Runs one statement as a client role; returns { rows, count } or { code }. */
 async function as(role, uid, sql) {
@@ -93,8 +96,8 @@ check('an unknown surface is refused', r.code === '23514', r);
 
 // Every value the app can send, read from the app's own option list.
 const options = fs.readFileSync(path.join(REPO, 'lib/onboarding/acquisition-question.ts'), 'utf8');
-const values = [...options.matchAll(/\{ label: '[^']+', value: '([^']+)' \}/g)].map((m) => m[1]);
-check('the app offers 12 options', values.length === 12, values);
+const values = [...options.matchAll(/\{ label: (?:'[^']+'|"[^"]+"), value: '([^']+)' \}/g)].map((m) => m[1]);
+check('the app offers 13 options', values.length === 13, values);
 for (const value of values) {
   r = await as('authenticated', B, insert(B, value, 'first_post'));
   check(`accepts ${value}`, !r.code, r);
@@ -105,10 +108,17 @@ await db.query('DELETE FROM auth.users WHERE id = $1', [A]);
 check('deleting the account deletes its answer', (await all()).length === 0, await all());
 
 for (const env of ['staging', 'production']) {
+  await db.exec(insert(B, 'dont_remember'));
+  await db.exec(read(`rollbacks/${env}/${WIDEN}.down.sql`));
+  check(`${env} rollback keeps saved Don't remember answers`, (await all()).length === 1, await all());
+  await db.query('DELETE FROM public.acquisition_self_reports');
+  r = await as('authenticated', B, insert(B, 'dont_remember'));
+  check(`${env} rollback refuses new ones`, r.code === '23514', r);
   await db.exec(read(`rollbacks/${env}/${NAME}.down.sql`));
   const gone = (await db.query(`SELECT to_regclass('public.acquisition_self_reports') AS t`)).rows[0].t === null;
   check(`${env} rollback removes the table`, gone);
   await db.exec(read(`migrations/${NAME}.sql`));
+  await db.exec(read(`migrations/${WIDEN}.sql`));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

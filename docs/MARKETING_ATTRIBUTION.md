@@ -163,6 +163,7 @@ and must always be labelled self-reported in a report. Never merge it into `mark
 It is asked right after role select (`surface = 'onboarding'`). A poster who gave no answer there is
 asked once more after posting (`surface = 'first_post'`). Each surface shows at most once per
 account on a device. A failed save is logged and dropped, never retried.
+There is no Skip. "Don't remember" is saved as `dont_remember`: leave it out of source shares.
 
 ```sql
 -- self-reported source of real accounts, by role

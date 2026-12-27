@@ -172,7 +172,6 @@ describe('trackEvent()', () => {
       'role_selected',
       'acquisition_question_shown',
       'acquisition_question_answered',
-      'acquisition_question_skipped',
       'poster_activated',
       'hunter_activated',
       // Other tracked events
