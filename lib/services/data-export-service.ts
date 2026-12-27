@@ -54,7 +54,8 @@ interface UserDataExport {
   blockedUsers: Record<string, unknown>[];
   cancellations: Record<string, unknown>[];
   disputes: Record<string, unknown>[];
-  completionReady: Record<string, unknown>[];
+  /** Sections that couldn't be read, so an empty list always means "none". */
+  sectionsNotIncluded: string[];
 }
 
 /**
@@ -103,236 +104,76 @@ export async function exportUserData(userId: string): Promise<{
       blockedUsers: [],
       cancellations: [],
       disputes: [],
-      completionReady: [],
+      sectionsNotIncluded: [],
     };
 
-    // 1. Get profile data
-    try {
-      const { data: profile, error } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('id', userId)
-        .single();
-      
-      if (!error && profile) {
-        // Supabase auth handles passwords separately, so no sensitive fields to remove from profiles
-        exportData.profile = profile;
-        // Store the actual current balance from the profile
-        exportData.wallet.currentBalance = profile.balance || 0;
+    // A section that can't be read is named to the user, never left as an empty
+    // list: messages and applications were asked for by a column that doesn't
+    // exist, and the export said it worked without them.
+    const unread: string[] = [];
+    const read = async (
+      section: string,
+      query: PromiseLike<{ data: any; error: unknown }>
+    ): Promise<any> => {
+      try {
+        const { data, error } = await query;
+        if (error) throw error;
+        return data;
+      } catch (e) {
+        console.error(`[DataExport] ${section} fetch failed:`, e);
+        unread.push(section);
+        return null;
       }
-    } catch (e) {
-      console.error('[DataExport] Profile fetch failed:', e);
+    };
+    const ownRows = (section: string, table: string, ownerColumn: string) =>
+      read(section, supabase.from(table).select('*').eq(ownerColumn, userId)).then(
+        rows => rows ?? []
+      );
+
+    const profile = await read(
+      'profile',
+      supabase.from('profiles').select('*').eq('id', userId).single()
+    );
+    if (profile) {
+      // Supabase auth handles passwords separately, so no sensitive fields to remove from profiles
+      exportData.profile = profile;
+      // Store the actual current balance from the profile
+      exportData.wallet.currentBalance = profile.balance || 0;
     }
 
-    // 2. Get bounties created by user
-    try {
-      const { data: bounties, error } = await supabase
-        .from('bounties')
-        .select('*')
-        .eq('poster_id', userId);
-      
-      if (!error && bounties) {
-        exportData.bounties.created = bounties;
-      }
-    } catch (e) {
-      console.error('[DataExport] Created bounties fetch failed:', e);
+    exportData.bounties.created = await ownRows('bounties you posted', 'bounties', 'poster_id');
+    exportData.bounties.accepted = await ownRows('bounties you worked on', 'bounties', 'accepted_by');
+    exportData.bounties.applications = await ownRows('applications', 'bounty_requests', 'hunter_id');
+
+    const participants = await ownRows('conversations', 'conversation_participants', 'user_id');
+    exportData.conversations.participants = participants;
+    if (participants.length > 0) {
+      const conversationIds = participants.map((p: any) => p.conversation_id);
+      exportData.conversations.conversations =
+        (await read(
+          'conversations',
+          supabase.from('conversations').select('*').in('id', conversationIds)
+        )) ?? [];
     }
 
-    // 3. Get bounties accepted by user
-    try {
-      const { data: bounties, error } = await supabase
-        .from('bounties')
-        .select('*')
-        .eq('accepted_by', userId);
-      
-      if (!error && bounties) {
-        exportData.bounties.accepted = bounties;
-      }
-    } catch (e) {
-      console.error('[DataExport] Accepted bounties fetch failed:', e);
-    }
-
-    // 4. Get bounty applications
-    try {
-      const { data: applications, error } = await supabase
-        .from('bounty_requests')
-        .select('*')
-        .eq('user_id', userId);
-      
-      if (!error && applications) {
-        exportData.bounties.applications = applications;
-      }
-    } catch (e) {
-      console.error('[DataExport] Applications fetch failed:', e);
-    }
-
-    // 5. Get conversations the user participates in
-    try {
-      const { data: participants, error: partError } = await supabase
-        .from('conversation_participants')
-        .select('*')
-        .eq('user_id', userId);
-      
-      if (!partError && participants) {
-        exportData.conversations.participants = participants;
-        
-        // Get full conversation details for conversations the user participates in
-        if (participants.length > 0) {
-          const conversationIds = participants.map((p: any) => p.conversation_id);
-          const { data: conversations, error: convError } = await supabase
-            .from('conversations')
-            .select('*')
-            .in('id', conversationIds);
-          
-          if (!convError && conversations) {
-            exportData.conversations.conversations = conversations;
-          }
-        }
-      }
-    } catch (e) {
-      console.error('[DataExport] Conversations fetch failed:', e);
-    }
-
-    // 6. Get messages sent by the user
-    try {
-      const { data: messages, error } = await supabase
-        .from('messages')
-        .select('*')
-        .eq('user_id', userId);
-      
-      if (!error && messages) {
-        exportData.messages = messages;
-      }
-    } catch (e) {
-      console.error('[DataExport] Messages fetch failed:', e);
-    }
-
-    // 7. Get wallet transactions
-    try {
-      const { data: transactions, error } = await supabase
-        .from('wallet_transactions')
-        .select('*')
-        .eq('user_id', userId);
-      
-      if (!error && transactions) {
-        exportData.wallet.transactions = transactions as WalletTransactionRecord[];
-        // Note: The actual current balance is retrieved from the profile table above
-      }
-    } catch (e) {
-      console.error('[DataExport] Wallet transactions fetch failed:', e);
-    }
-
-    // 8. Get notifications
-    try {
-      const { data: notifications, error } = await supabase
-        .from('notifications')
-        .select('*')
-        .eq('user_id', userId);
-      
-      if (!error && notifications) {
-        exportData.notifications = notifications;
-      }
-    } catch (e) {
-      console.error('[DataExport] Notifications fetch failed:', e);
-    }
-
-    // 9. Get completion submissions
-    try {
-      const { data: completions, error } = await supabase
-        .from('completion_submissions')
-        .select('*')
-        .eq('hunter_id', userId);
-      
-      if (!error && completions) {
-        exportData.completions = completions;
-      }
-    } catch (e) {
-      console.error('[DataExport] Completions fetch failed:', e);
-    }
-
-    // 10. Get skills
-    try {
-      const { data: skills, error } = await supabase
-        .from('skills')
-        .select('*')
-        .eq('user_id', userId);
-      
-      if (!error && skills) {
-        exportData.skills = skills;
-      }
-    } catch (e) {
-      console.error('[DataExport] Skills fetch failed:', e);
-    }
-
-    // 11. Get reports filed by the user
-    try {
-      const { data: reports, error } = await supabase
-        .from('reports')
-        .select('*')
-        .eq('reporter_id', userId);
-      
-      if (!error && reports) {
-        exportData.reports = reports;
-      }
-    } catch (e) {
-      console.error('[DataExport] Reports fetch failed:', e);
-    }
-
-    // 12. Get blocked users (where user is the blocker)
-    try {
-      const { data: blockedUsers, error } = await supabase
-        .from('blocked_users')
-        .select('*')
-        .eq('blocker_id', userId);
-      
-      if (!error && blockedUsers) {
-        exportData.blockedUsers = blockedUsers;
-      }
-    } catch (e) {
-      console.error('[DataExport] Blocked users fetch failed:', e);
-    }
-
-    // 13. Get bounty cancellations requested by the user
-    try {
-      const { data: cancellations, error } = await supabase
-        .from('bounty_cancellations')
-        .select('*')
-        .eq('requester_id', userId);
-      
-      if (!error && cancellations) {
-        exportData.cancellations = cancellations;
-      }
-    } catch (e) {
-      console.error('[DataExport] Cancellations fetch failed:', e);
-    }
-
-    // 14. Get bounty disputes initiated by the user
-    try {
-      const { data: disputes, error } = await supabase
-        .from('bounty_disputes')
-        .select('*')
-        .eq('initiator_id', userId);
-      
-      if (!error && disputes) {
-        exportData.disputes = disputes;
-      }
-    } catch (e) {
-      console.error('[DataExport] Disputes fetch failed:', e);
-    }
-
-    // 15. Get completion ready records for the user as hunter
-    try {
-      const { data: completionReady, error } = await supabase
-        .from('completion_ready')
-        .select('*')
-        .eq('hunter_id', userId);
-      
-      if (!error && completionReady) {
-        exportData.completionReady = completionReady;
-      }
-    } catch (e) {
-      console.error('[DataExport] Completion ready fetch failed:', e);
-    }
+    exportData.messages = await ownRows('messages', 'messages', 'sender_id');
+    exportData.wallet.transactions = await ownRows(
+      'wallet transactions',
+      'wallet_transactions',
+      'user_id'
+    );
+    exportData.notifications = await ownRows('notifications', 'notifications', 'user_id');
+    exportData.completions = await ownRows('completed work', 'completion_submissions', 'hunter_id');
+    exportData.skills = await ownRows('skills', 'skills', 'user_id');
+    exportData.reports = await ownRows('reports', 'reports', 'reporter_id');
+    exportData.blockedUsers = await ownRows('blocked users', 'blocked_users', 'blocker_id');
+    exportData.cancellations = await ownRows(
+      'cancellations',
+      'bounty_cancellations',
+      'requester_id'
+    );
+    exportData.disputes = await ownRows('disputes', 'bounty_disputes', 'initiator_id');
+    exportData.sectionsNotIncluded = [...new Set(unread)];
 
     // Create JSON file
     const jsonString = JSON.stringify(exportData, null, 2);
@@ -347,7 +188,10 @@ export async function exportUserData(userId: string): Promise<{
 
       return {
         success: true,
-        message: 'Your data has been exported successfully.',
+        message:
+          exportData.sectionsNotIncluded.length > 0
+            ? `Your export is missing: ${exportData.sectionsNotIncluded.join(', ')}. Please try again.`
+            : 'Your data has been exported successfully.',
         data: exportData,
         filePath: fileUri,
       };
@@ -376,6 +220,8 @@ export async function exportUserData(userId: string): Promise<{
 export async function exportAndShareUserData(userId: string): Promise<{
   success: boolean;
   message: string;
+  /** Some sections couldn't be read; `message` names them. */
+  incomplete?: boolean;
 }> {
   try {
     const result = await exportUserData(userId);
@@ -404,9 +250,11 @@ export async function exportAndShareUserData(userId: string): Promise<{
       UTI: 'public.json',
     });
 
+    const incomplete = !!result.data?.sectionsNotIncluded.length;
     return {
       success: true,
-      message: 'Data exported and shared successfully.',
+      incomplete,
+      message: incomplete ? result.message : 'Data exported and shared successfully.',
     };
   } catch (error: unknown) {
     console.error('[DataExport] Share error:', error);

@@ -28,7 +28,7 @@ jest.mock('expo-clipboard', () => ({ setStringAsync: jest.fn() }));
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 import { ChatContactBlockedError, describeChatContactBlock } from 'lib/utils/chat-contact-rules';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const { useMessages } = require('hooks/useMessages');
+const { useMessages, CHAT_CLOSED_MESSAGE } = require('hooks/useMessages');
 
 const CONVERSATION_ID = 'a1b2c3d4-e5f6-4789-8abc-1234567890ab';
 const TEXT = 'call me at 415-555-0123';
@@ -58,6 +58,26 @@ describe('useMessages when the chat contact rule refuses a send', () => {
     expect(result.current.error).toBe(describeChatContactBlock(['phone']));
     expect(mockTrackEvent).toHaveBeenCalledWith('message_send_failed', {
       reason: 'contact_blocked',
+      is_retry: false,
+    });
+  });
+
+  // People kept resending to chats the server had closed, because the copy said
+  // to tap Try again.
+  it('does not ask for a resend when the server takes no messages in this chat', async () => {
+    mockSendMessage.mockRejectedValue({
+      code: '42501',
+      message: 'new row violates row-level security policy for table "messages"',
+    });
+    const { result } = await renderReady();
+
+    await act(async () => { await result.current.sendMessage('still there?'); });
+
+    expect(result.current.error).toBe(CHAT_CLOSED_MESSAGE);
+    expect(result.current.error).not.toMatch(/try again/i);
+    expect(result.current.messages[0]).toMatchObject({ text: 'still there?', status: 'failed' });
+    expect(mockTrackEvent).toHaveBeenCalledWith('message_send_failed', {
+      reason: 'chat_closed',
       is_retry: false,
     });
   });

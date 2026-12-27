@@ -227,8 +227,10 @@ export const PrivacySecurityScreen: React.FC<PrivacySecurityScreenProps> = ({ on
 
       if (result.success) {
         Alert.alert(
-          'Data Export Complete',
-          'Your data has been exported successfully. You can now save or share it.',
+          result.incomplete ? 'Data Export Incomplete' : 'Data Export Complete',
+          result.incomplete
+            ? result.message
+            : 'Your data has been exported successfully. You can now save or share it.',
           [{ text: 'OK' }]
         );
       } else {
