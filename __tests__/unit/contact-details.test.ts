@@ -7,6 +7,7 @@ import {
 } from '../../supabase/functions/_shared/contact-details';
 import {
   buildChatContactAlerts,
+  contactKindsByMessage,
   raiseChatContactAlerts,
   type ChatContactAlertRow,
   type ChatContactAlertsClient,
@@ -236,6 +237,57 @@ describe('buildChatContactAlerts', () => {
       msg('m1', POSTER, 'c1', 'See you at 3'),
       { id: 'm2', sender_id: null, conversation_id: 'c1', text: '410 555 0123', created_at: '2026-12-15T00:00:00Z' },
     ], conversations, bounties, profiles)).toEqual([]);
+  });
+});
+
+// Dec 26 shape (20261227210000): a number sent in pieces, digits made up.
+const KEY = (digits: string) => [...digits].map(d => `${d}\ufe0f\u20e3`).join('');
+const at = (minute: number) => `2026-12-27T03:${String(minute).padStart(2, '0')}:00.000Z`;
+
+describe('contactKindsByMessage', () => {
+  it('flags the message that completes a number sent in pieces', () => {
+    const kinds = contactKindsByMessage([
+      msg('m1', POSTER, 'c1', KEY('550'), at(28)),
+      msg('m2', POSTER, 'c1', KEY('555'), at(29)),
+      msg('m3', POSTER, 'c1', KEY('0123'), at(30)),
+    ]);
+    expect([...kinds.entries()]).toEqual([['m3', ['phone']]]);
+  });
+
+  it('flags a two-piece number and an email in pieces', () => {
+    expect(contactKindsByMessage([msg('a', POSTER, 'c1', '213', at(1)), msg('b', POSTER, 'c1', '5550123', at(2))]).get('b')).toEqual(['phone']);
+    expect(contactKindsByMessage([msg('a', POSTER, 'c1', 'sam57', at(1)), msg('b', POSTER, 'c1', '@gmail.com', at(2))]).get('b')).toEqual(['email']);
+  });
+
+  it('does not join pieces from other senders, other chats, more than 30 minutes back or past 4 messages', () => {
+    expect(contactKindsByMessage([msg('a', POSTER, 'c1', '213555', at(1)), msg('b', HELPER, 'c1', '0123', at(2))]).size).toBe(0);
+    expect(contactKindsByMessage([msg('a', POSTER, 'c1', '213555', at(1)), msg('b', POSTER, 'c2', '0123', at(2))]).size).toBe(0);
+    expect(contactKindsByMessage([
+      msg('a', POSTER, 'c1', '213555', '2026-12-27T02:00:00.000Z'),
+      msg('b', POSTER, 'c1', '0123', '2026-12-27T02:45:00.000Z'),
+    ]).size).toBe(0);
+    expect(contactKindsByMessage([
+      msg('a', POSTER, 'c1', '213555', at(1)),
+      ...['ok', 'see you', 'thanks', 'bye'].map((t, i) => msg(`f${i}`, POSTER, 'c1', t, at(2 + i))),
+      msg('b', POSTER, 'c1', '0123', at(9)),
+    ]).size).toBe(0);
+  });
+
+  it('leaves everyday messages in a row alone, and an old number does not flag a new message', () => {
+    expect(contactKindsByMessage(
+      ['I can come at 3', 'for $120 total', '2 people, 4 hours', 'zip 92627', 'and 92660 too', '5 stars'].map((t, i) => msg(`m${i}`, POSTER, 'c1', t, at(i))),
+    ).size).toBe(0);
+    const kinds = contactKindsByMessage([msg('a', POSTER, 'c1', 'call 213 555 0123', at(1)), msg('b', POSTER, 'c1', '42', at(2))]);
+    expect([...kinds.keys()]).toEqual(['a']);
+  });
+
+  it('raises an alert for the completing message', () => {
+    const [row] = buildChatContactAlerts(
+      [msg('m1', POSTER, 'c1', KEY('213'), at(1)), msg('m2', POSTER, 'c1', KEY('5550123'), at(2))],
+      conversations, bounties, profiles,
+    );
+    expect(row.detail.kinds).toEqual(['phone']);
+    expect(row.detail.message_ids).toEqual(['m2']);
   });
 });
 
