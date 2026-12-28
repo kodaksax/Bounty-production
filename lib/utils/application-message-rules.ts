@@ -35,10 +35,10 @@ const NUMBER_WORDS: Record<string, string> = {
   five: '5', six: '6', seven: '7', eight: '8', nine: '9',
 };
 
-/** "twenty" to "ninety" (and the common misspelling "fourty"): the first of their two digits. */
+/** "twenty" to "ninety" (and the common misspellings "fourty" and "ninty"): the first of their two digits. */
 const TENS_WORDS: Record<string, string> = {
   twenty: '2', thirty: '3', forty: '4', fourty: '4', fifty: '5',
-  sixty: '6', seventy: '7', eighty: '8', ninety: '9',
+  sixty: '6', seventy: '7', eighty: '8', ninety: '9', ninty: '9',
 };
 /** "ten" to "nineteen": two digits each. */
 const TEEN_WORDS: Record<string, string> = {
@@ -119,9 +119,15 @@ function hasPhone(s: string): boolean {
  * Two-digit words count for two digits (20261223120000): "eighty" is 80,
  * "eighty one" or "eighty-one" is 81, "twelve" is 12. The LA poster's Dec 22
  * message ended "… 8 40 eighty", which read as 8 digits without them.
+ * Words glued to digits (20261228120000): on Dec 28 she wrote "…5fourty
+ * eighty", and "fourty" was not read as a word.
  */
 function hasSpelledPhone(raw: string): boolean {
   let t = foldDigitLookalikes(String(raw ?? '').normalize('NFKC')).replace(/[\u200b-\u200d\u2060\ufeff]/g, '').toLowerCase();
+  // A digit glued to a word, "5fourty" or "four9" (20261228120000): split them
+  // so the word is read as a number word. Runs need a number word to count, so
+  // "2x4" or "5pm" stays allowed.
+  t = t.replace(/(\d)([a-z])/g, '$1 $2').replace(/([a-z])(\d)/g, '$1 $2');
   t = t.replace(/\b(zero|one|two|three|four|five|six|seven|eight|nine)\b/g, (w) => `#${NUMBER_WORDS[w]}`);
   t = t.replace(new RegExp(`\\b(${TENS_RE})[ \\t-]+#([1-9])(?!\\d)`, 'g'), (_m, tens: string, one: string) => `#${TENS_WORDS[tens]}${one}`);
   t = t.replace(new RegExp(`\\b(${TENS_RE})\\b`, 'g'), (w) => `#${TENS_WORDS[w]}0`);

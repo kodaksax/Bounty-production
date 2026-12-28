@@ -141,7 +141,7 @@ const WEAK_NUMBER_WORDS = new Set(['for', 'ate', 'oh']);
 // "… 8 40 eighty", which read as 9 digits without them.
 const TENS_WORDS: Record<string, string> = {
   twenty: '2', thirty: '3', forty: '4', fourty: '4', fifty: '5',
-  sixty: '6', seventy: '7', eighty: '8', ninety: '9',
+  sixty: '6', seventy: '7', eighty: '8', ninety: '9', ninty: '9',
 };
 const TEEN_WORDS: Record<string, string> = {
   ten: '10', eleven: '11', twelve: '12', thirteen: '13', fourteen: '14',
@@ -176,7 +176,9 @@ function stripOfficial(text: string): string {
 /** Phone numbers written with any mix of digits and number words, split by spaces or punctuation. */
 function hasPhone(text: string): boolean {
   // Split "4four3" into "4 four 3" so mixed tokens are seen.
-  const spaced = twoDigitWords(text).replace(/(\d)([a-z])/gi, '$1 $2').replace(/([a-z])(\d)/gi, '$1 $2');
+  // Split first, so a two-digit word glued to a digit ("5fourty", 20261228120000)
+  // is still read as a word.
+  const spaced = twoDigitWords(text.replace(/(\d)([a-z])/gi, '$1 $2').replace(/([a-z])(\d)/gi, '$1 $2'));
   const tokens = spaced.split(/([a-z]+|\d+)/i);
   let digits = '';
   let words = 0;
