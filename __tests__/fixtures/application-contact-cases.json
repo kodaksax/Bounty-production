@@ -548,6 +548,46 @@
     {
       "text": "4 stops: 1201 Main, 3550 Oak and 18 Elm",
       "kinds": []
+    },
+    {
+      "text": "Five five five 2 three 1fourty eighty \n\nI will be expecting",
+      "kinds": [
+        "phone"
+      ]
+    },
+    {
+      "text": "five five five 2 three1 forty eighty",
+      "kinds": [
+        "phone"
+      ]
+    },
+    {
+      "text": "Two one three 5 five 5fourty ninty",
+      "kinds": [
+        "phone"
+      ]
+    },
+    {
+      "text": "two one three five five five forty ninty",
+      "kinds": [
+        "phone"
+      ]
+    },
+    {
+      "text": "I need 2x4 boards and twenty nails",
+      "kinds": []
+    },
+    {
+      "text": "Come at 5pm, about forty minutes, 3rd floor",
+      "kinds": []
+    },
+    {
+      "text": "Room 4b, two 2x4s and fourty screws",
+      "kinds": []
+    },
+    {
+      "text": "Ages 12 and twelve, 1st and 2nd grade, ninty minutes",
+      "kinds": []
     }
   ]
 }

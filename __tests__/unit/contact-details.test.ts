@@ -62,6 +62,9 @@ describe('findContactDetails', () => {
     '5\ufe0f\u20e35\ufe0f\u20e35\ufe0f\u20e3-2\ufe0f\u20e33\ufe0f\u20e31\ufe0f\u20e3-0\ufe0f\u20e31\ufe0f\u20e39\ufe0f\u20e30\ufe0f\u20e3',
     'call \u277a\u277a\u277a\u2777\u2778\u2776\u24ea\u2776\u277e\u24ea',
     '\u0665\u0665\u0665\u0662\u0663\u0661\u0660\u0661\u0669\u0660',
+    // Dec 28 shape: a number word glued to a digit (digits made up): 20261228120000.
+    'Five five five 2 three 1fourty eighty \n\nI will be expecting',
+    'Two one three 5 five 5fourty ninty',
     // Dec 26 shape: a number split into parts (digits made up): 20261227120000.
     '5\ufe0f\u20e35\ufe0f\u20e35\ufe0f\u20e32\ufe0f\u20e33\ufe0f\u20e31\ufe0f\u20e30\ufe0f\u20e31\ufe0f\u20e39\ufe0f\u20e3 and 0\ufe0f\u20e3',
     '555231019 and 0',
@@ -113,6 +116,8 @@ describe('findContactDetails', () => {
     'Rate it 5\ufe0f\u20e3 stars, took 2\ufe0f\u20e3 hours',
     'Step \u2776 clean, step \u2777 dry',
     'I need 2 tables and 3 chairs',
+    'Come at 5pm, about forty minutes, 3rd floor',
+    'Room 4b, two 2x4s and fourty screws',
     'Budget is $4705 and $538601 for the house',
     'I cover 92627 and 92660',
     'Did this job in 2019 and 2021, 25 times',

@@ -34,8 +34,8 @@ function extract(file, fn) {
   if (!m) throw new Error(`${fn} not found in ${file}`);
   return m[0];
 }
-// The newest definition: split numbers (20261227120000) on top of look-alike digits, two-digit words, spelled-out runs and the review fixes.
-const DETECTOR = extract('20261227120000_contact_scan_split_phone.sql', 'fn_application_contact_info_kinds');
+// The newest definition: glued number words (20261228120000) and split numbers (20261227120000) on top of look-alike digits, two-digit words, spelled-out runs and the review fixes.
+const DETECTOR = extract('20261228120000_contact_scan_glued_number_words.sql', 'fn_application_contact_info_kinds');
 const FUNDING_HELD = extract('20261002180000_bounty_funding_status_read_model.sql', 'fn_bounty_funding_held');
 
 const db = await PGlite.create();
