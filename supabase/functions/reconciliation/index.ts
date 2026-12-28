@@ -20,7 +20,7 @@
 // @ts-ignore: Allow runtime URL import for Deno/edge function.
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 // @ts-ignore: Allow runtime npm import for Deno/edge function.
-import Stripe from 'https://esm.sh/stripe@14.21.0?target=deno';
+import Stripe from 'npm:stripe@14';
 // @ts-ignore: Allow runtime URL import for Deno/edge function.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { requireAdmin } from '../_shared/admin-auth.ts';
