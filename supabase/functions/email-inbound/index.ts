@@ -30,6 +30,12 @@
 //     RESEND_API_KEY (already set; used to fetch the reply body).
 //   - config.toml: verify_jwt = false (Resend can't send a Supabase JWT; the
 //     Svix signature is the authentication).
+//
+// BOUNCES (#1272, #1236)
+//   The same webhook may also be subscribed to `email.bounced`. A permanent
+//   bounce to an account's address opens an 'email_bounced' support case.
+//   Needs migration 20261228120000_support_case_email_bounced.sql; it does not
+//   need EMAIL_REPLY_DOMAIN.
 
 declare const Deno: any
 
@@ -43,6 +49,7 @@ import {
   buildReplyAck,
   classifyReplyIntent,
   extractReplyText,
+  recordPermanentBounces,
   shouldSendAck,
   verifySvixSignature,
 } from './logic.ts'
@@ -59,7 +66,7 @@ Deno.serve(async (req: Request) => {
   const secret = Deno.env.get('RESEND_INBOUND_WEBHOOK_SECRET')
   const supabaseUrl = Deno.env.get('SUPABASE_URL')
   const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
-  if (!secret || !supabaseUrl || !serviceKey || !REPLY_DOMAIN) {
+  if (!secret || !supabaseUrl || !serviceKey) {
     // Not configured: refuse rather than accept unverifiable mail.
     return json({ error: 'Inbound email is not configured' }, 503)
   }
@@ -78,7 +85,15 @@ Deno.serve(async (req: Request) => {
   } catch {
     return json({ error: 'Invalid JSON' }, 400)
   }
+  if (event?.type === 'email.bounced') {
+    const admin = createClient(supabaseUrl, serviceKey, { auth: { autoRefreshToken: false, persistSession: false } })
+    const result = await recordPermanentBounces(admin, (c) => openSupportCase(admin, supabaseUrl, serviceKey, c), event)
+    if (!result.ok) return json({ error: 'Could not record this bounce' }, 503)
+    return json({ ok: true, opened: result.opened })
+  }
   if (event?.type !== 'email.received') return json({ ignored: true })
+  // Replies can't be matched without their domain: refuse, so Resend retries.
+  if (!REPLY_DOMAIN) return json({ error: 'Inbound email is not configured' }, 503)
 
   const data = event.data ?? {}
   const emailId: string = typeof data.email_id === 'string' ? data.email_id : ''

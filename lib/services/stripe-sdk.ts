@@ -11,6 +11,8 @@ import { Platform } from 'react-native';
 import { logger } from '../utils/error-logger';
 import { merchantId as APPLE_PAY_MERCHANT_ID } from '../config/apple-pay.json';
 
+export type SdkUnavailableReason = 'missing_key' | 'init_failed' | 'module_missing' | 'not_started';
+
 class StripeSdkManager {
   private publishableKey: string = '';
   private initPromise: Promise<void> | null = null;
@@ -117,6 +119,18 @@ class StripeSdkManager {
     return !!this.stripeSDK;
   }
 
+  /**
+   * Why getSDK() is null. `payment_failed` carries it as `sdk_code`: without
+   * it, a bundle built with no publishable key and an initStripe() that threw
+   * both read `sdk_unavailable`, and only the second is worth retrying (#1319).
+   */
+  getUnavailableReason(): SdkUnavailableReason | null {
+    if (this.stripeSDK) return null;
+    if (!this.publishableKey) return 'missing_key';
+    if (this.applePayInitError !== null) return 'init_failed';
+    return this.initPromise ? 'module_missing' : 'not_started';
+  }
+
   getPublishableKey(): string {
     return this.publishableKey;
   }
@@ -160,6 +174,19 @@ export const stripeSdk = new StripeSdkManager();
  */
 export function sdkUnavailableError(
   message = 'Card payments are not available on this device right now.'
-): { type: 'api_error'; code: 'sdk_unavailable'; message: string; retryable: false } {
-  return { type: 'api_error', code: 'sdk_unavailable', message, retryable: false };
+): {
+  type: 'api_error';
+  code: 'sdk_unavailable';
+  sdk_code?: SdkUnavailableReason;
+  message: string;
+  retryable: false;
+} {
+  const reason = stripeSdk.getUnavailableReason();
+  return {
+    type: 'api_error',
+    code: 'sdk_unavailable',
+    ...(reason && { sdk_code: reason }),
+    message,
+    retryable: false,
+  };
 }

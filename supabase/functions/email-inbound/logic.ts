@@ -153,3 +153,76 @@ export function shouldSendAck(lastReplyAt: string | null | undefined, now: Date 
   const last = Date.parse(lastReplyAt)
   return !Number.isFinite(last) || now.getTime() - last >= ACK_COOLDOWN_MS
 }
+
+// ── Bounces (#1272, #1236) ────────────────────────────────────────────────
+
+/**
+ * The addresses of a Resend `email.bounced` event that will never work. A
+ * temporary bounce (full mailbox, server down) is not a problem with the
+ * address, so it returns nothing.
+ */
+export function permanentBounceAddresses(event: any): string[] {
+  if (event?.type !== 'email.bounced') return []
+  if (String(event?.data?.bounce?.type ?? '').toLowerCase() !== 'permanent') return []
+  const to = Array.isArray(event.data.to) ? event.data.to : [event.data.to]
+  const addresses = to.map((value: unknown) => (typeof value === 'string' ? bareEmail(value) : null))
+  return [...new Set(addresses.filter((a: string | null): a is string => Boolean(a)))] as string[]
+}
+
+/**
+ * Opens one support case per account whose email address bounced for good:
+ * that person gets no receipts, offers or sign-in links and can't know it.
+ * Addresses that belong to nobody are ignored. Returns ok: false when
+ * something could not be read or recorded, so the caller can ask for a retry.
+ */
+export async function recordPermanentBounces(
+  admin: any,
+  openCase: (c: {
+    kind: string
+    channel: 'email'
+    posterId: string
+    bountyId: null
+    summary: string
+    metadata: Record<string, unknown>
+    dedupeKey: string
+  }) => Promise<{ id: string | null; created: boolean }>,
+  event: any
+): Promise<{ ok: boolean; opened: number }> {
+  let ok = true
+  let opened = 0
+  for (const address of permanentBounceAddresses(event)) {
+    // ilike because older profiles kept the capitals people typed; its
+    // wildcards are escaped, and the exact comparison below has the last word.
+    const { data: rows, error } = await admin
+      .from('profiles')
+      .select('id, email')
+      .ilike('email', address.replace(/[\\%_]/g, '\\$&'))
+      .limit(5)
+    if (error) {
+      ok = false
+      continue
+    }
+    for (const row of rows ?? []) {
+      if (bareEmail(row.email) !== address) continue
+      const dedupeKey = `email_bounced:${row.id}:${address}`
+      // One case per account and address, for good: a resolved case must not
+      // turn the next bounce into an endless retry.
+      const { data: already } = await admin.from('support_cases').select('id').eq('dedupe_key', dedupeKey).maybeSingle()
+      if (already) continue
+      const result = await openCase({
+        kind: 'email_bounced',
+        channel: 'email',
+        posterId: row.id,
+        bountyId: null,
+        summary:
+          `Email to ${address} bounced for good, so this person gets no receipts, offers or sign-in links. ` +
+          'Check the address for a typo and reach them another way (push or in-app message).',
+        metadata: { email: address, email_id: typeof event.data.email_id === 'string' ? event.data.email_id : null },
+        dedupeKey,
+      })
+      if (!result.id) ok = false
+      else if (result.created) opened++
+    }
+  }
+  return { ok, opened }
+}

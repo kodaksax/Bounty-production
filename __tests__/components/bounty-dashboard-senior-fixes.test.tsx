@@ -1134,6 +1134,51 @@ describe('Pinned controls: back + Help, and the step 2 person view', () => {
     expect(screen.queryByTestId('poster-person-view')).toBeNull();
   });
 
+  // #1171: a withdrawn offer left the list with no word, and the next person
+  // took the withdrawn one's place on screen, "Choose" button included.
+  it('step 2: the person being read withdraws: back to the job, which says so', () => {
+    mockApplicationCount = 2;
+    mockApplicants = [offer('r1', 'ana_hunts'), offer('r2', 'ben_builds')];
+    const view = render(<BountyDashboard />);
+    fireEvent.press(screen.getByLabelText('See each person'));
+    expect(screen.getByText(/^Choose ana/)).toBeTruthy();
+
+    mockApplicationCount = 1;
+    mockApplicants = [offer('r2', 'ben_builds')];
+    view.rerender(<BountyDashboard />);
+
+    expect(screen.queryByTestId('poster-person-view')).toBeNull();
+    expect(screen.queryByText(/^Choose ben/)).toBeNull();
+    expect(screen.getByText(/^ana.*'s offer is no longer available\.$/)).toBeTruthy();
+  });
+
+  it('step 2: someone else withdraws: the person being read stays', () => {
+    mockApplicationCount = 2;
+    mockApplicants = [offer('r1', 'ana_hunts'), offer('r2', 'ben_builds')];
+    const view = render(<BountyDashboard />);
+    fireEvent.press(screen.getByLabelText('See each person'));
+    fireEvent.press(screen.getByTestId('person-next'));
+
+    mockApplicationCount = 1;
+    mockApplicants = [offer('r2', 'ben_builds')];
+    view.rerender(<BountyDashboard />);
+
+    expect(screen.getByText(/^Choose ben/)).toBeTruthy();
+    fireEvent.press(screen.getByLabelText('Back to Your job'));
+    expect(screen.getByText(/^ana.*'s offer is no longer available\.$/)).toBeTruthy();
+  });
+
+  it('a hire closes the other offers without a note about each', () => {
+    mockApplicationCount = 2;
+    mockApplicants = [offer('r1', 'ana_hunts'), offer('r2', 'ben_builds')];
+    const view = render(<BountyDashboard />);
+    mockApplicationCount = 0;
+    mockApplicants = [];
+    mockBounty = { ...OPEN_AT_ACCEPT, status: 'in_progress', accepted_by: 'hunter-r1' };
+    view.rerender(<BountyDashboard />);
+    expect(screen.queryByText(/no longer available/)).toBeNull();
+  });
+
   it('step 2: "Next person" is disabled on the last person', () => {
     mockApplicationCount = 1;
     mockApplicants = [offer('r1', 'ana_hunts')];

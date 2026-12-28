@@ -220,4 +220,45 @@ describe('stripe-sdk: initialize', () => {
       (global as any).__DEV__ = wasDev;
     }
   });
+
+  // #1319: 26 Android failures all read `sdk_unavailable`, which could not say
+  // whether the bundle had no key or initStripe() threw.
+  describe('says why the SDK is unavailable', () => {
+    function load(moduleMock: () => unknown) {
+      jest.doMock('@stripe/stripe-react-native', moduleMock);
+      let mod: any;
+      jest.isolateModules(() => {
+        mod = require('../../../lib/services/stripe-sdk');
+      });
+      return mod;
+    }
+
+    it('missing_key when the bundle has no publishable key', async () => {
+      delete process.env.EXPO_PUBLIC_STRIPE_PUBLISHABLE_KEY;
+      const { stripeSdk, sdkUnavailableError } = load(() => ({ initStripe: jest.fn() }));
+      await stripeSdk.initialize();
+      expect(sdkUnavailableError()).toMatchObject({ code: 'sdk_unavailable', sdk_code: 'missing_key' });
+    });
+
+    it('init_failed when initStripe threw', async () => {
+      const { stripeSdk, sdkUnavailableError } = load(() => ({
+        initStripe: jest.fn().mockRejectedValue(new Error('Native init failed')),
+      }));
+      await stripeSdk.initialize();
+      expect(sdkUnavailableError()).toMatchObject({ sdk_code: 'init_failed' });
+    });
+
+    it('module_missing when the native module has no initStripe', async () => {
+      const { stripeSdk, sdkUnavailableError } = load(() => ({}));
+      await stripeSdk.initialize();
+      expect(sdkUnavailableError()).toMatchObject({ sdk_code: 'module_missing' });
+    });
+
+    it('nothing once the SDK is up', async () => {
+      const { stripeSdk } = load(() => ({ initStripe: jest.fn().mockResolvedValue(undefined) }));
+      expect(stripeSdk.getUnavailableReason()).toBe('not_started');
+      await stripeSdk.initialize();
+      expect(stripeSdk.getUnavailableReason()).toBeNull();
+    });
+  });
 });
