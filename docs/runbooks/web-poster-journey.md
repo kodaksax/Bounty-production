@@ -104,6 +104,15 @@ email says so plainly.
 A reply never accepts or declines anyone. It opens a support case and emails
 the account owner a confirm link. See `email-inbound/logic.ts`.
 
+### Bounced addresses (optional)
+
+To hear about accounts whose email address doesn't work, apply
+`20261228120000_support_case_email_bounced.sql`, set
+`RESEND_INBOUND_WEBHOOK_SECRET`, and subscribe the same Resend webhook to
+`email.bounced`. `EMAIL_REPLY_DOMAIN` isn't needed for this. A permanent bounce
+to an account's address opens one `email_bounced` support case; temporary
+bounces and unknown addresses are ignored.
+
 ### Rollback
 
 - Functions: redeploy the previous versions (the deploy job records them).
