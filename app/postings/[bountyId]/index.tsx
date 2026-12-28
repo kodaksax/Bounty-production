@@ -75,6 +75,7 @@ import { useShownPerson } from '../../../hooks/useShownPerson';
 import { useClosedOffers, useHireTime, useJobConversation, usePendingApplicants } from '../../../hooks/useJobWorkspaceData';
 import { useHireBanner } from '../../../hooks/useHireBanner';
 import { useJobStory } from '../../../hooks/useJobStory';
+import { useGoneOffers } from '../../../hooks/useGoneOffers';
 import { usePayingSlow } from '../../../hooks/usePayingSlow';
 import { FOCUS_POLICY } from '../../../lib/constants/focus-policy';
 import { lastPersonMessageAt, resolveHiredPhase } from '../../../lib/utils/hired-phase';
@@ -244,7 +245,10 @@ export default function BountyDashboard() {
     countedRef.current = applicationCount;
     if (before !== null && before > 0 && before !== applicationCount) reloadApplicants();
   }, [isLoading, applicationCount, reloadApplicants]);
-  const [personIndex, setPersonIndex] = useShownPerson(applicants);
+  // Someone took their offer back (or it expired) while the poster was here.
+  const goneOffers = useGoneOffers(applicants, isPoster && bounty?.status === 'open' && !bounty?.accepted_by);
+  const { markPassed, setChoosing } = goneOffers;
+  const [personIndex, setPersonIndex] = useShownPerson(applicants, goneOffers.leftOnItsOwn);
   const hire = useHireTime(isPoster && helperId && bounty ? String(bounty.id) : null, helperId);
   const hireAt = hire.at;
   const conversation = useJobConversation({
@@ -477,12 +481,15 @@ export default function BountyDashboard() {
       const name = firstName(request.profile?.username) ?? 'They';
       markEngaged('accept');
       setBusyAction('choose');
+      setChoosing(true);
+      let hired = false;
       try {
         await handleAcceptRequest(request.id);
         // The banner only follows an accept the server actually recorded, and
         // stays until the poster dismisses it (E2E-05).
         const fresh = await bountyService.getById(String(bounty.id)).catch(() => null);
         if (fresh && String(fresh.accepted_by ?? '') === hunterId) {
+          hired = true;
           setPersonIndex(null);
           hireBanner.show(name);
         }
@@ -490,9 +497,10 @@ export default function BountyDashboard() {
         setBusyAction(null);
         checkUnresolvedDeposit();
         await reloadAll();
+        if (!hired) setChoosing(false);
       }
     },
-    [bounty, busyAction, handleAcceptRequest, reloadAll, markEngaged, checkUnresolvedDeposit, hireBanner, setPersonIndex]
+    [bounty, busyAction, handleAcceptRequest, reloadAll, markEngaged, checkUnresolvedDeposit, hireBanner, setPersonIndex, setChoosing]
   );
 
   const passApplicant = useCallback(
@@ -505,6 +513,7 @@ export default function BountyDashboard() {
           style: 'destructive',
           onPress: async () => {
             markEngaged('decline');
+            markPassed(request.id);
             setBusyAction('pass');
             try {
               await handleRejectRequest(request.id);
@@ -517,7 +526,7 @@ export default function BountyDashboard() {
         },
       ]);
     },
-    [handleRejectRequest, applicants.length, reloadAll, markEngaged, setPersonIndex]
+    [handleRejectRequest, applicants.length, reloadAll, markEngaged, setPersonIndex, markPassed]
   );
 
   // ── Review and rating (PosterReviewModal) ────────────────────────────────
@@ -1218,6 +1227,7 @@ export default function BountyDashboard() {
         </View>
       ) : null}
       {toast ? <StageToast text={toast} onHide={() => setToast(null)} /> : null}
+      {goneOffers.note ? <StageToast text={goneOffers.note} icon="info-outline" onHide={goneOffers.clear} /> : null}
 
       <FourQuestions
         now={view.now}
