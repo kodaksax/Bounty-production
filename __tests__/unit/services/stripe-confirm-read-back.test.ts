@@ -211,6 +211,9 @@ describe('no SDK outside development (PAY-03)', () => {
 
     expect(error).toMatchObject({ code: 'sdk_unavailable', retryable: false });
     expect(eventsNamed('payment_completed')).toHaveLength(0);
+    // The event names the cause, not only that the SDK was missing (#1319).
+    const [failed] = eventsNamed('payment_failed');
+    expect(JSON.stringify(failed)).toContain('"sdk_code":"');
   });
 
   test('handleNextAction refuses instead of reporting a fabricated success', async () => {
