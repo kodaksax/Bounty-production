@@ -160,8 +160,10 @@ and must always be labelled self-reported in a report. Never merge it into `mark
 | PostHog person property `self_reported_source` | The stored value, set once, after the row is saved. |
 | `lib/onboarding/acquisition-question.ts` | Options, when to ask, the save. |
 
-It is asked right after role select (`surface = 'onboarding'`). A poster who gave no answer there is
-asked once more after posting (`surface = 'first_post'`). Each surface shows at most once per
+It is asked right after role select (`surface = 'onboarding'`). After a post (`surface = 'first_post'`)
+it is asked of any account with no saved answer, including one that never saw the onboarding
+question: until a store build carries it, the question only arrives by over-the-air update, which
+loads after onboarding. Each surface shows at most once per
 account on a device. A failed save is logged and dropped, never retried.
 There is no Skip. "Don't remember" is saved as `dont_remember`: leave it out of source shares.
 
