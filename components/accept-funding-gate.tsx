@@ -16,7 +16,10 @@
  *
  * How the poster can pay:
  *   - saved card        one tap ("Pay $X & hire")
- *   - Apple Pay (iOS)   one tap, direct
+ *   - Apple Pay (iOS)   one tap, direct. Only when this phone can pay with
+ *                       it: unlike Add Money, which keeps the button for App
+ *                       Review, a hire that dead-ends on "not set up" loses
+ *                       the hire. The Payment Sheet still offers Apple Pay.
  *   - Payment Sheet     Apple Pay / Google Pay, saved cards and new card entry
  *                       in one native sheet. The primary button when no card
  *                       is saved, and "Use another card" otherwise.
@@ -204,6 +207,7 @@ function AcceptFundingGateContent({ gate, otherApplicantNames, quickConfirm, onL
     payWithCard,
     payWithApplePay,
     payWithPaymentSheet,
+    isApplePayAvailable,
     isGooglePayAvailable,
     walletName,
   } = useWalletDeposit({ flow: 'accept_funding' });
@@ -440,7 +444,8 @@ function AcceptFundingGateContent({ gate, otherApplicantNames, quickConfirm, onL
       : hire.primary;
   }
   const primaryDisabled = busy || (needsPayment && stripeLoading);
-  const showApplePay = Platform.OS === 'ios' && needsPayment && !settling && !paymentPending;
+  const showApplePay =
+    Platform.OS === 'ios' && isApplePayAvailable && needsPayment && !settling && !paymentPending;
   // With a saved card the primary button charges it; this is the way to
   // anything else. Without one, the primary button already opens the sheet.
   const showOtherWays =

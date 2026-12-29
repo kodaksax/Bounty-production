@@ -57,6 +57,8 @@ const CONNECTION_TYPES = new Set(['api_connection_error']);
  */
 const UNCONFIRMED = new Set(['payment_intent_unexpected_state', 'payment_outcome_unknown']);
 const NO_SDK = new Set(['sdk_unavailable']);
+/** Apple Pay isn't usable on this phone; checked before anything is sent. */
+const NO_APPLE_PAY = new Set(['apple_pay_unavailable']);
 
 export function describePaymentFailure(
   failure: FailureEventProps | null | undefined,
@@ -156,6 +158,14 @@ export function describePaymentFailure(
       title: "Card payments aren't available here right now.",
       message: 'Nothing was charged. Please try again later.',
       action: 'retry',
+    };
+  }
+  if (has(NO_APPLE_PAY)) {
+    // "Try again" can't help: nothing changes until a card is in Wallet.
+    return {
+      title: "Apple Pay isn't set up on this phone.",
+      message: 'Nothing was charged. Pay with a card instead, or add a card in the Wallet app.',
+      action: 'another_method',
     };
   }
   if (has(TRANSIENT) || (type && TRANSIENT_TYPES.has(type))) {

@@ -45,6 +45,7 @@ type DepositState = {
   stripeLoading: boolean;
   stripeError: any;
   showPaymentMethodsModal: boolean;
+  isApplePayAvailable: boolean;
 };
 
 let depositState: DepositState;
@@ -58,6 +59,7 @@ const resetDepositState = (overrides: Partial<DepositState> = {}) => {
     stripeLoading: false,
     stripeError: null,
     showPaymentMethodsModal: false,
+    isApplePayAvailable: true,
     ...overrides,
   };
 };
@@ -67,7 +69,6 @@ jest.mock('hooks/use-wallet-deposit', () => ({
     ...depositState,
     primaryCardPaymentMethod:
       depositState.paymentMethods.find((method: any) => method.type === 'card') ?? null,
-    isApplePayAvailable: true,
     isGooglePayAvailable: false,
     walletName: 'Apple Pay',
     setError: mockSetError,
@@ -730,6 +731,14 @@ describe('AcceptFundingGate', () => {
       fireEvent.press(getByText('Pay $30 and choose Ada'));
 
       expect(mockPayWithCard).toHaveBeenCalledTimes(2);
+    });
+
+    test('no Apple Pay button when this iPhone cannot pay with Apple Pay', () => {
+      resetDepositState({ isApplePayAvailable: false });
+      const gate = makeGate();
+      const { queryByLabelText, getByText } = render(<AcceptFundingGate gate={gate} />);
+      expect(queryByLabelText('Pay 30.00 dollars with Apple Pay and hire')).toBeNull();
+      expect(getByText('Pay $30 and choose Ada')).toBeTruthy();
     });
 
     test('no Apple Pay button off iOS', () => {

@@ -115,6 +115,16 @@ describe('describePaymentFailure', () => {
     expect(copy).toMatchObject({ title: "We couldn't reach your bank.", action: 'retry' });
   });
 
+  test('Apple Pay not set up says so and points at a card, not at trying again', () => {
+    const copy = describePaymentFailure(
+      failureEventProps(undefined, { flow: 'accept_funding', fallbackCode: 'apple_pay_unavailable' }),
+      { walletName: 'Apple Pay' }
+    );
+    expect(copy).toMatchObject({ title: "Apple Pay isn't set up on this phone.", action: 'another_method' });
+    expect(copy.message).toContain('Nothing was charged.');
+    expect(copy.message).not.toContain('Try again');
+  });
+
   test('an unknown failure still says what to do next', () => {
     const copy = describePaymentFailure(failureEventProps(new Error('boom'), W), {
       walletName: 'Google Pay',
