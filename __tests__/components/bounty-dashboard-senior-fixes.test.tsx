@@ -781,7 +781,7 @@ describe('Fix 8: take-down wording', () => {
     await waitFor(() => expect(lastAlert().title).toBeTruthy());
     const confirm = lastAlert();
     // Fix D: the confirmation matches the button.
-    expect(confirm.title).toBe('Take this job down?');
+    expect(confirm.title).toBe('Take down \u201cRemove old furniture from my garage\u201d?');
     expect(confirm.message).toContain("You haven't been charged, so there's nothing to refund.");
     const go = confirm.buttons.find((b: any) => b.style === 'destructive');
     expect(go.text).toBe('Yes, take it down');
@@ -867,7 +867,7 @@ describe('A: a failed funding read is never shown as payment', () => {
     });
     await waitFor(() => expect(lastAlert().title).toBeTruthy());
     const confirm = lastAlert();
-    expect(confirm.title).toBe('Take this job down?');
+    expect(confirm.title).toBe('Take down \u201cRemove old furniture from my garage\u201d?');
     expect(confirm.message).toContain("We couldn't confirm whether you've been charged for it.");
     expect(confirm.message).toContain('If you were, $60 goes back to your Bounty balance.');
     await act(async () => {
@@ -977,7 +977,7 @@ describe('QA pass 2: resilience (2026-11-15)', () => {
     });
     expect(mockPlan).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(screen.getAllByTestId('confirm-dialog')).toHaveLength(1));
-    expect(lastAlert().title).toBe('Take this job down?');
+    expect(lastAlert().title).toBe('Take down \u201cRemove old furniture from my garage\u201d?');
     expect(mockCancel).not.toHaveBeenCalled();
   });
 
