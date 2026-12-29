@@ -107,6 +107,7 @@ export function cleanLongText(input: unknown, maxLen: number): string {
  */
 export function displayText(input: unknown): string {
   return String(input ?? '')
+    // deno-lint-ignore no-control-regex
     .replace(/[\u0000-\u0009\u000B-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF\uFFF9-\uFFFC]/g, '')
     .replace(/[ \t]+/g, ' ')
     .replace(/ *\n */g, '\n')
@@ -687,6 +688,8 @@ export const TOOLS: ToolDef[] = [
 
 export const TOOL_NAMES = TOOLS.map((t) => t.name)
 
+// Async so a bad argument comes back as a rejected promise, like every other failure.
+// deno-lint-ignore require-await
 export async function runTool(name: string, rawArgs: unknown, ctx: CallContext, deps: AgentDeps): Promise<Record<string, unknown>> {
   const args = (rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs) ? rawArgs : {}) as Record<string, unknown>
   switch (name) {
