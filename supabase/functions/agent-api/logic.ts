@@ -304,7 +304,7 @@ export function parseSearchInput(args: Record<string, unknown>): SearchInput {
     fail(
       'location_required',
       'Say where to look.',
-      'Send near (a city, neighborhood, ZIP code or address, e.g. "Silver Spring, MD"), or latitude and longitude, or include_remote: true for remote tasks only.',
+      'Send near (a city, neighborhood or ZIP code, e.g. "Silver Spring, MD"), or latitude and longitude, or include_remote: true for remote tasks only.',
       { field: 'near' }
     )
   }
@@ -618,7 +618,7 @@ export const TOOLS: ToolDef[] = [
     inputSchema: {
       type: 'object',
       properties: {
-        near: { type: 'string', description: 'A US place: city, neighborhood, ZIP code or address, e.g. "Silver Spring, MD" or "20001".' },
+        near: { type: 'string', description: 'A US city, neighborhood or ZIP code, e.g. "Silver Spring, MD" or "20001". A general area is enough.' },
         latitude: { type: 'number', description: 'Instead of near: latitude in decimal degrees.' },
         longitude: { type: 'number', description: 'Instead of near: longitude in decimal degrees.' },
         radius_miles: { type: 'number', description: `How far to look, 1 to ${MAX_RADIUS_MILES} miles. Default ${DEFAULT_RADIUS_MILES}.` },
