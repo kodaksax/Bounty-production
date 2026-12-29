@@ -18,11 +18,6 @@
 -- public handle or a business address, never a personal phone number or a home
 -- address. message_summary is a one-line summary, never the message body.
 --
--- external_ref is the row's id in the tool it was logged in (for example
--- 'attio:<entry id>' or 'desk:<lead id>'; a touch adds ':first' or ':reply').
--- It is unique so a repeated sync updates a row and never duplicates it. Rows
--- written by hand can leave it empty.
---
 -- Access: service role only (Supabase SQL / MCP, scripts, edge functions).
 -- No anon or authenticated grants; no client reads it. An admin screen would
 -- need its own SECURITY DEFINER RPC in a later migration.
@@ -38,7 +33,6 @@ CREATE TABLE IF NOT EXISTS public.outreach_leads (
   id               uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
   created_at       timestamptz NOT NULL DEFAULT now(),
   updated_at       timestamptz NOT NULL DEFAULT now(),
-  external_ref     text        UNIQUE CHECK (external_ref IS NULL OR length(btrim(external_ref)) BETWEEN 1 AND 200),
   lead_kind        text        NOT NULL CHECK (lead_kind IN ('person','business','organization','group')),
   display_name     text        NOT NULL CHECK (length(btrim(display_name)) BETWEEN 1 AND 120),
   market           text        NOT NULL CHECK (market IN ('dc','northern_virginia','maryland','baltimore','west_coast','online','other')),
@@ -64,7 +58,6 @@ CREATE INDEX IF NOT EXISTS outreach_leads_market_status_idx
 CREATE TABLE IF NOT EXISTS public.outreach_touches (
   id               uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
   lead_id          uuid        NOT NULL REFERENCES public.outreach_leads(id) ON DELETE CASCADE,
-  external_ref     text        UNIQUE CHECK (external_ref IS NULL OR length(btrim(external_ref)) BETWEEN 1 AND 200),
   touched_at       timestamptz NOT NULL DEFAULT now(),
   direction        text        NOT NULL CHECK (direction IN ('outbound','inbound')),
   touch_kind       text        NOT NULL CHECK (touch_kind IN ('first_message','follow_up','reply','call','meeting','post_comment','other')),
