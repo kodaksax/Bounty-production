@@ -228,6 +228,16 @@
       "grants": { "anon": [], "authenticated": [] },
       "required_triggers": []
     },
+    "outreach_leads": {
+      "policies": [],
+      "grants": { "anon": [], "authenticated": [] },
+      "required_triggers": []
+    },
+    "outreach_touches": {
+      "policies": [],
+      "grants": { "anon": [], "authenticated": [] },
+      "required_triggers": []
+    },
     "analytics_signup_events": {
       "policies": [],
       "grants": { "anon": [], "authenticated": [] },
