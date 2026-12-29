@@ -301,65 +301,20 @@ Service fees are collected during the **bounty completion process**, NOT at with
 
 ### Fee Calculation
 
+> Corrected 2026-12-29. The rate is `PLATFORM_FEE_PERCENT` in `supabase/functions/_shared/platform-fee.ts` (8%), imported by the app through `lib/constants/fees.ts`. The release functions require the `PLATFORM_FEE_PERCENT` secret to equal it and refuse to release otherwise. This section used to say 10% and showed a floating-point example that the code no longer uses.
+
 | Scenario | Platform Fee | Calculation |
 |----------|-------------|-------------|
-| Bounty Completion | 10% | Hunter receives (bounty_amount × 0.90) |
-| Bounty Cancellation (Early) | 5% | Poster receives (escrow × 0.95) |
-| Bounty Cancellation (After Work) | 15% | Poster receives (escrow × 0.85) |
+| Bounty Completion | 8%, hunter side | Poster pays exactly `bounties.amount`; fee = 8% of the amount in whole cents, rounded half up; hunter receives the rest |
+| Bounty Cancellation (Early / After Work) | none applied | `CANCELLATION_FEE_EARLY` (5%) and `CANCELLATION_FEE_AFTER_WORK` (15%) exist in `lib/wallet-context.tsx` but no code path applies them |
 | Direct Withdrawal | 0% | User receives full balance |
+
+Example: a $60.00 bounty has a $4.80 fee, and the hunter receives $55.20. A $120.00 bounty has a $9.60 fee, and the hunter receives $110.40.
 
 ### Implementation
 
-**Bounty Completion Fee (lib/wallet-context.tsx):**
-```typescript
-const PLATFORM_FEE_PERCENTAGE = 0.10; // 10% platform fee
+Use `splitPlatformFeeCents` / `splitPlatformFeeDollars` in `supabase/functions/_shared/platform-fee.ts` (server) and `calculateHunterEarnings` in `lib/constants/fees.ts` (client). Do not recompute the fee from a local constant. When the server has returned `platformFee` for a release, display that number.
 
-const releaseFunds = useCallback(async (bountyId, hunterId, title) => {
-  const escrowTx = transactions.find(
-    tx => tx.type === 'escrow' && 
-          String(tx.details.bounty_id) === String(bountyId) && 
-          tx.escrowStatus === 'funded'
-  );
-
-  const grossAmount = Math.abs(escrowTx.amount);
-  const platformFee = grossAmount * PLATFORM_FEE_PERCENTAGE;
-  const netAmount = grossAmount - platformFee;
-
-  // Log platform fee
-  await logTransaction({
-    type: 'platform_fee',
-    amount: -platformFee,
-    details: { 
-      title: 'Platform Service Fee',
-      bounty_id: String(bountyId),
-      fee_percentage: PLATFORM_FEE_PERCENTAGE * 100
-    },
-  });
-
-  // Release net amount to hunter
-  await logTransaction({
-    type: 'release',
-    amount: netAmount,
-    details: { 
-      title,
-      bounty_id: String(bountyId),
-      counterparty: hunterId,
-      gross_amount: grossAmount,
-      platform_fee: platformFee,
-    },
-  });
-}, [transactions, logTransaction, persistTransactions]);
-```
-
-**Displaying Fees to Users:**
-```typescript
-// In bounty completion UI
-<View>
-  <Text>Bounty Amount: ${grossAmount.toFixed(2)}</Text>
-  <Text>Platform Fee (10%): -${platformFee.toFixed(2)}</Text>
-  <Text style={{ fontWeight: 'bold' }}>You Receive: ${netAmount.toFixed(2)}</Text>
-</View>
-```
 
 ---
 
