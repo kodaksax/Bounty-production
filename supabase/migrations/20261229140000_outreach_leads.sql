@@ -25,7 +25,7 @@
 -- Nothing here moves money or changes a bounty, offer or person.
 --
 -- Apply order: standalone; no function deploy depends on it.
--- Rollback: supabase/rollbacks/production/20261229120000_outreach_leads.down.sql
+-- Rollback: supabase/rollbacks/production/20261229140000_outreach_leads.down.sql
 
 BEGIN;
 
@@ -138,10 +138,10 @@ GROUP BY 1, 2;
 REVOKE ALL ON public.v_outreach_funnel FROM PUBLIC, anon, authenticated;
 
 COMMENT ON TABLE public.outreach_leads IS
-  'Poster outreach leads. Service role only. First name or business name; no personal phone or home address. See 20261229120000.';
+  'Poster outreach leads. Service role only. First name or business name; no personal phone or home address. See 20261229140000.';
 COMMENT ON TABLE public.outreach_touches IS
-  'One row per outreach message, reply, call or meeting. Append-only by convention. See 20261229120000.';
+  'One row per outreach message, reply, call or meeting. Append-only by convention. See 20261229140000.';
 COMMENT ON VIEW public.v_outreach_funnel IS
-  'Outreach funnel counts by market and channel; excludes test leads and internal accounts. See 20261229120000.';
+  'Outreach funnel counts by market and channel; excludes test leads and internal accounts. See 20261229140000.';
 
 COMMIT;
