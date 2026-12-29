@@ -229,6 +229,12 @@
       "required_triggers": []
     },
     "lifecycle_email_events": {
+    "outreach_leads": {
+      "policies": [],
+      "grants": { "anon": [], "authenticated": [] },
+      "required_triggers": []
+    },
+    "outreach_touches": {
       "policies": [],
       "grants": { "anon": [], "authenticated": [] },
       "required_triggers": []

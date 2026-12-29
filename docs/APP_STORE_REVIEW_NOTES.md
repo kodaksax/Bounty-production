@@ -20,7 +20,7 @@ addressed in code:
 | Item | Resolution | Location |
 |---|---|---|
 | Background location capability declared but not used | Removed `UIBackgroundModes: ["location"]` and `NSLocationAlwaysAndWhenInUseUsageDescription` from `ios.infoPlist`. Only foreground `NSLocationWhenInUseUsageDescription` is requested, matching the actual code path in `lib/services/location-service.ts`. | `app.json` |
-| Inconsistent / misleading fee disclosure | Bounty creation review screen now states the actual 10% platform fee on completion plus the optional Stripe processing fees on top-ups. FAQ updated to match. Single source of truth for the fee rate is `PLATFORM_FEE_PERCENTAGE` in `lib/wallet-context.tsx`. | `app/screens/CreateBounty/StepReview.tsx`, `components/settings/faq-screen.tsx` |
+| Inconsistent / misleading fee disclosure | Bounty creation review screen states the platform fee taken on completion (8%, from the hunter's side; the poster pays exactly the reward) plus the optional Stripe processing fees on top-ups. FAQ updated to match. Single source of truth for the fee rate is `PLATFORM_FEE_PERCENT` in `supabase/functions/_shared/platform-fee.ts`, imported by `lib/constants/fees.ts` (corrected 2026-12-29; this row used to say 10%). | `app/screens/CreateBounty/StepReview.tsx`, `components/settings/faq-screen.tsx` |
 | 2FA enrollment without QR code | `Alert`-based "Set Up Authenticator" dialog replaced with `TotpEnrollmentModal`, which renders the SVG QR code returned by `supabase.auth.mfa.enroll`, exposes the manual setup secret, and collects the first verification code in one screen. Cancelling the modal best-effort unenrolls the pending factor. | `components/ui/totp-enrollment-modal.tsx`, `components/settings/privacy-security-screen.tsx` |
 
 ## Medium-risk items intentionally deferred
@@ -71,8 +71,8 @@ if a reviewer flags it.
 
 * **Apple guideline**: 3.1.1 (In-App Purchase) and 3.1.3(a) ("Reader" /
   Real-World Services exception).
-* **Current behavior**: Money flows are handled via Stripe Connect with a 10%
-  platform fee. No use of Apple In-App Purchase for any bounty-related
+* **Current behavior**: Money flows are handled via Stripe Connect with an 8%
+  platform fee taken from the hunter's side. No use of Apple In-App Purchase for any bounty-related
   payment.
 * **Why this is permitted**: Bounties are person-to-person tasks performed
   *outside* the app — physical errands, local help, in-person services. Apple
