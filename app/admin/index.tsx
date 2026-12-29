@@ -23,6 +23,7 @@ import { useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { AdminHeader } from '../../components/admin/AdminHeader';
+import { AlertReportCard, ReportCard } from '../../components/admin/AlertReportCard';
 import {
   AttentionBandView,
   CompletionFunnelPanel,
@@ -353,10 +354,7 @@ export default function AdminDashboard() {
           <AdminLoading shape="dashboard" label="Loading the overview…" />
         ) : (
           <>
-            {/* ── Today inbox ─────────────────────────────────────────── */}
-            <AdminSection title="Today" subtitle="Waiting on someone now · external accounts">
-              <TodaySummary inbox={today} onOpen={() => go(ROUTES.ADMIN.TODAY)} />
-            </AdminSection>
+            {overview ? <AlertReportCard band={band} range={windowTitle} /> : null}
 
             {/* ── Needs attention ─────────────────────────────────────── */}
             <AdminSection
@@ -371,8 +369,13 @@ export default function AdminDashboard() {
               />
             </AdminSection>
 
+            {/* ── Today inbox ─────────────────────────────────────────── */}
+            <AdminSection title="Today" subtitle="Waiting on someone now · external accounts">
+              <TodaySummary inbox={today} onOpen={() => go(ROUTES.ADMIN.TODAY)} />
+            </AdminSection>
+
             {/* ── Marketplace, in the window ──────────────────────────── */}
-            <AdminSection title="Marketplace" subtitle={`${windowTitle} · external accounts`}>
+            <ReportCard title="Marketplace" subtitle={`${windowTitle} · external accounts`}>
               <View style={styles.tiles}>
                 <OverviewTile
                   overview={overview}
@@ -397,10 +400,10 @@ export default function AdminDashboard() {
                   }
                 />
               </View>
-            </AdminSection>
+            </ReportCard>
 
             {/* ── Right now ───────────────────────────────────────────── */}
-            <AdminSection title="Right now" subtitle="Live state, not windowed · external accounts">
+            <ReportCard title="Right now" subtitle="Live state, not windowed · external accounts">
               <View style={styles.tiles}>
                 <OverviewTile
                   overview={overview}
@@ -434,7 +437,7 @@ export default function AdminDashboard() {
                   onPress={() => go(ROUTES.ADMIN.ANOMALIES)}
                 />
               </View>
-            </AdminSection>
+            </ReportCard>
 
             {/* ── Central metric ──────────────────────────────────────── */}
             <AdminSection
@@ -548,6 +551,7 @@ function TodaySummary({
 const styles = StyleSheet.create({
   scroll: { flex: 1 },
   tiles: {
+    padding: 12,
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 12,

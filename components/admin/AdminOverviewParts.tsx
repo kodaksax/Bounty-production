@@ -79,23 +79,32 @@ export function AttentionBandView({
     icon: IconName,
     text: React.ReactNode,
     a11y: string,
-    onPress?: () => void
+    onPress?: () => void,
+    /** Share of the largest count, 0 to 1. Omit for rows with no count. */
+    share?: number
   ) => {
     const style = [
-      styles.row,
+      styles.suiteRow,
       {
-        backgroundColor: withAlpha(color, 0.12),
-        borderColor: withAlpha(color, 0.35),
-        borderRadius: theme.radius.lg,
-        padding: theme.spacing.lg,
+        backgroundColor: theme.surface,
+        borderColor: theme.border,
+        borderRadius: theme.radius.md,
+        padding: theme.spacing.md,
         marginBottom: theme.spacing.sm,
       },
     ];
     const body = (
       <>
-        <MaterialIcons name={icon} size={22} color={color} />
-        <Text style={[styles.rowText, { color: theme.text }]}>{text}</Text>
-        {onPress ? <MaterialIcons name="chevron-right" size={22} color={color} /> : null}
+        <View style={styles.row}>
+          <MaterialIcons name={icon} size={20} color={color} />
+          <Text style={[styles.rowText, { color: theme.text }]}>{text}</Text>
+          {onPress ? <MaterialIcons name="chevron-right" size={20} color={theme.textSecondary} /> : null}
+        </View>
+        {share == null ? null : (
+          <View style={[styles.track, { backgroundColor: withAlpha(color, 0.15) }]}>
+            <View style={[styles.bar, { backgroundColor: color, width: `${Math.max(share * 100, 3)}%` }]} />
+          </View>
+        )}
       </>
     );
     return onPress ? (
@@ -109,9 +118,16 @@ export function AttentionBandView({
     );
   };
 
+  const largest = Math.max(1, ...band.items.map((i) => i.count));
+
+  // Critical before warnings, then the largest count first.
+  const sorted = [...band.items].sort(
+    (a, b) => Number(b.tone === 'error') - Number(a.tone === 'error') || b.count - a.count
+  );
+
   return (
     <>
-      {band.items.map((item) => {
+      {sorted.map((item) => {
         const color = item.tone === 'error' ? theme.error : theme.warning;
         const noun = item.count === 1 ? item.singular : item.plural;
         const when = item.windowed ? ` · ${windowLabel.toLowerCase()}` : '';
@@ -124,7 +140,8 @@ export function AttentionBandView({
             {when}
           </>,
           `${item.count} ${noun}${when}`,
-          item.route ? () => onOpen(item.route) : undefined
+          item.route ? () => onOpen(item.route) : undefined,
+          item.count / largest
         );
       })}
 
@@ -238,7 +255,10 @@ export function CompletionFunnelPanel({ funnel }: { funnel: AdminFunnel }) {
 }
 
 const styles = StyleSheet.create({
-  row: { flexDirection: 'row', alignItems: 'center', gap: 12, borderWidth: 1 },
+  suiteRow: { borderWidth: 1, gap: 8 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  track: { height: 8, borderRadius: 4, overflow: 'hidden' },
+  bar: { height: 8, borderRadius: 4 },
   rowText: { flex: 1, fontSize: 15 },
   inline: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   funnelRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
