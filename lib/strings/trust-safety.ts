@@ -19,6 +19,6 @@ export const trustSafetyStrings = {
   posting: 'Keep this bounty on Bounty. Remove contact details or instructions to arrange payment elsewhere.',
   profile: 'Show your experience—not instructions to contact or pay you elsewhere. Keep job agreements on Bounty.',
   /** Pay-at-accept promise. Shown at post time and on the hire sheet; true only for at_accept bounties. */
-  payWhenYouHire: 'You only pay when you hire. We hold the money until you approve the work.',
+  payWhenYouHire: 'You only pay when you hire. We hold the money until the job is done.',
   escrowLimits:'Keep work and payment on Bounty. Refunds and releases depend on the bounty’s state and any dispute review.',
 } as const;
