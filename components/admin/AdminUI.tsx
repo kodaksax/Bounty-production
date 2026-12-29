@@ -788,7 +788,7 @@ export function AdminMetricTile({
     <>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
         {icon ? <MaterialIcons name={unavailable ? 'help-outline' : icon} size={16} color={accent} /> : null}
-        <Text style={{ fontSize: 12, color: theme.textSecondary, flex: 1 }} numberOfLines={1}>
+        <Text style={{ fontSize: 12, color: theme.textSecondary, flex: 1 }} numberOfLines={2}>
           {label}
         </Text>
       </View>
@@ -797,17 +797,15 @@ export function AdminMetricTile({
           {`Couldn't check ${unavailable}`}
         </Text>
       ) : (
-        <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8, marginTop: 6 }}>
+        <View style={{ marginTop: 6, gap: 2 }}>
           <Text style={{ fontSize: 24, fontWeight: '700', color: theme.text }}>{shown}</Text>
           {secondary ? (
-            <Text style={{ fontSize: 12, color: theme.textSecondary }} numberOfLines={1}>
-              {secondary}
-            </Text>
+            <Text style={{ fontSize: 12, color: theme.textSecondary }}>{secondary}</Text>
           ) : null}
         </View>
       )}
       {hint && !unavailable ? (
-        <Text style={{ fontSize: 11, color: theme.textSecondary, marginTop: 2 }} numberOfLines={1}>
+        <Text style={{ fontSize: 11, color: theme.textSecondary, marginTop: 2 }}>
           {hint}
         </Text>
       ) : null}
