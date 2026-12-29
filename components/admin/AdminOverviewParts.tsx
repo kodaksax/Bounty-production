@@ -1,7 +1,7 @@
 // components/admin/AdminOverviewParts.tsx — pieces shared by the Dashboard
 // and the Command Center that render admin_overview() / the funnel.
 import { MaterialIcons } from '@expo/vector-icons';
-import React from 'react';
+import React, { useState } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useAppTheme } from '../../hooks/use-app-theme';
 import {
@@ -58,6 +58,8 @@ export function OverviewTile({
     />
   );
 }
+
+const TOP_ROWS = 5;
 
 /** The "Needs attention" band: waiting items, sources that failed, and an empty state that names every source checked. */
 export function AttentionBandView({
@@ -120,6 +122,8 @@ export function AttentionBandView({
 
   const largest = Math.max(1, ...band.items.map((i) => i.count));
 
+  const [showAll, setShowAll] = useState(false);
+
   // Critical before warnings, then the largest count first.
   const sorted = [...band.items].sort(
     (a, b) => Number(b.tone === 'error') - Number(a.tone === 'error') || b.count - a.count
@@ -127,7 +131,7 @@ export function AttentionBandView({
 
   return (
     <>
-      {sorted.map((item) => {
+      {(showAll ? sorted : sorted.slice(0, TOP_ROWS)).map((item) => {
         const color = item.tone === 'error' ? theme.error : theme.warning;
         const noun = item.count === 1 ? item.singular : item.plural;
         const when = item.windowed ? ` · ${windowLabel.toLowerCase()}` : '';
@@ -144,6 +148,18 @@ export function AttentionBandView({
           item.count / largest
         );
       })}
+
+      {sorted.length > TOP_ROWS ? (
+        <TouchableOpacity
+          onPress={() => setShowAll((v) => !v)}
+          accessibilityRole="button"
+          style={styles.showAll}
+        >
+          <Text style={{ color: theme.primary, fontSize: 14, fontWeight: '700' }}>
+            {showAll ? 'Show fewer' : `Show all ${sorted.length}`}
+          </Text>
+        </TouchableOpacity>
+      ) : null}
 
       {band.failed.map((f) =>
         row(
@@ -255,6 +271,7 @@ export function CompletionFunnelPanel({ funnel }: { funnel: AdminFunnel }) {
 }
 
 const styles = StyleSheet.create({
+  showAll: { alignItems: 'center', paddingVertical: 10, marginBottom: 8 },
   suiteRow: { borderWidth: 1, gap: 8 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   track: { height: 8, borderRadius: 4, overflow: 'hidden' },

@@ -40,6 +40,7 @@ import {
   formatMoney,
   withAlpha,
 } from '../../components/admin/AdminUI';
+import { QuickAccess } from '../../components/admin/QuickAccess';
 import { useAppTheme } from '../../hooks/use-app-theme';
 import { useAdminOverview } from '../../hooks/useAdminOverview';
 import { useNeedsAttention } from '../../hooks/useNeedsAttention';
@@ -302,6 +303,12 @@ export default function AdminDashboard() {
   const go = useCallback((route: string) => router.push(route as never), [router]);
 
   const band = useMemo(() => buildAttentionBand(overview, ATTENTION_ROUTES), [overview]);
+  // Badge each shortcut with the attention items that open that page.
+  const shortcutCounts: Record<string, number> = {};
+  for (const item of band.items) {
+    shortcutCounts[item.route] = (shortcutCounts[item.route] ?? 0) + item.count;
+  }
+  if (today.data) shortcutCounts[ROUTES.ADMIN.TODAY] = inboxCount(today.data.items);
   const range = overview
     ? formatUtcRange(overview.window.from, overview.window.to)
     : (() => {
@@ -355,6 +362,12 @@ export default function AdminDashboard() {
         ) : (
           <>
             {overview ? <AlertReportCard band={band} range={windowTitle} /> : null}
+
+            <QuickAccess
+              counts={shortcutCounts}
+              incomplete={!overview || band.failed.length > 0}
+              onOpen={go}
+            />
 
             {/* ── Needs attention ─────────────────────────────────────── */}
             <AdminSection
