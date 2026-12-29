@@ -43,7 +43,7 @@ Three pre-existing escape hatches bypassed it:
 |---|---|
 | Escrow | `wallet_transactions` row with `type='escrow' AND status='completed' AND bounty_id=<id>` (56 live rows) |
 | Wallet balance | `profiles.balance`, mutated only via `public.update_balance()` |
-| Authoritative amount | `bounties.amount`. The poster escrows **exactly** `amount`; the platform fee (`PLATFORM_FEE_PERCENT`, default 5%) is taken out of the **hunter's** side at release. There is no poster-side fee to add. |
+| Authoritative amount | `bounties.amount`. The poster escrows **exactly** `amount`; the platform fee (`PLATFORM_FEE_PERCENT`, 8%, a required secret with no default; see `supabase/functions/_shared/platform-fee.ts`) is taken out of the **hunter's** side at release. There is no poster-side fee to add. |
 | Owner | `bounties.poster_id`; `bounties.user_id` is a legacy mirror. Everything `COALESCE`s them, matching `fn_reserve_bounty_escrow`. |
 | Work entry | `bounties.status` `'open' -> 'in_progress'` |
 
