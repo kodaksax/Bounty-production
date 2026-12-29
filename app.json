@@ -167,7 +167,7 @@
         "expo-notifications",
         {
           "icon": "./assets/images/bounty-icon.png",
-          "color": "#008E2A",
+          "color": "#10b981",
           "sounds": ["./assets/sounds/notification.wav"]
         }
       ],
