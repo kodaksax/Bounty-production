@@ -441,6 +441,11 @@ describe('findKnownPlace (fallback when Photon gives nothing)', () => {
     expect(findKnownPlace('Arlington, TX')).toBeNull();
     expect(findKnownPlace('Nowhere at all')).toBeNull();
   });
+  it('reads the town from a street address, never the street name', () => {
+    expect(findKnownPlace('10300 Baltimore Ave, Beltsville, MD 20705')).toBeNull();
+    expect(findKnownPlace('1200 Washington Blvd, Laurel, MD 20707')?.label).toBe('Laurel, MD');
+    expect(findKnownPlace('12 Columbia Pike')).toBeNull();
+  });
   it('is never used as a post location', async () => {
     const deps = makeDeps({ geocode: async () => ({ latitude: 38.9, longitude: -77, label: 'Washington, DC', approximate: true }) });
     await runTool('create_checkout_link', { ...goodDraft, payer_email: 'pat@example.com' }, { transport: 'rest', client: null }, deps);
