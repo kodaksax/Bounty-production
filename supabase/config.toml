@@ -237,6 +237,11 @@ verify_jwt = false
 [functions.process-analytics-person]
 verify_jwt = false
 
+# lifecycle-email-events: invoked only by the database outbox cron and
+# authenticates the service-role bearer token inside the function.
+[functions.lifecycle-email-events]
+verify_jwt = false
+
 # moderation-sweep: invoked by a Supabase scheduled cron trigger (suggested
 # "*/10 * * * *", NOT scheduled by the change that adds this function) or a
 # manual service-role call. Requires the service role key as a bearer token,

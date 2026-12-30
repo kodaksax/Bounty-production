@@ -913,7 +913,7 @@ fastify.get('/', async (request: FastifyRequest, reply: FastifyReply) => {
     },
     features: {
       escrow: 'Automatic escrow on bounty posting with Stripe PaymentIntent',
-      release: 'Automatic fund release on completion with 5% platform fee',
+      release: 'Automatic fund release on completion with 8% platform fee (hunter side)',
       refund: 'Full refund on cancellation with Stripe refund processing',
       stripeConnect: 'Stripe Connect onboarding for hunters',
       walletTransactions: 'Real wallet transaction history from database',
