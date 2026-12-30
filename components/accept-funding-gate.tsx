@@ -204,6 +204,7 @@ function AcceptFundingGateContent({ gate, otherApplicantNames, quickConfirm, onL
     payWithCard,
     payWithApplePay,
     payWithPaymentSheet,
+    isApplePayAvailable,
     isGooglePayAvailable,
     walletName,
   } = useWalletDeposit({ flow: 'accept_funding' });
@@ -274,11 +275,27 @@ function AcceptFundingGateContent({ gate, otherApplicantNames, quickConfirm, onL
     resolveOutcome(await payWithCard(chargeAmount), chargeAmount);
   });
 
+  // After a try that didn't go through, the sheet points to a card: Apple Pay
+  // that isn't set up on this phone goes away (it can only fail again), and
+  // with no saved card the pay button says it takes a card. It opens the
+  // Payment Sheet, which has card entry. Before this, a poster whose Apple
+  // Pay wasn't set up was left with the same Apple Pay button and a pay
+  // button that never mentioned a card.
+  const [applePayRuledOut, setApplePayRuledOut] = useState(false);
+  const [steerToCard, setSteerToCard] = useState(false);
+  const noteUnpaid = (result: DepositResult) => {
+    if (result.outcome !== 'failed' && result.outcome !== 'cancelled') return;
+    if (result.failure?.error_code === 'apple_pay_unavailable') setApplePayRuledOut(true);
+    setSteerToCard(true);
+  };
+
   const handleApplePay = () => payFlight.run(async () => {
     if (busy) return;
     hapticFeedback.light();
     if (gate.onPaymentStarted('applePay') === false) return;
-    resolveOutcome(await payWithApplePay(chargeAmount), chargeAmount);
+    const result = await payWithApplePay(chargeAmount);
+    noteUnpaid(result);
+    resolveOutcome(result, chargeAmount);
   });
 
   /** Apple Pay / Google Pay / saved or new card, in Stripe's own sheet. */
@@ -291,7 +308,9 @@ function AcceptFundingGateContent({ gate, otherApplicantNames, quickConfirm, onL
       return;
     }
     if (gate.onPaymentStarted('paymentSheet') === false) return;
-    resolveOutcome(await payWithPaymentSheet(chargeAmount), chargeAmount);
+    const result = await payWithPaymentSheet(chargeAmount);
+    noteUnpaid(result);
+    resolveOutcome(result, chargeAmount);
   });
 
   const handlePrimaryPay = () => {
@@ -433,6 +452,12 @@ function AcceptFundingGateContent({ gate, otherApplicantNames, quickConfirm, onL
   } else if (isProcessing) {
     primaryLabel = 'Processing…';
     primaryA11y = 'Processing payment';
+  } else if (!hasPaymentMethod && sheetAvailable && (steerToCard || applePayRuledOut)) {
+    // No saved card and a try didn't go through: say the button takes a card.
+    primaryLabel = showPaymentPromise ? paymentPromiseStrings.fundByCardAndHire : hire.primaryByCard;
+    primaryA11y = showPaymentPromise
+      ? `${paymentPromiseStrings.fundByCardAndHire}, ${gate.hunterName}`
+      : hire.primaryByCard;
   } else {
     primaryLabel = showPaymentPromise ? paymentPromiseStrings.fundAndHire : hire.primary;
     primaryA11y = showPaymentPromise
@@ -440,7 +465,15 @@ function AcceptFundingGateContent({ gate, otherApplicantNames, quickConfirm, onL
       : hire.primary;
   }
   const primaryDisabled = busy || (needsPayment && stripeLoading);
-  const showApplePay = Platform.OS === 'ios' && needsPayment && !settling && !paymentPending;
+  // Only when this phone can pay with Apple Pay (folds in #1351): a hire that
+  // dead-ends on "not set up" loses the hire. The Payment Sheet still offers it.
+  const showApplePay =
+    Platform.OS === 'ios' &&
+    isApplePayAvailable &&
+    needsPayment &&
+    !settling &&
+    !paymentPending &&
+    !applePayRuledOut;
   // With a saved card the primary button charges it; this is the way to
   // anything else. Without one, the primary button already opens the sheet.
   const showOtherWays =
