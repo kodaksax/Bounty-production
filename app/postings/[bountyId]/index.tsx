@@ -104,6 +104,7 @@ import type { Bounty } from '../../../lib/services/database.types';
 import { trackJobWorkspaceViewed, trackWorkspacePrimaryTapped } from '../../../lib/services/focus-analytics';
 import { ratingsService } from '../../../lib/services/ratings';
 import { useAppThemeContext } from '../../../lib/themes/AppThemeContext';
+import { showToast } from '../../../lib/toast';
 import type { PosterPalette } from '../../../lib/themes/poster-palette';
 import { formatCategoryLabel } from '../../../lib/utils/data-utils';
 import { getUserFriendlyError } from '../../../lib/utils/error-messages';
@@ -131,6 +132,8 @@ import { useWallet } from '../../../lib/wallet-context';
 const MY_JOBS_ROUTE = bountyAppTabPath('messages', 'myPostings');
 /** The post-a-bounty flow, opened from a button here (entry_kind 'cta'). */
 const POST_BOUNTY_ROUTE = composerLinkPath('cta');
+/** How long a sheet takes to slide away (as in my-jobs-screen.tsx). */
+const SHEET_SLIDE_MS = 350;
 const noop = () => {};
 
 export default function BountyDashboard() {
@@ -214,6 +217,10 @@ export default function BountyDashboard() {
   // ?openEdit=true so the poster lands directly in the edit modal. Guarded to
   // fire once per mount — the modal is user-closeable and shouldn't reopen.
   const autoOpenEditHandledRef = React.useRef(false);
+  // That editor is why this page is open: closing it leaves again.
+  const returnAfterEditRef = React.useRef(false);
+  const leaveTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const editSavedRef = React.useRef(false);
   // The completion review and the rating step both live in PosterReviewModal
   // (the same one the chat uses).
   const [showReview, setShowReview] = useState(false);
@@ -406,8 +413,29 @@ export default function BountyDashboard() {
     if (openEdit !== 'true' || autoOpenEditHandledRef.current) return;
     if (isLoading || !bounty || role !== 'poster') return;
     autoOpenEditHandledRef.current = true;
+    returnAfterEditRef.current = (canEditTerms || canAddDetails) && router.canGoBack();
     openDetailsEditor();
-  }, [openEdit, isLoading, bounty, role, openDetailsEditor]);
+  }, [openEdit, isLoading, bounty, role, openDetailsEditor, canEditTerms, canAddDetails, router]);
+
+  // Edit tapped on the feed, the job sheet or My Jobs opens this page only for
+  // its editor, so closing that goes back there (#1354). It waits for the
+  // sheet to slide away: iOS can freeze when the page under a modal leaves.
+  const leaveAfterEdit = useCallback(
+    (savedMessage?: string) => {
+      if (!returnAfterEditRef.current) return false;
+      returnAfterEditRef.current = false;
+      leaveTimerRef.current = setTimeout(() => {
+        if (!router.canGoBack()) return;
+        router.back();
+        if (savedMessage) showToast({ message: savedMessage });
+      }, SHEET_SLIDE_MS);
+      return true;
+    },
+    [router]
+  );
+  React.useEffect(() => () => {
+    if (leaveTimerRef.current) clearTimeout(leaveTimerRef.current);
+  }, []);
 
   const reloadAll = useCallback(async () => {
     await refresh();
@@ -597,6 +625,7 @@ export default function BountyDashboard() {
       if (updates.requirements_payload !== undefined) {
         if (!bounty) throw new Error('No posting selected');
         await saveStructuredBountyEdit(bounty.id, updates);
+        editSavedRef.current = true;
         setShowEditModal(false);
         await refresh();
         return;
@@ -626,11 +655,19 @@ export default function BountyDashboard() {
       // A refusal throws a BountyUpdateError whose message says why in plain
       // words; letting it reach the edit modal shows it inline (SBA-10).
       await bountyService.update(bounty.id, updates);
+      editSavedRef.current = true;
       setShowEditModal(false);
       await refresh();
     },
     [bounty, refresh]
   );
+
+  // The form calls this after a save too.
+  const closeEditor = useCallback(() => {
+    setShowEditModal(false);
+    leaveAfterEdit(editSavedRef.current ? 'Your changes are saved.' : undefined);
+    editSavedRef.current = false;
+  }, [leaveAfterEdit]);
 
   // A refusal throws; the sheet shows its message and stays open.
   const handleAddDetails = useCallback(
@@ -638,11 +675,12 @@ export default function BountyDashboard() {
       if (!bounty) return;
       await addBountyDetails(bounty.id, text);
       setShowAddDetails(false);
+      if (leaveAfterEdit('Added to your job details.')) return;
       setDetailsOpen(true);
       setToast('Added to your job details.');
       await refresh();
     },
-    [bounty, refresh]
+    [bounty, refresh, leaveAfterEdit]
   );
 
   // ── J.4: take this job down (nobody chosen) ──────────────────────────────
@@ -1382,14 +1420,17 @@ export default function BountyDashboard() {
       />
 
       {showEditModal && (
-        <EditPostingModal visible={showEditModal} bounty={bounty} onClose={() => setShowEditModal(false)} onSave={handleSaveEdit} />
+        <EditPostingModal visible={showEditModal} bounty={bounty} onClose={closeEditor} onSave={handleSaveEdit} />
       )}
       {canAddDetails ? (
         <AddDetailsSheet
           visible={showAddDetails}
           currentDescription={bounty.description}
           hired={!!helperId}
-          onClose={() => setShowAddDetails(false)}
+          onClose={() => {
+            setShowAddDetails(false);
+            leaveAfterEdit();
+          }}
           onSave={handleAddDetails}
         />
       ) : null}

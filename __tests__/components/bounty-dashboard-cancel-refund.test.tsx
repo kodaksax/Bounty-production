@@ -31,12 +31,16 @@ const mockCancel = jest.fn();
 const mockMarkRemoved = jest.fn();
 const mockRefundEscrow = jest.fn();
 const mockBack = jest.fn();
+let mockCanGoBack = true;
+const mockToast = jest.fn();
+let mockEditor: { onClose: () => void; onSave: (u: object) => Promise<void> };
 const mockReplace = jest.fn();
 
 jest.mock('expo-image', () => ({ Image: () => null }));
+jest.mock('../../lib/toast', () => ({ showToast: (...a: unknown[]) => mockToast(...a) }));
 jest.mock('expo-router', () => ({
   useLocalSearchParams: () => mockParams,
-  useRouter: () => ({ push: jest.fn(), replace: mockReplace, back: mockBack, canGoBack: () => true }),
+  useRouter: () => ({ push: jest.fn(), replace: mockReplace, back: mockBack, canGoBack: () => mockCanGoBack }),
   // The first focus only; returning to the page is covered in
   // bounty-dashboard-senior-fixes.test.tsx.
   useFocusEffect: (cb: () => void) => {
@@ -103,7 +107,10 @@ jest.mock('../../components/poster-review-modal', () => ({ PosterReviewModal: ()
 jest.mock('../../components/edit-posting-modal', () => {
   const { Text } = require('react-native');
   return {
-    EditPostingModal: ({ visible }: { visible: boolean }) => (visible ? <Text>edit-modal-open</Text> : null),
+    EditPostingModal: (p: { visible: boolean } & typeof mockEditor) => {
+      mockEditor = p;
+      return p.visible ? <Text>edit-modal-open</Text> : null;
+    },
   };
 });
 
@@ -321,6 +328,75 @@ describe('BountyDashboard — Cancel and refund', () => {
     expect(screen.queryByText('edit-modal-open')).toBeNull();
     expect(screen.queryByTestId('add-details-sheet')).toBeNull();
     expect(lastAlert().title).toBe("Can't edit this bounty");
+  });
+
+  describe('#1354: closing an editor opened from somewhere else goes back there', () => {
+    beforeEach(() => {
+      jest.useFakeTimers();
+      mockCanGoBack = true;
+      mockParams = { bountyId: 'b1', openEdit: 'true' };
+    });
+    afterEach(() => {
+      jest.useRealTimers();
+      mockCanGoBack = true;
+    });
+    const slideAway = () => act(() => void jest.advanceTimersByTime(400));
+
+    it('after cancelling, once the sheet is gone', () => {
+      render(<BountyDashboard />);
+      act(() => mockEditor.onClose());
+      expect(mockBack).not.toHaveBeenCalled();
+      slideAway();
+      expect(mockBack).toHaveBeenCalledTimes(1);
+      expect(mockToast).not.toHaveBeenCalled();
+    });
+
+    it('after saving, and says so', async () => {
+      const { bountyRequestService } = require('../../lib/services/bounty-request-service');
+      const { bountyService } = require('../../lib/services/bounty-service');
+      jest.spyOn(bountyRequestService, 'getAll').mockResolvedValue([]);
+      jest.spyOn(bountyService, 'update').mockResolvedValue({ id: 'b1' });
+      render(<BountyDashboard />);
+      // The form saves, then closes itself.
+      await act(async () => {
+        await mockEditor.onSave({ title: 'New title' });
+        mockEditor.onClose();
+      });
+      slideAway();
+      expect(mockBack).toHaveBeenCalledTimes(1);
+      expect(mockToast).toHaveBeenCalledWith({ message: 'Your changes are saved.' });
+    });
+
+    it('from "Add details" too', () => {
+      mockBounty = { ...mockBounty, status: 'in_progress', accepted_by: 'hunter-1' };
+      render(<BountyDashboard />);
+      fireEvent.press(screen.getByText('Cancel'));
+      slideAway();
+      expect(mockBack).toHaveBeenCalledTimes(1);
+    });
+
+    it('stays when there is nowhere to go back to, or the editor was opened here', () => {
+      mockCanGoBack = false;
+      const first = render(<BountyDashboard />);
+      act(() => mockEditor.onClose());
+      slideAway();
+      first.unmount();
+
+      mockCanGoBack = true;
+      mockParams = { bountyId: 'b1' };
+      render(<BountyDashboard />);
+      act(() => mockEditor.onClose());
+      slideAway();
+      expect(mockBack).not.toHaveBeenCalled();
+    });
+
+    it('does nothing more if the poster already left', () => {
+      const page = render(<BountyDashboard />);
+      act(() => mockEditor.onClose());
+      page.unmount();
+      slideAway();
+      expect(mockBack).not.toHaveBeenCalled();
+    });
   });
 
   it('a hired bounty says what is locked, cannot be edited or cancelled, but offers "Add details"', () => {
