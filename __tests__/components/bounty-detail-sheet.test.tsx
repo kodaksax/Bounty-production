@@ -165,6 +165,22 @@ describe('the job', () => {
     expect(mockPush).toHaveBeenCalledWith('/postings/job-1');
     expect(track).not.toHaveBeenCalledWith('application_started', expect.anything());
   });
+
+  it('the poster can edit their own job from the sheet; the job page opens its editor', async () => {
+    const onClose = jest.fn();
+    const r = await show({ user_id: 'helper-1' }, onClose);
+    await act(async () => {
+      fireEvent.press(r.getByTestId('detail-edit-own'));
+    });
+    expect(onClose).toHaveBeenCalled();
+    expect(mockPush).toHaveBeenCalledWith('/postings/job-1?openEdit=true');
+    expect(track).toHaveBeenCalledWith('bounty_edit_entry_tapped', { bounty_id: 'job-1', source: 'detail_sheet' });
+  });
+
+  it('a helper looking at someone else\'s job sees no Edit', async () => {
+    const r = await show();
+    expect(r.queryByTestId('detail-edit-own')).toBeNull();
+  });
 });
 
 describe('the offer step', () => {

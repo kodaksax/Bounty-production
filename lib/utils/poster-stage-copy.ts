@@ -803,6 +803,8 @@ export function describeHire(input: HireCopyInput) {
     ],
     note: 'No fees for you.',
     primary: needsPayment ? `Pay ${charge} and choose ${first}` : `Choose ${first}`,
+    /** The pay button once the sheet steers the poster to a card: it opens card entry. */
+    primaryByCard: needsPayment ? `Pay ${charge} by card and choose ${first}` : `Choose ${first}`,
     cancel: 'Not yet',
     /** E.3, while a payment is still confirming. */
     pending: pendingPaymentCopy(first),

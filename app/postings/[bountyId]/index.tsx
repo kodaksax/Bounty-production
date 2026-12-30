@@ -29,6 +29,7 @@ import { Alert, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AcceptFundingGate } from '../../../components/accept-funding-gate';
 import { EditPostingModal } from '../../../components/edit-posting-modal';
+import { trackBountyEditEntry } from '../../../components/own-bounty-edit-button';
 import { NotFoundScreen } from '../../../components/not-found-screen';
 import { addBountyDetails, canAddBountyDetails } from '../../../lib/services/bounty-add-details';
 import {
@@ -394,6 +395,11 @@ export default function BountyDashboard() {
     else explainEditLocked();
   }, [canEditTerms, canAddDetails, explainEditLocked]);
 
+  const openDetailsEditorFromTop = useCallback(() => {
+    if (bounty) trackBountyEditEntry(bounty.id, 'job_page_top_bar');
+    openDetailsEditor();
+  }, [bounty, openDetailsEditor]);
+
   // Waits for the bounty so a notification for a bounty that has since been
   // applied to or hired can't open the editor over agreed terms.
   React.useEffect(() => {
@@ -697,9 +703,9 @@ export default function BountyDashboard() {
     setBusyAction(null);
     // The confirmation below is modal, so the guard can drop once it shows.
     takeDownCheckRef.current = false;
-    const copy = describeTakeDown(bounty, plan, charge);
+    const copy = describeTakeDown(bounty, plan, charge, applicants.length);
     askConfirm({ ...copy, onConfirm: () => void runCancel(bounty, plan) });
-  }, [bounty, runCancel, askConfirm]);
+  }, [bounty, runCancel, askConfirm, applicants.length]);
 
   // ── Redirect rather than dead-end a non-poster ────────────────────────────
   React.useEffect(() => {
@@ -1182,7 +1188,16 @@ export default function BountyDashboard() {
       refreshing={isRefreshing}
       onRefresh={onRefresh}
       testID="poster-workspace"
-      topBar={<WorkspaceTopBar onBack={goBack} onHelp={() => setHelpOpen(true)} />}
+      topBar={
+        <WorkspaceTopBar
+          onBack={goBack}
+          onHelp={() => setHelpOpen(true)}
+          // Editing used to sit under "Other options" at the bottom; it's at
+          // the top now, with the same rules (openDetailsEditor).
+          onEdit={canEditTerms || canAddDetails ? openDetailsEditorFromTop : undefined}
+          editLabel={canEditTerms ? 'Edit' : 'Add details'}
+        />
+      }
       footer={
         <StageFooter
           primary={view.primary}

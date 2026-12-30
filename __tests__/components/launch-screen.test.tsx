@@ -15,6 +15,10 @@ const mockHideNativeSplash = jest.fn();
 jest.mock('../../lib/launch/native-splash', () => ({
   hideNativeSplash: () => mockHideNativeSplash(),
 }));
+let mockUpdating = false;
+jest.mock('../../lib/launch/first-launch-update', () => ({
+  useFirstLaunchUpdatePending: () => mockUpdating,
+}));
 jest.mock('expo-status-bar', () => ({ StatusBar: () => null }));
 
 let mockScheme: 'light' | 'dark' | null = 'light';
@@ -56,6 +60,7 @@ jest.mock('react-native', () => {
     },
     Image: host('Image'),
     View: host('View'),
+    Text: host('Text'),
     Animated: {
       Value: MockValue,
       View: host('Animated.View'),
@@ -78,6 +83,7 @@ import {
   NATIVE_SPLASH_FALLBACK_MS,
 } from '../../components/launch/launch-screen';
 import { LAUNCH_MARK_SIZE, LAUNCH_PALETTE } from '../../lib/launch/launch-palette';
+import { launchUpdateText } from '../../components/launch/launch-update-status';
 import {
   hasLaunchScreenFinished,
   markLaunchReady,
@@ -98,6 +104,7 @@ beforeEach(() => {
   mockAnimations.length = 0;
   mockScheme = 'light';
   mockReduceMotion = false;
+  mockUpdating = false;
 });
 
 afterEach(() => {
@@ -125,6 +132,22 @@ async function flush(ms = 0) {
     left -= step;
   } while (left > 0);
 }
+
+describe('launchUpdateText', () => {
+  it.each([
+    [{ isUpdatePending: false, isDownloading: false }, 'Checking for updates…'],
+    [{ isUpdatePending: false, isDownloading: true }, 'Downloading the latest version…'],
+    [
+      { isUpdatePending: false, isDownloading: true, downloadProgress: 0.456 },
+      'Downloading the latest version… 45%',
+    ],
+    [{ isUpdatePending: true, isDownloading: false }, 'Almost ready…'],
+    // The second, queued fetch must not send the line back to downloading.
+    [{ isUpdatePending: true, isDownloading: true, downloadProgress: 0.1 }, 'Almost ready…'],
+  ])('%j reads "%s"', (state, text) => {
+    expect(launchUpdateText(state)).toBe(text);
+  });
+});
 
 describe('LaunchScreen', () => {
   it('is an exact copy of the native splash: scheme colour, shared mark size', async () => {
@@ -216,6 +239,24 @@ describe('LaunchScreen', () => {
     await flush(LAUNCH_MAX_HOLD_MS - 100);
     expect(screen.queryByTestId('launch-screen')).toBeTruthy();
     await flush(100 + FRAME_MS * 3);
+    expect(screen.queryByTestId('launch-screen')).toBeNull();
+  });
+
+  it('a new install fetching its update: says so, and the cap starts only afterwards', async () => {
+    mockUpdating = true;
+    const screen = render(<LaunchScreen fontsReady />);
+    await act(async () => {
+      screen.getByTestId('launch-screen-mark').props.onLoad();
+    });
+    expect(screen.queryByTestId('launch-screen-updating')).toBeNull();
+    await flush(LAUNCH_MAX_HOLD_MS + 1000);
+    expect(screen.queryByTestId('launch-screen')).toBeTruthy();
+    expect(screen.queryByTestId('launch-screen-updating')).toBeTruthy();
+
+    mockUpdating = false;
+    screen.rerender(<LaunchScreen fontsReady />);
+    expect(screen.queryByTestId('launch-screen-updating')).toBeNull();
+    await flush(LAUNCH_MAX_HOLD_MS + FRAME_MS * 4);
     expect(screen.queryByTestId('launch-screen')).toBeNull();
   });
 

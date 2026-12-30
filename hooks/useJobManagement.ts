@@ -22,7 +22,7 @@ import type { Bounty } from 'lib/services/database.types'
 import { markBountyRemovedLocally } from 'lib/utils/bounty-visibility'
 import { useConfirmDialog, withdrawOfferCopy } from '../components/poster/confirm-dialog'
 import type { ManageAction } from '../lib/my-jobs/manage-actions'
-import { describeTakeDown, readOpenJobMoney } from '../lib/my-jobs/take-down'
+import { describeTakeDown, jobNameForDialog, readOpenJobMoney } from '../lib/my-jobs/take-down'
 import type { MyJob, MyOffer } from '../lib/my-jobs/types'
 import { saveStructuredBountyEdit } from '../lib/services/bounty-requirements-service'
 import { BountyRefundFailedError, cancelAndRefundBounty } from '../lib/services/bounty-cancel-refund'
@@ -121,7 +121,7 @@ export function useJobManagement(deps: Deps) {
 
   // ── Posted-job actions ──────────────────────────────────────────────────
   const takeDown = React.useCallback(
-    async (bounty: Bounty) => {
+    async (bounty: Bounty, offerCount = 0) => {
       const key = String(bounty.id)
       if (takingDownRef.current.has(key)) return
       takingDownRef.current.add(key)
@@ -140,7 +140,7 @@ export function useJobManagement(deps: Deps) {
         takingDownRef.current.delete(key)
       }
       ask({
-        ...describeTakeDown(bounty, money.plan, money.charge),
+        ...describeTakeDown(bounty, money.plan, money.charge, offerCount),
         onConfirm: async () => {
           if (takingDownRef.current.has(key)) return
           takingDownRef.current.add(key)
@@ -177,9 +177,10 @@ export function useJobManagement(deps: Deps) {
 
   const discardCancelled = React.useCallback(
     (bounty: Bounty) => {
+      const name = jobNameForDialog(bounty.title)
       Alert.alert(
-        'Remove this cancelled job?',
-        "It leaves My Jobs. You'll still find it in your history.",
+        name ? `Remove ${name}?` : 'Remove this cancelled job?',
+        "This cancelled job leaves My Jobs. You'll still find it in your history.",
         [
           { text: 'Keep it', style: 'cancel' },
           {
@@ -206,7 +207,8 @@ export function useJobManagement(deps: Deps) {
 
   const archive = React.useCallback(
     (bounty: Bounty) => {
-      Alert.alert('Archive this job?', "It leaves My Jobs. You'll still find it in your history.", [
+      const name = jobNameForDialog(bounty.title)
+      Alert.alert(name ? `Archive ${name}?` : 'Archive this job?', "It leaves My Jobs. You'll still find it in your history.", [
         { text: 'Cancel', style: 'cancel' },
         {
           text: 'Archive',
@@ -249,7 +251,7 @@ export function useJobManagement(deps: Deps) {
           setEditingBounty(job.bounty)
           return
         case 'take_down':
-          void takeDown(job.bounty)
+          void takeDown(job.bounty, job.pendingOfferCount)
           return
         case 'discard_cancelled':
           discardCancelled(job.bounty)

@@ -5,9 +5,12 @@
 module.exports = {
   channel: null,
   isEnabled: false,
+  isEmbeddedLaunch: false,
+  isEmergencyLaunch: false,
   runtimeVersion: null,
   updateId: null,
   checkForUpdateAsync: async () => ({ isAvailable: false }),
   fetchUpdateAsync: async () => ({ isNew: false }),
   reloadAsync: async () => {},
+  useUpdates: () => ({ isUpdatePending: false, isDownloading: false }),
 };
