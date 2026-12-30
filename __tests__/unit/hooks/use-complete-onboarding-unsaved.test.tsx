@@ -10,6 +10,7 @@ import { act, renderHook } from '@testing-library/react-native';
 const mockReplace = jest.fn();
 const mockUpdateProfile = jest.fn();
 const mockRefreshProfile = jest.fn();
+const mockTakeLastUpdateError = jest.fn();
 const mockClearData = jest.fn();
 const mockTrackEvent = jest.fn();
 const mockReportError = jest.fn();
@@ -38,6 +39,7 @@ jest.mock('../../../lib/services/auth-profile-service', () => ({
   authProfileService: {
     updateProfile: (...a: unknown[]) => mockUpdateProfile(...a),
     refreshProfile: (...a: unknown[]) => mockRefreshProfile(...a),
+    takeLastUpdateError: () => mockTakeLastUpdateError(),
   },
 }));
 jest.mock('../../../lib/services/notification-service', () => ({
@@ -64,6 +66,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockClearData.mockResolvedValue(undefined);
   mockRefreshProfile.mockResolvedValue(null);
+  mockTakeLastUpdateError.mockReturnValue(null);
 });
 
 function setItemCalls(key: string) {
@@ -131,4 +134,18 @@ it('counts a write that landed but timed out as saved once a re-read shows it', 
 
   expect(setItemCalls(PENDING_KEY)).toHaveLength(0);
   expect(mockReportError).not.toHaveBeenCalled();
+  // The cached copy predates the write, so it can't answer this (#1365).
+  expect(mockRefreshProfile.mock.calls[0][0]).toEqual({ skipCache: true });
+});
+
+it('reports the real reason the write failed, not unknown_error (#1365)', async () => {
+  mockUpdateProfile.mockResolvedValue(null);
+  mockTakeLastUpdateError.mockReturnValue({ code: '42501', message: 'permission denied' });
+
+  const { result } = renderHook(() => useCompleteOnboarding('/tabs/bounty-app'));
+  await act(async () => {
+    await result.current.complete();
+  });
+
+  expect(mockReportError.mock.calls[0][0].code).toBe('42501');
 });
