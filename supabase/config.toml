@@ -191,6 +191,11 @@ verify_jwt = false
 [functions.poster-web]
 verify_jwt = false
 
+# agent-api: MCP server and REST API for AI agents. MCP clients send no
+# Supabase JWT. Phase 1 tools need no account; nothing here moves money.
+[functions.agent-api]
+verify_jwt = false
+
 # email-inbound: Resend `email.received` and `email.bounced` webhook. Resend cannot present a
 # Supabase JWT; the Svix signature (RESEND_INBOUND_WEBHOOK_SECRET) is the
 # authentication and is verified inside the function, fail-closed.
