@@ -51,6 +51,26 @@ describe('WorkspaceTopBar', () => {
   });
 });
 
+describe('WorkspaceTopBar Edit', () => {
+  it('shows Edit beside Help when the job can be changed', () => {
+    const onEdit = jest.fn();
+    render(<WorkspaceTopBar onBack={jest.fn()} onHelp={jest.fn()} onEdit={onEdit} />);
+    fireEvent.press(screen.getByLabelText('Edit this job'));
+    expect(onEdit).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('Edit')).toBeTruthy();
+  });
+
+  it('reads "Add details" once the terms are locked', () => {
+    render(<WorkspaceTopBar onBack={jest.fn()} onEdit={jest.fn()} editLabel="Add details" />);
+    expect(screen.getByLabelText('Add details to this job')).toBeTruthy();
+  });
+
+  it('leaves Edit out when there is no handler', () => {
+    render(<WorkspaceTopBar onBack={jest.fn()} onHelp={jest.fn()} />);
+    expect(screen.queryByTestId('workspace-edit')).toBeNull();
+  });
+});
+
 describe('WorkspaceHeader top row', () => {
   it('draws back + Help by default', () => {
     render(<WorkspaceHeader {...header} onBack={jest.fn()} onHelp={jest.fn()} />);
