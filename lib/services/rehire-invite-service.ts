@@ -3,8 +3,8 @@
  * poster hired before know about the new job. The job stays public.
  *
  * invite_past_helper (20261223210000) decides who may be told: the caller's
- * own open job, a helper who finished a job for them, neither side blocked,
- * once per job and helper. A refusal is never the poster's problem, since the
+ * own open job not held for review (20261229120000), a helper who finished a
+ * job for them, neither side blocked, once per job and helper. A refusal is never the poster's problem, since the
  * job is already live, so this never throws.
  */
 import { supabase } from '../supabase';
@@ -19,6 +19,7 @@ const REFUSALS = [
   'not_signed_in',
   'not_your_job',
   'job_not_open',
+  'job_held_for_review',
   'not_a_past_helper',
   'helper_unavailable',
 ] as const;

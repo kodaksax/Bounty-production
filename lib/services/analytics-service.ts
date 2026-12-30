@@ -173,8 +173,8 @@ export type AnalyticsEvent =
   | 'role_selected'
   // "How did you hear about Bounty?" (hooks/useAcquisitionQuestion.ts). All
   // carry `surface`: 'onboarding' (app/onboarding/heard-about.tsx) or
-  // 'first_post' (the post-publish confirmation, a second chance for someone
-  // who gave no answer in onboarding). `answered` also carries `source`, the
+  // 'first_post' (the post-publish confirmation, for any account with no saved
+  // answer, including one that never saw onboarding's). `answered` also carries `source`, the
   // self-reported value, and fires on the tap: the saved row is in
   // public.acquisition_self_reports. Never a stand-in for install_source.
   | 'acquisition_question_shown'
@@ -671,6 +671,11 @@ export type AnalyticsEvent =
   // event. `outcome` says what the feed did with it (rendered / pill / out of
   // radius / filtered / read_back). See components/bounty-feed.tsx.
   | 'feed_realtime_insert_received'
+  // A poster tapped Edit on their own bounty outside My Jobs (feed card,
+  // compact row, grid/featured card, detail sheet, job page top bar).
+  // `source` says which; the job page then opens the editor, the add-only
+  // sheet or the locked explanation. See components/own-bounty-edit-button.tsx.
+  | 'bounty_edit_entry_tapped'
   | 'bounty_search'
   // Search's "Need this done? Post it as a bounty" card, offered when a
   // query of 3+ words reads like a job request (lib/utils/search-post-fallback.ts).

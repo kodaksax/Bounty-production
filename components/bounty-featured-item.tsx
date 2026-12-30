@@ -16,6 +16,7 @@ import { press } from '../lib/motion'
 import { formatBountyWhere } from '../lib/utils/bounty-distance'
 import { getScheduleChip } from '../lib/utils/schedule-utils'
 import { BountyDetailModal } from "./bountydetailmodal"
+import { OwnBountyEditButton } from "./own-bounty-edit-button"
 import { useModalOrigin } from "./ui/app-modal"
 import { CountdownBadge, URGENT_CHIP_FILL } from "./ui/countdown-badge"
 import { LiveText } from './ui/live-motion'
@@ -172,6 +173,16 @@ function BountyFeaturedItemComponent({
             </View>
           )}
 
+          {/* The poster's own bounty: Edit on the cover's bottom-right (opens the job page's editor). */}
+          <OwnBountyEditButton
+            bountyId={id}
+            posterId={user_id}
+            source="feed_featured"
+            title={title}
+            variant="onImage"
+            style={s.editOnCover}
+          />
+
           {/* Category chip overlaid on image bottom-left */}
           <View style={[s.coverChip, { backgroundColor: categoryColor }]}>
             <Text style={s.coverChipText}>{categoryLabel}</Text>
@@ -304,6 +315,11 @@ function makeStyles(t: AppTheme) {
       height: COVER_HEIGHT,
       alignItems: 'center',
       justifyContent: 'center',
+    },
+    editOnCover: {
+      position: 'absolute',
+      top: COVER_HEIGHT - 30,
+      right: 12,
     },
     coverChip: {
       position: 'absolute',

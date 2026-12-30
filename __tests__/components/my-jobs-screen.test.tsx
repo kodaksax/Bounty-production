@@ -409,7 +409,9 @@ describe('My Jobs — managing a job', () => {
     await openLeavesMenu();
     fireEvent.press(screen.getByTestId('manage-action-take_down'));
     const yes = await screen.findByTestId('confirm-dialog-yes');
-    expect(screen.getByText('Take this job down?')).toBeTruthy();
+    // The question names the job, so the poster can tell which one goes.
+    expect(screen.getByText('Take down \u201cRake leaves\u201d?')).toBeTruthy();
+    expect(screen.getByText(/\u201cRake leaves\u201d will be removed from Bounty\./)).toBeTruthy();
     expect(screen.getByLabelText("Your money. You haven't been charged, so there's nothing to refund.")).toBeTruthy();
     expect(mockCancel).not.toHaveBeenCalled();
 

@@ -472,9 +472,9 @@ Poster approves bounty completion
                     ├── Capture PaymentIntent via stripe.paymentIntents.capture()
                     └── stripe.transfers.create({ destination: hunter.stripe_connect_account_id })
     │
-    4. Platform fee: 10% (PLATFORM_FEE_PERCENTAGE = 0.10)
+    4. Platform fee: 8% (PLATFORM_FEE_PERCENT = 8, supabase/functions/_shared/platform-fee.ts)
             ├── Gross amount = escrow amount
-            ├── Platform fee = gross × 10%
+            ├── Platform fee = gross × 8%, in whole cents, rounded half up
             └── Hunter receives = gross - platform fee
     │
     5. Log transactions locally:
@@ -486,11 +486,13 @@ Poster approves bounty completion
 
 **Fee structure:**
 
+> Fee rate corrected 2026-12-29: the platform fee is **8%**, taken from the hunter's side, from `PLATFORM_FEE_PERCENT` in `supabase/functions/_shared/platform-fee.ts` (integer cents, fee rounded half up, hunter gets the rest). `CANCELLATION_FEE_EARLY` (5%) and `CANCELLATION_FEE_AFTER_WORK` (15%) are defined in `lib/wallet-context.tsx` but no code path applies them.
+
 | Event | Rate | Applied At |
 |-------|------|-----------|
-| Platform fee | 10% | Bounty completion (release) |
-| Early cancellation | 5% | Cancellation before work starts |
-| Late cancellation | 15% | Cancellation after work started |
+| Platform fee | 8% (hunter side) | Bounty completion (release) |
+| Early cancellation | 5% (constant only, not applied) | Cancellation before work starts |
+| Late cancellation | 15% (constant only, not applied) | Cancellation after work started |
 
 ### 5.2 Application-Level Dispute Flow
 
@@ -881,6 +883,6 @@ The following enhancements are prioritized by impact on security, correctness, a
 
 | Constant | Value | Applied When |
 |----------|-------|-------------|
-| `PLATFORM_FEE_PERCENTAGE` | 10% | Bounty completion (escrow release) |
-| `CANCELLATION_FEE_EARLY` | 5% | Poster cancels before any work begins |
-| `CANCELLATION_FEE_AFTER_WORK` | 15% | Poster cancels after hunter has started work |
+| `PLATFORM_FEE_PERCENTAGE` | 8% (re-export of `PLATFORM_FEE_RATE`, from `PLATFORM_FEE_PERCENT` in `supabase/functions/_shared/platform-fee.ts`) | Bounty completion (escrow release), hunter side |
+| `CANCELLATION_FEE_EARLY` | 5% | Defined only; no code path applies it |
+| `CANCELLATION_FEE_AFTER_WORK` | 15% | Defined only; no code path applies it |
