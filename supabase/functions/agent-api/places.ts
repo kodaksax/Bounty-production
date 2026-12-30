@@ -54,9 +54,17 @@ const STATE_WORDS: Record<string, string> = { md: 'MD', maryland: 'MD', va: 'VA'
 
 /** "Silver Spring, MD 20910" -> Silver Spring. Null when no listed place matches. */
 export function findKnownPlace(text: string): GeocodeHit | null {
-  const raw = String(text ?? '').toLowerCase().replace(/\d{5}(-\d{4})?/g, ' ').replace(/[^a-z.\s,]/g, ' ')
-  const parts = raw.split(',').map((p) => p.replace(/\s+/g, ' ').trim()).filter(Boolean)
-  const words = raw.replace(/,/g, ' ').replace(/\s+/g, ' ').trim()
+  const original = String(text ?? '')
+  // A street address names its street first ("10300 Baltimore Ave, Beltsville"):
+  // only the parts after the street can name the town.
+  const isStreet = /^\s*\d+[a-z]?\s+\S/i.test(original)
+  const raw = original.toLowerCase().replace(/\d{5}(-\d{4})?/g, ' ').replace(/[^a-z.\s,]/g, ' ')
+  let parts = raw.split(',').map((p) => p.replace(/\s+/g, ' ').trim()).filter(Boolean)
+  if (isStreet) {
+    if (parts.length < 2) return null
+    parts = parts.slice(1)
+  }
+  const words = parts.join(' ').replace(/\s+/g, ' ').trim()
   const stateHint = Object.entries(STATE_WORDS).find(([w]) => new RegExp(`(^|[\\s,])${w.replace('.', '\\.')}$`).test(words))?.[1] ?? null
   // Another state named at the end ("Arlington, TX") is not one of ours.
   const lastPart = parts[parts.length - 1] ?? ''
