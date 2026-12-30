@@ -17,13 +17,16 @@
  *    fast launch goes straight from 2 to 4 without the ring.
  *
  * Never longer than LAUNCH_MAX_HOLD_MS: a missing signal makes it leave late,
- * never strands it. Reduce Motion drops the ring and the zoom; the exit is a
+ * never strands it. The one exception is a new install fetching the latest
+ * update (lib/launch/first-launch-update.ts, which has its own limit): the cap
+ * starts after that, and a line of text says what the wait is for. Reduce Motion drops the ring and the zoom; the exit is a
  * plain cross-fade. Native only, and once per JS runtime: a warm start (or an
  * Android activity recreated in a live runtime) never shows it again.
  */
 import { StatusBar } from 'expo-status-bar';
 import React, { useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Animated, Image, StyleSheet } from 'react-native';
+import { useFirstLaunchUpdatePending } from '../../lib/launch/first-launch-update';
 import {
   currentLaunchScheme,
   LAUNCH_MARK_IMAGES,
@@ -40,6 +43,7 @@ import {
 } from '../../lib/launch/launch-state';
 import { hideNativeSplash } from '../../lib/launch/native-splash';
 import { duration, easeOut } from '../../lib/motion';
+import { LaunchUpdateStatus } from './launch-update-status';
 
 /** Hard cap on how long the launch screen may cover the app. */
 export const LAUNCH_MAX_HOLD_MS = 6000;
@@ -99,6 +103,7 @@ function LaunchScreenOverlay({ fontsReady }: LaunchScreenProps) {
   const colors = LAUNCH_PALETTE[scheme];
 
   const readyReason = useLaunchReadyReason();
+  const updating = useFirstLaunchUpdatePending();
   const [nativeHidden, setNativeHidden] = useState(false);
   const [timedOut, setTimedOut] = useState(false);
   const [preparing, setPreparing] = useState(false);
@@ -146,15 +151,19 @@ function LaunchScreenOverlay({ fontsReady }: LaunchScreenProps) {
 
   useEffect(() => {
     const fallback = setTimeout(handOff, NATIVE_SPLASH_FALLBACK_MS);
-    const cap = setTimeout(() => setTimedOut(true), LAUNCH_MAX_HOLD_MS);
     const preparingTimer = setTimeout(() => setPreparing(true), LAUNCH_PREPARING_DELAY_MS);
     return () => {
       clearTimeout(fallback);
-      clearTimeout(cap);
       clearTimeout(preparingTimer);
       cancelHandoffFramesRef.current?.();
     };
   }, [handOff]);
+
+  useEffect(() => {
+    if (updating) return undefined;
+    const cap = setTimeout(() => setTimedOut(true), LAUNCH_MAX_HOLD_MS);
+    return () => clearTimeout(cap);
+  }, [updating]);
 
   // Step 3: the waiting ring, only on a slow launch and never under Reduce Motion.
   const showRing = preparing && !exiting && !reduceMotion;
@@ -239,7 +248,7 @@ function LaunchScreenOverlay({ fontsReady }: LaunchScreenProps) {
       pointerEvents={exiting ? 'none' : 'auto'}
       style={[styles.cover, { backgroundColor: colors.background, opacity }]}
       accessible={!exiting}
-      accessibilityLabel="Opening Bounty"
+      accessibilityLabel={updating ? 'Getting the latest version of Bounty' : 'Opening Bounty'}
       accessibilityViewIsModal={!exiting}
       accessibilityElementsHidden={exiting}
       importantForAccessibility={exiting ? 'no-hide-descendants' : 'yes'}
@@ -269,6 +278,9 @@ function LaunchScreenOverlay({ fontsReady }: LaunchScreenProps) {
           onError={handOff}
         />
       </Animated.View>
+      {updating && preparing && fontsReady ? (
+        <LaunchUpdateStatus color={colors.mark} />
+      ) : null}
     </Animated.View>
   );
 }

@@ -32,6 +32,13 @@ describe('invitePastHelper (#1317)', () => {
     expect(mockWarn).not.toHaveBeenCalled();
   });
 
+  it('records a job held for review as its own reason (20261229120000)', async () => {
+    mockRpc.mockResolvedValue({ data: null, error: { message: 'job_held_for_review', code: '22023' } });
+    await expect(invitePastHelper('job-1', 'helper-1')).resolves.toBe('not_sent');
+    expect(mockTrack).toHaveBeenCalledWith('rehire_invite_skipped', { bounty_id: 'job-1', reason: 'job_held_for_review' });
+    expect(mockWarn).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['a rejected call', () => mockRpc.mockRejectedValue(new Error('Network request failed'))],
     ['an unknown database error', () => mockRpc.mockResolvedValue({ data: null, error: { message: 'boom' } })],

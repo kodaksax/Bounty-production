@@ -16,6 +16,7 @@ import { LiveText } from './ui/live-motion'
 import { Avatar, AvatarFallback, AvatarImage } from './ui/avatar'
 import { formatBountyWhere } from '../lib/utils/bounty-distance'
 import { withAlpha } from '../lib/utils';
+import { OwnBountyEditButton } from './own-bounty-edit-button';
 
 export interface BountyCompactItemProps {
   id: string | number
@@ -163,6 +164,15 @@ function BountyCompactItemComponent({
               </Text>
             </View>
           )}
+          {/* The poster's own bounty: fix it from the feed (opens the job page's editor). */}
+          <OwnBountyEditButton
+            bountyId={id}
+            posterId={user_id}
+            source="feed_compact"
+            title={title}
+            variant="chip"
+            style={s.editChip}
+          />
         </View>
 
         {/* Trailing price and chevron */}
@@ -281,6 +291,10 @@ function makeStyles(t: AppTheme) {
       textTransform: 'uppercase',
       color: t.textSecondary,
       marginBottom: 3,
+    },
+    editChip: {
+      alignSelf: 'flex-start',
+      marginTop: 6,
     },
     limitedRow: {
       flexDirection: 'row',

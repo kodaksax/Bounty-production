@@ -31,6 +31,7 @@ import { bountyRequestService } from "../lib/services/bounty-request-service"
 import { bountyService } from '../lib/services/bounty-service'
 import { markHunterActivated } from '../lib/analytics/lifecycle'
 import { analyticsService } from '../lib/services/analytics-service'
+import { EDIT_BOUNTY_COPY, trackBountyEditEntry } from './own-bounty-edit-button'
 import type { AttachmentMeta, Bounty } from '../lib/services/database.types'
 import { storageService } from '../lib/services/storage-service'
 import type { BountyScheduleType } from '../lib/types'
@@ -857,6 +858,13 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
     routeAfterCloseRef.current = jobRoute
     handleClose()
   }
+  // The poster's own bounty: Edit opens the job page with its editor (which
+  // decides between the full editor, "Add details" and why it's locked).
+  const handleEditOwn = () => {
+    trackBountyEditEntry(bounty.id, 'detail_sheet')
+    routeAfterCloseRef.current = `/postings/${bounty.id}?openEdit=true`
+    handleClose()
+  }
 
   const { height, fontScale = 1 } = Dimensions.get('window')
   const shortWindow = height < SHORT_WINDOW
@@ -1045,18 +1053,34 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
 
             {/* Pinned action */}
             <View style={[styles.footer, { paddingBottom: bottomInset }]}>
-              <TouchableOpacity
-                accessibilityRole="button"
-                accessibilityState={{ disabled: offerSent }}
-                style={[styles.action, offerSent && styles.actionSent]}
-                onPress={jobRoute ? handleGoToJob : handleOfferPress}
-                disabled={offerSent}
-              >
-                {offerSent && <MaterialIcons name="check" size={20} color={theme.primaryLight} />}
-                <Text style={[styles.actionText, offerSent && { color: theme.primaryLight }]} maxFontSizeMultiplier={1.6}>
-                  {jobRoute ? OFFER_COPY.goToYourJob : offerSent ? OFFER_COPY.offerSent : OFFER_COPY.offer}
-                </Text>
-              </TouchableOpacity>
+              <View style={styles.actionRow}>
+                {isOwnBounty && (
+                  <TouchableOpacity
+                    accessibilityRole="button"
+                    accessibilityLabel={EDIT_BOUNTY_COPY.label(bounty.title)}
+                    style={styles.editAction}
+                    onPress={handleEditOwn}
+                    testID="detail-edit-own"
+                  >
+                    <MaterialIcons name="edit" size={20} color={theme.primaryLight} />
+                    <Text style={styles.editActionText} maxFontSizeMultiplier={1.6}>
+                      {EDIT_BOUNTY_COPY.edit}
+                    </Text>
+                  </TouchableOpacity>
+                )}
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityState={{ disabled: offerSent }}
+                  style={[styles.action, styles.actionGrow, offerSent && styles.actionSent]}
+                  onPress={jobRoute ? handleGoToJob : handleOfferPress}
+                  disabled={offerSent}
+                >
+                  {offerSent && <MaterialIcons name="check" size={20} color={theme.primaryLight} />}
+                  <Text style={[styles.actionText, offerSent && { color: theme.primaryLight }]} maxFontSizeMultiplier={1.6}>
+                    {jobRoute ? OFFER_COPY.goToYourJob : offerSent ? OFFER_COPY.offerSent : OFFER_COPY.offer}
+                  </Text>
+                </TouchableOpacity>
+              </View>
               {!notesInline && safetyLine}
             </View>
 
@@ -1179,6 +1203,21 @@ function makeStyles(theme: AppTheme) {
       justifyContent: 'center',
       backgroundColor: theme.primary,
     },
+    actionRow: { flexDirection: 'row', gap: 10 },
+    actionGrow: { flex: 1 },
+    editAction: {
+      flexDirection: 'row',
+      gap: 6,
+      minHeight: 50,
+      paddingHorizontal: 16,
+      borderRadius: 12,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderWidth: 1.5,
+      borderColor: theme.primaryLight,
+      backgroundColor: theme.surface,
+    },
+    editActionText: { fontSize: 17, fontWeight: '700', color: theme.primaryLight },
     actionSent: { backgroundColor: theme.primaryTint },
     actionText: { flexShrink: 1, fontSize: 17, fontWeight: '700', textAlign: 'center', color: theme.onPrimary },
   });
