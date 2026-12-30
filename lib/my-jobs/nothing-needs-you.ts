@@ -19,9 +19,12 @@ export interface NothingNeedsYouCopy {
   message: string;
 }
 
-export function describeNothingNeedsYou(waiting: readonly Pick<MyOffer, 'posterName'>[]): NothingNeedsYouCopy {
+export function describeNothingNeedsYou(
+  waiting: readonly Pick<MyOffer, 'posterName'>[],
+  hasJobs = true
+): NothingNeedsYouCopy {
   if (waiting.length === 0) {
-    return { icon: 'check-circle', title: "You're all caught up", message: 'Your finished jobs are under Switch.' };
+    return { icon: 'check-circle', title: "You're all caught up", message: hasJobs ? 'Your finished jobs are under Switch.' : 'Your past offers are under Switch.' };
   }
   if (waiting.length === 1) {
     const name = waiting[0].posterName;

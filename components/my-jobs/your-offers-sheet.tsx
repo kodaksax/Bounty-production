@@ -9,7 +9,9 @@ import { useMemo } from 'react'
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native'
 import { groupOffers } from '../../lib/my-jobs/build-my-jobs'
 import { getOfferAction } from '../../lib/my-jobs/manage-actions'
+import { formatJobDay } from '../../lib/my-jobs/format'
 import type { MyOffer } from '../../lib/my-jobs/types'
+import type { WithdrawnOffer } from '../../lib/services/withdrawn-offers'
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext'
 import type { AppTheme } from '../../lib/themes/types'
 import { JobThumb } from './job-bits'
@@ -18,17 +20,32 @@ import { MyJobsSheet, SheetSectionLabel } from './my-jobs-sheet'
 export interface YourOffersSheetProps {
   visible: boolean
   offers: MyOffer[]
+  /** Offers taken back: listed so they don't just disappear (#1171). */
+  withdrawn: WithdrawnOffer[]
   onClose: () => void
   onBack?: () => void
   onWithdraw: (offer: MyOffer) => void
   onOpen: (offer: MyOffer) => void
   onRemove: (offer: MyOffer) => void
+  onOpenWithdrawn: (offer: WithdrawnOffer) => void
   onFindWork: () => void
   /** A confirmation drawn over the sheet (S.3), inside its modal. */
   overlay?: React.ReactNode
 }
 
-export function YourOffersSheet({ visible, offers, onClose, onBack, onWithdraw, onOpen, onRemove, onFindWork, overlay }: YourOffersSheetProps) {
+export function YourOffersSheet({
+  visible,
+  offers,
+  withdrawn,
+  onClose,
+  onBack,
+  onWithdraw,
+  onOpen,
+  onRemove,
+  onOpenWithdrawn,
+  onFindWork,
+  overlay,
+}: YourOffersSheetProps) {
   const { theme } = useAppThemeContext()
   const s = useMemo(() => makeStyles(theme), [theme])
   const groups = groupOffers(offers)
@@ -95,7 +112,7 @@ export function YourOffersSheet({ visible, offers, onClose, onBack, onWithdraw, 
       onBack={onBack}
       testID="your-offers-sheet"
     >
-      {offers.length === 0 ? (
+      {offers.length === 0 && withdrawn.length === 0 ? (
         <View style={s.empty}>
           <Text style={s.detail}>{"You haven't offered to do any jobs yet."}</Text>
           <TouchableOpacity onPress={onFindWork} style={s.action} accessibilityRole="button">
@@ -109,6 +126,30 @@ export function YourOffersSheet({ visible, offers, onClose, onBack, onWithdraw, 
       {groups.chosen.map(renderOffer)}
       {groups.not_going_ahead.length > 0 ? <SheetSectionLabel>Not going ahead</SheetSectionLabel> : null}
       {groups.not_going_ahead.map(renderOffer)}
+      {withdrawn.length > 0 ? <SheetSectionLabel>You took back</SheetSectionLabel> : null}
+      {withdrawn.map((offer) => {
+        const day = formatJobDay(offer.withdrawnAt)
+        const status = `You took this offer back${day ? ` · ${day}` : ''}`
+        return (
+          <TouchableOpacity
+            key={offer.bountyId}
+            style={s.card}
+            onPress={() => onOpenWithdrawn(offer)}
+            accessibilityRole="button"
+            accessibilityLabel={`${offer.title}, ${status}`}
+            accessibilityHint="Opens the job"
+            testID={`withdrawn-offer-${offer.bountyId}`}
+          >
+            <Text style={s.title} numberOfLines={2}>
+              {offer.title}
+            </Text>
+            <View style={s.statusRow}>
+              <MaterialIcons name="undo" size={18} color={theme.textSecondary} />
+              <Text style={[s.status, { color: theme.textSecondary }]}>{status}</Text>
+            </View>
+          </TouchableOpacity>
+        )
+      })}
       {overlay}
     </MyJobsSheet>
   )

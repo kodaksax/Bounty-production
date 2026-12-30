@@ -22,6 +22,7 @@ import { hideBountyForHunter, loadHunterHiddenBountyIds } from 'lib/utils/hunter
 import { buildMyJobs } from '../lib/my-jobs/build-my-jobs'
 import { fetchLastPersonMessages } from '../lib/services/last-person-message'
 import { fetchPublicNames } from '../lib/services/public-names'
+import { fetchMyWithdrawnOffers, type WithdrawnOffer } from '../lib/services/withdrawn-offers'
 import type { MyJobsModel } from '../lib/my-jobs/types'
 import { useBountyStatusFilters } from './useBountyStatusFilters'
 import { useConversations } from './useConversations'
@@ -29,8 +30,11 @@ import { inFilter, useRealtimeRefresh } from './useRealtimeRefresh'
 
 /** Over: no dispute or cancellation can still be open on these. */
 const PAST = new Set(['completed', 'cancelled', 'archived', 'deleted'])
+const NO_WITHDRAWN: WithdrawnOffer[] = []
 
 export interface MyJobsData extends MyJobsModel {
+  /** Offers the viewer took back in the last 30 days, newest first (#1171). */
+  withdrawnOffers: WithdrawnOffer[]
   /** Pending applications on the viewer's open bounties, by bounty id. */
   applicantsByBounty: Map<string, BountyRequestWithDetails[]>
   /** The viewer's posted bounties, as loaded (for edits and optimistic updates). */
@@ -59,6 +63,7 @@ export function useMyJobsData(userId: string | undefined): MyJobsData {
   const [myBounties, setMyBounties] = useState<Bounty[]>([])
   const [hunterRequests, setHunterRequests] = useState<BountyRequestWithDetails[]>([])
   const [pendingApplications, setPendingApplications] = useState<BountyRequestWithDetails[]>([])
+  const [withdrawn, setWithdrawn] = useState<WithdrawnOffer[]>([])
   const [loadingPosted, setLoadingPosted] = useState(true)
   const [loadingOffers, setLoadingOffers] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -149,9 +154,15 @@ export function useMyJobsData(userId: string | undefined): MyJobsData {
     const seq = ++offersSeqRef.current
     if (!userId) {
       setHunterRequests([])
+      setWithdrawn([])
       setLoadingOffers(false)
       return
     }
+    // Extra to the list: it never holds the list up, and a failed read keeps
+    // what was shown.
+    void fetchMyWithdrawnOffers().then((rows) => {
+      if (rows && seq === offersSeqRef.current) setWithdrawn(rows)
+    })
     try {
       setError(null)
       // Every status (pending, accepted, rejected) so closed offers can be listed.
@@ -187,6 +198,7 @@ export function useMyJobsData(userId: string | undefined): MyJobsData {
       setMyBounties([])
       setHunterRequests([])
       setPendingApplications([])
+      setWithdrawn([])
       setLoadingPosted(false)
       setLoadingOffers(false)
       return
@@ -536,6 +548,12 @@ export function useMyJobsData(userId: string | undefined): MyJobsData {
     })
   }, [userId, ready, postedWithFunding, hunterRequests, applicantsByBounty, conversations, hiddenIds, getLifecycle, getLifecycleOverlay, getLatestSubmission, getHireTime, publicNames.byId, lastPersonMessages.byId])
 
+  // An offer made again since is in the list itself.
+  const withdrawnOffers = useMemo(() => {
+    const offered = new Set(hunterRequests.map((r) => String(r?.bounty?.id ?? '')))
+    return withdrawn.filter((w) => !offered.has(w.bountyId) && !hiddenIds.has(w.bountyId))
+  }, [withdrawn, hunterRequests, hiddenIds])
+
   const markHiddenLocally = React.useCallback((bountyId: string | number) => {
     const key = String(bountyId)
     setHiddenIds((prev) => (prev.has(key) ? prev : new Set(prev).add(key)))
@@ -551,6 +569,7 @@ export function useMyJobsData(userId: string | undefined): MyJobsData {
 
   return {
     ...model,
+    withdrawnOffers: ready ? withdrawnOffers : NO_WITHDRAWN,
     applicantsByBounty,
     myBounties,
     setMyBounties,
