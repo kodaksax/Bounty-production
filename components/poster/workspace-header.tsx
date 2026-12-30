@@ -155,14 +155,35 @@ export function WorkspaceTopBar({
   onBack,
   backLabel = 'My Jobs',
   onHelp,
+  onEdit,
+  editLabel = 'Edit',
 }: {
   onBack: () => void;
   backLabel?: string;
   onHelp?: () => void;
+  /**
+   * The poster's job page: change the job from the top of the page rather
+   * than under "Other options". Left out when nothing can be changed.
+   */
+  onEdit?: () => void;
+  /** "Edit" while the terms can change, "Add details" once they're locked. */
+  editLabel?: string;
 }) {
   const { theme } = useAppThemeContext();
   const p = theme.poster;
   const s = useMemo(() => makeStyles(p), [p]);
+  const help = onHelp ? (
+    <TouchableOpacity
+      onPress={onHelp}
+      style={s.help}
+      accessibilityRole="button"
+      accessibilityLabel="Help with this job"
+      testID="workspace-help"
+    >
+      <MaterialIcons name="support-agent" size={20} color={p.gt} style={s.noShrink} />
+      <Text style={s.helpText}>Help</Text>
+    </TouchableOpacity>
+  ) : null;
   return (
     <View style={s.topRow} testID="workspace-top-row">
       <TouchableOpacity
@@ -175,18 +196,23 @@ export function WorkspaceTopBar({
         <MaterialIcons name="chevron-left" size={30} color={p.gt} style={s.noShrink} />
         <Text style={s.backText}>{backLabel}</Text>
       </TouchableOpacity>
-      {onHelp ? (
-        <TouchableOpacity
-          onPress={onHelp}
-          style={s.help}
-          accessibilityRole="button"
-          accessibilityLabel="Help with this job"
-          testID="workspace-help"
-        >
-          <MaterialIcons name="support-agent" size={20} color={p.gt} style={s.noShrink} />
-          <Text style={s.helpText}>Help</Text>
-        </TouchableOpacity>
-      ) : null}
+      {onEdit ? (
+        <View style={s.topActions}>
+          <TouchableOpacity
+            onPress={onEdit}
+            style={s.help}
+            accessibilityRole="button"
+            accessibilityLabel={editLabel === 'Edit' ? 'Edit this job' : `${editLabel} to this job`}
+            testID="workspace-edit"
+          >
+            <MaterialIcons name={editLabel === 'Edit' ? 'edit' : 'post-add'} size={20} color={p.gt} style={s.noShrink} />
+            <Text style={s.helpText}>{editLabel}</Text>
+          </TouchableOpacity>
+          {help}
+        </View>
+      ) : (
+        help
+      )}
     </View>
   );
 }
@@ -218,6 +244,7 @@ function makeStyles(p: PosterPalette) {
       borderColor: p.outline,
       backgroundColor: p.card,
     },
+    topActions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, maxWidth: '100%' },
     helpText: { color: p.ink, fontSize: 16, fontWeight: '700', flexShrink: 1 },
     noShrink: { flexShrink: 0 },
     largeBlock: { gap: 10 },
