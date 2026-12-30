@@ -27,6 +27,7 @@ import type { Conversation } from '../types';
 import { formatApplicantDistance, partitionApplicantsByDistance } from '../utils/applicant-distance';
 import { resolveBountyLifecycle } from '../utils/bounty-lifecycle';
 import { isBountyVisibleInManagementList } from '../utils/bounty-visibility';
+import { CHANGE_TIME_HINT } from '../utils/poster-stage-copy';
 
 /** A person as the website may show them: a name and an avatar URL, nothing else. */
 export interface WebPerson {
@@ -71,6 +72,7 @@ export interface WebMyJobsRows {
 
 /** What the website can do from My jobs today. Edit, archive and hide stay app-only. */
 const WEB_JOB_ACTIONS: ReadonlySet<ManageActionKey> = new Set(['take_down']);
+const WEB_CHANGE_TIME_HINT = 'Change the time in the Bounty app to put it back, or take it down here.';
 const WEB_OFFER_ACTIONS: ReadonlySet<OfferActionKey> = new Set(['withdraw', 'open']);
 
 export interface WebJob {
@@ -168,6 +170,7 @@ function toWebApplicant(r: BountyRequestWithDetails, bountyId: string): WebAppli
 function toWebJob(job: MyJob, applicants: readonly BountyRequestWithDetails[]): WebJob {
   const flag = getFeaturedFlag(job);
   const opensApplicants = job.cta.target.kind === 'applicants';
+  const needsNewTime = job.side === 'posted' && job.stageKey === 'deadline_passed' && job.pendingOfferCount === 0 && !job.bounty.accepted_by;
   const ordered = job.side === 'posted' && job.bounty.status === 'open'
     ? (() => {
         const { nearby, notNearby } = partitionApplicantsByDistance(applicants as BountyRequestWithDetails[]);
@@ -185,10 +188,11 @@ function toWebJob(job: MyJob, applicants: readonly BountyRequestWithDetails[]): 
     flag: { kind: flag.kind, text: flag.text, icon: String(flag.icon) },
     context_line: job.contextLine,
     status: job.status,
-    detail: job.detail,
+    // Editing is app-only, so the website sends the poster there for a new time.
+    detail: needsNewTime ? job.detail?.replace(CHANGE_TIME_HINT, WEB_CHANGE_TIME_HINT) ?? null : job.detail,
     history_line: job.historyLine,
     cta: {
-      label: job.cta.label,
+      label: needsNewTime ? 'Open the job' : job.cta.label,
       href: opensApplicants ? null : webHref(job.cta.target as Exclude<JobTarget, { kind: 'applicants' }>),
       opens: opensApplicants ? 'applicants' : 'page',
     },

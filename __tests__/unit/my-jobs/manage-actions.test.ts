@@ -36,8 +36,10 @@ describe('getJobManageActions — jobs you posted', () => {
     expect(actions[0].disabledReason).toBeUndefined();
   });
 
-  it('deadline passed: no edit, still take down', () => {
-    expect(keys(job({ bounty: { end_date: '2020-01-01T00:00:00Z' } as never }))).toEqual(['take_down']);
+  it('deadline passed: still editable, since a new time puts it back in the feed (#1354)', () => {
+    const late = { end_date: '2020-01-01T00:00:00Z' } as never;
+    expect(keys(job({ bounty: late }))).toEqual(['edit', 'take_down']);
+    expect(keys(job({ bounty: late, pendingOfferCount: 1 }))).toEqual(['add_details', 'take_down']);
   });
 
   it('someone chosen: nothing to manage here (the job screen handles it)', () => {

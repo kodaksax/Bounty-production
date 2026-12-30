@@ -683,25 +683,40 @@ function resolvePoster(args: {
       });
 
     case 'deadline_passed':
+      // Nobody hired: the same job can go on. The feed has stopped showing it,
+      // so the poster either picks from the offers already in or sets a new
+      // time (#1350, #1354). It used to push a second posting instead.
+      if (!bounty.accepted_by) {
+        return finalize({
+          status,
+          headline: 'The time you set has passed',
+          explanation: hasApplicants
+            ? `Hunters can't see this bounty in the feed any more, but ${
+                applicationCount === 1 ? 'the hunter who applied is' : `the ${applicationCount} hunters who applied are`
+              } still waiting for your answer.`
+            : "Hunters can't see this bounty in the feed any more.",
+          nextStep: hasApplicants
+            ? 'You can still choose someone, then agree on a new time together.'
+            : 'Change the time to put it back in the feed, or take it down.',
+          waitingOn: 'you',
+          needsAttention: true,
+          tone: 'warning',
+          stageIndex: 0,
+          primaryAction: hasApplicants ? action('review_applications') : action('edit', 'Change the time'),
+          secondaryActions: [cancelOpenBounty(bounty)],
+        });
+      }
       return finalize({
         status,
         headline: 'Deadline passed',
-        explanation: bounty.accepted_by
-          ? `The deadline passed and ${hunter} hasn't submitted the work.`
-          : 'The deadline you set passed without a hunter being selected.',
-        nextStep: bounty.accepted_by
-          ? 'Message the hunter, or open a dispute to get your escrow back.'
-          : 'Post it again with a new deadline, or delete it and your funds return to your balance.',
+        explanation: `The deadline passed and ${hunter} hasn't submitted the work.`,
+        nextStep: 'Message the hunter, or open a dispute to get your escrow back.',
         waitingOn: 'you',
         needsAttention: true,
         tone: 'warning',
-        stageIndex: bounty.accepted_by ? 1 : 0,
-        primaryAction: bounty.accepted_by
-          ? action('message', `Message ${hunter}`)
-          : action('repost'),
-        secondaryActions: bounty.accepted_by
-          ? [action('open_dispute', REPORT_PROBLEM)]
-          : [action('edit'), cancelOpenBounty(bounty)],
+        stageIndex: 1,
+        primaryAction: action('message', `Message ${hunter}`),
+        secondaryActions: [action('open_dispute', REPORT_PROBLEM)],
       });
 
     case 'completed':

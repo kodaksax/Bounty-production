@@ -851,6 +851,7 @@ export default function BountyDashboard() {
           router.replace(MY_JOBS_ROUTE as never);
           return;
         case 'add_details':
+        case 'change_time':
           openDetailsEditor();
           return;
         case 'see_people':

@@ -6,6 +6,7 @@ import {
   scheduleDraftReminderSoon,
 } from '../../lib/services/draft-reminder';
 import type { Attachment } from '../../lib/types';
+import { withoutPastSchedule } from '../../lib/utils/schedule-utils';
 import type { TrustTier } from '../../lib/utils/trust-tier';
 
 const DRAFT_KEY_PREFIX = 'bounty-draft-v1';
@@ -296,7 +297,8 @@ export function useBountyDraft(userId?: string) {
         if (loadRequestCounterRef.current !== requestId) return;
 
         if (savedDraft) {
-          setDraft(JSON.parse(savedDraft));
+          // A time chosen before it was saved may have gone by since (#1350).
+          setDraft(withoutPastSchedule(JSON.parse(savedDraft) as BountyDraft));
         } else {
           // No draft for this user — start fresh
           setDraft(defaultDraft);

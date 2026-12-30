@@ -4,6 +4,10 @@ import { EditPostingModal } from '../../components/edit-posting-modal';
 import { CONTACT_INFO_ERROR } from '../../lib/utils/bounty-validation';
 import { trustSafetyStrings } from '../../lib/strings/trust-safety';
 
+jest.mock('@react-native-community/datetimepicker', () => ({ __esModule: true, default: () => null }));
+jest.mock('../../hooks/use-attachment-upload', () => ({
+  useAttachmentUpload: () => ({ isUploading: false, isPicking: false, filesDone: 0, filesTotal: 0, pickAttachment: jest.fn() }),
+}));
 jest.mock('@expo/vector-icons', () => ({ MaterialIcons: () => null }));
 jest.mock('../../hooks/usePostingPolicy', () => ({
   usePostingPolicy: () => ({ honorPostsEnabled: true, minimumAmount: 1 }),

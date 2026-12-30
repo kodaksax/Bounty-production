@@ -656,6 +656,31 @@ describe('a cancelled job: post it again', () => {
     expect(v.secondary).toEqual([{ key: 'repost_this', label: 'Repost this bounty', kind: 'accent', orBefore: true }]);
   });
 
+  describe('the time passed and nobody is hired', () => {
+    const OPEN = { status: 'open', amount: 60, is_for_honor: false, accepted_by: null, created_at: '2026-11-16T08:00:00Z', funding_mode: 'at_accept' };
+    const late = (applicantCount: number) =>
+      describePosterStage(input({ bounty: OPEN, applicantCount, lifecycle: { ...lifecycle('deadline_passed'), headline: 'The time you set has passed' } }));
+
+    it('keeps the offers on the page, so the poster can still hire (#1350)', () => {
+      const v = late(2);
+      expect(v.stageKey).toBe('deadline_passed');
+      expect(v.show.peopleStrip).toBe(true);
+      expect(v.show.offersCloseNote).toMatch(/^Offers close after/);
+      expect(v.primary).toEqual({ key: 'see_people', label: 'See each person', kind: 'primary' });
+      expect(v.means).toContain('2 people offered to help');
+      expect(late(1).means).toContain('1 person offered to help');
+    });
+
+    it('with no offers, asks for a new time instead of a second posting (#1354)', () => {
+      const v = late(0);
+      expect(v.primary).toEqual({ key: 'change_time', label: 'Change the time', kind: 'primary' });
+      expect(v.secondary).toEqual([]);
+      expect(v.show.peopleStrip).toBe(false);
+      expect(v.now).toBe('The time you set has passed.');
+      expect(v.money?.text).toBe("You haven't paid anything yet. You only pay when you choose someone.");
+    });
+  });
+
   it('a hired job past its deadline keeps Message, with no repost', () => {
     const v = describePosterStage(input({ bounty: HIRED as any, lifecycle: lifecycle('deadline_passed'), helperName: 'Ana' }));
     expect(v.secondary).toEqual([]);

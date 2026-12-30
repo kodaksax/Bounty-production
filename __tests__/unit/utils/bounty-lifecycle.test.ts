@@ -120,15 +120,26 @@ describe('resolveBountyLifecycle — poster lifecycle', () => {
     expect(state.primaryAction?.key).toBe('view_payout');
   });
 
-  it('an unclaimed bounty past its deadline pushes repost, not a phantom hunter', () => {
+  it('an unclaimed bounty past its deadline asks for a new time, not a second posting (#1354)', () => {
     const s = resolveBountyLifecycle({
       bounty: bounty({ end_date: PAST }),
       role: 'poster',
     });
     expect(s.status).toBe('deadline_passed');
     expect(s.needsAttention).toBe(true);
-    expect(s.primaryAction?.key).toBe('repost');
+    expect(s.primaryAction).toMatchObject({ key: 'edit', label: 'Change the time' });
     expect(s.explanation).not.toContain('hunter hasn');
+  });
+
+  it('an unclaimed bounty past its deadline still points at the offers it has (#1350)', () => {
+    const s = resolveBountyLifecycle({
+      bounty: bounty({ end_date: PAST }),
+      role: 'poster',
+      applicationCount: 2,
+    });
+    expect(s.status).toBe('deadline_passed');
+    expect(s.primaryAction?.key).toBe('review_applications');
+    expect(s.explanation).toContain('2 hunters');
   });
 
   it('a claimed bounty past its deadline points at the hunter instead', () => {

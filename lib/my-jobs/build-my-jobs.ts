@@ -270,6 +270,7 @@ const CARD_ACTIONS: ReadonlySet<string> = new Set([
   'respond_cancellation',
   'see_report',
   'add_details',
+  'change_time',
   'tell_done',
 ]);
 

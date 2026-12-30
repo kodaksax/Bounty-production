@@ -46,6 +46,7 @@ import { markDraftAbandoned } from 'lib/storage/abandoned-draft';
 import { useStripe } from 'lib/stripe-context';
 import { useAppThemeContext } from 'lib/themes/AppThemeContext';
 import { validateContactInfo, validateDescription } from 'lib/utils/bounty-validation';
+import { withoutPastSchedule } from 'lib/utils/schedule-utils';
 import { getDraftCompleteness } from 'lib/utils/bounty-completeness';
 import { describePublishError } from 'app/services/bountyPublishErrors';
 import { describeBountyUpdateError } from 'lib/services/bounty-update-error';
@@ -648,7 +649,10 @@ export function CreateBountyFlow({
     markComposerStarted('publish');
     // A step-1 "when" chip becomes the schedule it stands for, so the bounty
     // isn't published as "Limited details" for a question the poster answered.
-    const publishDraft = { ...draft, ...payment, ...publishScheduleFromChip(draft) };
+    // The composer stays mounted between visits, so a time picked days ago can
+    // have gone by without the draft being loaded again (#1350).
+    const currentDraft = withoutPastSchedule(draft);
+    const publishDraft = { ...currentDraft, ...payment, ...publishScheduleFromChip(currentDraft) };
     publishedDraftRef.current = publishDraft;
     // handlePublish is synchronous: deferred-funding eligibility is prefetched
     // when the amount is chosen, precisely so the tap does not wait on a
