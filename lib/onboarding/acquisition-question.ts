@@ -153,9 +153,12 @@ async function hasNoSavedAnswer(userId: string): Promise<boolean> {
  * account on a device, so any doubt (unreadable storage, a failed lookup)
  * means no.
  *
- * `first_post` is the second chance: only for someone who was asked in
- * onboarding and gave no answer there. An account that never saw the
- * onboarding question (it signed up before the question existed) is not asked.
+ * `first_post` asks after a post for any account with no saved answer: one
+ * that was asked in onboarding and gave none, and one that never saw the
+ * onboarding question. The second group is most accounts: the question only
+ * reached the app by over-the-air update, which loads on the second launch,
+ * after onboarding (owner's go, 2026-12-29). An account that answered on this
+ * device is not asked again, and the server decides for everyone else.
  */
 export async function shouldAskAcquisition(
   userId: string,
@@ -165,7 +168,7 @@ export async function shouldAskAcquisition(
     const record = await loadRecord(userId);
     if (!record || record[surface]) return false;
     if (surface === 'onboarding') return true;
-    if (record.onboarding !== 'skipped' && record.onboarding !== 'shown') return false;
+    if (record.onboarding === 'answered') return false;
     return await hasNoSavedAnswer(userId);
   } catch (error) {
     logger.warning('[acquisition] could not decide whether to ask', { surface, error });

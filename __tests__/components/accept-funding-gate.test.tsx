@@ -45,6 +45,7 @@ type DepositState = {
   stripeLoading: boolean;
   stripeError: any;
   showPaymentMethodsModal: boolean;
+  isApplePayAvailable: boolean;
 };
 
 let depositState: DepositState;
@@ -58,6 +59,7 @@ const resetDepositState = (overrides: Partial<DepositState> = {}) => {
     stripeLoading: false,
     stripeError: null,
     showPaymentMethodsModal: false,
+    isApplePayAvailable: true,
     ...overrides,
   };
 };
@@ -67,7 +69,6 @@ jest.mock('hooks/use-wallet-deposit', () => ({
     ...depositState,
     primaryCardPaymentMethod:
       depositState.paymentMethods.find((method: any) => method.type === 'card') ?? null,
-    isApplePayAvailable: true,
     isGooglePayAvailable: false,
     walletName: 'Apple Pay',
     setError: mockSetError,
@@ -666,6 +667,55 @@ describe('AcceptFundingGate', () => {
   });
 
   describe('balance is short', () => {
+    describe('after Apple Pay is not set up on this phone', () => {
+      const unavailable = {
+        outcome: 'failed',
+        failure: { error_code: 'apple_pay_unavailable', flow: 'accept_funding' },
+      };
+
+      test('with no saved card, Apple Pay goes and the pay button says it takes a card', async () => {
+        resetDepositState({ paymentMethods: [] });
+        mockPayWithApplePay.mockResolvedValue(unavailable);
+        mockPayWithPaymentSheet.mockImplementation(() => new Promise(() => {}));
+        const gate = makeGate();
+        const { getByLabelText, queryByLabelText, getByText } = render(<AcceptFundingGate gate={gate} />);
+
+        fireEvent.press(getByLabelText('Pay 30.00 dollars with Apple Pay and hire'));
+        await waitFor(() => expect(gate.onPaymentFailed).toHaveBeenCalledWith('failed', unavailable.failure));
+
+        expect(queryByLabelText('Pay 30.00 dollars with Apple Pay and hire')).toBeNull();
+        fireEvent.press(getByText('Pay $30 by card and choose Ada'));
+        expect(gate.onPaymentStarted).toHaveBeenLastCalledWith('paymentSheet');
+        expect(mockPayWithPaymentSheet).toHaveBeenCalledWith(30);
+      });
+
+      test('with a saved card, Apple Pay goes and another card is still offered', async () => {
+        mockPayWithApplePay.mockResolvedValue(unavailable);
+        const gate = makeGate();
+        const { getByLabelText, queryByLabelText, getByText } = render(<AcceptFundingGate gate={gate} />);
+
+        fireEvent.press(getByLabelText('Pay 30.00 dollars with Apple Pay and hire'));
+        await waitFor(() => expect(gate.onPaymentFailed).toHaveBeenCalledTimes(1));
+
+        expect(queryByLabelText('Pay 30.00 dollars with Apple Pay and hire')).toBeNull();
+        expect(getByText('Pay $30 and choose Ada')).toBeTruthy();
+        expect(getByText('Use another card')).toBeTruthy();
+      });
+
+      test('a closed Payment Sheet with no saved card relabels the button but keeps Apple Pay', async () => {
+        resetDepositState({ paymentMethods: [] });
+        mockPayWithPaymentSheet.mockResolvedValue({ outcome: 'cancelled' });
+        const gate = makeGate();
+        const { getByText, getByLabelText } = render(<AcceptFundingGate gate={gate} />);
+
+        fireEvent.press(getByText('Pay $30 and choose Ada'));
+        await waitFor(() => expect(gate.onPaymentFailed).toHaveBeenCalledWith('cancelled', undefined));
+
+        expect(getByText('Pay $30 by card and choose Ada')).toBeTruthy();
+        expect(getByLabelText('Pay 30.00 dollars with Apple Pay and hire')).toBeTruthy();
+      });
+    });
+
     test('"Pay $X & hire" charges exactly the shortfall by card', async () => {
       const gate = makeGate();
       const { getByText } = render(<AcceptFundingGate gate={gate} />);
@@ -730,6 +780,14 @@ describe('AcceptFundingGate', () => {
       fireEvent.press(getByText('Pay $30 and choose Ada'));
 
       expect(mockPayWithCard).toHaveBeenCalledTimes(2);
+    });
+
+    test('no Apple Pay button when this iPhone cannot pay with Apple Pay', () => {
+      resetDepositState({ isApplePayAvailable: false });
+      const gate = makeGate();
+      const { queryByLabelText, getByText } = render(<AcceptFundingGate gate={gate} />);
+      expect(queryByLabelText('Pay 30.00 dollars with Apple Pay and hire')).toBeNull();
+      expect(getByText('Pay $30 and choose Ada')).toBeTruthy();
     });
 
     test('no Apple Pay button off iOS', () => {

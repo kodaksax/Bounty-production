@@ -132,7 +132,33 @@ describe('shouldAskAcquisition', () => {
     expect(await shouldAskAcquisition(USER, 'first_post')).toBe(expected);
   });
 
-  it('gives no second chance to an account that never saw the onboarding question', async () => {
+  it('asks after a post an account that never saw the onboarding question, once the server has no answer', async () => {
+    expect(await shouldAskAcquisition(USER, 'first_post')).toBe(true);
+    expect(mockFrom).toHaveBeenCalledWith('acquisition_self_reports');
+  });
+
+  it('does not ask after a post an account that never saw onboarding but already answered elsewhere', async () => {
+    mockMaybeSingle.mockResolvedValueOnce({ data: { source: 'friend' }, error: null });
+    expect(await shouldAskAcquisition(USER, 'first_post')).toBe(false);
+  });
+
+  it('does not ask after a post when this device saw an onboarding answer, without asking the server', async () => {
+    await recordAcquisitionSurface(USER, 'onboarding', 'answered');
+    expect(await shouldAskAcquisition(USER, 'first_post')).toBe(false);
+    expect(mockFrom).not.toHaveBeenCalled();
+  });
+
+  it.each(['shown', 'answered', 'skipped'] as const)(
+    'never asks after a post twice, even without an onboarding record (%s)',
+    async state => {
+      await recordAcquisitionSurface(USER, 'first_post', state);
+      relaunch();
+      expect(await shouldAskAcquisition(USER, 'first_post')).toBe(false);
+    }
+  );
+
+  it('does not ask after a post when the server check fails and there is no onboarding record', async () => {
+    mockMaybeSingle.mockResolvedValueOnce({ data: null, error: { code: 'PGRST205' } });
     expect(await shouldAskAcquisition(USER, 'first_post')).toBe(false);
   });
 
