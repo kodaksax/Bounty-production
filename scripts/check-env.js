@@ -122,8 +122,13 @@ function checkSupabaseRef() {
 /** Keys the mobile app ALWAYS needs. */
 const FRONTEND_REQUIRED = [
   'EXPO_PUBLIC_SUPABASE_URL',
-  'EXPO_PUBLIC_SUPABASE_ANON_KEY',
   'EXPO_PUBLIC_API_URL',
+];
+
+/** Supabase client key: the publishable key, or the legacy anon key until it is retired. */
+const SUPABASE_CLIENT_KEY_VARIANTS = [
+  'EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY',
+  'EXPO_PUBLIC_SUPABASE_ANON_KEY',
 ];
 
 /** Stripe publishable key — required for staging/prod; optional in local dev. */
@@ -174,6 +179,12 @@ if (role === 'frontend' || role === 'all') {
   const missingFE = checkKeys(FRONTEND_REQUIRED, 'frontend');
   allMissing.push(...missingFE);
 
+  if (!SUPABASE_CLIENT_KEY_VARIANTS.some(present)) {
+    allMissing.push(`one of: ${SUPABASE_CLIENT_KEY_VARIANTS.join(' | ')}`);
+  } else if (!present('EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY')) {
+    warnings.push('EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY not set; falling back to the legacy anon key');
+  }
+
   // Stripe key: required in staging/production, optional in development
   if (APP_ENV !== 'development') {
     const missingStripe = checkKeys(FRONTEND_REQUIRED_PROD, 'frontend (stripe)');
@@ -208,6 +219,7 @@ if (print) {
 
   const allKeys = [
     ...FRONTEND_REQUIRED,
+    ...SUPABASE_CLIENT_KEY_VARIANTS,
     ...FRONTEND_REQUIRED_PROD,
     ...BACKEND_REQUIRED,
     ...SERVICE_ROLE_VARIANTS,

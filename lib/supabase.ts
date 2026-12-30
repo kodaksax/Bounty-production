@@ -1,7 +1,7 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 // Polyfill is now imported in index.js to ensure it's loaded as early as possible
 import { createAuthSessionStorageAdapter } from './auth-session-storage';
-import { config, configDiagnostics } from './config';
+import { config, configDiagnostics, supabaseKeyOnlyHeaders } from './config';
 import { checkEnvironmentIntegrity } from './config/env-guard';
 import { authFetchWithTimeout } from './utils/auth-fetch';
 
@@ -113,7 +113,7 @@ async function initSupabase(): Promise<void> {
       console.warn(
         '[supabase] Not configured: every Supabase env source held an unusable value ' +
           `(${rejected.join(', ')}). ` +
-          'Check EXPO_PUBLIC_SUPABASE_URL / EXPO_PUBLIC_SUPABASE_ANON_KEY for this build.'
+          'Check EXPO_PUBLIC_SUPABASE_URL / EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY for this build.'
       );
     }
     return;
@@ -352,7 +352,7 @@ export function makeDeferredProxy<T extends object>(
       if (prop === 'headers') {
         const headers = realSupabase 
           ? (realSupabase as any).headers 
-          : { apikey: supabaseAnonKey, Authorization: `Bearer ${supabaseAnonKey}` };
+          : supabaseKeyOnlyHeaders(supabaseAnonKey);
         return headers;
       }
 
@@ -442,7 +442,7 @@ if (isSupabaseConfigured) {
   });
 } else {
   // eslint-disable-next-line no-console
-  console.warn('[supabase] Not configured: missing EXPO_PUBLIC_SUPABASE_URL or EXPO_PUBLIC_SUPABASE_ANON_KEY');
+  console.warn('[supabase] Not configured: missing EXPO_PUBLIC_SUPABASE_URL or EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY');
 
   const isDev = typeof __DEV__ !== 'undefined' ? __DEV__ : false;
   if (!isDev) {

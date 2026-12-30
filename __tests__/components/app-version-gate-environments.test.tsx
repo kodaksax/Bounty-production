@@ -20,7 +20,10 @@ jest.mock('expo-updates', () => ({
 jest.mock('expo-application', () => ({ nativeApplicationVersion: '2.2.5', nativeBuildVersion: '2' }));
 jest.mock('expo-constants', () => ({ __esModule: true, default: { executionEnvironment: 'standalone' } }));
 const mockConfig = { supabase: { url: '', anonKey: 'anon' } };
-jest.mock('../../lib/config', () => ({ config: mockConfig }));
+jest.mock('../../lib/config', () => ({
+  config: mockConfig,
+  supabaseKeyOnlyHeaders: jest.requireActual('../../lib/config').supabaseKeyOnlyHeaders,
+}));
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';

@@ -5,7 +5,10 @@
 const mockIntegrity = jest.fn(() => ({ ok: true }));
 const mockConfig = { supabase: { url: 'https://abcdproject.supabase.co', anonKey: 'anon-key' } };
 
-jest.mock('../../../lib/config', () => ({ config: mockConfig }));
+jest.mock('../../../lib/config', () => ({
+  config: mockConfig,
+  supabaseKeyOnlyHeaders: jest.requireActual('../../../lib/config').supabaseKeyOnlyHeaders,
+}));
 jest.mock('../../../lib/config/env-guard', () => ({
   checkEnvironmentIntegrity: (...args: unknown[]) => mockIntegrity(...(args as [])),
 }));
@@ -48,7 +51,27 @@ describe('fetchRemotePolicy', () => {
     expect(url).toContain('ios_minimum_version');
     expect(url).toContain('android_minimum_version');
     expect(init.method).toBe('GET');
-    expect(init.headers).toMatchObject({ apikey: 'anon-key', Authorization: 'Bearer anon-key' });
+    expect(init.headers).toMatchObject({ apikey: 'anon-key' });
+    // Not a JWT, so it is never sent as a bearer token.
+    expect(init.headers.Authorization).toBeUndefined();
+  });
+
+  it('sends a publishable key on apikey only', async () => {
+    mockConfig.supabase.anonKey = 'sb_publishable_abc123';
+    const fetchImpl = jest.fn().mockResolvedValue(jsonResponse([]));
+    await fetchRemotePolicy({ fetchImpl });
+    const [, init] = fetchImpl.mock.calls[0];
+    expect(init.headers.apikey).toBe('sb_publishable_abc123');
+    expect(init.headers.Authorization).toBeUndefined();
+  });
+
+  it('still sends a legacy anon JWT as the bearer token too', async () => {
+    const legacy = 'eyJhbGciOiJIUzI1NiJ9.eyJyb2xlIjoiYW5vbiJ9.sig';
+    mockConfig.supabase.anonKey = legacy;
+    const fetchImpl = jest.fn().mockResolvedValue(jsonResponse([]));
+    await fetchRemotePolicy({ fetchImpl });
+    const [, init] = fetchImpl.mock.calls[0];
+    expect(init.headers).toMatchObject({ apikey: legacy, Authorization: `Bearer ${legacy}` });
   });
 
   it('an empty table is an explicit "no policy" (null), not an error', async () => {

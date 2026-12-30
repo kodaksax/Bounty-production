@@ -7,6 +7,7 @@ import { getReachableApiBaseUrl } from 'lib/utils/network';
 import { isSubmissionAlreadyPending, PROOF_NOT_UPLOADED, proofItemsNotUploaded } from 'lib/utils/work-submission';
 
 import { API_BASE_URL } from 'lib/config/api';
+import { readSupabaseClientKey } from 'lib/config';
 import { analyticsService } from './analytics-service';
 import { getHoursSinceClaimed } from './bounty-request-service';
 import { bountyService } from './bounty-service';
@@ -44,10 +45,7 @@ async function postReadyViaEdgeFunction(bountyId: string, hunterId: string): Pro
     throw new Error('Missing access token for edge function request');
   }
 
-  const anonKey =
-    (process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY as string | undefined)?.trim() ||
-    (process.env.SUPABASE_ANON_KEY as string | undefined)?.trim() ||
-    '';
+  const anonKey = readSupabaseClientKey();
 
   const response = await fetch(`${API_BASE_URL}/completion/ready`, {
     method: 'POST',

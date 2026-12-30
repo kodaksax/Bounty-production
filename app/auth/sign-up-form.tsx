@@ -31,7 +31,7 @@ import {
   requestEmailSignInCode,
   setEmailCodeHandoff,
 } from '../../lib/auth/email-code-sign-in';
-import { config } from '../../lib/config';
+import { config, supabaseKeyOnlyHeaders } from '../../lib/config';
 import { API_BASE_URL } from '../../lib/config/api';
 import { ROUTES } from '../../lib/routes';
 import { storage } from '../../lib/storage';
@@ -415,9 +415,9 @@ export function SignUpForm() {
       // Register via backend to ensure duplicate-email checks use admin API
       const normalizedEmail = email.trim().toLowerCase();
       const normalizedUsername = username.trim().toLowerCase();
-      // Supabase edge functions require the anon key for unauthenticated calls
+      // Supabase edge functions require the client API key for unauthenticated calls
       if (!config.supabase.anonKey) {
-        console.error('[sign-up] Supabase anon key is missing while Supabase is configured', {
+        console.error('[sign-up] Supabase client key is missing while Supabase is configured', {
           correlationId,
         });
         setAuthError('Authentication service is misconfigured. Please contact support.');
@@ -438,7 +438,7 @@ export function SignUpForm() {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            ...(anonKey ? { apikey: anonKey, Authorization: `Bearer ${anonKey}` } : {}),
+            ...supabaseKeyOnlyHeaders(anonKey),
           },
           body: JSON.stringify({ email: normalizedEmail, password, username: normalizedUsername }),
           signal: registerAbort.signal,

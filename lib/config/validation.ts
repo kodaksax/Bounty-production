@@ -144,7 +144,8 @@ export function validateSupabaseConfig(): ConfigValidation {
   const warnings: string[] = [];
 
   const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL;
-  const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
+  const supabaseAnonKey =
+    process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY || process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
 
   if (!supabaseUrl) {
     errors.push('Missing EXPO_PUBLIC_SUPABASE_URL - App will not function');
@@ -155,7 +156,7 @@ export function validateSupabaseConfig(): ConfigValidation {
   }
 
   if (!supabaseAnonKey) {
-    errors.push('Missing EXPO_PUBLIC_SUPABASE_ANON_KEY - App will not function');
+    errors.push('Missing EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY - App will not function');
   }
 
   return {

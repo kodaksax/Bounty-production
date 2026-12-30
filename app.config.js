@@ -466,6 +466,12 @@ module.exports = ({ config }) => {
         asString(process.env.EXPO_PUBLIC_SUPABASE_URL) ||
         asString(config.extra && config.extra.EXPO_PUBLIC_SUPABASE_URL) ||
         null,
+      EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY:
+        asString(process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY) ||
+        asString(config.extra && config.extra.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY) ||
+        null,
+      // Legacy anon key: read only when no publishable key is set. Remove once
+      // the legacy keys are retired.
       EXPO_PUBLIC_SUPABASE_ANON_KEY:
         asString(process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY) ||
         asString(config.extra && config.extra.EXPO_PUBLIC_SUPABASE_ANON_KEY) ||

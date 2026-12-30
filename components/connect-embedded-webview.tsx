@@ -34,7 +34,7 @@ import { PostHogMaskView } from 'posthog-react-native';
 import type { WebViewMessageEvent } from 'react-native-webview';
 import { WebView } from 'react-native-webview';
 
-import Constants from 'expo-constants';
+import { readSupabaseClientKey } from '../lib/config';
 
 import { API_BASE_URL } from '../lib/config/api';
 import { colors } from '../lib/theme';
@@ -49,19 +49,8 @@ import type { AppTheme } from '../lib/themes/types';
  * own error response, which a WebView then renders as visible raw HTML/JSON.
  */
 function getSupabaseAnonKey(): string {
-  try {
-    const extra = Constants.expoConfig?.extra as Record<string, unknown> | undefined;
-    const fromExtra = extra?.EXPO_PUBLIC_SUPABASE_ANON_KEY;
-    const extraStr = typeof fromExtra === 'string' ? fromExtra.trim() : '';
-    return (
-      (process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY as string | undefined)?.trim() ||
-      (process.env.SUPABASE_ANON_KEY as string | undefined)?.trim() ||
-      extraStr ||
-      ''
-    );
-  } catch {
-    return '';
-  }
+  // Publishable key first, legacy anon key second.
+  return readSupabaseClientKey();
 }
 
 export type ConnectComponent = 'onboarding' | 'payments' | 'payouts';
