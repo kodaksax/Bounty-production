@@ -204,6 +204,7 @@ function AcceptFundingGateContent({ gate, otherApplicantNames, quickConfirm, onL
     payWithCard,
     payWithApplePay,
     payWithPaymentSheet,
+    isApplePayAvailable,
     isGooglePayAvailable,
     walletName,
   } = useWalletDeposit({ flow: 'accept_funding' });
@@ -464,8 +465,15 @@ function AcceptFundingGateContent({ gate, otherApplicantNames, quickConfirm, onL
       : hire.primary;
   }
   const primaryDisabled = busy || (needsPayment && stripeLoading);
+  // Only when this phone can pay with Apple Pay (folds in #1351): a hire that
+  // dead-ends on "not set up" loses the hire. The Payment Sheet still offers it.
   const showApplePay =
-    Platform.OS === 'ios' && needsPayment && !settling && !paymentPending && !applePayRuledOut;
+    Platform.OS === 'ios' &&
+    isApplePayAvailable &&
+    needsPayment &&
+    !settling &&
+    !paymentPending &&
+    !applePayRuledOut;
   // With a saved card the primary button charges it; this is the way to
   // anything else. Without one, the primary button already opens the sheet.
   const showOtherWays =
