@@ -111,7 +111,7 @@ export function HistoryScreen({ onBack }: HistoryScreenProps) {
             styles.statusBadge,
             {
               backgroundColor:
-                item.status === "completed" ? "#6366f1" : item.status === "archived" ? "#61656B" : theme.error, // deleted = red
+                item.status === "completed" ? theme.completed : item.status === "archived" ? "#61656B" : theme.error, // deleted = red
             },
           ]}
         >

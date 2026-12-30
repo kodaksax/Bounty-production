@@ -155,13 +155,13 @@ export function TransactionHistoryScreen({ onBack }: { onBack: () => void }) {
       case "bounty_completed":
         return <MaterialIcons name="check-circle" size={20} color={theme.infoText} />
       case "bounty_received":
-        return <MaterialIcons name="credit-card" size={20} color="#a78bfa" />
+        return <MaterialIcons name="credit-card" size={20} color={theme.primaryLight} />
       case "escrow":
         return <MaterialIcons name="lock" size={20} color={theme.warningText} />
       case "release":
         return <MaterialIcons name="lock-open" size={20} color={theme.primaryLight} />
       case "refund":
-        return <MaterialIcons name="refresh" size={20} color="#6366f1" />
+        return <MaterialIcons name="refresh" size={20} color={theme.info} />
     }
   }
 
