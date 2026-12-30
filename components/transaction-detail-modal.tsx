@@ -84,7 +84,7 @@ export function TransactionDetailModal({ transaction, onClose }: TransactionDeta
       case "bounty_completed":
         return <MaterialIcons name="check-circle" size={24} color={theme.info} />
       case "bounty_received":
-        return <MaterialIcons name="credit-card" size={24} color="#a78bfa" />
+        return <MaterialIcons name="credit-card" size={24} color={theme.primary} />
       case "escrow":
         return <MaterialIcons name="lock" size={24} color={theme.warning} />
       case "release":

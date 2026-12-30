@@ -321,7 +321,7 @@ const AnimatedMessage: React.FC<{ message: ChatMessage; isNewMessage: boolean }>
         break;
       case 'failed':
         iconName = 'error';
-        iconColor = '#f87171';
+        iconColor = theme.errorText;
         break;
     }
 

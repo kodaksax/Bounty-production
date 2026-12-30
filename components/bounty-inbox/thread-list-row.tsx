@@ -127,8 +127,8 @@ export function BountyConversationRow({
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 6 }}>
             <StatusBadge status={status} />
             {yourTurn && (
-              <View style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 12, backgroundColor: '#d97706' }}>
-                <Text style={{ color: '#fff', fontSize: 12, fontWeight: '800', letterSpacing: 0.5 }}>YOUR MOVE</Text>
+              <View style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 12, backgroundColor: theme.warningTint }}>
+                <Text style={{ color: theme.warningText, fontSize: 12, fontWeight: '800', letterSpacing: 0.5 }}>YOUR MOVE</Text>
               </View>
             )}
             <Text numberOfLines={1} style={{ flex: 1, fontSize: 12, color: theme.textSecondary }}>

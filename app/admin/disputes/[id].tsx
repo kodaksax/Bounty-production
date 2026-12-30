@@ -471,15 +471,15 @@ export default function AdminDisputeDetailScreen() {
         <View
           style={[
             styles.statusBanner,
-            { backgroundColor: getDisputeStatusColor(dispute.status) },
+            { backgroundColor: `${getDisputeStatusColor(dispute.status, theme)}20` },
           ]}
         >
           <MaterialIcons
             name={getDisputeStatusIcon(dispute.status) as any}
             size={24}
-            color='#FFFFFF'
+            color={getDisputeStatusColor(dispute.status, theme)}
           />
-          <Text style={styles.statusBannerText}>
+          <Text style={[styles.statusBannerText, { color: getDisputeStatusColor(dispute.status, theme) }]}>
             Status: {dispute.status.replace('_', ' ').toUpperCase()}
           </Text>
         </View>

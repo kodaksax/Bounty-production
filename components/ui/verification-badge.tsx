@@ -19,7 +19,6 @@ interface VerificationBadgeProps {
 
 interface VerificationConfig {
   icon: 'verified' | 'schedule' | 'help-outline' | 'error-outline';
-  color: string;
   label: string;
   title: string;
   description: string;
@@ -28,39 +27,35 @@ interface VerificationConfig {
 const VERIFICATION_CONFIGS: Record<VerificationLevel, VerificationConfig> = {
   verified: {
     icon: 'verified',
-    color: '#008E2A',
     label: 'ID verified',
     title: 'ID Verified',
     description: 'This user has verified their government-issued ID through Stripe Identity. This confirms their identity document -- it is not a background check or a general safety guarantee.',
   },
   pending: {
     icon: 'schedule',
-    color: '#fbbf24',
     label: 'Pending',
     title: 'Verification Pending',
     description: 'This user has submitted their verification documents and is awaiting review. The verification process typically takes 1-2 business days.',
   },
   unverified: {
     icon: 'help-outline',
-    color: '#929497',
     label: 'Unverified',
     title: 'Not Yet Verified',
     description: 'This user has not yet completed the verification process. Consider asking for additional proof of identity before engaging in transactions.',
   },
   rejected: {
     icon: 'error-outline',
-    color: '#ef4444',
     label: 'Rejected',
     title: 'Verification Not Approved',
     description: 'This user’s last verification attempt wasn’t approved. They can resubmit at any time.',
   },
 };
 
-function getBadgeBg(status: VerificationLevel, isDark: boolean): string {
-  if (status === 'verified') return isDark ? 'rgba(255,255,255,0.05)' : 'rgba(0,142,42,0.1)';
-  if (status === 'pending') return 'rgba(251,191,36,0.15)';
-  if (status === 'rejected') return 'rgba(239,68,68,0.12)';
-  return isDark ? 'rgba(156,163,175,0.15)' : 'rgba(156,163,175,0.12)';
+function getBadgeColors(status: VerificationLevel, t: AppTheme): { color: string; background: string } {
+  if (status === 'verified') return { color: t.successText, background: t.successTint };
+  if (status === 'pending') return { color: t.warningText, background: t.warningTint };
+  if (status === 'rejected') return { color: t.errorText, background: t.errorTint };
+  return { color: t.textSecondary, background: t.surfaceSecondary };
 }
 
 export function VerificationBadge({
@@ -75,7 +70,7 @@ export function VerificationBadge({
   const [showModal, setShowModal] = useState(false);
   const { triggerHaptic } = useHapticFeedback();
   const config = VERIFICATION_CONFIGS[status];
-  const badgeBg = getBadgeBg(status, theme.isDark);
+  const { color, background: badgeBg } = getBadgeColors(status, theme);
 
   const iconSize = size === 'small' ? 14 : size === 'large' ? 24 : 18;
   const fontSize = size === 'small' ? 10 : size === 'large' ? 14 : 12;
@@ -87,9 +82,9 @@ export function VerificationBadge({
 
   const BadgeContent = (
     <View style={[s.badge, { backgroundColor: badgeBg }]}>
-      <MaterialIcons name={config.icon} size={iconSize} color={config.color} />
+      <MaterialIcons name={config.icon} size={iconSize} color={color} />
       {showLabel && (
-        <Text style={[s.label, { color: config.color, fontSize }]}>
+        <Text style={[s.label, { color, fontSize }]}>
           {config.label}
         </Text>
       )}
@@ -97,7 +92,7 @@ export function VerificationBadge({
         <MaterialIcons
           name="info-outline"
           size={size === 'small' ? 10 : 12}
-          color={config.color}
+          color={color}
           style={{ opacity: 0.7, marginLeft: 2 }}
         />
       )}
@@ -131,7 +126,7 @@ export function VerificationBadge({
           <Pressable accessibilityRole="button" style={s.modalContent} onPress={() => {}}>
             <View style={s.modalHeader}>
               <View style={[s.modalIconCircle, { backgroundColor: badgeBg }]}>
-                <MaterialIcons name={config.icon} size={32} color={config.color} />
+                <MaterialIcons name={config.icon} size={32} color={color} />
               </View>
               <Text style={s.modalTitle}>{config.title}</Text>
             </View>

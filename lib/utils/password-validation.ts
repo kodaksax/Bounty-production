@@ -3,6 +3,7 @@
  * Provides comprehensive password strength checking and validation
  * for the password reset workflow and other authentication flows.
  */
+import type { AppTheme } from '../themes/types';
 
 export interface PasswordStrengthResult {
   score: number; // 0-4 (0 = very weak, 4 = very strong)
@@ -239,22 +240,23 @@ export function validatePasswordMatch(password: string, confirmPassword: string)
 }
 
 /**
- * Get color for password strength indicator
+ * Get color for password strength indicator (the bar and the word under it)
  */
-export function getStrengthColor(level: PasswordStrengthResult['level']): string {
+export function getStrengthColor(
+  level: PasswordStrengthResult['level'],
+  theme: Pick<AppTheme, 'errorText' | 'warningText' | 'primaryLight' | 'textSecondary'>
+): string {
   switch (level) {
     case 'very-weak':
-      return '#ef4444'; // red
     case 'weak':
-      return '#f97316'; // orange
+      return theme.errorText;
     case 'fair':
-      return '#eab308'; // yellow
+      return theme.warningText;
     case 'strong':
-      return '#008E2A'; // green
     case 'very-strong':
-      return '#008E2A'; // emerald
+      return theme.primaryLight;
     default:
-      return '#61656B'; // gray
+      return theme.textSecondary;
   }
 }
 

@@ -3,6 +3,7 @@
  * Tests receipt generation and sharing functionality without real external calls
  */
 
+import { lightTheme } from '../../../lib/themes/lightTheme';
 import { ReceiptService } from '../../../lib/services/receipt-service';
 import type { WalletTransactionRecord } from '../../../lib/wallet-context';
 
@@ -239,7 +240,7 @@ describe('ReceiptService', () => {
       };
 
       const html = receiptService.generateReceiptHTML(transaction);
-      expect(html).toContain('#ef4444'); // Red color
+      expect(html).toContain(`color: ${lightTheme.errorText}`); // money out
     });
 
     it('should include optional fields in HTML when present', () => {

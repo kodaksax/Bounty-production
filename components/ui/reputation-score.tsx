@@ -20,7 +20,7 @@ interface ReputationScoreProps {
  * The formula uses a weighted score that considers both rating quality and quantity.
  * Users need at least 5 ratings to achieve their full potential score.
  */
-function getReputationLevel(averageRating: number, ratingCount: number): {
+function getReputationLevel(averageRating: number, ratingCount: number, theme: AppTheme): {
   level: string;
   color: string;
   description: string;
@@ -28,7 +28,7 @@ function getReputationLevel(averageRating: number, ratingCount: number): {
   if (ratingCount === 0) {
     return {
       level: 'New',
-      color: '#929497', // gray-400
+      color: theme.textSecondary,
       description: 'This user is new and has not yet received any ratings.',
     };
   }
@@ -40,31 +40,31 @@ function getReputationLevel(averageRating: number, ratingCount: number): {
   if (weightedScore >= 4.5) {
     return {
       level: 'Excellent',
-      color: '#008E2A', // emerald-500
+      color: theme.primaryLight,
       description: 'Top-rated user with consistently excellent feedback from multiple transactions.',
     };
   } else if (weightedScore >= 4.0) {
     return {
       level: 'Great',
-      color: '#008E2A', // emerald-400
+      color: theme.primaryLight,
       description: 'Highly rated user with very positive feedback from completed transactions.',
     };
   } else if (weightedScore >= 3.5) {
     return {
       level: 'Good',
-      color: '#fbbf24', // amber-400
+      color: theme.warningText,
       description: 'Reliable user with generally positive feedback.',
     };
   } else if (weightedScore >= 2.5) {
     return {
       level: 'Fair',
-      color: '#f97316', // orange-500
+      color: theme.warningText,
       description: 'User has received mixed feedback. Consider reviewing their history carefully.',
     };
   } else {
     return {
       level: 'Low',
-      color: '#ef4444', // red-500
+      color: theme.errorText,
       description: 'This user has received negative feedback. Exercise caution when engaging.',
     };
   }
@@ -95,8 +95,8 @@ export function ReputationScore({
   
   // Memoize reputation calculation
   const reputation = useMemo(
-    () => getReputationLevel(averageRating, ratingCount),
-    [averageRating, ratingCount]
+    () => getReputationLevel(averageRating, ratingCount, theme),
+    [averageRating, ratingCount, theme]
   );
   
   // Memoize size-based values
@@ -292,8 +292,8 @@ export function ReputationScoreCompact({
   const styles = useMemo(() => makeStyles(theme), [theme]);
   // Memoize reputation calculation
   const reputation = useMemo(
-    () => getReputationLevel(averageRating, ratingCount),
-    [averageRating, ratingCount]
+    () => getReputationLevel(averageRating, ratingCount, theme),
+    [averageRating, ratingCount, theme]
   );
   
   return (

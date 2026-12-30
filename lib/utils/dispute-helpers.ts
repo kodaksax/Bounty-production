@@ -1,19 +1,19 @@
 /**
  * Shared utilities for dispute resolution screens
  */
+import type { AppTheme } from '../themes/types';
 
-export const getDisputeStatusColor = (status: string): string => {
+/** Readable as text on this theme's surfaces, and on its own tint (`${color}20`). */
+export const getDisputeStatusColor = (status: string, theme: AppTheme): string => {
   switch (status) {
     case 'open':
-      return '#f59e0b'; // amber
+      return theme.warningText;
     case 'under_review':
-      return '#3b82f6'; // blue
+      return theme.infoText;
     case 'resolved':
-      return '#008E2A'; // emerald
-    case 'closed':
-      return '#61656B'; // gray
+      return theme.successText;
     default:
-      return '#61656B';
+      return theme.textSecondary;
   }
 };
 

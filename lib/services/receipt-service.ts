@@ -1,5 +1,6 @@
 import * as Sharing from 'expo-sharing';
 import { Share } from 'react-native';
+import { lightTheme } from '../themes/lightTheme';
 import type { WalletTransactionRecord } from '../wallet-context';
 
 /**
@@ -118,7 +119,7 @@ ${transaction.details.title ? `Description: ${transaction.details.title}\n` : ''
     const typeLabel = this.getTypeLabel(transaction.type);
     const amount = Math.abs(transaction.amount);
     const sign = transaction.amount >= 0 ? '+' : '-';
-    const amountColor = transaction.amount >= 0 ? '#008E2A' : '#ef4444';
+    const amountColor = transaction.amount >= 0 ? lightTheme.primaryLight : lightTheme.errorText;
 
     return `
 <!DOCTYPE html>

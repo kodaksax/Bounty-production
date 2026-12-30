@@ -10,6 +10,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { darkTheme } from '../../lib/themes/darkTheme';
 import { lightTheme } from '../../lib/themes/lightTheme';
+import { getDisputeStatusColor } from '../../lib/utils/dispute-helpers';
+import { getStrengthColor } from '../../lib/utils/password-validation';
 
 const ROOT = path.resolve(__dirname, '../..');
 const sources = (dir: string): string[] =>
@@ -34,6 +36,15 @@ function contrast(a: string, b: string): number {
   return (hi + 0.05) / (lo + 0.05);
 }
 
+/** `${color}20` laid over a surface, as the status badges draw it. */
+function tinted(color: string, surface: string): string {
+  const alpha = 0x20 / 255;
+  return `#${[1, 3, 5]
+    .map((i) => Math.round(parseInt(color.slice(i, i + 2), 16) * alpha + parseInt(surface.slice(i, i + 2), 16) * (1 - alpha)))
+    .map((c) => c.toString(16).padStart(2, '0'))
+    .join('')}`;
+}
+
 describe.each([
   ['light', lightTheme],
   ['dark', darkTheme],
@@ -46,6 +57,17 @@ describe.each([
     ['small grey words on the page', theme.textSecondary, theme.background],
   ])('%s is at least 4.5:1', (_what, text, behind) => {
     expect(contrast(text, behind)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  // #1216: these used to be fixed hexes, the same on cream and on ink.
+  it.each(['open', 'under_review', 'resolved', 'closed'])('a dispute that is "%s" reads on its badge', (status) => {
+    const color = getDisputeStatusColor(status, theme);
+    expect(contrast(color, theme.surface)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(color, tinted(color, theme.surface))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it.each(['very-weak', 'weak', 'fair', 'strong', 'very-strong'] as const)('a "%s" password says so readably', (level) => {
+    expect(contrast(getStrengthColor(level, theme), theme.background)).toBeGreaterThanOrEqual(4.5);
   });
 });
 

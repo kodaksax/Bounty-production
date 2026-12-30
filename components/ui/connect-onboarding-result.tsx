@@ -93,13 +93,13 @@ const ICONS: Record<ConnectOnboardingOutcome, keyof typeof MaterialIcons.glyphMa
   verify_error: 'wifi-off',
 };
 
-const ICON_COLORS: Record<ConnectOnboardingOutcome, string> = {
+const iconColors = (theme: AppTheme): Record<ConnectOnboardingOutcome, string> => ({
   success: '#008E2A',
-  pending: '#f59e0b',
-  action_required: '#f59e0b',
+  pending: theme.warning,
+  action_required: theme.warning,
   cancelled: '#929497',
-  verify_error: '#ef4444',
-};
+  verify_error: theme.error,
+});
 
 export function ConnectOnboardingResult({
   outcome,
@@ -114,6 +114,7 @@ export function ConnectOnboardingResult({
 }: ConnectOnboardingResultProps) {
   const { theme } = useAppThemeContext();
   const s = useMemo(() => makeStyles(theme), [theme]);
+  const iconColor = iconColors(theme)[outcome];
   const { createSpring, createTiming, prefersReducedMotion } = useAccessibleAnimation();
   // Initial value only — intentionally computed once so the Animated.Value
   // instances stay stable across re-renders (createSpring/createTiming
@@ -174,10 +175,10 @@ export function ConnectOnboardingResult({
         <Animated.View
           style={[
             s.iconCircle,
-            { backgroundColor: `${ICON_COLORS[outcome]}26`, opacity, transform: [{ scale }] },
+            { backgroundColor: `${iconColor}26`, opacity, transform: [{ scale }] },
           ]}
         >
-          <MaterialIcons name={ICONS[outcome]} size={44} color={ICON_COLORS[outcome]} />
+          <MaterialIcons name={ICONS[outcome]} size={44} color={iconColor} />
         </Animated.View>
 
         <Text style={s.title}>{title}</Text>

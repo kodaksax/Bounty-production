@@ -5,6 +5,7 @@ import { Linking, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useStatusBarStyle } from '../../lib/system-bars';
 import { EMAIL_SUBJECTS, SUPPORT_EMAIL, SUPPORT_RESPONSE_TIMES } from '../../lib/constants/support';
+import { palette } from '../../lib/themes/colors';
 
 /**
  * Shown when providers/auth-provider.tsx sets AuthContext.environmentError —
@@ -45,7 +46,7 @@ export default function EnvironmentErrorScreen() {
     <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
       <View style={styles.content}>
         <View style={styles.iconCircle}>
-          <MaterialIcons name="cloud-off" size={40} color="#f59e0b" />
+          <MaterialIcons name="cloud-off" size={40} color={palette.warning} />
         </View>
         <Text style={styles.title}>Unable to Connect</Text>
         <Text style={styles.body}>
