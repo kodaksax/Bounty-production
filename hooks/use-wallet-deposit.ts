@@ -437,11 +437,15 @@ Platform.OS === 'ios'
         } catch {
           /* analytics is best-effort */
         }
-        Alert.alert(
-          'Apple Pay Not Set Up',
-          'Apple Pay isn’t set up on this device. Open the Wallet app and add a card to pay with Apple Pay, or use a linked card or bank account below.',
-          [{ text: 'OK' }]
-        );
+        // The hire sheet says this inline, next to the card button it offers
+        // instead (describePaymentFailure), so the alert is for Add Money only.
+        if (flow !== 'accept_funding') {
+          Alert.alert(
+            'Apple Pay Not Set Up',
+            'Apple Pay isn’t set up on this device. Open the Wallet app and add a card to pay with Apple Pay, or use a linked card or bank account below.',
+            [{ text: 'OK' }]
+          );
+        }
         return failed('apple_pay_unavailable');
       }
 

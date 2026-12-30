@@ -123,6 +123,18 @@ describe('describePaymentFailure', () => {
     expect(copy.message).toContain('Google Pay');
   });
 
+  test('Apple Pay not set up on the phone points to a card, never back to Apple Pay', () => {
+    const copy = describePaymentFailure(
+      failureEventProps(undefined, { flow: 'accept_funding', fallbackCode: 'apple_pay_unavailable' }),
+      { walletName: 'Apple Pay' }
+    );
+    expect(copy).toEqual({
+      title: "Apple Pay isn't set up on this phone.",
+      message: 'Nothing was charged. Pay with a card instead.',
+      action: 'another_method',
+    });
+  });
+
   test('no failure at all is handled', () => {
     expect(describePaymentFailure(null).title).toBe("This payment didn't go through.");
   });
