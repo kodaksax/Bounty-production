@@ -39,15 +39,31 @@ export async function readOpenJobMoney(
  * - nothing charged: the handoff's copy, "You haven't been charged, so
  *   there's nothing to refund."
  * The plan it confirms, and so what happens, is the same either way.
+ *
+ * The question and the body name the job, and the body says how many offers
+ * it declines: a poster with several jobs must be able to tell which one goes
+ * before tapping Yes (a poster once took down an older job with an offer on
+ * it moments after posting a new one, from a dialog that named neither).
  * TODO(E) Q-PRD-4: tell the people who offered, and an undo (J.4).
  */
 export function describeTakeDown(
-  bounty: Pick<Bounty, 'is_for_honor'>,
+  bounty: Pick<Bounty, 'is_for_honor'> & { title?: string | null },
   plan: CancelRefundPlan,
-  charge: OpenJobCharge
+  charge: OpenJobCharge,
+  offerCount = 0
 ): { title: string; body: string; money: StageMoney | null; confirmLabel: string; cancelLabel: string } {
   const refunds = !!plan.destination && plan.refundAmount > 0;
-  const body = "It will be removed, along with any offers. This can't be undone.";
+  const name = jobNameForDialog(bounty.title);
+  const offers =
+    offerCount > 0
+      ? offerCount === 1
+        ? ' The 1 offer on it will be declined.'
+        : ` The ${offerCount} offers on it will be declined.`
+      : '';
+  const body = name
+    ? `${name} will be removed from Bounty.${offers} This can't be undone.`
+    : `It will be removed, along with any offers. This can't be undone.`;
+  const question = name ? `Take down ${name}?` : 'Take this job down?';
   const cancelLabel = 'Keep my job';
   if (refunds) {
     const where = plan.destination === 'wallet' ? 'your Bounty balance' : 'your original payment method';
@@ -57,7 +73,7 @@ export function describeTakeDown(
       return { title: base.title, body, money: { kind: 'released', text: `${amount} goes back to ${where}.` }, confirmLabel: base.confirmLabel, cancelLabel };
     }
     return {
-      title: 'Take this job down?',
+      title: question,
       body,
       money: { kind: 'warn', text: `We couldn't confirm whether you've been charged for it. If you were, ${amount} goes back to ${where}.` },
       confirmLabel: 'Yes, take it down',
@@ -65,7 +81,7 @@ export function describeTakeDown(
     };
   }
   return {
-    title: 'Take this job down?',
+    title: question,
     body,
     money: {
       kind: 'none',
@@ -76,4 +92,18 @@ export function describeTakeDown(
     confirmLabel: 'Yes, take it down',
     cancelLabel,
   };
+}
+
+/** Longest job title a confirmation quotes in full; longer ones are cut with an ellipsis. */
+export const DIALOG_JOB_NAME_MAX = 48;
+
+/**
+ * The job's title as a confirmation quotes it, in curly quotes so it reads as
+ * a name: “Garden work”. Null when there is no usable title.
+ */
+export function jobNameForDialog(title: string | null | undefined): string | null {
+  const clean = (title ?? '').replace(/\s+/g, ' ').trim();
+  if (!clean) return null;
+  const cut = clean.length > DIALOG_JOB_NAME_MAX ? `${clean.slice(0, DIALOG_JOB_NAME_MAX - 1).trimEnd()}…` : clean;
+  return `\u201c${cut}\u201d`;
 }

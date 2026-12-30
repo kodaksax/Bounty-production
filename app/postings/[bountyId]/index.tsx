@@ -703,9 +703,9 @@ export default function BountyDashboard() {
     setBusyAction(null);
     // The confirmation below is modal, so the guard can drop once it shows.
     takeDownCheckRef.current = false;
-    const copy = describeTakeDown(bounty, plan, charge);
+    const copy = describeTakeDown(bounty, plan, charge, applicants.length);
     askConfirm({ ...copy, onConfirm: () => void runCancel(bounty, plan) });
-  }, [bounty, runCancel, askConfirm]);
+  }, [bounty, runCancel, askConfirm, applicants.length]);
 
   // ── Redirect rather than dead-end a non-poster ────────────────────────────
   React.useEffect(() => {
