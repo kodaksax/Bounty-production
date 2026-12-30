@@ -555,6 +555,8 @@ export interface GeocodeHit {
   label: string | null
   zip_code?: string | null
   neighborhood?: string | null
+  /** A town-centre point from places.ts, not a looked-up address. */
+  approximate?: boolean
 }
 
 export interface AgentDeps {
@@ -846,7 +848,8 @@ async function createCheckoutLink(args: Record<string, unknown>, ctx: CallContex
   let hood: string | null = null
   if (draft.work_type === 'in_person' && draft.location) {
     const hit = await deps.geocode(draft.location)
-    if (hit) {
+    // A town-centre fallback is not the job's address; bounty-checkout looks it up itself.
+    if (hit && !hit.approximate) {
       lat = hit.latitude
       lng = hit.longitude
       zip = hit.zip_code ?? null

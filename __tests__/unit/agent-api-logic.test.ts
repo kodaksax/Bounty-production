@@ -20,6 +20,7 @@ import {
   shapeNearbyRow,
   sourceTag,
 } from '../../supabase/functions/agent-api/logic';
+import { findKnownPlace } from '../../supabase/functions/agent-api/places';
 
 const BOUNTY_ID = '11111111-2222-4333-8444-555555555555';
 const PENDING_ID = '99999999-8888-4777-8666-555555555555';
@@ -422,5 +423,28 @@ describe('REST and discovery documents', () => {
     TOOLS.forEach((t) => expect(txt).toContain(t.name));
     expect(txt).toContain('8%');
     expect(txt).not.toMatch(/5%|10%/);
+  });
+});
+
+describe('findKnownPlace (fallback when Photon gives nothing)', () => {
+  it('resolves the DC area and Baltimore by name, with or without a state or ZIP', () => {
+    expect(findKnownPlace('Washington, DC')).toMatchObject({ label: 'Washington, DC', approximate: true });
+    expect(findKnownPlace('DC')?.label).toBe('Washington, DC');
+    expect(findKnownPlace('Baltimore, MD 21201')?.label).toBe('Baltimore, MD');
+    expect(findKnownPlace('Takoma Park, MD 20912')?.label).toBe('Takoma Park, MD');
+    expect(findKnownPlace('Arlington, VA')?.label).toBe('Arlington, VA');
+    expect(findKnownPlace('silver spring')?.label).toBe('Silver Spring, MD');
+  });
+  it('respects a state that rules a place out, and returns null for places it does not list', () => {
+    expect(findKnownPlace('Columbia Heights, DC')?.label).toBe('Washington, DC');
+    expect(findKnownPlace('Arlington, TX')).toBeNull();
+    expect(findKnownPlace('Nowhere at all')).toBeNull();
+  });
+  it('is never used as a post location', async () => {
+    const deps = makeDeps({ geocode: async () => ({ latitude: 38.9, longitude: -77, label: 'Washington, DC', approximate: true }) });
+    await runTool('create_checkout_link', { ...goodDraft, payer_email: 'pat@example.com' }, { transport: 'rest', client: null }, deps);
+    const body = deps.calls.find((c) => c[0] === 'checkout')[1];
+    expect(body.latitude).toBeUndefined();
+    expect(body.longitude).toBeUndefined();
   });
 });
