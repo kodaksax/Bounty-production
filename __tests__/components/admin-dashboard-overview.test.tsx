@@ -5,7 +5,6 @@
  * (Admin Operations Audit 2026-12-01: UX-06, DATA-03).
  */
 import { render, waitFor } from '@testing-library/react-native';
-import React from 'react';
 import { lightTheme } from '../../lib/themes/lightTheme';
 
 const mockFetchOverview = jest.fn();
@@ -15,6 +14,8 @@ jest.mock('expo-router', () => ({
   useRouter: () => ({ push: jest.fn(), replace: jest.fn(), back: jest.fn() }),
   useFocusEffect: jest.fn(),
 }));
+// react-native-svg's touchable mixin doesn't load under the RN jest preset.
+jest.mock('react-native-svg', () => ({ __esModule: true, default: () => null, Circle: () => null }));
 jest.mock('../../hooks/use-app-theme', () => ({ useAppTheme: () => ({ theme: lightTheme }) }));
 jest.mock('../../lib/supabase', () => ({ supabase: {}, isSupabaseConfigured: true }));
 jest.mock('../../components/admin/AdminHeader', () => ({ AdminHeader: () => null }));
