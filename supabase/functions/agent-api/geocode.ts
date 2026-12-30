@@ -1,7 +1,7 @@
 // Place lookup for agent-api: turns "Silver Spring, MD", "21201" or a street
-// address into a point. Same source as the website's address autocomplete and
-// bounty-checkout's fallback (Photon / OpenStreetMap), US only, biased to the
-// DMV. Never throws: no answer is null.
+// address into a point. Tries Photon (OpenStreetMap, as the website's
+// autocomplete uses), then the US Census geocoder for street addresses, then
+// a short list of DC-area and Baltimore places. Never throws: no answer is null.
 
 import type { GeocodeHit } from './logic.ts'
 import { findKnownPlace } from './places.ts'
@@ -34,8 +34,59 @@ export async function geocodePlace(text: string): Promise<GeocodeHit | null> {
     const second = await lookup(`${text.trim()} United States`)
     if (second) return second
   }
-  // Photon unreachable or empty: the DC-area and Baltimore place list.
+  // Photon refuses calls from Supabase (403 on production, 2026-12-30), so a
+  // street address goes to the US Census geocoder, which has no key and no
+  // usage fee. That gives an agent's in-person post a real map point, so
+  // nearby helpers are told about it.
+  if (looksLikeStreetAddress(text)) {
+    const census = await censusLookup(text.trim())
+    if (census) return census
+  }
+  // Still nothing: the DC-area and Baltimore place list (search only).
   return findKnownPlace(text)
+}
+
+/** "8500 Colesville Rd, Silver Spring, MD" yes; "Silver Spring, MD" or "20910" no. */
+export function looksLikeStreetAddress(text: string): boolean {
+  return /^\s*\d+[a-z]?\s+\S+/i.test(text) && !/^\s*\d{5}(-\d{4})?\s*$/.test(text)
+}
+
+async function censusLookup(address: string): Promise<GeocodeHit | null> {
+  const url =
+    'https://geocoding.geo.census.gov/geocoder/locations/onelineaddress?benchmark=Public_AR_Current&format=json&address=' +
+    encodeURIComponent(address.slice(0, 200))
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), 5000)
+  try {
+    const res = await fetch(url, { signal: ctrl.signal, headers: { 'User-Agent': 'Bounty agent-api (support@bountyfinder.app)' } })
+    if (!res.ok) {
+      console.warn('[agent-api] census refused', { status: res.status })
+      return null
+    }
+    return pickCensusMatch(await res.json())
+  } catch (e) {
+    console.warn('[agent-api] census failed', { message: (e as Error)?.message })
+    return null
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** The first address match of a Census onelineaddress answer, or null. */
+export function pickCensusMatch(data: any): GeocodeHit | null {
+  const m = data?.result?.addressMatches?.[0]
+  const lng = Number(m?.coordinates?.x)
+  const lat = Number(m?.coordinates?.y)
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return null
+  const c = m?.addressComponents ?? {}
+  const city = typeof c.city === 'string' ? c.city.toLowerCase().replace(/\b\w/g, (x: string) => x.toUpperCase()) : null
+  return {
+    latitude: lat,
+    longitude: lng,
+    label: [city, typeof c.state === 'string' ? c.state : null].filter(Boolean).join(', ') || null,
+    zip_code: /^\d{5}$/.test(String(c.zip ?? '')) ? String(c.zip) : null,
+    neighborhood: null,
+  }
 }
 
 async function lookup(q: string): Promise<GeocodeHit | null> {
