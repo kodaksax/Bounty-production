@@ -13,7 +13,7 @@
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { config } from '../config';
+import { config, supabaseKeyOnlyHeaders } from '../config';
 import { checkEnvironmentIntegrity } from '../config/env-guard';
 
 export const POLICY_FETCH_TIMEOUT_MS = 8000;
@@ -77,8 +77,7 @@ export async function fetchRemotePolicy(
         {
           method: 'GET',
           headers: {
-            apikey: anonKey,
-            Authorization: `Bearer ${anonKey}`,
+            ...supabaseKeyOnlyHeaders(anonKey),
             Accept: 'application/json',
           },
           signal: controller?.signal,

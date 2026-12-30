@@ -91,8 +91,19 @@ const supabaseUrl = resolveSupabaseValue(
   v => HTTP_URL.test(v),
   'url'
 );
+/**
+ * Client API key. Supabase's publishable key (`sb_publishable_...`) is
+ * preferred; the legacy JWT `anon` key is the fallback so a build whose
+ * environment has not been given the publishable key yet keeps working.
+ * Every publishable source is tried before any legacy one, so setting
+ * EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY is enough to move a build over.
+ * The legacy name stays readable until the anon key is retired.
+ */
 const supabaseAnon = resolveSupabaseValue(
   [
+    ['EXPO_PUBLIC', process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY],
+    ['FALLBACK', process.env.SUPABASE_PUBLISHABLE_KEY],
+    ['EXTRA', fromExtra('EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY')],
     ['EXPO_PUBLIC', process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY],
     ['FALLBACK', process.env.SUPABASE_ANON_KEY],
     ['EXTRA', fromExtra('EXPO_PUBLIC_SUPABASE_ANON_KEY')],
@@ -100,6 +111,57 @@ const supabaseAnon = resolveSupabaseValue(
   v => !/\s/.test(v),
   'anonKey'
 );
+
+/**
+ * Reads the client API key at call time, publishable key first, legacy anon
+ * key second. For modules that read the key per request rather than through
+ * `config` (tests change process.env between cases). Same order and the same
+ * placeholder rejection as `config.supabase.anonKey`.
+ */
+export function readSupabaseClientKey(): string {
+  const usable = (v: string | null | undefined) => {
+    const s = sanitizeEnv(v);
+    return s && !/\s/.test(s) ? s : undefined;
+  };
+  return (
+    usable(process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY) ||
+    usable(process.env.SUPABASE_PUBLISHABLE_KEY) ||
+    usable(fromExtra('EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY')) ||
+    usable(process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY) ||
+    usable(process.env.SUPABASE_ANON_KEY) ||
+    usable(fromExtra('EXPO_PUBLIC_SUPABASE_ANON_KEY')) ||
+    ''
+  );
+}
+
+/** True for the legacy JWT `anon` / `service_role` keys (three dot-separated parts). */
+export function isLegacySupabaseJwtKey(key: string | null | undefined): boolean {
+  return typeof key === 'string' && key.startsWith('eyJ') && key.split('.').length === 3;
+}
+
+/** Which kind of client key this build resolved. Never the value. */
+export type SupabaseKeyKind = 'publishable' | 'legacy_anon' | 'unknown' | null;
+
+export function supabaseKeyKind(key: string | null | undefined): SupabaseKeyKind {
+  if (!key) return null;
+  if (key.startsWith('sb_publishable_')) return 'publishable';
+  if (isLegacySupabaseJwtKey(key)) return 'legacy_anon';
+  return 'unknown';
+}
+
+/**
+ * Headers for a request that carries only the client API key (no signed-in
+ * user). The key always goes on `apikey`. The legacy anon key is a JWT, so it
+ * is also sent as the bearer token, as before. A publishable key is not a JWT
+ * and must not be sent as a bearer token: anything that tries to verify it as
+ * one rejects it.
+ */
+export function supabaseKeyOnlyHeaders(key: string | null | undefined): Record<string, string> {
+  if (!key) return {};
+  return isLegacySupabaseJwtKey(key)
+    ? { apikey: key, Authorization: `Bearer ${key}` }
+    : { apikey: key };
+}
 const apiBaseUrl    = resolveWithFallback('EXPO_PUBLIC_API_URL', 'EXPO_PUBLIC_API_BASE_URL');
 const paymentArchitectureVersion = resolveWithFallback(
   'EXPO_PUBLIC_PAYMENT_ARCHITECTURE_VERSION',
@@ -120,8 +182,10 @@ export const configDiagnostics = {
   apiBaseUrlSource:     apiBaseUrl.source,
   /** Truncated URL prefix (first 40 chars) — non-secret, useful for debugging wrong endpoint. */
   supabaseUrlPrefix:    supabaseUrl.value ? supabaseUrl.value.substring(0, 40) : '(not set)',
-  /** Whether the anon key was resolved (never logs the key itself). */
+  /** Whether the client key was resolved (never logs the key itself). */
   supabaseAnonResolved: !!supabaseAnon.value,
+  /** 'publishable' or 'legacy_anon': which kind of client key this build uses. */
+  supabaseKeyKind:      supabaseKeyKind(supabaseAnon.value),
   /** Sources skipped because their value was unusable, e.g. "url:EXTRA". Names only. */
   supabaseRejectedSources: rejectedSupabaseSources,
   apiBaseUrlPrefix:     apiBaseUrl.value  ? apiBaseUrl.value.substring(0, 40)  : '(not set)',
@@ -137,6 +201,9 @@ export const config = {
   supabase: {
     // Public env vars in Expo must be EXPO_PUBLIC_ prefixed. Fall back to SUPABASE_* if missing.
     url:     supabaseUrl.value,
+    // The client API key: the publishable key when the build has one, the
+    // legacy anon key otherwise (see supabaseAnon above). Name kept so the
+    // call sites don't change; it is sent on the `apikey` header.
     anonKey: supabaseAnon.value,
   },
 

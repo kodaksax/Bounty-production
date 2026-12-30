@@ -12,7 +12,7 @@
  * sub-services (`escrow-service`, `payment-methods-service`, `connect-service`)
  * can reuse the same low-level plumbing without duplicating it.
  */
-import Constants from 'expo-constants';
+import { readSupabaseClientKey } from '../config';
 import { FINANCIAL_API_BASE_URL } from '../config/api';
 import { API_TIMEOUTS } from '../config/network';
 import { supabase } from '../supabase';
@@ -78,16 +78,6 @@ function getHeaderValue(headers: unknown, name: string): string | undefined {
   return getter.call(headers, name) ?? getter.call(headers, name.toLowerCase()) ?? undefined;
 }
 
-function getExtraValue(key: string): string {
-  try {
-    const extra = Constants.expoConfig?.extra as Record<string, unknown> | undefined;
-    const v = extra?.[key];
-    return typeof v === 'string' ? v.trim() : '';
-  } catch {
-    return '';
-  }
-}
-
 // Supabase anon key — required alongside the user's JWT when calling Edge
 // Functions directly via fetch (identifies the project to the Supabase gateway).
 // Read dynamically (not as a module-level constant) so that the test environment
@@ -99,13 +89,10 @@ function getExtraValue(key: string): string {
 // Previously Constants.expoConfig.extra was checked first, which could return a stale or
 // wrong-project key baked into an older build manifest, causing the Supabase gateway to
 // reject requests with "Invalid JWT" before they reached the edge function.
+//
+// Publishable key first, legacy anon key second (see readSupabaseClientKey).
 export function getSupabaseAnonKey(): string {
-  return (
-    (process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY as string | undefined)?.trim() ||
-    (process.env.SUPABASE_ANON_KEY as string | undefined)?.trim() ||
-    getExtraValue('EXPO_PUBLIC_SUPABASE_ANON_KEY') ||
-    ''
-  );
+  return readSupabaseClientKey();
 }
 
 /**

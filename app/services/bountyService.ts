@@ -273,12 +273,12 @@ export const bountyService = {
       if (!isSupabaseConfigured) {
         const reasons: string[] = []
         if (!supabaseEnv.hasUrl) reasons.push('EXPO_PUBLIC_SUPABASE_URL is missing')
-        if (!supabaseEnv.hasKey) reasons.push('EXPO_PUBLIC_SUPABASE_ANON_KEY is missing')
+        if (!supabaseEnv.hasKey) reasons.push('EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY is missing')
         if (supabaseEnv.mismatch) reasons.push('Project ref mismatch between URL and key')
         throw new Error(
           `Supabase is not configured. This action requires posting directly to Supabase.\n\n` +
           `Please set the following environment variables and restart the app:\n` +
-          `- EXPO_PUBLIC_SUPABASE_URL\n- EXPO_PUBLIC_SUPABASE_ANON_KEY\n\n` +
+          `- EXPO_PUBLIC_SUPABASE_URL\n- EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY\n\n` +
           (reasons.length ? `Detected issues: ${reasons.join('; ')}` : '')
         )
       }

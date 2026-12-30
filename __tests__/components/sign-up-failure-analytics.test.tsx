@@ -28,7 +28,10 @@ jest.mock('lib/supabase', () => ({
   },
 }));
 
-jest.mock('lib/config', () => ({ config: { supabase: { anonKey: 'anon-key' } } }));
+jest.mock('lib/config', () => ({
+  config: { supabase: { anonKey: 'anon-key' } },
+  supabaseKeyOnlyHeaders: jest.requireActual('lib/config').supabaseKeyOnlyHeaders,
+}));
 jest.mock('lib/config/api', () => ({ API_BASE_URL: 'https://api.test' }));
 
 jest.mock('lib/storage', () => ({

@@ -229,7 +229,9 @@ export function SignInForm() {
         console.log('[sign-in] Supabase configured:', {
           correlationId,
           hasUrl: Boolean(process.env.EXPO_PUBLIC_SUPABASE_URL),
-          hasKey: Boolean(process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY),
+          hasKey: Boolean(
+            process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY || process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY
+          ),
           urlPrefix: process.env.EXPO_PUBLIC_SUPABASE_URL?.substring(0, 15) + '...',
         });
       }
@@ -1056,7 +1058,7 @@ export function SignInForm() {
   async function completeGoogleSignIn(idToken: string, promptKind: 'browser' | 'native') {
     if (!isSupabaseConfigured) {
       setSocialAuthError(
-        'Supabase is not configured. Set EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY.'
+        'Supabase is not configured. Set EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY.'
       );
       setSocialAuthLoading(false);
       return;
