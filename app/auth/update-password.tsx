@@ -346,13 +346,13 @@ export function UpdatePasswordScreen() {
                       style={{
                         width: `${getStrengthWidth(passwordStrength.score)}%`,
                         height: '100%',
-                        backgroundColor: getStrengthColor(passwordStrength.level),
+                        backgroundColor: getStrengthColor(passwordStrength.level, theme),
                         borderRadius: 4,
                       }}
                     />
                   </View>
                   <Text
-                    style={{ color: getStrengthColor(passwordStrength.level) }}
+                    style={{ color: getStrengthColor(passwordStrength.level, theme) }}
                     className="text-xs mt-1 capitalize"
                   >
                     {passwordStrength.level.replace('-', ' ')}

@@ -237,7 +237,7 @@ function QueueRow({
   return (
     <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border, borderRadius: theme.radius.lg }]}>
       <View style={styles.inline}>
-        <Text style={{ fontSize: 12, fontWeight: '700', color: theme.warning ?? '#f59e0b' }}>
+        <Text style={{ fontSize: 12, fontWeight: '700', color: theme.warningText }}>
           {describeTrustReviewItem(item).toUpperCase()}
         </Text>
         {item.status === 'contacted' ? <Text style={muted}>· contacted</Text> : null}

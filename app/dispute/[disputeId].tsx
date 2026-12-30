@@ -302,7 +302,7 @@ function DisputeDetailScreen() {
   }
 
   const isResolved = dispute.status === 'resolved' || dispute.status === 'closed'
-  const statusColor = getDisputeStatusColor(dispute.status)
+  const statusColor = getDisputeStatusColor(dispute.status, theme)
   const statusIcon = getDisputeStatusIcon(dispute.status)
   const stageLabel = dispute.disputeStage === 'in_progress' ? 'Work In Progress' :
     dispute.disputeStage === 'review_verify' ? 'Review & Verify' : 'Cancellation'
@@ -323,7 +323,7 @@ function DisputeDetailScreen() {
           <MaterialIcons name="arrow-back" size={24} color={theme.text} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Dispute details</Text>
-        <View style={[styles.statusBadge, { backgroundColor: statusColor + '30' }]}>
+        <View style={[styles.statusBadge, { backgroundColor: statusColor + '20' }]}>
           <MaterialIcons name={statusIcon as any} size={14} color={statusColor} />
           <Text style={[styles.statusText, { color: statusColor }]}>{dispute.status.replace('_', ' ')}</Text>
         </View>

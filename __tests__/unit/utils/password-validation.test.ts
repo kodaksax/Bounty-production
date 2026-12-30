@@ -13,6 +13,7 @@ import {
   isValidEmail,
   EMAIL_REGEX,
 } from '../../../lib/utils/password-validation';
+import { lightTheme } from '../../../lib/themes/lightTheme';
 
 describe('Password Validation', () => {
   describe('isValidEmail', () => {
@@ -196,11 +197,11 @@ describe('Password Validation', () => {
 
   describe('getStrengthColor', () => {
     it('should return correct colors for each level', () => {
-      expect(getStrengthColor('very-weak')).toBe('#ef4444');
-      expect(getStrengthColor('weak')).toBe('#f97316');
-      expect(getStrengthColor('fair')).toBe('#eab308');
-      expect(getStrengthColor('strong')).toBe('#008E2A');
-      expect(getStrengthColor('very-strong')).toBe('#008E2A');
+      expect(getStrengthColor('very-weak', lightTheme)).toBe(lightTheme.errorText);
+      expect(getStrengthColor('weak', lightTheme)).toBe(lightTheme.errorText);
+      expect(getStrengthColor('fair', lightTheme)).toBe(lightTheme.warningText);
+      expect(getStrengthColor('strong', lightTheme)).toBe(lightTheme.primaryLight);
+      expect(getStrengthColor('very-strong', lightTheme)).toBe(lightTheme.primaryLight);
     });
   });
 

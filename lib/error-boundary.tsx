@@ -12,6 +12,7 @@ import { useStatusBarStyle } from './system-bars';
 import { COLORS, SIZING, SPACING, TYPOGRAPHY } from './constants/accessibility';
 import { captureException as posthogCaptureException } from './posthog';
 import { getSentry } from './services/sentry-init';
+import { palette } from './themes/colors';
 import { getUserFriendlyError, type UserFriendlyError } from './utils/error-messages';
 
 interface ErrorBoundaryProps {
@@ -192,7 +193,7 @@ function DefaultErrorFallback({
   onReset: () => void;
 }) {
   const iconName = getIconForErrorType(error.type);
-  const iconColor = error.type === 'validation' ? '#f59e0b' : '#dc2626';
+  const iconColor = error.type === 'validation' ? palette.warning : palette.error;
   const [showDetails, setShowDetails] = useState(false);
   // Drawn on brand green in every theme: light status-bar icons, and the
   // green runs under the status bar and home indicator.

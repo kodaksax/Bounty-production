@@ -240,7 +240,7 @@ export default function AdminDisputesScreen() {
                       <MaterialIcons
                         name={getDisputeStatusIcon(dispute.status) as any}
                         size={24}
-                        color={getDisputeStatusColor(dispute.status)}
+                        color={getDisputeStatusColor(dispute.status, theme)}
                       />
                       <View style={styles.disputeHeaderText}>
                         <Text style={styles.disputeTitle} numberOfLines={1}>
@@ -256,10 +256,10 @@ export default function AdminDisputesScreen() {
                     <View
                       style={[
                         styles.statusBadge,
-                        { backgroundColor: getDisputeStatusColor(dispute.status) },
+                        { backgroundColor: `${getDisputeStatusColor(dispute.status, theme)}20` },
                       ]}
                     >
-                      <Text style={styles.statusBadgeText}>
+                      <Text style={[styles.statusBadgeText, { color: getDisputeStatusColor(dispute.status, theme) }]}>
                         {dispute.status.replace('_', ' ').toUpperCase()}
                       </Text>
                     </View>
