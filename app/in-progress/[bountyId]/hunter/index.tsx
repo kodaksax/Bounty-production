@@ -156,9 +156,9 @@ export default function HunterFlowIndex() {
       onConfirm: async () => {
         setBusyAction('withdraw');
         try {
-          // TODO(E): a withdrawn offer is deleted, so "Your offers" can't list
-          // it (S.2). The poster is told only while their job page is open
-          // (useGoneOffers); the job's history keeps application.withdrawn.
+          // This deletes the offer. "Your offers" lists it as taken back from
+          // the job's history (#1171); the poster's open job page says so too
+          // (useGoneOffers).
           await withdrawApplication({ bountyId: routeBountyId, currentUserId: currentUserId ?? undefined, surface: 'hunter_detail' });
           router.replace(MY_JOBS_ROUTE as never);
         } catch (err: any) {

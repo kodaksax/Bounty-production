@@ -781,6 +781,7 @@
       "get_my_hunter_capabilities()",
       "get_my_profile()",
       "get_my_rating_status(uuid)",
+      "get_my_withdrawn_offers()",
       "get_profile_activity_stats(uuid)",
       "get_profile_activity_stats_batch(uuid[])",
       "get_user_reviews(uuid,integer,integer)",

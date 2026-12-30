@@ -60,12 +60,14 @@ export function OtherJobsBar({ others, waitingOffers, onSwitch }: OtherJobsBarPr
     ? { text: news, needsYou: true }
     : count > 0
       ? otherJobsAttention(others)
-      : { text: 'Waiting for an answer', needsYou: false }
+      : { text: waitingOffers > 0 ? 'Waiting for an answer' : 'See what happened', needsYou: false }
   // F.end: "2 other jobs · nothing needs you", with no second line.
   const heading =
     count > 0
       ? `${count} other ${count === 1 ? 'job' : 'jobs'}${attention.needsYou ? '' : ' · nothing needs you'}`
-      : `Your offers · ${waitingOffers} waiting`
+      : waitingOffers > 0
+        ? `Your offers · ${waitingOffers} waiting`
+        : 'Your offers'
   const line = count > 0 ? (attention.needsYou ? attention.text : null) : attention.text
 
   return (

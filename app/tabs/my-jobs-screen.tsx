@@ -53,6 +53,7 @@ import { inboxSegmentForLink } from '../../lib/navigation/bounty-app-tab'
 import { ROUTES } from '../../lib/routes'
 import { trackFeaturedJobViewed, trackJobSwitched, trackJobSwitcherOpened } from '../../lib/services/focus-analytics'
 import type { BountyRequestWithDetails } from '../../lib/services/bounty-request-service'
+import type { WithdrawnOffer } from '../../lib/services/withdrawn-offers'
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext'
 import { FOCUS } from '../../lib/themes/poster-palette'
 import type { AppTheme } from '../../lib/themes/types'
@@ -112,7 +113,7 @@ export function MyJobsScreen({ initialTab, linkBountyId, setActiveScreen, isActi
   const [sheet, setSheet] = useState<OpenSheet>(null)
 
   const data = useMyJobsData(userId)
-  const { jobs, offers, applicantsByBounty, loading, refreshing, error, setError, refresh, reloadPosted } = data
+  const { jobs, offers, withdrawnOffers, applicantsByBounty, loading, refreshing, error, setError, refresh, reloadPosted } = data
   const manage = useJobManagement({ ...data, userId })
   // `pick` is the user's own switcher choice, remembered across launches.
   // `linkPick` is where a link sent them: shown for this visit only, so a
@@ -124,6 +125,7 @@ export function MyJobsScreen({ initialTab, linkBountyId, setActiveScreen, isActi
   const showingLinkPick = !!linkPick && featured?.reason === 'manual' && featured.job.key === linkPick.key
   const featuredJob = featured?.job ?? null
   const others = useMemo(() => jobs.filter((j) => j.key !== featuredJob?.key), [jobs, featuredJob])
+  const totalOffers = offers.length + withdrawnOffers.length
   const offerGroups = useMemo(() => groupOffers(offers), [offers])
   const showSideLabels = useMemo(() => shouldShowSideLabels(jobs, offers), [jobs, offers])
   // The job workspaces label sides only for two-sided accounts, like this tab.
@@ -269,6 +271,14 @@ export function MyJobsScreen({ initialTab, linkBountyId, setActiveScreen, isActi
     [openTarget]
   )
 
+  const openWithdrawnOffer = React.useCallback(
+    (offer: WithdrawnOffer) => runNavigationPress(() => {
+      setSheet(null)
+      router.push({ pathname: '/bounty/[id]/public', params: { id: offer.bountyId } } as never)
+    }),
+    [router]
+  )
+
   // ── Links that ask for a side (notifications, "Review hunters", /manage) ──
   const appliedLinkRef = useRef<string | undefined>(undefined)
   // The tab may have loaded before the job a link names existed (it was just
@@ -308,7 +318,7 @@ export function MyJobsScreen({ initialTab, linkBountyId, setActiveScreen, isActi
   }, [initialTab, linkBountyId, loading, isActive, jobs, offers.length, reread, reloadPosted])
 
   // ── Render ──────────────────────────────────────────────────────────────
-  const hasAnything = jobs.length > 0 || offers.length > 0
+  const hasAnything = jobs.length > 0 || totalOffers > 0
   const subtitle = !hasAnything
     ? 'Get something done, or find work nearby.'
     : featured?.reason === 'manual' && !showingLinkPick
@@ -365,10 +375,10 @@ export function MyJobsScreen({ initialTab, linkBountyId, setActiveScreen, isActi
             }
           />
         ) : (
-          <NothingNeedsYou {...describeNothingNeedsYou(offerGroups.waiting)} />
+          <NothingNeedsYou {...describeNothingNeedsYou(offerGroups.waiting, jobs.length > 0)} />
         )}
         <View style={s.footer} onLayout={(e) => setFooterHeight(e.nativeEvent.layout.height)}>
-          {others.length > 0 || offers.length > 0 ? (
+          {others.length > 0 || totalOffers > 0 ? (
             <OtherJobsBar
               others={others}
               waitingOffers={offerGroups.waiting.length}
@@ -455,7 +465,7 @@ export function MyJobsScreen({ initialTab, linkBountyId, setActiveScreen, isActi
         showingKey={featuredJob?.key ?? null}
         showGroups={showSideLabels}
         waitingOffers={offerGroups.waiting.length}
-        totalOffers={offers.length}
+        totalOffers={totalOffers}
         onClose={() => setSheet(null)}
         onPick={pickJob}
         onOpenOffers={() => setSheet({ kind: 'offers', from: 'switcher' })}
@@ -466,11 +476,13 @@ export function MyJobsScreen({ initialTab, linkBountyId, setActiveScreen, isActi
       <YourOffersSheet
         visible={sheet?.kind === 'offers'}
         offers={offers}
+        withdrawn={withdrawnOffers}
         onClose={() => setSheet(null)}
         onBack={sheet?.kind === 'offers' && sheet.from === 'switcher' ? () => setSheet({ kind: 'switcher' }) : undefined}
         onWithdraw={manage.withdrawOffer}
         onOpen={openOfferJob}
         onRemove={manage.removeOffer}
+        onOpenWithdrawn={openWithdrawnOffer}
         onFindWork={findWork}
         overlay={sheet?.kind === 'offers' ? manage.confirmDialog : null}
       />

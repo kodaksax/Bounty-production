@@ -20,6 +20,7 @@ const mockPlan = jest.fn();
 const mockCancel = jest.fn();
 const mockWithdraw = jest.fn();
 const mockDiscard = jest.fn();
+const mockWithdrawnOffers = jest.fn();
 const mockListViews = jest.fn((_args: { enabled: boolean }) => ({}));
 let mockConversations: unknown[] = [];
 const mockStore = new Map<string, string>();
@@ -72,6 +73,9 @@ jest.mock('lib/services/completion-service', () => ({
 jest.mock('lib/services/application-withdrawal', () => ({
   withdrawApplication: (...a: unknown[]) => mockWithdraw(...a),
   discardApplication: (...a: unknown[]) => mockDiscard(...a),
+}));
+jest.mock('../../lib/services/withdrawn-offers', () => ({
+  fetchMyWithdrawnOffers: () => mockWithdrawnOffers(),
 }));
 jest.mock('../../lib/services/bounty-cancel-refund', () => ({
   ...jest.requireActual('../../lib/services/bounty-cancel-refund'),
@@ -173,6 +177,7 @@ beforeEach(() => {
   mockPlan.mockResolvedValue({ refundAmount: 0, destination: null });
   mockCancel.mockResolvedValue({});
   mockWithdraw.mockResolvedValue({ applicationId: 'r' });
+  mockWithdrawnOffers.mockResolvedValue([]);
 });
 
 async function renderMyJobs(props: Partial<React.ComponentProps<typeof MyJobsScreen>> = {}) {
@@ -713,5 +718,54 @@ describe('My Jobs — empty, error and links', () => {
     expect(screen.queryByTestId('applicants-sheet')).toBeNull();
     view.rerender(<MyJobsScreen setActiveScreen={jest.fn()} initialTab="requests" isActive />);
     expect(await screen.findByTestId('applicants-sheet')).toBeTruthy();
+  });
+});
+
+describe('#1171: offers taken back', () => {
+  const back = { bountyId: 'b-fence', title: 'Paint the fence', withdrawnAt: now };
+  const openOffers = async () => {
+    fireEvent.press(await screen.findByTestId('other-jobs-bar'));
+    const row = screen.queryByTestId('switcher-your-offers');
+    if (row) fireEvent.press(row);
+  };
+
+  it('lists one with its day, and opens the job', async () => {
+    mockWithdrawnOffers.mockResolvedValue([back]);
+    await renderMyJobs();
+    await openOffers();
+    const row = await screen.findByTestId('withdrawn-offer-b-fence');
+    expect(within(row).getByText('Paint the fence')).toBeTruthy();
+    expect(within(row).getByText('You took this offer back · today')).toBeTruthy();
+    fireEvent.press(row);
+    expect(mockPush).toHaveBeenCalledWith({ pathname: '/bounty/[id]/public', params: { id: 'b-fence' } });
+  });
+
+  it('is reachable when it is all there is, and says nothing is waiting', async () => {
+    mockGetByUserId.mockResolvedValue([]);
+    mockWithdrawnOffers.mockResolvedValue([back]);
+    await renderMyJobs();
+    await screen.findByTestId('other-jobs-bar');
+    expect(screen.queryByText(/waiting/i)).toBeNull();
+    await openOffers();
+    expect(await screen.findByTestId('withdrawn-offer-b-fence')).toBeTruthy();
+    expect(screen.queryByText("You haven't offered to do any jobs yet.")).toBeNull();
+  });
+
+  it('is not listed twice after offering again', async () => {
+    mockHunterRequests.mockResolvedValue([
+      { id: 'r1', bounty_id: 'b-fence', hunter_id: 'me', status: 'pending', created_at: now, bounty: { ...LEAVES, id: 'b-fence', title: 'Paint the fence', poster_id: 'p2' } },
+    ]);
+    mockWithdrawnOffers.mockResolvedValue([back]);
+    await renderMyJobs();
+    await openOffers();
+    expect(await screen.findByTestId('offer-row-b-fence')).toBeTruthy();
+    expect(screen.queryByTestId('withdrawn-offer-b-fence')).toBeNull();
+  });
+
+  it('leaves the rest of the page alone when it cannot be read', async () => {
+    mockWithdrawnOffers.mockResolvedValue(null);
+    await renderMyJobs();
+    expect(await screen.findByTestId('featured-job-card')).toBeTruthy();
+    expect(screen.queryByText("We couldn't load your jobs.")).toBeNull();
   });
 });
