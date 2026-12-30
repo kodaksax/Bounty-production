@@ -671,6 +671,11 @@ export type AnalyticsEvent =
   // event. `outcome` says what the feed did with it (rendered / pill / out of
   // radius / filtered / read_back). See components/bounty-feed.tsx.
   | 'feed_realtime_insert_received'
+  // A poster tapped Edit on their own bounty outside My Jobs (feed card,
+  // compact row, grid/featured card, detail sheet, job page top bar).
+  // `source` says which; the job page then opens the editor, the add-only
+  // sheet or the locked explanation. See components/own-bounty-edit-button.tsx.
+  | 'bounty_edit_entry_tapped'
   | 'bounty_search'
   // Search's "Need this done? Post it as a bounty" card, offered when a
   // query of 3+ words reads like a job request (lib/utils/search-post-fallback.ts).

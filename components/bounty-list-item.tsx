@@ -18,6 +18,7 @@ import { Avatar, AvatarFallback, AvatarImage } from './ui/avatar';
 import { withAlpha } from '../lib/utils';
 import { OFFER_COPY } from '../lib/strings/offer-copy';
 import { feedTakeHome } from '../lib/utils/hunter-stage-copy';
+import { OwnBountyEditButton } from './own-bounty-edit-button';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
@@ -275,17 +276,21 @@ function BountyListItemComponent({
               </>
             )}
           </View>
-          <TouchableOpacity
-            ref={originRef}
-            style={s.applyButton}
-            onPress={handleBountyPress}
-            activeOpacity={0.85}
-            accessibilityRole="button"
-            accessibilityLabel={OFFER_COPY.seeJobLabel(title)}
-          >
-            <Text style={s.applyButtonText}>{OFFER_COPY.seeJob}</Text>
-            <MaterialIcons name="arrow-forward" size={18} color={theme.onPrimary} />
-          </TouchableOpacity>
+          <View style={s.actions}>
+            {/* The poster's own bounty: fix it from the feed (opens the job page's editor). */}
+            <OwnBountyEditButton bountyId={id} posterId={user_id} source="feed_card" title={title} />
+            <TouchableOpacity
+              ref={originRef}
+              style={s.applyButton}
+              onPress={handleBountyPress}
+              activeOpacity={0.85}
+              accessibilityRole="button"
+              accessibilityLabel={OFFER_COPY.seeJobLabel(title)}
+            >
+              <Text style={s.applyButtonText}>{OFFER_COPY.seeJob}</Text>
+              <MaterialIcons name="arrow-forward" size={18} color={theme.onPrimary} />
+            </TouchableOpacity>
+          </View>
         </View>
       </View>
 
@@ -564,6 +569,12 @@ function makeStyles(t: AppTheme) {
       fontSize: 16,
       fontWeight: '700',
       color: t.primaryLight,
+    },
+    actions: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      alignItems: 'center',
+      gap: 10,
     },
     applyButton: {
       flexDirection: 'row',
