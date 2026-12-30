@@ -41,6 +41,8 @@ let mockApplicationCount = 0;
 let mockApplicantsReady = true;
 // The offers themselves, for the one-person-at-a-time view (step 2).
 let mockApplicants: any[] = [];
+let mockLiveChanges = 0;
+const mockReloadApplicants = jest.fn();
 let mockDepositChecked = true;
 // E2E-04/05: the hire banner and the reads the hired stage waits for.
 let mockHireBannerName: string | null = null;
@@ -114,6 +116,7 @@ jest.mock('../../hooks/useBountyLifecycle', () => ({
     error: null,
     notFound: false,
     refresh: mockRefresh,
+    liveChanges: mockLiveChanges,
   }),
 }));
 jest.mock('../../lib/services/message-service', () => ({ messageService: { getOrCreateConversation: jest.fn() } }));
@@ -179,7 +182,7 @@ jest.mock('../../hooks/useJobWorkspaceData', () => ({
     loaded: mockConversationLoaded,
     reload: jest.fn(),
   }),
-  usePendingApplicants: () => ({ applicants: mockApplicants, loaded: true, ready: mockApplicantsReady, reload: jest.fn() }),
+  usePendingApplicants: () => ({ applicants: mockApplicants, loaded: true, ready: mockApplicantsReady, reload: mockReloadApplicants }),
   useHireTime: () => ({ at: mockHireAt, loaded: mockHireLoaded }),
   useClosedOffers: () => ({ names: [], ready: true }),
   useJobProblemRecords: () => ({ cancellation: null, dispute: null }),
@@ -250,6 +253,7 @@ beforeEach(() => {
   mockApplicationCount = 0;
   mockApplicantsReady = true;
   mockApplicants = [];
+  mockLiveChanges = 0;
   mockDepositChecked = true;
   mockHireBannerName = null;
   mockHireLoaded = true;
@@ -313,6 +317,35 @@ describe("#1166: the job's time in the poster's own job details", () => {
     mockBounty = { ...OPEN_AT_ACCEPT, timeline: 'Saturday morning' };
     openDetails();
     expect(screen.getByText('Saturday morning')).toBeTruthy();
+  });
+});
+
+describe('#1152: the offers on screen follow a live change', () => {
+  // The count stays the same when a helper renames themselves, or when one
+  // offer is withdrawn as another arrives.
+  const change = () => {
+    mockReloadApplicants.mockClear(); // opening the page re-reads them too
+    mockLiveChanges += 1;
+    screen.rerender(<BountyDashboard />);
+  };
+
+  it('re-reads them even when their number is the same', () => {
+    mockApplicationCount = 2;
+    render(<BountyDashboard />);
+    change();
+    expect(mockReloadApplicants).toHaveBeenCalledTimes(1);
+    screen.rerender(<BountyDashboard />);
+    expect(mockReloadApplicants).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not once someone is hired, or with no offers', () => {
+    render(<BountyDashboard />);
+    change();
+    expect(mockReloadApplicants).not.toHaveBeenCalled();
+    mockApplicationCount = 2;
+    mockBounty = { ...OPEN_AT_ACCEPT, status: 'in_progress', accepted_by: 'hunter-1' };
+    change();
+    expect(mockReloadApplicants).not.toHaveBeenCalled();
   });
 });
 

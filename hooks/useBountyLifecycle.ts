@@ -91,6 +91,8 @@ export interface BountyLifecycleContext {
   /** True when the bounty id resolved to nothing (deleted, or bad deep link). */
   notFound: boolean;
   refresh: () => Promise<void>;
+  /** Goes up when the job's row, or any offer on it, changed on another device. */
+  liveChanges: number;
 }
 
 const EMPTY_OTHER_PARTY = { id: null, name: null, avatar: null };
@@ -364,6 +366,9 @@ export function useBountyLifecycle(
     if (bountyId) await load(bountyId, currentUserId);
   }, [bountyId, currentUserId, load]);
 
+  // For a page that shows more than this snapshot holds (the list of offers).
+  const [liveChanges, setLiveChanges] = useState(0);
+
   // The job's own row and its offers: a hire, edit, cancellation, completion
   // or new offer made on another device. Submissions have their own watch below.
   useRealtimeRefresh({
@@ -373,7 +378,10 @@ export function useBountyLifecycle(
       { table: 'bounties', filter: `id=eq.${bountyId}` },
       { table: 'bounty_requests', filter: `bounty_id=eq.${bountyId}` },
     ],
-    onChange: () => void refresh(),
+    onChange: () => {
+      setLiveChanges((n) => n + 1);
+      void refresh();
+    },
   });
 
   const shown = snapshot && snapshot.key === currentKey ? snapshot : null;
@@ -492,6 +500,7 @@ export function useBountyLifecycle(
     error: shown?.error ?? null,
     notFound: !bountyId || !!shown?.notFound,
     refresh,
+    liveChanges,
   };
 }
 

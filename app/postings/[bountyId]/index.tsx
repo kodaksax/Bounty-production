@@ -174,6 +174,7 @@ export default function BountyDashboard() {
     error,
     notFound,
     refresh,
+    liveChanges,
   } = useBountyLifecycle(routeBountyId, currentUserId);
 
   // A reward the server has just saved, on the whole page at once, until the
@@ -246,6 +247,15 @@ export default function BountyDashboard() {
     countedRef.current = applicationCount;
     if (before !== null && before > 0 && before !== applicationCount) reloadApplicants();
   }, [isLoading, applicationCount, reloadApplicants]);
+  // The count can't show every change: one offer withdrawn as another arrives,
+  // or an offer whose own row changed. Those re-read the list too (#1152).
+  const showsOffers = isPoster && bounty?.status === 'open' && applicationCount > 0;
+  const liveSeenRef = React.useRef(liveChanges);
+  React.useEffect(() => {
+    if (liveSeenRef.current === liveChanges) return;
+    liveSeenRef.current = liveChanges;
+    if (showsOffers) reloadApplicants();
+  }, [liveChanges, showsOffers, reloadApplicants]);
   // Someone took their offer back (or it expired) while the poster was here.
   const goneOffers = useGoneOffers(applicants, isPoster && bounty?.status === 'open' && !bounty?.accepted_by);
   const { markPassed, setChoosing } = goneOffers;
