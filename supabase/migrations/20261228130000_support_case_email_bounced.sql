@@ -9,7 +9,7 @@
 -- the webhook asks Resend to retry. Nothing is sent until the Resend webhook is
 -- subscribed to `email.bounced`.
 --
--- Rollback: supabase/rollbacks/production/20261228120000_support_case_email_bounced.down.sql
+-- Rollback: supabase/rollbacks/production/20261228130000_support_case_email_bounced.down.sql
 -- Checked by scripts/verify-support-case-email-bounced-pglite.mjs.
 
 BEGIN;
