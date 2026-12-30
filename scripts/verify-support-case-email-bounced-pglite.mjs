@@ -1,7 +1,7 @@
 /* scripts/verify-support-case-email-bounced-pglite.mjs
  *
  * Functional checks for
- * supabase/migrations/20261228120000_support_case_email_bounced.sql (#1272) on
+ * supabase/migrations/20261228130000_support_case_email_bounced.sql (#1272) on
  * an in-process PostgreSQL (PGlite): the new kind is accepted, every kind
  * allowed before still is, unknown kinds are still refused, re-apply, rollback,
  * and the fail-closed guard.
@@ -19,8 +19,8 @@ const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const req = createRequire(process.env.PGLITE_DIR ? path.join(process.env.PGLITE_DIR, 'noop.js') : import.meta.url);
 const { PGlite } = await import(pathToFileURL(req.resolve('@electric-sql/pglite')).href);
 const read = (p) => fs.readFileSync(path.join(REPO, p), 'utf8');
-const UP = read('supabase/migrations/20261228120000_support_case_email_bounced.sql');
-const DOWN = read('supabase/rollbacks/production/20261228120000_support_case_email_bounced.down.sql');
+const UP = read('supabase/migrations/20261228130000_support_case_email_bounced.sql');
+const DOWN = read('supabase/rollbacks/production/20261228130000_support_case_email_bounced.down.sql');
 // The check as it stands before this migration.
 const PREVIOUS = read('supabase/migrations/20261203120000_wallet_two_balances.sql').match(
   /ALTER TABLE public\.support_cases ADD CONSTRAINT support_cases_kind_check[\s\S]*?;/

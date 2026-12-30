@@ -228,6 +228,11 @@
       "grants": { "anon": [], "authenticated": [] },
       "required_triggers": []
     },
+    "lifecycle_email_events": {
+      "policies": [],
+      "grants": { "anon": [], "authenticated": [] },
+      "required_triggers": []
+    },
     "outreach_leads": {
       "policies": [],
       "grants": { "anon": [], "authenticated": [] },
