@@ -49,6 +49,7 @@ describe('supabase/config.toml verify_jwt declarations', () => {
     'moderation-sweep',
     'process-analytics-person',
     'email-inbound',
+    'lifecycle-email-events',
   ])('%s is reachable without a user JWT', fn => {
     expect(declaredVerifyJwt(fn)).toBe('false');
   });

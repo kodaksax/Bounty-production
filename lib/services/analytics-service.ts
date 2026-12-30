@@ -173,8 +173,8 @@ export type AnalyticsEvent =
   | 'role_selected'
   // "How did you hear about Bounty?" (hooks/useAcquisitionQuestion.ts). All
   // carry `surface`: 'onboarding' (app/onboarding/heard-about.tsx) or
-  // 'first_post' (the post-publish confirmation, a second chance for someone
-  // who gave no answer in onboarding). `answered` also carries `source`, the
+  // 'first_post' (the post-publish confirmation, for any account with no saved
+  // answer, including one that never saw onboarding's). `answered` also carries `source`, the
   // self-reported value, and fires on the tap: the saved row is in
   // public.acquisition_self_reports. Never a stand-in for install_source.
   | 'acquisition_question_shown'
