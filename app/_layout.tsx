@@ -4,6 +4,7 @@ import '../lib/navigation/install-navigation-guard';
 import { ApplicationAlertBanner } from '../components/applications/application-alert-banner';
 import { AppToastHost } from '../components/ui/app-toast';
 import { AppVersionGate } from '../components/app-version/app-version-gate';
+import { FirstLaunchUpdateGate } from '../components/launch/first-launch-update-gate';
 import { LaunchRouteReporter } from '../components/launch/launch-route-reporter';
 import { LaunchScreen } from '../components/launch/launch-screen';
 import {
@@ -33,6 +34,7 @@ import { BountyFormatProvider } from '../lib/bounty-format-context';
 import { NotificationProvider } from '../lib/context/notification-context';
 import { ProfileImageViewerProvider } from '../lib/context/ProfileImageViewerContext';
 import { ErrorBoundary } from '../lib/error-boundary';
+import { runFirstLaunchUpdate } from '../lib/launch/first-launch-update';
 import { whenFirstScreenSettled } from '../lib/launch/first-screen-settled';
 import { markLaunchReady, useLaunchScreenVisible } from '../lib/launch/launch-state';
 import { analyticsService } from '../lib/services/analytics-service';
@@ -328,6 +330,10 @@ function RootLayout({ children }: { children: React.ReactNode }) {
           console.error('[Sentry] startup init failed:', e);
         }
 
+        // A new install may restart into the latest update here. What follows
+        // happens once per open or once per install, so it waits for that.
+        await runFirstLaunchUpdate();
+
         try {
           // Removed Page View emission to consolidate duplicate events
           // Initialize the unified analytics surface (PostHog is the single
@@ -412,11 +418,13 @@ function RootLayout({ children }: { children: React.ReactNode }) {
           <GestureHandlerRootView style={styles.gestureRoot}>
             <AppThemeProvider>
               <BountyFormatProvider>
-                {/* Above the router, auth and every deep-link handler: an
-                    unsupported binary mounts none of them. */}
-                <AppVersionGate>
-                  <LayoutContent />
-                </AppVersionGate>
+                <FirstLaunchUpdateGate>
+                  {/* Above the router, auth and every deep-link handler: an
+                      unsupported binary mounts none of them. */}
+                  <AppVersionGate>
+                    <LayoutContent />
+                  </AppVersionGate>
+                </FirstLaunchUpdateGate>
               </BountyFormatProvider>
             </AppThemeProvider>
           </GestureHandlerRootView>
