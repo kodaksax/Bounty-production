@@ -21,6 +21,7 @@ import {
   sourceTag,
 } from '../../supabase/functions/agent-api/logic';
 import { findKnownPlace } from '../../supabase/functions/agent-api/places';
+import { looksLikeStreetAddress, pickCensusMatch } from '../../supabase/functions/agent-api/geocode';
 
 const BOUNTY_ID = '11111111-2222-4333-8444-555555555555';
 const PENDING_ID = '99999999-8888-4777-8666-555555555555';
@@ -446,5 +447,26 @@ describe('findKnownPlace (fallback when Photon gives nothing)', () => {
     const body = deps.calls.find((c) => c[0] === 'checkout')[1];
     expect(body.latitude).toBeUndefined();
     expect(body.longitude).toBeUndefined();
+  });
+});
+
+describe('Census geocoder fallback', () => {
+  it('only sends street addresses', () => {
+    expect(looksLikeStreetAddress('8500 Colesville Rd, Silver Spring, MD 20910')).toBe(true);
+    expect(looksLikeStreetAddress('12B Oak St')).toBe(true);
+    expect(looksLikeStreetAddress('Silver Spring, MD')).toBe(false);
+    expect(looksLikeStreetAddress('20910')).toBe(false);
+  });
+  it('reads the first match of a onelineaddress answer', () => {
+    const answer = {
+      result: {
+        addressMatches: [
+          { coordinates: { x: -77.02907087166, y: 38.995410054361 }, addressComponents: { zip: '20910', city: 'SILVER SPRING', state: 'MD' } },
+        ],
+      },
+    };
+    expect(pickCensusMatch(answer)).toEqual({ latitude: 38.995410054361, longitude: -77.02907087166, label: 'Silver Spring, MD', zip_code: '20910', neighborhood: null });
+    expect(pickCensusMatch({ result: { addressMatches: [] } })).toBeNull();
+    expect(pickCensusMatch(null)).toBeNull();
   });
 });
