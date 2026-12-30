@@ -46,6 +46,8 @@ export const paymentPromiseStrings = {
     'We hold it until you approve the work. If something goes wrong, tap Report a problem and Bounty support decides; any refund goes to your Bounty balance.',
 
   fundAndHire: 'Fund and hire',
+  /** The same button once the sheet steers the poster to a card (no card saved, Apple Pay unavailable or a try failed). */
+  fundByCardAndHire: 'Pay by card and hire',
   notYet: 'Not yet',
 
   /** Screen reader labels for the two buttons. */

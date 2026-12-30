@@ -57,6 +57,8 @@ const CONNECTION_TYPES = new Set(['api_connection_error']);
  */
 const UNCONFIRMED = new Set(['payment_intent_unexpected_state', 'payment_outcome_unknown']);
 const NO_SDK = new Set(['sdk_unavailable']);
+/** Refused on the device: Apple Pay has no card in Wallet, or isn't set up for this app. */
+const APPLE_PAY_UNAVAILABLE = new Set(['apple_pay_unavailable']);
 
 export function describePaymentFailure(
   failure: FailureEventProps | null | undefined,
@@ -148,6 +150,15 @@ export function describePaymentFailure(
       title: "We couldn't confirm this payment yet.",
       message: 'Check your wallet before trying again.',
       action: 'check_status',
+    };
+  }
+  if (has(APPLE_PAY_UNAVAILABLE)) {
+    // Nothing was sent to Stripe. A card is the way forward; never suggest
+    // Apple Pay again here.
+    return {
+      title: "Apple Pay isn't set up on this phone.",
+      message: 'Nothing was charged. Pay with a card instead.',
+      action: 'another_method',
     };
   }
   if (has(NO_SDK)) {
