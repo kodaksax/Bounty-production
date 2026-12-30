@@ -94,3 +94,28 @@ describe('useBountyDraftInProgress', () => {
     expect(result.current).toBe(false);
   });
 });
+
+describe('a stored draft whose time has gone by (#1350)', () => {
+  it('comes back without the old time, so it cannot be posted already expired', async () => {
+    mockStore.set(
+      'bounty-draft-v1:user-1',
+      JSON.stringify({
+        title: 'Garden work',
+        amount: 100,
+        scheduleType: 'scheduled',
+        startDate: '2026-08-12T16:00:00.000Z',
+        endDate: '2026-08-13T06:59:59.000Z',
+      })
+    );
+    jest.useFakeTimers({ now: new Date('2026-12-29T14:54:00Z'), doNotFake: ['setTimeout', 'setImmediate', 'nextTick', 'queueMicrotask', 'setInterval', 'clearTimeout', 'clearInterval', 'clearImmediate'] });
+    try {
+      const { result } = renderHook(() => useBountyDraft('user-1'));
+      await waitFor(() => expect(result.current.draft.title).toBe('Garden work'));
+      expect(result.current.draft).toMatchObject({ amount: 100 });
+      expect(result.current.draft.scheduleType).toBeUndefined();
+      expect(result.current.draft.endDate).toBeUndefined();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+});

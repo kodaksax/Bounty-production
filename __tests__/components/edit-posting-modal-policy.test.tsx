@@ -8,6 +8,10 @@
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 
 const mockPolicy = { honorPostsEnabled: false, minimumAmount: 5 };
+jest.mock('@react-native-community/datetimepicker', () => ({ __esModule: true, default: () => null }));
+jest.mock('../../hooks/use-attachment-upload', () => ({
+  useAttachmentUpload: () => ({ isUploading: false, isPicking: false, filesDone: 0, filesTotal: 0, pickAttachment: jest.fn() }),
+}));
 jest.mock('../../hooks/usePostingPolicy', () => ({
   usePostingPolicy: () => mockPolicy,
 }));

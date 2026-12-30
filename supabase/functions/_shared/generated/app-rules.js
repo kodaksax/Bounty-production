@@ -632,6 +632,7 @@ function getReviewDeadlineStatus(submittedAt, viewer, now = /* @__PURE__ */ new 
 }
 
 // lib/utils/poster-stage-copy.ts
+var CHANGE_TIME_HINT = "Change the time to put it back, or take it down.";
 var POSTER_UNPAID = "You haven't paid anything yet. You only pay when you choose someone.";
 function posterHeldLine(amount) {
   return `Your ${amount} is with Bounty. Nobody is paid until you approve.`;
@@ -1007,6 +1008,30 @@ function describePosterStage(input) {
       };
     }
     default: {
+      if (lifecycle.status === "deadline_passed" && !bounty.accepted_by) {
+        const { money: money2, checkAgain } = openJobMoney(input, amount);
+        const n = input.applicantCount;
+        const offers = n > 0;
+        const window = formatExpiryWindow(input.expiryHours ?? DEFAULT_REQUEST_EXPIRY_HOURS);
+        return {
+          ...base,
+          screenId: "past",
+          stageKey: "deadline_passed",
+          step: offers ? JOB_STEP.choosing : JOB_STEP.posted,
+          stage: offers ? stepLine(JOB_STEP.choosing) : stepDetail(JOB_STEP.posted, "Time passed"),
+          now: `${lifecycle.headline}.`,
+          means: offers ? `${n === 1 ? "1 person" : `${n} people`} offered to help. Choose someone, then agree on a new time together.` : `Hunters can't see it in the feed any more. ${CHANGE_TIME_HINT}`,
+          money: money2,
+          after: offers ? "The person you choose starts the work." : "Hunters can see it and apply again.",
+          primary: offers ? action("see_people", n === 1 ? "See this person" : "See each person", "primary") : action("change_time", "Change the time", "primary"),
+          show: {
+            ...NO_BLOCKS,
+            peopleStrip: offers,
+            offersCloseNote: offers ? `Offers close after ${window} if you don't answer.` : null,
+            checkPaymentAgain: checkAgain
+          }
+        };
+      }
       const hired = !!bounty.accepted_by && lifecycle.status === "deadline_passed";
       return {
         ...base,
@@ -1621,6 +1646,7 @@ var CARD_ACTIONS = /* @__PURE__ */ new Set([
   "respond_cancellation",
   "see_report",
   "add_details",
+  "change_time",
   "tell_done"
 ]);
 function cardCta(stage, workspace, thread, over) {
@@ -1915,18 +1941,13 @@ function groupOffers(offers) {
   };
 }
 
-// lib/utils/schedule-utils.ts
-function isBountyDeadlinePassed(bounty) {
-  return (bounty.status === "open" || bounty.status === "in_progress") && !!bounty.end_date && new Date(bounty.end_date).getTime() <= Date.now();
-}
-
 // lib/my-jobs/manage-actions.ts
 function getJobManageActions(job) {
   const b = job.bounty;
   const actions = [];
   if (job.side === "posted") {
     const openUnclaimed = b.status === "open" && !b.accepted_by;
-    if (openUnclaimed && !isBountyDeadlinePassed(b)) {
+    if (openUnclaimed) {
       actions.push(
         job.pendingOfferCount > 0 ? { key: "add_details", label: "Add details", icon: "post-add", tone: "neutral" } : { key: "edit", label: "Edit job details", icon: "edit", tone: "neutral" }
       );
@@ -1989,6 +2010,11 @@ function partitionApplicantsByDistance(requests) {
     nearby: sorted.filter((r) => r.is_far !== true),
     notNearby: sorted.filter((r) => r.is_far === true)
   };
+}
+
+// lib/utils/schedule-utils.ts
+function isBountyDeadlinePassed(bounty) {
+  return (bounty.status === "open" || bounty.status === "in_progress") && !!bounty.end_date && new Date(bounty.end_date).getTime() <= Date.now();
 }
 
 // lib/utils/bounty-display-status.ts
@@ -2370,17 +2396,31 @@ function resolvePoster(args) {
         secondaryActions: [action3("open_dispute", REPORT_PROBLEM)]
       });
     case "deadline_passed":
+      if (!bounty.accepted_by) {
+        return finalize({
+          status,
+          headline: "The time you set has passed",
+          explanation: hasApplicants ? `Hunters can't see this bounty in the feed any more, but ${applicationCount === 1 ? "the hunter who applied is" : `the ${applicationCount} hunters who applied are`} still waiting for your answer.` : "Hunters can't see this bounty in the feed any more.",
+          nextStep: hasApplicants ? "You can still choose someone, then agree on a new time together." : "Change the time to put it back in the feed, or take it down.",
+          waitingOn: "you",
+          needsAttention: true,
+          tone: "warning",
+          stageIndex: 0,
+          primaryAction: hasApplicants ? action3("review_applications") : action3("edit", "Change the time"),
+          secondaryActions: [cancelOpenBounty(bounty)]
+        });
+      }
       return finalize({
         status,
         headline: "Deadline passed",
-        explanation: bounty.accepted_by ? `The deadline passed and ${hunter} hasn't submitted the work.` : "The deadline you set passed without a hunter being selected.",
-        nextStep: bounty.accepted_by ? "Message the hunter, or open a dispute to get your escrow back." : "Post it again with a new deadline, or delete it and your funds return to your balance.",
+        explanation: `The deadline passed and ${hunter} hasn't submitted the work.`,
+        nextStep: "Message the hunter, or open a dispute to get your escrow back.",
         waitingOn: "you",
         needsAttention: true,
         tone: "warning",
-        stageIndex: bounty.accepted_by ? 1 : 0,
-        primaryAction: bounty.accepted_by ? action3("message", `Message ${hunter}`) : action3("repost"),
-        secondaryActions: bounty.accepted_by ? [action3("open_dispute", REPORT_PROBLEM)] : [action3("edit"), cancelOpenBounty(bounty)]
+        stageIndex: 1,
+        primaryAction: action3("message", `Message ${hunter}`),
+        secondaryActions: [action3("open_dispute", REPORT_PROBLEM)]
       });
     case "completed":
       if (paymentState === "held") {
@@ -2733,6 +2773,7 @@ var REMOVED_BOUNTY_TTL_MS = 5 * 60 * 1e3;
 
 // lib/web/my-jobs-web.ts
 var WEB_JOB_ACTIONS = /* @__PURE__ */ new Set(["take_down"]);
+var WEB_CHANGE_TIME_HINT = "Change the time in the Bounty app to put it back, or take it down here.";
 var WEB_OFFER_ACTIONS = /* @__PURE__ */ new Set(["withdraw", "open"]);
 function webHref(target) {
   const q = new URLSearchParams({ id: target.bountyId });
@@ -2759,6 +2800,7 @@ function toWebApplicant(r, bountyId) {
 function toWebJob(job, applicants) {
   const flag = getFeaturedFlag(job);
   const opensApplicants = job.cta.target.kind === "applicants";
+  const needsNewTime = job.side === "posted" && job.stageKey === "deadline_passed" && job.pendingOfferCount === 0 && !job.bounty.accepted_by;
   const ordered = job.side === "posted" && job.bounty.status === "open" ? (() => {
     const { nearby, notNearby } = partitionApplicantsByDistance(applicants);
     return [...nearby, ...notNearby].map((r) => toWebApplicant(r, job.bountyId));
@@ -2774,10 +2816,11 @@ function toWebJob(job, applicants) {
     flag: { kind: flag.kind, text: flag.text, icon: String(flag.icon) },
     context_line: job.contextLine,
     status: job.status,
-    detail: job.detail,
+    // Editing is app-only, so the website sends the poster there for a new time.
+    detail: needsNewTime ? job.detail?.replace(CHANGE_TIME_HINT, WEB_CHANGE_TIME_HINT) ?? null : job.detail,
     history_line: job.historyLine,
     cta: {
-      label: job.cta.label,
+      label: needsNewTime ? "Open the job" : job.cta.label,
       href: opensApplicants ? null : webHref(job.cta.target),
       opens: opensApplicants ? "applicants" : "page"
     },

@@ -42,6 +42,7 @@ export type PosterActionKey =
   | 'respond_cancellation'
   | 'see_report'
   | 'back_to_jobs'
+  | 'change_time'
   | 'repost'
   | 'repost_this';
 
@@ -134,6 +135,9 @@ export interface PosterStageView extends StageViewModel<PosterActionKey> {
 }
 
 // ── Shared wording ───────────────────────────────────────────────────────
+
+/** What an expired job with no offers needs. The website words it for the app, which has the editor. */
+export const CHANGE_TIME_HINT = 'Change the time to put it back, or take it down.';
 
 export const POSTER_UNPAID = "You haven't paid anything yet. You only pay when you choose someone.";
 
@@ -616,7 +620,39 @@ export function describePosterStage(input: PosterStageInput): PosterStageView {
     }
 
     default: {
-      // Deadline passed, cancelled, archived, removed: the resolver's own words.
+      // The time passed with nobody hired. The offers already in stay on the
+      // page: hiding them left a poster who chose "Today" in the evening with
+      // no way to hire anyone by morning (#1350). With none, the way on is a
+      // new time for this job (#1354), as the expiry notice says.
+      if (lifecycle.status === 'deadline_passed' && !bounty.accepted_by) {
+        const { money, checkAgain } = openJobMoney(input, amount);
+        const n = input.applicantCount;
+        const offers = n > 0;
+        const window = formatExpiryWindow(input.expiryHours ?? DEFAULT_REQUEST_EXPIRY_HOURS);
+        return {
+          ...base,
+          screenId: 'past',
+          stageKey: 'deadline_passed',
+          step: offers ? JOB_STEP.choosing : JOB_STEP.posted,
+          stage: offers ? stepLine(JOB_STEP.choosing) : stepDetail(JOB_STEP.posted, 'Time passed'),
+          now: `${lifecycle.headline}.`,
+          means: offers
+            ? `${n === 1 ? '1 person' : `${n} people`} offered to help. Choose someone, then agree on a new time together.`
+            : `Hunters can't see it in the feed any more. ${CHANGE_TIME_HINT}`,
+          money,
+          after: offers ? 'The person you choose starts the work.' : 'Hunters can see it and apply again.',
+          primary: offers
+            ? action('see_people', n === 1 ? 'See this person' : 'See each person', 'primary')
+            : action('change_time', 'Change the time', 'primary'),
+          show: {
+            ...NO_BLOCKS,
+            peopleStrip: offers,
+            offersCloseNote: offers ? `Offers close after ${window} if you don't answer.` : null,
+            checkPaymentAgain: checkAgain,
+          },
+        };
+      }
+      // Hired and late, cancelled, archived, removed: the resolver's own words.
       const hired = !!bounty.accepted_by && lifecycle.status === 'deadline_passed';
       return {
         ...base,

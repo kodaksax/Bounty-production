@@ -83,6 +83,14 @@ describe('assembleWebMyJobs', () => {
     expect(later.pick).toBeNull();
   });
 
+  it('sends a poster whose time passed to the app for a new one, since the website cannot edit', () => {
+    const late = bounty({ id: 'b-late', end_date: '2020-01-01T00:00:00Z' } as any);
+    const [job] = assembleWebMyJobs(rows({ posted: [late] })).jobs;
+    expect(job.cta).toEqual({ label: 'Open the job', href: '/bounty?id=b-late', opens: 'page' });
+    expect(job.detail).toContain('Change the time in the Bounty app');
+    expect(job.actions.map((a) => a.key)).toEqual(['take_down']);
+  });
+
   it('lists only the actions the website can do', () => {
     const web = assembleWebMyJobs(rows({ posted: [offered] }));
     expect(web.jobs[0].actions.map((a) => a.key)).toEqual(['take_down']);

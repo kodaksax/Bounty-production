@@ -1,4 +1,4 @@
-import DateTimePicker from '@react-native-community/datetimepicker';
+import DateTimePicker, { type DateTimePickerEvent } from '@react-native-community/datetimepicker';
 import { MaterialIcons } from '@expo/vector-icons';
 import type { BountyDraft } from 'app/hooks/useBountyDraft';
 import { isToday, isTomorrow, schedulePresetToDates } from 'lib/utils/schedule-utils';
@@ -81,9 +81,11 @@ export function StepWhen({ draft, onUpdate, onNext, onBack, isSaving = false, st
     }
   };
 
-  const handlePickerChange = (_event: unknown, date?: Date) => {
+  const handlePickerChange = (event: DateTimePickerEvent, date?: Date) => {
     if (Platform.OS === 'android') setPickerVisible(false);
-    if (!date) return;
+    // Android reports a cancelled calendar as 'dismissed' and still passes a
+    // date (the one it opened on), which dated the job today.
+    if (!date || event.type === 'dismissed') return;
     onUpdate({
       scheduleType: 'scheduled',
       startDate: date.toISOString(),

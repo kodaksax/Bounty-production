@@ -10,7 +10,6 @@
  * Offer actions (withdraw / remove a closed offer) live with the offers list;
  * see {@link getOfferAction}.
  */
-import { isBountyDeadlinePassed } from '../utils/schedule-utils';
 import type { IconName, MyJob, MyOffer } from './types';
 
 export type ManageActionKey = 'edit' | 'add_details' | 'take_down' | 'discard_cancelled' | 'archive' | 'hide';
@@ -35,7 +34,9 @@ export function getJobManageActions(job: MyJob): ManageAction[] {
 
   if (job.side === 'posted') {
     const openUnclaimed = b.status === 'open' && !b.accepted_by;
-    if (openUnclaimed && !isBountyDeadlinePassed(b)) {
+    // An expired job too: its time is one of the details, and the notice that
+    // it passed says to change it (#1354).
+    if (openUnclaimed) {
       // Once someone has offered, the terms they offered on stay as they are,
       // but the poster can still add to the description (#1049). The job
       // page opens the add-only sheet; see lib/services/bounty-add-details.ts.

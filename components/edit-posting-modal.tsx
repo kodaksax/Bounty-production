@@ -29,6 +29,11 @@ import { BountyRequirementsEditor } from './bounty-requirements-editor';
 import { describeEditedLocation } from '../lib/services/bounty-edited-location';
 import type { BountyRequirementsInput } from '../lib/capabilities';
 import { BusyLabel } from './ui/loading'
+import { BountyPhotosField } from './bounty-photos-field';
+import { BountyWhenField } from './bounty-when-field';
+import { photosOfBounty, photoUpdates } from '../lib/utils/bounty-photos';
+import { scheduleOfBounty, scheduleUpdates, type EditSchedule } from '../lib/utils/edit-schedule';
+import type { Attachment } from '../lib/types';
 
 interface EditPostingModalProps {
   visible: boolean;
@@ -76,6 +81,13 @@ export function EditPostingModal({
   const [requirements, setRequirements] = useState<BountyRequirementsInput | null | undefined>(bounty.requirements_payload);
   const [category, setCategory] = useState(bounty.category || '');
   const [requirementsChanged, setRequirementsChanged] = useState(false);
+  // The poster's new time and photos, or null while they haven't touched them:
+  // then the form shows the bounty's own, and saves neither.
+  const [newSchedule, setNewSchedule] = useState<EditSchedule | null>(null);
+  const [newPhotos, setNewPhotos] = useState<Attachment[] | null>(null);
+  const [photosBusy, setPhotosBusy] = useState(false);
+  const schedule = newSchedule ?? scheduleOfBounty(bounty);
+  const photos = newPhotos ?? photosOfBounty(bounty);
 
   // Opening the form, or opening it for another bounty, starts it fresh. While
   // it is open the bounty can change underneath it (an offer arrives, the
@@ -95,6 +107,8 @@ export function EditPostingModal({
       setAmountText(formatAmountForInput(saved.amount));
       setError(null);
       setRequirementsChanged(false);
+      setNewSchedule(null);
+      setNewPhotos(null);
     } else {
       const follow = <K extends keyof typeof saved>(form: typeof saved, key: K) =>
         form[key] === baseline[key] ? { [key]: saved[key] } : null;
@@ -180,6 +194,8 @@ export function EditPostingModal({
         ...(address && address !== baseline.location.trim()
           ? await describeEditedLocation(address, bounty.work_type)
           : {}),
+        ...(newSchedule ? scheduleUpdates(newSchedule) : {}),
+        ...(newPhotos ? photoUpdates(newPhotos) : {}),
       };
       if (Object.keys(updates).length > 0) await onSave(updates);
 
@@ -200,6 +216,8 @@ export function EditPostingModal({
       setFormData(saved);
       setBaseline(saved);
       setAmountText(formatAmountForInput(saved.amount));
+      setNewSchedule(null);
+      setNewPhotos(null);
       setError(null);
       onClose();
     }
@@ -276,6 +294,23 @@ export function EditPostingModal({
                   numberOfLines={4}
                   maxLength={1000}
                   editable={!isSubmitting}
+                />
+              </View>
+
+              {/* When */}
+              <View style={styles.field}>
+                <Text style={styles.label}>When do you need it?</Text>
+                <BountyWhenField value={schedule} onChange={setNewSchedule} disabled={isSubmitting} />
+              </View>
+
+              {/* Photos */}
+              <View style={styles.field}>
+                <Text style={styles.label}>Photos (optional)</Text>
+                <BountyPhotosField
+                  photos={photos}
+                  onChange={setNewPhotos}
+                  onBusyChange={setPhotosBusy}
+                  disabled={isSubmitting}
                 />
               </View>
 
@@ -357,9 +392,10 @@ export function EditPostingModal({
 
               {/* Actions */}
               <TouchableOpacity accessibilityRole="button"
-                style={styles.saveButton}
+                style={[styles.saveButton, photosBusy && styles.saveButtonWaiting]}
                 onPress={handleSave}
-                disabled={isSubmitting}
+                disabled={isSubmitting || photosBusy}
+                accessibilityState={{ disabled: isSubmitting || photosBusy }}
               >
                 {isSubmitting ? (
                   <BusyLabel label="Saving…" color="#fff" textStyle={styles.saveButtonText} />
@@ -505,6 +541,7 @@ function makeStyles(theme: AppTheme) {
       alignItems: "center",
       marginBottom: 12,
     },
+    saveButtonWaiting: { opacity: 0.6 },
     saveButtonText: {
       color: "#fff",
       fontSize: 16,

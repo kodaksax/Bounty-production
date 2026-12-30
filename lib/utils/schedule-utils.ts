@@ -163,6 +163,48 @@ export function isBountyDeadlinePassed(bounty: {
   );
 }
 
+/** The schedule fields a composer draft holds. */
+export interface DraftSchedule {
+  scheduleType?: 'asap' | 'scheduled' | 'flexible';
+  startDate?: string;
+  endDate?: string;
+  latestArrivalTime?: string;
+  conditionalEndNote?: string;
+}
+
+/**
+ * True when the time a draft was saved with has gone by: its deadline passed,
+ * or, for a calendar date (a start with no end), that day is over.
+ */
+export function isDraftSchedulePast(draft: DraftSchedule, now: Date = new Date()): boolean {
+  if (draft.endDate) return new Date(draft.endDate).getTime() <= now.getTime();
+  if (!draft.startDate || draft.scheduleType === 'asap') return false;
+  const endOfDay = new Date(draft.startDate);
+  endOfDay.setHours(23, 59, 59, 999);
+  return endOfDay.getTime() < now.getTime();
+}
+
+/**
+ * The draft without a time that has gone by.
+ *
+ * "Today" is stored as real dates, and a draft can wait for months: one saved
+ * in August was posted on 2026-12-29 with its August deadline, so the feed hid
+ * it from every hunter from the first second (#1350). Asking for the time
+ * again is honest; guessing a new one is not. Returns the same object when
+ * there is nothing to clear.
+ */
+export function withoutPastSchedule<T extends DraftSchedule>(draft: T, now: Date = new Date()): T {
+  if (!isDraftSchedulePast(draft, now)) return draft;
+  return {
+    ...draft,
+    scheduleType: undefined,
+    startDate: undefined,
+    endDate: undefined,
+    latestArrivalTime: undefined,
+    conditionalEndNote: undefined,
+  };
+}
+
 // ─── Chip / badge helpers ────────────────────────────────────────────────────
 
 export type ScheduleChipVariant = 'urgent' | 'warning' | 'normal' | 'muted';

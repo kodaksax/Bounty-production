@@ -532,6 +532,37 @@ describe('the moment of publishing', () => {
   });
 });
 
+describe('a draft kept in the composer past its own time (#1350)', () => {
+  const publishWith = async (fields: Record<string, unknown>) => {
+    const before = { ...mockDraft };
+    Object.assign(mockDraft, fields);
+    try {
+      await publishThenReachConfirmation();
+      return mockedService.createBounty.mock.calls[0][0] as any;
+    } finally {
+      for (const key of Object.keys(fields)) (mockDraft as any)[key] = (before as any)[key];
+    }
+  };
+  const PASSED = { scheduleType: 'scheduled', startDate: '2020-08-12T16:00:00Z', endDate: '2020-08-13T06:59:59Z' };
+
+  it('is not published with a deadline that already passed', async () => {
+    const published = await publishWith(PASSED);
+    expect(published.endDate).toBeUndefined();
+    expect(published.startDate).toBeUndefined();
+    expect(published.scheduleType).toBeUndefined();
+  });
+
+  it('takes the time its details still say, counted from today', async () => {
+    const published = await publishWith({
+      ...PASSED,
+      description: 'One couch from the living room to the curb. Tomorrow.',
+      whenChipId: 'tomorrow',
+    });
+    expect(published.scheduleType).toBe('scheduled');
+    expect(new Date(published.endDate).getTime()).toBeGreaterThan(Date.now());
+  });
+});
+
 describe('the second chance at "How did you hear about Bounty?"', () => {
   it('waits for the celebration, then stays up across a detail edit', async () => {
     mockShouldAsk.mockResolvedValue(true);

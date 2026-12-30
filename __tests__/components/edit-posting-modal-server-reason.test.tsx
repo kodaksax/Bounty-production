@@ -8,6 +8,10 @@ import React from 'react';
 import { EditPostingModal } from '../../components/edit-posting-modal';
 import { toBountyUpdateError } from '../../lib/services/bounty-update-error';
 
+jest.mock('@react-native-community/datetimepicker', () => ({ __esModule: true, default: () => null }));
+jest.mock('../../hooks/use-attachment-upload', () => ({
+  useAttachmentUpload: () => ({ isUploading: false, isPicking: false, filesDone: 0, filesTotal: 0, pickAttachment: jest.fn() }),
+}));
 jest.mock('../../hooks/useBountyExactLocation', () => ({ useBountyExactLocation: () => ({ exact: null }) }));
 jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: jest.fn(() => ({ top: 0, bottom: 0, left: 0, right: 0 })),

@@ -1,6 +1,10 @@
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import { EditPostingModal } from '../../components/edit-posting-modal';
 import { Bounty } from '../../lib/services/database.types';
+jest.mock('@react-native-community/datetimepicker', () => ({ __esModule: true, default: () => null }));
+jest.mock('../../hooks/use-attachment-upload', () => ({
+  useAttachmentUpload: () => ({ isUploading: false, isPicking: false, filesDone: 0, filesTotal: 0, pickAttachment: jest.fn() }),
+}));
 jest.mock('../../hooks/useBountyExactLocation', () => ({ useBountyExactLocation: () => ({ exact: null }) }));
 const mockDescribeEditedLocation = jest.fn();
 jest.mock('../../lib/services/bounty-edited-location', () => ({
