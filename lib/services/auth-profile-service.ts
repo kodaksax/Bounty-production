@@ -9,6 +9,7 @@ import { Session } from '@supabase/supabase-js';
 import { syncAccountStatus, syncInternalFlag } from '../posthog';
 import { analyticsService } from './analytics-service';
 import { isSupabaseConfigured, supabase, supabaseEnv } from '../supabase';
+import { isTransportFailure } from '../utils/app-error';
 import { logger } from '../utils/error-logger';
 
 const PROFILE_CACHE_KEY_PREFIX = 'BE:authProfile';
@@ -16,6 +17,18 @@ const PROFILE_CACHE_EXPIRY = 30 * 60 * 1000; // 30 minutes — long enough to su
 
 // Helper to generate user-specific cache key
 const getProfileCacheKey = (userId: string) => `${PROFILE_CACHE_KEY_PREFIX}:${userId}`;
+
+/**
+ * Sends a request again, once, when its answer was lost on the way (#1365: the
+ * profile was saved, the phone never heard back, and the user was told it
+ * wasn't). Only for requests that give the same result twice.
+ */
+async function resendIfReplyLost<T extends { error: unknown }>(
+  send: () => PromiseLike<T>
+): Promise<T> {
+  const first = await send();
+  return isTransportFailure(first?.error) ? send() : first;
+}
 
 /** Who wrote profiles.primary_role, for the role_changed event. */
 export type RoleChangeSource = 'onboarding' | 'first_action_inference';
@@ -490,10 +503,13 @@ export class AuthProfileService {
    *   - notifying would re-broadcast a profile that is no longer the answer
    *     to the question anyone is asking.
    */
-  async fetchAndSyncProfile(userId: string): Promise<AuthProfile | null> {
+  async fetchAndSyncProfile(
+    userId: string,
+    options?: { skipCache?: boolean }
+  ): Promise<AuthProfile | null> {
     const fetchSequence = ++this.latestFetchSequence;
     try {
-      return await this.fetchAndSyncProfileInner(userId, fetchSequence);
+      return await this.fetchAndSyncProfileInner(userId, fetchSequence, options?.skipCache === true);
     } finally {
       const isLatestFetch = fetchSequence === this.latestFetchSequence;
       // A sign-out or account switch during the request makes this answer
@@ -512,7 +528,8 @@ export class AuthProfileService {
   /** @param fetchSequence - id of this fetch, assigned by the public wrapper. */
   private async fetchAndSyncProfileInner(
     userId: string,
-    fetchSequence: number
+    fetchSequence: number,
+    skipCache: boolean
   ): Promise<AuthProfile | null> {
     console.log('[authProfileService] fetchAndSyncProfile START', {
       userId,
@@ -545,7 +562,9 @@ export class AuthProfileService {
     // This allows the app to show the main screen immediately while fresh data
     // loads. allowStale: restore even a long-idle cache (then background-refresh
     // below) so returning users are never bounced to onboarding on cold resume.
-    const cachedProfile = await this.loadFromCache(userId, { allowStale: true });
+    const cachedProfile = skipCache
+      ? null
+      : await this.loadFromCache(userId, { allowStale: true });
     if (cachedProfile) {
       console.log(
         '[authProfileService] Using cached profile for fast restoration:',
@@ -967,31 +986,26 @@ export class AuthProfileService {
       // columns it returns, so selecting those columns here would fail even
       // though the UPDATE itself is allowed. `id` is never restricted; it's
       // only used to confirm a row was actually affected.
-      const { data: initialRes, error: initialError } = await supabase
-        .from('profiles')
-        .update(updates)
-        .eq('id', userId)
-        .select('id')
-        .single();
-      const fromProfiles: any = supabase.from('profiles');
+      const { data: initialRes, error: initialError } = await resendIfReplyLost(() =>
+        supabase.from('profiles').update(updates).eq('id', userId).select('id').single()
+      );
 
       // If the initial update succeeded, use its result directly and skip additional writes.
       let data: any = initialRes;
       let error: any = initialError ?? null;
 
-      if (!data) {
-        // Initial update returned no row — try upsert to handle a missing-row case.
-        // The test mocks sometimes provide an object with `.update()` (not `.upsert()`),
-        // so support both invocation styles to keep integration tests working.
-        let res: { data: any; error: any };
-        if (typeof fromProfiles.upsert === 'function') {
-          res = await fromProfiles
-            .upsert({ id: userId, ...updates }, { onConflict: 'id' })
-            .select('id')
-            .single();
-        } else {
-          res = await fromProfiles.update(updates).eq('id', userId).select('id').single();
-        }
+      // PGRST116: the request worked and matched no row, so the profile is
+      // missing. Only then is creating it right, and only with a username: the
+      // column is NOT NULL, and Postgres checks that before ON CONFLICT, so an
+      // upsert without one fails even when the row exists. Any other error is
+      // reported as it is; upserting after it hid the real reason (#1365).
+      const rowMissing = !data && (!error || error.code === 'PGRST116');
+      if (rowMissing && updates.username) {
+        const res: { data: any; error: any } = await supabase
+          .from('profiles')
+          .upsert({ id: userId, ...updates }, { onConflict: 'id' })
+          .select('id')
+          .single();
         data = res.data ?? null;
         error = res.data ? null : (res.error ?? initialError ?? null);
       }
@@ -1011,7 +1025,9 @@ export class AuthProfileService {
       // is SECURITY DEFINER and hard-scoped to auth.uid(), so it can still
       // read the sensitive columns the `authenticated` role itself can no
       // longer SELECT directly.
-      const { data: freshRow, error: rpcError } = await supabase.rpc('get_my_profile');
+      const { data: freshRow, error: rpcError } = await resendIfReplyLost(() =>
+        supabase.rpc('get_my_profile')
+      );
       if (rpcError || !freshRow) {
         throw rpcError ?? new Error('get_my_profile returned no row after update');
       }
@@ -1066,15 +1082,19 @@ export class AuthProfileService {
   }
 
   /**
-   * Refresh the current profile from Supabase
+   * Refresh the current profile from Supabase.
+   *
+   * With a cached profile this resolves with the cached copy and updates it in
+   * the background. Pass `skipCache` to wait for what the server has now, e.g.
+   * to find out whether a write landed.
    */
-  async refreshProfile(): Promise<AuthProfile | null> {
+  async refreshProfile(options?: { skipCache?: boolean }): Promise<AuthProfile | null> {
     const userId = this.getAuthUserId();
     if (!userId) {
       return null;
     }
 
-    return await this.fetchAndSyncProfile(userId);
+    return await this.fetchAndSyncProfile(userId, options);
   }
 
   /**

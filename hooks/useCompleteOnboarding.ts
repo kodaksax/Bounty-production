@@ -168,12 +168,17 @@ export function useCompleteOnboarding(destination: OnboardingDestination = '/tab
       if (updated) {
         profileSaved = true;
       } else {
+        // updateProfile reports a failure as null; this is the reason, if it
+        // had one (a timeout here has none yet).
+        writeError = authProfileService.takeLastUpdateError();
         console.error('[Onboarding] updateProfile returned null (timeout or empty response); running refresh fallback');
         // updateProfile returned null (in-memory profile was not refreshed); force a
         // refresh so the DB's onboarding_completed=true is pulled into the AuthContext
         // before we navigate — preventing the redirect loop in bounty-app.tsx.
+        // skipCache: the cached copy predates this write, so it can't say
+        // whether the write landed.
         const fallbackProfile = await withTimeout(
-          authProfileService.refreshProfile(),
+          authProfileService.refreshProfile({ skipCache: true }),
           PRE_NAV_TIMEOUT_MS,
           'refreshProfile fallback'
         );
@@ -189,7 +194,7 @@ export function useCompleteOnboarding(destination: OnboardingDestination = '/tab
       // Even if the Supabase write failed, try refreshing the profile — the DB may have
       // partially succeeded or a prior write may have set onboarding_completed.
       const refreshAfterError = await withTimeout(
-        authProfileService.refreshProfile(),
+        authProfileService.refreshProfile({ skipCache: true }),
         PRE_NAV_TIMEOUT_MS,
         'refreshProfile after update error'
       );
