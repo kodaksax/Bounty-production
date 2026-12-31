@@ -10,10 +10,6 @@
  */
 import { getStateFromPath } from 'expo-router/build/fork/getStateFromPath';
 
-// The router only takes its config check from here; jest.setup.js mocks the
-// module without it.
-jest.mock('@react-navigation/native', () => ({ validatePathConfig: () => {} }));
-
 // The URL implementation the app runs: index.js loads
 // react-native-url-polyfill, which is built on this package.
 const deviceUrl = require('whatwg-url-without-unicode');
