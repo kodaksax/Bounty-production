@@ -136,7 +136,7 @@ function replacementHarness() {
     exports: {},
     require: (specifier: string) => {
       if (specifier.includes('supabase-js')) return { createClient: () => db };
-      if (specifier === 'npm:stripe@14') return { default: StripeMock };
+      if (specifier === 'npm:stripe@14') return { __esModule: true, default: StripeMock };
       if (specifier.includes('connect-account-operations')) return operations;
       if (specifier.includes('payout-audit')) return { writePayoutAudit: jest.fn() };
       if (specifier.includes('payout-state')) return require('../../supabase/functions/_shared/payout-state');
