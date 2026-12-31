@@ -287,7 +287,7 @@ function LaunchScreenOverlay({ fontsReady }: LaunchScreenProps) {
 
 const styles = StyleSheet.create({
   cover: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     zIndex: 1000,
     alignItems: 'center',
     justifyContent: 'center',

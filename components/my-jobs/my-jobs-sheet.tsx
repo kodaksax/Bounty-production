@@ -102,7 +102,7 @@ export function SheetSectionLabel({ children }: { children: string }) {
 
 function makeStyles(t: AppTheme) {
   return StyleSheet.create({
-    backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.45)' },
+    backdrop: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.45)' },
     wrap: { flex: 1, justifyContent: 'flex-end' },
     sheet: {
       backgroundColor: t.surface,

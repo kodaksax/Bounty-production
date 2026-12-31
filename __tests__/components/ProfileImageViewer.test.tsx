@@ -20,7 +20,6 @@ jest.mock('react-native', () => ({
     create: (styles: any) => styles,
     flatten: (style: any) => style,
     absoluteFill: {},
-    absoluteFillObject: {},
   },
   BackHandler: {
     addEventListener: jest.fn().mockReturnValue({ remove: jest.fn() }),

@@ -596,7 +596,7 @@ export default function PublicBountyDetail() {
       {/* Decorative gradient background */}
       <LinearGradient
         colors={['rgba(255,255,255,0.05)', 'transparent']}
-        style={StyleSheet.absoluteFillObject}
+        style={StyleSheet.absoluteFill}
         pointerEvents="none"
       />
       
@@ -613,7 +613,7 @@ export default function PublicBountyDetail() {
           <View style={s.heroCard}>
             <LinearGradient
               colors={['rgba(255,255,255,0.05)', 'rgba(255,255,255,0)']}
-              style={[StyleSheet.absoluteFillObject, { borderRadius: 24 }]}
+              style={[StyleSheet.absoluteFill, { borderRadius: 24 }]}
             />
             
             <View style={s.heroTopRow}>
@@ -791,7 +791,7 @@ export default function PublicBountyDetail() {
             >
               <LinearGradient
                 colors={[theme.primary, theme.primary]}
-                style={[StyleSheet.absoluteFillObject, { borderRadius: 16 }]}
+                style={[StyleSheet.absoluteFill, { borderRadius: 16 }]}
               />
               <Text style={s.actionButtonText}>Manage this bounty</Text>
             </TouchableOpacity>
@@ -804,7 +804,7 @@ export default function PublicBountyDetail() {
             >
               <LinearGradient
                 colors={[theme.primary, theme.primary]}
-                style={[StyleSheet.absoluteFillObject, { borderRadius: 16 }]}
+                style={[StyleSheet.absoluteFill, { borderRadius: 16 }]}
               />
               <Text style={s.actionButtonText}>View your application</Text>
             </TouchableOpacity>
@@ -827,7 +827,7 @@ export default function PublicBountyDetail() {
             >
               <LinearGradient
                 colors={[theme.primary, theme.primary]}
-                style={[StyleSheet.absoluteFillObject, { borderRadius: 16 }]}
+                style={[StyleSheet.absoluteFill, { borderRadius: 16 }]}
               />
               {isApplying ? (
                 <BusyLabel label="Sending offer…" color="#fff" textStyle={s.actionButtonText} />
@@ -857,7 +857,7 @@ export default function PublicBountyDetail() {
               >
                 <LinearGradient
                   colors={[theme.primary, theme.primary]}
-                  style={[StyleSheet.absoluteFillObject, { borderRadius: 16 }]}
+                  style={[StyleSheet.absoluteFill, { borderRadius: 16 }]}
                 />
                 <Text style={s.actionButtonText}>Find more work</Text>
               </TouchableOpacity>
