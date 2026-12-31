@@ -1,8 +1,7 @@
 /**
  * Words for chat that spans more than one job with the same person: the
- * combined Chat view's "About:" labels, chip and "Which job?" question, and
- * the job thread's link to their other jobs. Covered by the jargon test
- * (__tests__/unit/utils/job-chat-copy.test.ts).
+ * combined Chat view's "About:" labels, chip and "Which job?" question.
+ * Covered by the jargon test (__tests__/unit/utils/job-chat-copy.test.ts).
  */
 
 export const JOB_CHAT_COPY = {
@@ -18,10 +17,6 @@ export const JOB_CHAT_COPY = {
   whichJob: 'Which job is this about?',
   whichJobHint: 'Your message will go to that job’s conversation.',
   notNow: 'Not now',
-  /** The job thread's link to the other jobs they share. */
-  otherJobsWith: (name: string, count: number) =>
-    count === 1 ? `Your other job with ${name}` : `Your other jobs with ${name}`,
-  openOtherJob: (jobTitle: string) => `Open the conversation about ${jobTitle}`,
   /** A job whose title couldn't be read. */
   untitledJob: 'Untitled job',
   /** Read aloud on a label. */

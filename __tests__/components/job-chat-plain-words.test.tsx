@@ -162,7 +162,6 @@ function setUp(role: 'poster' | 'hunter', sc: Scenario, otherName: string | null
     loading: false,
     error: null,
     refresh: jest.fn(),
-    otherJobs: [],
   };
 }
 
