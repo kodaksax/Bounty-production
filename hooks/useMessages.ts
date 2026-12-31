@@ -7,6 +7,7 @@ import { privateMediaPath } from '../lib/services/private-media';
 import * as supabaseMessaging from '../lib/services/supabase-messaging';
 import { showToast } from '../lib/toast';
 import { ChatContactBlockedError } from '../lib/utils/chat-contact-rules';
+import { NewChatLimitError } from '../lib/utils/chat-new-chat-limit';
 import type { Message } from '../lib/types';
 import { getAccountStatusCopyByMessage, isRlsViolation } from '../lib/utils/account-status-errors';
 import { normalizeError, type AppError } from '../lib/utils/app-error';
@@ -77,6 +78,8 @@ function sendErrorMessage(err: unknown): string {
   const raw = err instanceof Error ? err.message : '';
   // The chat contact rule (20261218130000): already written for the user.
   if (err instanceof ChatContactBlockedError) return raw;
+  // The daily new-chat limit before a first hire (20261231130000): same.
+  if (err instanceof NewChatLimitError) return raw;
   // Suspended/banned copy is already written for the user.
   if (getAccountStatusCopyByMessage(raw)) return raw;
   // The server won't take messages in this chat (the other account is inactive,
@@ -96,10 +99,11 @@ function sendErrorMessage(err: unknown): string {
   }).message;
 }
 
-type SendFailureReason = 'contact_blocked' | 'account_status' | 'chat_closed' | 'other';
+type SendFailureReason = 'contact_blocked' | 'new_chat_limit' | 'account_status' | 'chat_closed' | 'other';
 
 function sendFailureReason(err: unknown): SendFailureReason {
   if (err instanceof ChatContactBlockedError) return 'contact_blocked';
+  if (err instanceof NewChatLimitError) return 'new_chat_limit';
   if (getAccountStatusCopyByMessage(err instanceof Error ? err.message : '')) return 'account_status';
   if (isRlsViolation(err)) return 'chat_closed';
   return 'other';
@@ -310,9 +314,9 @@ export function useMessages(conversationId: string): UseMessagesResult {
       const reason = sendFailureReason(err);
       trackSendFailed(reason, isRetry);
       setError(sendErrorMessage(err));
-      if (tempMessage && reason === 'contact_blocked') {
-        // Resending the same text is refused again, so no "Try again": the
-        // bubble goes and the caller puts the text back in the composer.
+      if (tempMessage && (reason === 'contact_blocked' || reason === 'new_chat_limit')) {
+        // Resending now is refused again, so no "Try again": the bubble goes
+        // and the caller puts the text back in the composer.
         const tempId = tempMessage.id;
         clientIdsRef.current.delete(tempId);
         setMessages(prev => prev.filter(m => m.id !== tempId));
