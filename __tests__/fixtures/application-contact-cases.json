@@ -588,6 +588,86 @@
     {
       "text": "Ages 12 and twelve, 1st and 2nd grade, ninty minutes",
       "kinds": []
+    },
+    {
+      "text": "five five five\ntwo one two\nthree four five six",
+      "kinds": [
+        "phone"
+      ]
+    },
+    {
+      "text": "five five five\r\ntwo one two\r\nthree four five six",
+      "kinds": [
+        "phone"
+      ]
+    },
+    {
+      "text": "Five five five\n\n2 one two\n\n3456\n\nthanks",
+      "kinds": [
+        "phone"
+      ]
+    },
+    {
+      "text": "five\tfive\tfive\n two\n one\n two\n three\n four\n five\n six",
+      "kinds": [
+        "phone"
+      ]
+    },
+    {
+      "text": "5 5 5 2 1 2 3 4 5 6",
+      "kinds": [
+        "phone"
+      ]
+    },
+    {
+      "text": "5­5­5­2­1­2­3­4­5­6",
+      "kinds": [
+        "phone"
+      ]
+    },
+    {
+      "text": "5‎5‎5‎2‎1‎2‎3‎4‎5‎6",
+      "kinds": [
+        "phone"
+      ]
+    },
+    {
+      "text": "five　five　five　two　one　two　three　four　five　six",
+      "kinds": [
+        "phone"
+      ]
+    },
+    {
+      "text": "text me\n555\n2123",
+      "kinds": [
+        "phone"
+      ]
+    },
+    {
+      "text": "name\n@\ngmail.com",
+      "kinds": [
+        "email"
+      ]
+    },
+    {
+      "text": "Sizes:\n10\n12\n14\n16\n18",
+      "kinds": []
+    },
+    {
+      "text": "Rooms 1\n2\n3\n4\n5\n6\n7\n8\n9\n10",
+      "kinds": []
+    },
+    {
+      "text": "1. Mow the lawn\n2. Rake leaves\n3. Bag them\n4. Take out\n5. Sweep",
+      "kinds": []
+    },
+    {
+      "text": "Need help Saturday\nfrom 9 to 5\nabout two hours\nfor $40",
+      "kinds": []
+    },
+    {
+      "text": "Items:\n2 chairs\n3 tables\n4 lamps\n1 sofa\nfive boxes",
+      "kinds": []
     }
   ]
 }

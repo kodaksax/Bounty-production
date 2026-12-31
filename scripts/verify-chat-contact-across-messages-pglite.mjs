@@ -39,8 +39,8 @@ function extract(file, fn) {
   if (!m) throw new Error(`${fn} not found in ${file}`);
   return m[0];
 }
-// The newest definition: glued number words (20261228120000) and split numbers (20261227120000) on top of look-alike digits, two-digit words, spelled-out runs and the review fixes.
-const DETECTOR = extract('20261228120000_contact_scan_glued_number_words.sql', 'fn_application_contact_info_kinds');
+// The newest definition: spacing (20261231120000), glued number words (20261228120000) and split numbers (20261227120000) on top of look-alike digits, two-digit words, spelled-out runs and the review fixes.
+const DETECTOR = extract('20261231120000_contact_scan_whitespace.sql', 'fn_application_contact_info_kinds');
 const FUNDING_HELD = extract('20261002180000_bounty_funding_status_read_model.sql', 'fn_bounty_funding_held');
 
 const db = await PGlite.create();
@@ -177,6 +177,16 @@ c = await freshChat();
 check('deleted earlier messages are not read: part 1', await send(c, A, '213555') === 'ok');
 await db.exec(`UPDATE public.messages SET deleted_at = now() WHERE conversation_id = '${c}'`);
 check('...part 2 passes', await send(c, A, '0123') === 'ok');
+
+c = await freshChat();
+check('number words over several lines in one message: refused (DETAIL phone)', refused(await send(c, A, 'five five five\ntwo one two\nthree four five six'), 'phone'));
+c = await freshChat();
+check('line breaks inside pieces: part 1 passes', await send(c, A, 'five five five\ntwo') === 'ok');
+check('...part 2 completes the number: refused', refused(await send(c, A, 'one two\r\nthree four\nfive six'), 'phone'));
+c = await freshChat();
+check('soft hyphens between digits: refused', refused(await send(c, A, '5\u00ad5\u00ad5\u00ad2\u00ad1\u00ad2\u00ad3\u00ad4\u00ad5\u00ad6'), 'phone'));
+c = await freshChat();
+check('a list on several lines passes', await send(c, A, 'Sizes:\n10\n12\n14\n16\n18') === 'ok');
 
 c = await freshChat();
 for (const [t, why] of [
