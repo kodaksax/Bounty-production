@@ -211,6 +211,33 @@ describe('sign-up with an email that already has an account', () => {
     });
   });
 
+  // The server can answer 201 for this email too (#1177); the password not
+  // working is then what says the account was already there.
+  it('offers the code when register accepts the email but the password is refused', async () => {
+    (global as any).fetch = jest.fn().mockResolvedValue({ ok: true, status: 201 });
+    const { supabase } = jest.requireMock('lib/supabase');
+    supabase.auth.signInWithPassword.mockResolvedValueOnce({
+      data: { session: null },
+      error: { message: 'Invalid login credentials', status: 400, code: 'invalid_credentials' },
+    });
+
+    const utils = render(<SignUpForm />);
+    fillValidForm(utils);
+    fireEvent.press(utils.getByLabelText('Create account'));
+
+    await waitFor(() => expect(utils.getByText('You already have a Bounty account.')).toBeTruthy());
+    expect(utils.queryByText('Your account is ready')).toBeNull();
+    expect(trackEvent).toHaveBeenCalledWith('auth_signup_failed', {
+      method: 'email',
+      status: 201,
+      reason: 'email_already_registered',
+    });
+    const [, init] = ((global as any).fetch as jest.Mock).mock.calls.find(([url]) =>
+      String(url).endsWith('/auth/register')
+    );
+    expect(JSON.parse(init.body).device_id).toMatch(/^device_/);
+  });
+
   it('sends the code with one tap, then opens sign-in on the code step for that address', async () => {
     (global as any).fetch = conflict();
     signInWithOtp.mockResolvedValue({ error: null });
