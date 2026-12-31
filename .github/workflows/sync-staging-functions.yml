@@ -103,3 +103,11 @@ jobs:
           read -ra fns <<< "$REQUESTED"
           if [ "$MODE" = "deploy" ] || [ "$MODE" = "migrate" ]; then fns+=(--deploy); fi
           node scripts/sync-staging-functions.mjs "${fns[@]}"
+
+      - name: Staging can deliver notifications
+        # Last, and not on push: a config gap must not block a function deploy.
+        if: "!cancelled() && github.event_name != 'push'"
+        env:
+          DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
+          NODE_PATH: ${{ runner.temp }}/pg/node_modules
+        run: node scripts/check-staging-config.js

@@ -26,6 +26,7 @@
 
 import { Webhook } from 'npm:standardwebhooks@1.0.0'
 import { withRateLimitRetry } from '../_shared/rate-limit-retry.ts'
+import { isSuppressedRecipient } from '../_shared/staging-recipients.ts'
 
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY') ?? ''
 const HOOK_SECRET = (Deno.env.get('SEND_EMAIL_HOOK_SECRET') ?? '').replace('v1,whsec_', '')
@@ -175,6 +176,12 @@ async function resend(body: Record<string, unknown>, idempotencyKey: string): Pr
 }
 
 async function sendOne(to: string, actionType: string, code: string, tokenHash: string, d: EmailData, idemKey: string): Promise<void> {
+  // Staging only: a made-up test address. Succeed without sending, so its
+  // sign-up or sign-in request doesn't fail.
+  if (isSuppressedRecipient(SUPABASE_URL, to)) {
+    console.log('[send-auth-email] test address on staging, not sent', actionType)
+    return
+  }
   const link = emailLink(tokenHash, actionType, d.redirect_to, d.site_url)
   const inline = inlineEmail(actionType, code, link?.url ?? null)
 
