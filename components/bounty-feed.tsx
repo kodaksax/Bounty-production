@@ -369,6 +369,9 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
   const [myActiveBounties, setMyActiveBounties] = useState<MyBountyProgressItem[]>([]);
   // True while the progress cards are swiped away and only their tab shows.
   const [progressTabVisible, setProgressTabVisible] = useState(false);
+  // How far down the screen the showing cards reach, and where the list starts.
+  const [progressCover, setProgressCover] = useState(0);
+  const [listAreaTop, setListAreaTop] = useState(0);
 
   // "See test bounties anyway" — internal accounts only (bounty_test_flag_
   // and_internal_profiles migration). isInternal reads the already-fetched
@@ -387,6 +390,13 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
   const { bountyFormat } = useBountyFormat();
   const isCompact = bountyFormat === 'compact';
   const insets = useSafeAreaInsets();
+  // A compact row is short enough for the progress cards to hide the first
+  // job's title, so that list starts below them (#1209). The full page and the
+  // grid are laid out around the cards.
+  const compactCoverPadding =
+    isCompact && progressCover > listAreaTop
+      ? progressCover - listAreaTop + SPACING.COMPACT_GAP
+      : 0;
   // Grid layout: the green banner runs from the very top of the display (the
   // screen is edge-to-edge and owns its top edge — lib/system-bars.ts), so the
   // status bar sits on the banner itself. Once the banner has scrolled out
@@ -2360,7 +2370,11 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
       {bountyFormat !== 'grid' && renderFilterBar()}
 
       {/* List area */}
-      <View style={s.listArea}>
+      <View
+        style={s.listArea}
+        onLayout={e => setListAreaTop(e.nativeEvent.layout.y)}
+        testID="feed-list-area"
+      >
       {bountyFormat === 'grid' ? (
         <View style={{ flex: 1, marginTop: -8 }}>
           <BountyGridFeed
@@ -2508,7 +2522,7 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
             decelerationRate="fast"
             showsVerticalScrollIndicator={false}
             contentContainerStyle={{
-              paddingTop: 0,
+              paddingTop: compactCoverPadding,
               paddingBottom: 0,
               paddingHorizontal: 0,
             }}
@@ -2609,6 +2623,7 @@ export const BountyFeed = forwardRef<BountyFeedHandle, BountyFeedProps>(function
           transparentTab={bountyFormat === 'grid'}
           largeTab={bountyFormat === 'grid'}
           onTabVisibleChange={setProgressTabVisible}
+          onCoverChange={setProgressCover}
           tabContentColor={gridBannerCoversStatusBar ? '#ffffff' : theme.text}
           onPressItem={bounty =>
             runNavigationPress(() =>
