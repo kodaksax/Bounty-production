@@ -42,7 +42,6 @@ import { QuickConfirm } from 'components/poster/quick-confirm';
 import { MoneyLine } from 'components/poster/four-questions';
 import { PaymentMethodsModal } from 'components/payment-methods-modal';
 import { Avatar, AvatarFallback, AvatarImage } from 'components/ui/avatar';
-import { TrustSafetyNotice } from 'components/ui/trust-safety-notice';
 import type { AcceptFundingGate as AcceptFundingGateState } from 'hooks/useAcceptFunding';
 import { useWalletDeposit } from 'hooks/use-wallet-deposit';
 import { useSingleFlight } from 'hooks/useSingleFlight';
@@ -61,7 +60,7 @@ import { getUserFriendlyError } from 'lib/utils/error-messages';
 import { describeHire } from 'lib/utils/poster-stage-copy';
 import { describePaymentFailure } from 'lib/utils/payment-failure-message';
 import type { DepositResult } from 'hooks/use-wallet-deposit';
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Platform,
@@ -283,6 +282,11 @@ function AcceptFundingGateContent({ gate, otherApplicantNames, quickConfirm, onL
   // button that never mentioned a card.
   const [applePayRuledOut, setApplePayRuledOut] = useState(false);
   const [steerToCard, setSteerToCard] = useState(false);
+  // The off-platform and refund wording is folded away until asked for. It
+  // opens at the bottom of the sheet, so scroll to it once it has laid out.
+  const [protectionOpen, setProtectionOpen] = useState(false);
+  const scrollRef = useRef<ScrollView>(null);
+  const revealProtection = useRef(false);
   const noteUnpaid = (result: DepositResult) => {
     if (result.outcome !== 'failed' && result.outcome !== 'cancelled') return;
     if (result.failure?.error_code === 'apple_pay_unavailable') setApplePayRuledOut(true);
@@ -528,6 +532,12 @@ function AcceptFundingGateContent({ gate, otherApplicantNames, quickConfirm, onL
         ]}
       >
         <ScrollView
+          ref={scrollRef}
+          onContentSizeChange={() => {
+            if (!revealProtection.current) return;
+            revealProtection.current = false;
+            scrollRef.current?.scrollToEnd();
+          }}
           style={styles.scroll}
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
@@ -541,14 +551,14 @@ function AcceptFundingGateContent({ gate, otherApplicantNames, quickConfirm, onL
                 label={hire.label}
                 items={hire.items.map((item) => ({ ...item, icon: item.icon as never }))}
               />
-              <View style={styles.heldRow}>
-                <MaterialIcons name="lock-outline" size={16} color={theme.textSecondary} />
-                <Text style={styles.heldText}>
-                  {gate.requirement?.fundingMode === 'at_accept'
-                    ? trustSafetyStrings.payWhenYouHire
-                    : 'Held for in-app completion or dispute review'}
-                </Text>
-              </View>
+              {/* Pay-at-accept needs no line here: the list above already says
+                  the poster pays now and Bounty holds it. */}
+              {gate.requirement?.fundingMode === 'at_accept' ? null : (
+                <View style={styles.heldRow}>
+                  <MaterialIcons name="lock-outline" size={16} color={theme.textSecondary} />
+                  <Text style={styles.heldText}>Held for in-app completion or dispute review</Text>
+                </View>
+              )}
               <Text style={styles.noFees}>{hire.note}</Text>
             </View>
           )}
@@ -655,10 +665,34 @@ function AcceptFundingGateContent({ gate, otherApplicantNames, quickConfirm, onL
                 )}
               </View>
 
-              <TrustSafetyNotice message={trustSafetyStrings.posterHire} />
-              <Text style={styles.body}>
-                {trustSafetyStrings.paymentProtection} Refunds and releases depend on the bounty’s state and any dispute review.
-              </Text>
+              <View style={styles.rowGroup}>
+                <TouchableOpacity
+                  style={[styles.row, styles.protectionToggle]}
+                  onPress={() => {
+                    revealProtection.current = !protectionOpen;
+                    setProtectionOpen(!protectionOpen);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Payment protection"
+                  accessibilityState={{ expanded: protectionOpen }}
+                >
+                  <MaterialIcons name="shield" size={20} color={theme.primary} />
+                  <Text style={styles.protectionLabel}>Payment protection</Text>
+                  <MaterialIcons
+                    name={protectionOpen ? 'expand-less' : 'expand-more'}
+                    size={24}
+                    color={theme.textSecondary}
+                  />
+                </TouchableOpacity>
+                {protectionOpen ? (
+                  <View style={styles.protectionDetail}>
+                    <Text style={styles.body}>{trustSafetyStrings.posterHire}</Text>
+                    <Text style={styles.body}>
+                      {trustSafetyStrings.paymentProtection} Refunds and releases depend on the bounty’s state and any dispute review.
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
             </>
           )}
         </View>
@@ -915,6 +949,9 @@ const makeStyles = (theme: AppTheme, metrics: GateMetrics) =>
       alignItems: 'center',
       paddingVertical: metrics.rowPaddingVertical,
     },
+    protectionToggle: { gap: 10, minHeight: 48 },
+    protectionLabel: { flex: 1, color: theme.text, fontSize: metrics.rowFontSize, fontWeight: '600' },
+    protectionDetail: { gap: 8, paddingBottom: 12 },
     // Narrower than the summary card, so it reads as a detail under it.
     payingWith: { alignSelf: 'center', width: '88%', paddingHorizontal: 14, paddingVertical: 0 },
     payingText: { fontSize: metrics.rowFontSize - 2 },

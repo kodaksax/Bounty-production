@@ -118,9 +118,11 @@ describe('payment safety notice placement and bounded copy', () => {
     expect(read(file).match(/trustSafetyStrings\.paymentProtection/g)).toHaveLength(1);
   });
 
-  it('keeps hire and cancellation scope visible even on a compact funding gate', () => {
+  // Folded into the sheet's "Payment protection" row (#1133); the wording stays.
+  it('keeps hire and cancellation scope on the funding gate', () => {
     const source = read('components/accept-funding-gate.tsx');
-    expect(source).toContain('<TrustSafetyNotice message={trustSafetyStrings.posterHire} />');
+    expect(source).toContain('accessibilityLabel="Payment protection"');
+    expect(source).toContain('{trustSafetyStrings.posterHire}');
     expect(source).toContain('Refunds and releases depend on the bounty’s state and any dispute review.');
     expect(source).not.toContain("the money comes back to your wallet");
   });
