@@ -401,12 +401,12 @@ jest.mock('react-native-reanimated', () => {
   };
 });
 
-// Mock @react-navigation/native. It ships an ESM build this ts-jest-only
-// pipeline can't parse. App code reads its NavigationContext directly
-// (hooks/useRouteFocus.ts) so screens work outside a navigator; an empty
-// context gives exactly that here. Tests that need a navigator provide their
-// own value through NavigationContext.Provider, or override this mock.
-jest.mock('@react-navigation/native', () => {
+// Mock expo-router's React Navigation entry. It loads ESM and native code this
+// ts-jest-only pipeline can't parse. App code reads its NavigationContext
+// directly (hooks/useRouteFocus.ts) so screens work outside a navigator; an
+// empty context gives exactly that here. Tests that need a navigator provide
+// their own value through NavigationContext.Provider, or override this mock.
+jest.mock('expo-router/react-navigation', () => {
   const React = require('react');
   return {
     __esModule: true,

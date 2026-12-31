@@ -18,7 +18,7 @@
  * route's element and mounts with it, so the entrance plays exactly once per
  * arrival without touching the navigator itself.
  */
-import type { Route } from '@react-navigation/native';
+import type { Route } from 'expo-router/react-navigation';
 import React, { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import Reanimated, {

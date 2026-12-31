@@ -82,7 +82,7 @@ describe('OfflineModeBanner', () => {
     const { getByTestId, UNSAFE_root } = render(<OfflineModeBanner />);
     
     // Find the TouchableOpacity that contains the refresh icon
-    const touchables = UNSAFE_root.findAllByType('TouchableOpacity');
+    const touchables = UNSAFE_root.findAllByType('TouchableOpacity' as any);
     const refreshButton = touchables.find((node: any) => {
       // Check if this TouchableOpacity has a MaterialIcons child with name="refresh"
       const children = node.children || [];

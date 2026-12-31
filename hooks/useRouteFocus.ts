@@ -13,7 +13,7 @@
  * no-op) when rendered outside a navigator — unit tests, previews — rather
  * than throwing.
  */
-import { NavigationContext } from '@react-navigation/native';
+import { NavigationContext } from 'expo-router/react-navigation';
 import { useContext, useEffect, useRef, useState } from 'react';
 
 type FocusNavigation = {

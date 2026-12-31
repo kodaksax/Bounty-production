@@ -176,11 +176,12 @@
       "expo-video",
       "expo-asset",
       "expo-sharing",
+      "expo-image",
+      "expo-status-bar",
       [
         "expo-build-properties",
         {
           "ios": {
-            "useHermesV1": false,
             "buildReactNativeFromSource": true,
             "extraPods": [
               { "name": "GoogleUtilities", "modular_headers": true },
@@ -188,7 +189,6 @@
             ]
           },
           "android": {
-            "useHermesV1": false,
             "enableMinifyInReleaseBuilds": true,
             "enableShrinkResourcesInReleaseBuilds": true
           }

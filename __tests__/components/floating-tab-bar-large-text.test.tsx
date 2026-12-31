@@ -44,7 +44,7 @@ afterEach(() => {
 const labels = () => screen.getAllByTestId(/^tab-label-/).map((n) => n.props.children as string);
 
 function everyTextAtLeast(min: number) {
-  for (const t of screen.UNSAFE_root.findAll((n) => n.type === 'Text')) {
+  for (const t of screen.UNSAFE_root.findAll((n) => (n.type as unknown) === 'Text')) {
     const size = flat(t.props.style).fontSize as number | undefined;
     if (size !== undefined) expect([t.props.children, size >= min]).toEqual([t.props.children, true]);
   }

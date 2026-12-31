@@ -92,6 +92,7 @@ describe('isBountyAppTabPath', () => {
 // revisited; if it ever starts stripping `tab`, this fails too.
 // routing.js's other imports touch native/DOM modules this pure function
 // never uses, so they are stubbed.
+jest.mock('expo', () => ({ requireOptionalNativeModule: () => null }));
 jest.mock('expo/dom', () => ({}));
 jest.mock('expo-linking', () => ({}));
 jest.mock('expo-router/build/global-state/router-store', () => ({}));
