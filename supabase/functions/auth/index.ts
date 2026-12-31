@@ -11,10 +11,18 @@ import {
   readDeletionCheck,
   type DeletionCheck,
 } from '../_shared/account-deletion.ts';
-import { isRegisterThrottled } from '../_shared/register-throttle.ts';
+import { registerThrottledBy } from '../_shared/register-throttle.ts';
 
 /** Same as PASSWORD_REQUIREMENTS.minLength in lib/utils/password-validation.ts. */
 const MIN_PASSWORD_LENGTH = 8;
+
+/**
+ * When on, /auth/register answers the same for an email that already has an
+ * account as for a new one (#1177). Off until app builds that understand that
+ * answer are in people's hands: older builds would say "Your account is ready"
+ * to someone who already had one, instead of offering the sign-in code.
+ */
+const UNIFORM_REGISTER_RESPONSE = Deno.env.get('REGISTER_UNIFORM_RESPONSE_ENABLED') === 'true';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -66,8 +74,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
       const rawBody = await req.json().catch(() => null);
       const body = (
         rawBody !== null && rawBody !== undefined && typeof rawBody === 'object' ? rawBody : {}
-      ) as { email?: string; username?: string; password?: string };
-      const { email, username: rawUsername, password } = body;
+      ) as { email?: string; username?: string; password?: string; device_id?: unknown };
+      const { email, username: rawUsername, password, device_id: deviceId } = body;
 
       if (!email || !password) {
         return jsonResponse({ error: 'email and password are required' }, 400);
@@ -85,10 +93,14 @@ Deno.serve(async (req: Request): Promise<Response> => {
       const normalizedEmail = email.trim().toLowerCase();
 
       // Before the lookup below, which answers whether an address has an account.
-      if (await isRegisterThrottled(supabase, req.headers.get('x-forwarded-for'))) {
+      const throttledBy = await registerThrottledBy(supabase, req.headers.get('x-forwarded-for'), deviceId);
+      if (throttledBy) {
         return jsonResponse(
           {
-            error: 'Too many sign-ups from this connection. Please try again in an hour, or use mobile data.',
+            error:
+              throttledBy === 'device'
+                ? 'Too many sign-ups from this device. Please try again in an hour.'
+                : 'Too many sign-ups from this connection. Please try again in an hour, or use mobile data.',
             code: 'rate_limited',
           },
           429
@@ -109,7 +121,13 @@ Deno.serve(async (req: Request): Promise<Response> => {
         );
         return jsonResponse({ error: 'Unable to complete registration. Please try again.' }, 500);
       }
-      if (existingEmail) return jsonResponse({ error: 'Email already registered' }, 409);
+      const emailTaken = () =>
+        UNIFORM_REGISTER_RESPONSE
+          ? jsonResponse({ success: true, email: normalizedEmail }, 201)
+          : jsonResponse({ error: 'Email already registered' }, 409);
+      // The uniform answer waits until the username checks below have run, so
+      // those answer the same for both kinds of email too.
+      if (existingEmail && !UNIFORM_REGISTER_RESPONSE) return emailTaken();
 
       // Validate or auto-generate username.
       // The onboarding flow lets users choose their real username; the value set
@@ -184,6 +202,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
         return jsonResponse({ error: 'Unable to complete registration. Please try again.' }, 500);
       }
 
+      if (existingEmail) return emailTaken();
+
       console.log('[auth/register] creating auth user', {
         email: normalizedEmail,
         username: normalizedUsername,
@@ -202,12 +222,13 @@ Deno.serve(async (req: Request): Promise<Response> => {
           code: (error as any).code,
         });
         const msg = error.message?.toLowerCase() ?? '';
-        if (msg.includes('already registered') || msg.includes('already exists')) {
-          return jsonResponse({ error: 'Email already registered' }, 409);
+        const code = String((error as any).code ?? '');
+        // GoTrue words this "has already been registered", so go by its code first.
+        if (code === 'email_exists' || msg.includes('already registered') || msg.includes('already exists')) {
+          return emailTaken();
         }
         // GoTrue's text goes to the log above, not to the app: only its
         // password-policy sentences are written for the person signing up.
-        const code = String((error as any).code ?? '');
         if (code === 'weak_password' || msg.startsWith('password')) {
           return jsonResponse({ error: error.message, code: 'weak_password' }, 400);
         }
@@ -261,7 +282,9 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
       console.log('[auth/register] success', { userId });
       return jsonResponse(
-        { success: true, userId, email: normalizedEmail, username: normalizedUsername },
+        UNIFORM_REGISTER_RESPONSE
+          ? { success: true, email: normalizedEmail }
+          : { success: true, userId, email: normalizedEmail, username: normalizedUsername },
         201
       );
     } catch (e: unknown) {

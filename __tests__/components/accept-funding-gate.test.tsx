@@ -188,7 +188,7 @@ describe('AcceptFundingGate', () => {
         expect(getByText('Choose Ada for $50?')).toBeTruthy();
         expect(getByText(/\$30 from your (card|payment method)\./)).toBeTruthy();
         expect(getByText('Wallet balance')).toBeTruthy();
-        expect(getByText(trustSafetyStrings.posterHire)).toBeTruthy();
+        expect(getByText('Payment protection')).toBeTruthy();
         expect(queryByTestId('payment-promise-summary')).toBeNull();
         expect(queryByText('Fund and hire')).toBeNull();
         // Focus-first screen E names the back-out button "Not yet" too, so the
@@ -240,6 +240,7 @@ describe('AcceptFundingGate', () => {
         expect(queryByText('charged to your card now')).toBeNull();
         expect(queryByText('Wallet balance')).toBeNull();
         expect(queryByText('Charged now')).toBeNull();
+        expect(queryByText('Payment protection')).toBeNull();
         expect(queryByText(trustSafetyStrings.posterHire)).toBeNull();
         expect(queryByText(/8%|15%/)).toBeNull();
       });
@@ -644,7 +645,8 @@ describe('AcceptFundingGate', () => {
       const { getByText, queryByText } = render(<AcceptFundingGate gate={gate} />);
 
       expect(getByText('Choose Ada for $50?')).toBeTruthy();
-      expect(getByText(trustSafetyStrings.payWhenYouHire)).toBeTruthy();
+      expect(getByText('Bounty holds it')).toBeTruthy();
+      expect(queryByText(trustSafetyStrings.payWhenYouHire)).toBeNull();
       expect(getByText('From your Bounty balance.')).toBeTruthy();
       // No Apple Pay button when there is nothing to charge.
       expect(queryByText('Pay')).toBeNull();
@@ -718,10 +720,10 @@ describe('AcceptFundingGate', () => {
 
     test('"Pay $X & hire" charges exactly the shortfall by card', async () => {
       const gate = makeGate();
-      const { getByText } = render(<AcceptFundingGate gate={gate} />);
+      const { getByText, queryByText } = render(<AcceptFundingGate gate={gate} />);
 
       expect(getByText(/\$30 from your (card|payment method)\./)).toBeTruthy();
-      expect(getByText(trustSafetyStrings.payWhenYouHire)).toBeTruthy();
+      expect(queryByText(trustSafetyStrings.payWhenYouHire)).toBeNull();
 
       fireEvent.press(getByText('Pay $30 and choose Ada'));
 
@@ -1085,9 +1087,7 @@ describe('AcceptFundingGate', () => {
         const gate = makeGate();
         const { getByText, queryByText, getByLabelText } = render(<AcceptFundingGate gate={gate} />);
 
-        expect(getByText(trustSafetyStrings.payWhenYouHire)).toBeTruthy();
-        expect(getByText(trustSafetyStrings.posterHire)).toBeTruthy();
-        expect(getByText(/Refunds and releases depend/)).toBeTruthy();
+        expect(getByText('Payment protection')).toBeTruthy();
         expect(getByText('Pay $30 and choose Ada')).toBeTruthy();
         expect(getByLabelText('Pay 30.00 dollars with Apple Pay and hire')).toBeTruthy();
         expect(getByText('Not yet')).toBeTruthy();
@@ -1100,12 +1100,22 @@ describe('AcceptFundingGate', () => {
       }
     });
 
-    test('on a tall screen the payment scope and refund limits are shown', () => {
+    test('"Payment protection" opens and closes the payment scope and refund limits', () => {
       const gate = makeGate();
-      const { getByText } = render(<AcceptFundingGate gate={gate} />);
-      expect(
-        getByText(/Bounty’s payment protections cover only payments made through Bounty/)
-      ).toBeTruthy();
+      const { getByText, queryByText, getByLabelText } = render(<AcceptFundingGate gate={gate} />);
+      const scope = /Bounty’s payment protections cover only payments made through Bounty/;
+
+      expect(queryByText(trustSafetyStrings.posterHire)).toBeNull();
+      expect(queryByText(scope)).toBeNull();
+
+      fireEvent.press(getByLabelText('Payment protection'));
+      expect(getByText(trustSafetyStrings.posterHire)).toBeTruthy();
+      expect(getByText(scope)).toBeTruthy();
+      expect(getByText(/Refunds and releases depend/)).toBeTruthy();
+      expect(gate.onPaymentStarted).not.toHaveBeenCalled();
+
+      fireEvent.press(getByLabelText('Payment protection'));
+      expect(queryByText(scope)).toBeNull();
     });
 
     test('after a partial deposit the sheet asks for the remainder', () => {
