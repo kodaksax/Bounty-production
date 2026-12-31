@@ -197,14 +197,14 @@ jobs:
           retention-days: 7
 
       - name: Validate Expo iOS export
-        run: npx expo export --platform ios --output-dir dist/ios --max-workers 2
+        run: npx expo export --platform ios --source-maps --output-dir dist/ios --max-workers 2
         env:
           NODE_ENV: production
           EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
           EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
 
       - name: Validate Expo Android export
-        run: npx expo export --platform android --output-dir dist/android --max-workers 2
+        run: npx expo export --platform android --source-maps --output-dir dist/android --max-workers 2
         env:
           NODE_ENV: production
           EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
@@ -219,12 +219,21 @@ jobs:
           echo "✅ Build validation successful"
           ls -R dist/
 
+      # Sentry can only read a stack trace if the bundle carries its source
+      # map's debug ID (#1179).
+      - name: Check bundles carry their Sentry debug ID
+        run: |
+          node scripts/ci/check-bundle-debug-id.js dist/ios
+          node scripts/ci/check-bundle-debug-id.js dist/android
+
       - name: Archive build artifacts
         uses: actions/upload-artifact@v4
         continue-on-error: true
         with:
           name: expo-mobile-build-artifacts
-          path: dist/
+          path: |
+            dist/
+            !dist/**/*.map
           retention-days: 7
 
   lint:
