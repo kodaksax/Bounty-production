@@ -31,6 +31,7 @@ import {
   requestEmailSignInCode,
   setEmailCodeHandoff,
 } from '../../lib/auth/email-code-sign-in';
+import { getSignupDeviceId } from '../../lib/auth/signup-device-id';
 import { config, supabaseKeyOnlyHeaders } from '../../lib/config';
 import { API_BASE_URL } from '../../lib/config/api';
 import { ROUTES } from '../../lib/routes';
@@ -253,9 +254,10 @@ export function SignUpForm() {
   // form would now fail with "email already registered", so the form is
   // replaced by a single explicit action instead of a generic error.
   const [accountCreatedNeedsSignIn, setAccountCreatedNeedsSignIn] = useState(false);
-  // Set when register answers 409 for the email: the address already has an
-  // account. Often website checkout made it with no password, so "sign in
-  // instead" is a dead end; this state offers a code by email instead.
+  // Set when the address already has an account: register answered 409 for the
+  // email, or accepted it and the password then didn't sign in. Often website
+  // checkout made it with no password, so "sign in instead" is a dead end;
+  // this state offers a code by email instead.
   const [existingAccountEmail, setExistingAccountEmail] = useState<string | null>(null);
   const [emailCodeSending, setEmailCodeSending] = useState(false);
   const [emailCodeSendError, setEmailCodeSendError] = useState<string | null>(null);
@@ -426,6 +428,7 @@ export function SignUpForm() {
       const anonKey = config.supabase.anonKey;
       const registerEndpoint = `${API_BASE_URL}/auth/register`;
       console.log('[sign-up] POST', registerEndpoint, { correlationId });
+      const deviceId = await getSignupDeviceId();
       // Bounded, and never resent automatically: a timed-out register may
       // have created the account, and sending it again would only answer
       // "already registered". The person is told it may exist instead; trying
@@ -440,7 +443,12 @@ export function SignUpForm() {
             'Content-Type': 'application/json',
             ...supabaseKeyOnlyHeaders(anonKey),
           },
-          body: JSON.stringify({ email: normalizedEmail, password, username: normalizedUsername }),
+          body: JSON.stringify({
+            email: normalizedEmail,
+            password,
+            username: normalizedUsername,
+            device_id: deviceId,
+          }),
           signal: registerAbort.signal,
         });
       } catch (fetchErr: any) {
@@ -664,9 +672,28 @@ export function SignUpForm() {
           markInitialNavigationDone();
         } catch {}
       } catch (err: any) {
-        // Registration definitely succeeded (we are past the !ok branch), so
-        // never tell the user their sign-up failed. Offer the one action that
-        // completes the job.
+        // The server can answer the same for a new email and one that already
+        // has an account (#1177). A new account always accepts the password it
+        // was just given, so a refused one means the account was there before:
+        // same step as the 409 above.
+        if (parseAuthError(err, correlationId).category === 'invalid_credentials') {
+          analyticsService.trackEvent('auth_signup_failed', {
+            method: 'email',
+            status: registerRes.status,
+            reason: 'email_already_registered',
+          });
+          analyticsService.trackEvent('auth_existing_account_detected', {
+            method: 'email',
+            source: 'sign_up_form',
+          });
+          setPassword('');
+          setEmailCodeSendError(null);
+          setExistingAccountEmail(normalizedEmail);
+          return;
+        }
+
+        // Otherwise registration succeeded, so never tell the user their
+        // sign-up failed. Offer the one action that completes the job.
         console.error('[sign-up] Could not establish a session after register', err, {
           correlationId,
         });
