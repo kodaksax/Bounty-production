@@ -63,7 +63,7 @@ function header() {
 function textsInOrder(): string[] {
   return screen
     .getByTestId('workspace-header')
-    .findAll((n) => typeof n.props?.children === 'string' && n.type === 'Text')
+    .findAll((n) => typeof n.props?.children === 'string' && (n.type as unknown) === 'Text')
     .map((n) => n.props.children as string);
 }
 

@@ -18,7 +18,7 @@ import {
 
 function withNodeEnv(value: string, fn: () => void) {
   const previous = process.env.NODE_ENV;
-  process.env.NODE_ENV = value;
+  (process.env as Record<string, string | undefined>).NODE_ENV = value;
   try {
     fn();
   } finally {

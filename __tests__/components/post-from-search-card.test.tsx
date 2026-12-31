@@ -21,7 +21,7 @@ function flatten(style: unknown): Record<string, any> {
 
 function allTextNodes() {
   return screen.UNSAFE_root.findAll(
-    (node) => typeof node.type === 'string' && node.type === 'Text'
+    (node) => typeof node.type === 'string' && (node.type as unknown) === 'Text'
   );
 }
 

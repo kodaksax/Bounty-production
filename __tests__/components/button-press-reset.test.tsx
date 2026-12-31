@@ -21,7 +21,7 @@ const { Button } = require('../../components/ui/button');
 
 // The focused style is the only one that raises the border to 3px (WCAG 2.4.7),
 // so its presence in the style tree marks the pressed/focused state.
-function isFocusedVisually(node: { props: { style: unknown } }) {
+function isFocusedVisually(node: { props: { style?: unknown } }) {
   return JSON.stringify(node.props.style).includes('"borderWidth":3');
 }
 

@@ -163,7 +163,7 @@ describe('EditProfileScreen', () => {
       const { UNSAFE_root } = render(<EditProfileScreen />);
       
       // Find KeyboardAvoidingView in the tree
-      const keyboardAvoidingView = UNSAFE_root.findAllByType('KeyboardAvoidingView')[0];
+      const keyboardAvoidingView = UNSAFE_root.findAllByType('KeyboardAvoidingView' as any)[0];
       expect(keyboardAvoidingView).toBeTruthy();
       expect(keyboardAvoidingView.props.behavior).toBe('padding');
     });
@@ -180,7 +180,7 @@ describe('EditProfileScreen', () => {
       const { UNSAFE_root } = render(<EditProfileScreen />);
       
       // Find KeyboardAvoidingView in the tree
-      const keyboardAvoidingView = UNSAFE_root.findAllByType('KeyboardAvoidingView')[0];
+      const keyboardAvoidingView = UNSAFE_root.findAllByType('KeyboardAvoidingView' as any)[0];
       expect(keyboardAvoidingView).toBeTruthy();
       expect(keyboardAvoidingView.props.behavior).toBe('height');
     });
@@ -196,7 +196,7 @@ describe('EditProfileScreen', () => {
       const { UNSAFE_root } = render(<EditProfileScreen />);
       
       // Find ScrollView in the tree
-      const scrollView = UNSAFE_root.findAllByType('ScrollView')[0];
+      const scrollView = UNSAFE_root.findAllByType('ScrollView' as any)[0];
       expect(scrollView).toBeTruthy();
       expect(scrollView.props.keyboardShouldPersistTaps).toBe('handled');
     });
@@ -212,20 +212,20 @@ describe('EditProfileScreen', () => {
       const { UNSAFE_root } = render(<EditProfileScreen />);
       
       // Get the root View (top-level container of the screen)
-      const rootView = UNSAFE_root.findAllByType('View')[0];
+      const rootView = UNSAFE_root.findAllByType('View' as any)[0];
       
       // Ensure the entire component is not wrapped in KeyboardAvoidingView
       expect(rootView.type).not.toBe('KeyboardAvoidingView');
 
       // Find the KeyboardAvoidingView in the tree
-      const keyboardAvoidingViews = UNSAFE_root.findAllByType('KeyboardAvoidingView');
+      const keyboardAvoidingViews = UNSAFE_root.findAllByType('KeyboardAvoidingView' as any);
       expect(keyboardAvoidingViews.length).toBeGreaterThan(0);
       const keyboardAvoidingView = keyboardAvoidingViews[0];
       expect(keyboardAvoidingView).toBeTruthy();
       expect(keyboardAvoidingView).not.toBe(rootView);
 
       // Ensure that the ScrollView is wrapped by KeyboardAvoidingView
-      const scrollViewsInsideKAV = keyboardAvoidingView.findAllByType('ScrollView');
+      const scrollViewsInsideKAV = keyboardAvoidingView.findAllByType('ScrollView' as any);
       expect(scrollViewsInsideKAV.length).toBeGreaterThan(0);
     });
   });
