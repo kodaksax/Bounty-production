@@ -37,6 +37,7 @@ import { emailBountyCta } from '../_shared/web-links.ts'
 import { secretMatches } from '../_shared/secret-compare.ts'
 import { V2_TEMPLATES, buildNoticeSend, buildTeamAlertSend, getTheAppBlock, isDesignV2Enabled } from '../_shared/email-design-v2.ts'
 import { withRateLimitRetry } from '../_shared/rate-limit-retry.ts'
+import { isSuppressedRecipient } from '../_shared/staging-recipients.ts'
 
 // Resend refuses bursts with 429 (a nearby-bounty dispatch sends one email per
 // hunter back to back). A refused request was not taken, so it is sent again
@@ -454,6 +455,7 @@ Deno.serve(async (req: Request) => {
   let sent = 0
   let failed = 0
   let skipped = 0
+  let suppressed = 0
   await Promise.all(targetIds.map(async (userId) => {
     try {
       const { data: userResp, error } = await supabaseAdmin.auth.admin.getUserById(userId)
@@ -461,6 +463,13 @@ Deno.serve(async (req: Request) => {
       if (error || !email) {
         console.error('[send-notification-email] could not resolve email for user', userId, error)
         failed++
+        return
+      }
+      // Staging only: a made-up test address. Counted as handled, because callers
+      // retry anything else; `suppressed` says it never reached the provider.
+      if (isSuppressedRecipient(supabaseUrl, email)) {
+        sent++
+        suppressed++
         return
       }
       // The published template copy uses app/web-specific instructions. A
@@ -520,6 +529,7 @@ Deno.serve(async (req: Request) => {
     sent,
     failed,
     skipped,
+    ...(suppressed > 0 ? { suppressed } : {}),
     provider: PROVIDER.name,
   })
 })
