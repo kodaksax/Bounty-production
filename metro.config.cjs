@@ -26,8 +26,14 @@ console.log('[METRO DIAGNOSTIC] tweetnacl path:', aliasExtraNodeModules.tweetnac
 
 // Always extend expo/metro-config so tooling (expo-doctor, EAS) recognizes it.
 try {
+  // getSentryExpoConfig wraps getDefaultConfig and puts each bundle's debug ID
+  // inside the bundle. Plain expo/metro-config writes it only to the source
+  // map, so the maps uploaded by our builds matched no event and every Android
+  // frame in Sentry stayed minified (#1179). CI checks the ID is there
+  // (scripts/ci/check-bundle-debug-id.js).
   const { getDefaultConfig } = require('expo/metro-config');
-  const defaultConfig = getDefaultConfig(projectRoot);
+  const { getSentryExpoConfig } = require('@sentry/react-native/metro');
+  const defaultConfig = getSentryExpoConfig(projectRoot, { getDefaultConfig });
 
   const originalResolver =
     (defaultConfig.resolver && defaultConfig.resolver.resolveRequest) || resolve;

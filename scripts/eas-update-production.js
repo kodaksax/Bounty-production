@@ -245,7 +245,14 @@ function main() {
     process.exit(publishStatus);
   }
 
-  // 5. Post-publish verification — show what actually landed on the branch so
+  // 5. Source maps, so Sentry can read stack traces from this update. Never
+  //    fails the command: the update is already live.
+  console.log('\n[update:production] Uploading source maps to Sentry...\n');
+  runInherited('node', [path.join(__dirname, 'upload-ota-sourcemaps.js'), 'dist'], {
+    APP_ENV: ENVIRONMENT,
+  });
+
+  // 6. Post-publish verification — show what actually landed on the branch so
   //    success isn't assumed just because the command exited 0.
   console.log('\n[update:production] Publish command succeeded. Latest group on this branch:\n');
   runInherited('eas', ['update:list', '--branch', BRANCH, '--limit', '1']);
