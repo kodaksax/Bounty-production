@@ -2,7 +2,7 @@
  * hooks/useRouteFocus — refresh-on-return for screens that stay mounted under
  * the root stack, plus the focus and swipe-back helpers.
  */
-import { NavigationContext } from '@react-navigation/native';
+import { NavigationContext } from 'expo-router/react-navigation';
 import { act, render } from '@testing-library/react-native';
 import React from 'react';
 import {

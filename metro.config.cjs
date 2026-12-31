@@ -4,6 +4,11 @@ const { resolve } = require('metro-resolver');
 const { resolveWebStub } = require('./stubs/web-stub-resolver.cjs');
 const projectRoot = __dirname;
 
+// Expo SDK 56 made expo/fetch the global fetch. Keep React Native's for now:
+// the app's offline handling matches its "Network request failed" error. Set
+// here so store builds and OTA updates bundle the same way (#1187).
+process.env.EXPO_PUBLIC_USE_RN_FETCH = process.env.EXPO_PUBLIC_USE_RN_FETCH || '1';
+
 const aliasExtraNodeModules = {
   components: path.resolve(projectRoot, 'components'),
   lib: path.resolve(projectRoot, 'lib'),

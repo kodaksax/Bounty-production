@@ -74,7 +74,7 @@ jest.mock('../../app/tabs/chat-detail-screen', () => ({
   ),
 }));
 
-import { NavigationContext } from '@react-navigation/native';
+import { NavigationContext } from 'expo-router/react-navigation';
 import BountyThreadRoute from '../../app/tabs/bounty-thread/[bountyId]';
 
 function hiredThread(over: Record<string, unknown> = {}) {

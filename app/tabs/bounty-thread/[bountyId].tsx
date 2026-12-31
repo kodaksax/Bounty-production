@@ -15,7 +15,7 @@
  * cancellation screens — so this screen changes presentation, not behaviour.
  */
 import { MaterialIcons } from '@expo/vector-icons';
-import { NavigationContext } from '@react-navigation/native';
+import { NavigationContext } from 'expo-router/react-navigation';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {

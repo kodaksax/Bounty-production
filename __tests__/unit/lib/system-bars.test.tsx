@@ -2,7 +2,7 @@
  * lib/system-bars — the status-bar icon colour rule and the focus-scoped
  * override screens use when their top section isn't the theme background.
  */
-import { NavigationContext } from '@react-navigation/native';
+import { NavigationContext } from 'expo-router/react-navigation';
 import { act, render } from '@testing-library/react-native';
 import React from 'react';
 import { StatusBar } from 'react-native';
