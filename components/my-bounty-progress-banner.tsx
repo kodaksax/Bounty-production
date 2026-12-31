@@ -104,6 +104,12 @@ type CarouselProps = {
    */
   onTabVisibleChange?: (visible: boolean) => void;
   /**
+   * Called with how far down from the container's top the showing cards reach,
+   * so the screen can keep content clear of them. 0 while they're swiped away
+   * or gone; the stashed tab doesn't count.
+   */
+  onCoverChange?: (bottom: number) => void;
+  /**
    * Where the top edge is: the container's top plus this. Screens are
    * edge-to-edge, so a container that starts at the top of the display passes
    * the status-bar inset to keep the cards and the tab below it.
@@ -132,7 +138,8 @@ const OFFSCREEN_EXTRA = 24;
 
 /**
  * Floating progress cards that hover over the top of the feed, like the Maps
- * walking banner over a phone's home screen. The feed underneath never moves.
+ * walking banner over a phone's home screen. They don't take up layout space;
+ * a screen that needs content kept clear of them pads it from `onCoverChange`.
  *
  * - Swipe sideways to page between bounties (one card per live bounty).
  * - Swipe up to send the cards off the top; a small tab stays hanging from
@@ -149,6 +156,7 @@ export function MyBountyProgressCarousel({
   tabContentColor,
   largeTab = false,
   onTabVisibleChange,
+  onCoverChange,
   topInset = 0,
 }: CarouselProps) {
   const { theme, palette, styles } = useCardStyles();
@@ -193,6 +201,12 @@ export function MyBountyProgressCarousel({
   }, [tabVisible, onTabVisibleChange]);
   // The carousel unmounts when the last live bounty goes; the tab goes with it.
   useEffect(() => () => onTabVisibleChange?.(false), [onTabVisibleChange]);
+
+  const cover = hydrated && !stashed && contentHeight > 0 ? topInset + contentHeight : 0;
+  useEffect(() => {
+    onCoverChange?.(cover);
+  }, [cover, onCoverChange]);
+  useEffect(() => () => onCoverChange?.(0), [onCoverChange]);
 
   // Keep a stashed stack fully off screen if its height changes.
   useEffect(() => {
