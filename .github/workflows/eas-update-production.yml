@@ -190,6 +190,17 @@ jobs:
           MESSAGE: ${{ inputs.message }}
           PCT: ${{ inputs.rollout_percentage }}
 
+      # Without this, Sentry stack traces from an OTA update are minified
+      # (#1179). Uses the dist/ that `eas update` just wrote. The update is
+      # already live here, so a failed upload is shown but does not fail the run:
+      # a red run would read as "not published" and invite a second publish.
+      - name: Upload source maps to Sentry
+        continue-on-error: true
+        run: node scripts/upload-ota-sourcemaps.js dist
+        env:
+          APP_ENV: production
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+
       - name: Record publish result
         if: always()
         run: |

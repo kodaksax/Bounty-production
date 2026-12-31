@@ -9,6 +9,7 @@
  */
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import React from 'react';
+import { StyleSheet } from 'react-native';
 
 const mockCreateSetupIntent = jest.fn();
 let mockSdkAvailable = true;
@@ -91,4 +92,18 @@ test('outside development, no SDK means no card form that pretends to save', asy
   );
   expect(queryByLabelText('Save card')).toBeNull();
   expect(mockCreateSetupIntent).not.toHaveBeenCalled();
+});
+
+test('embedded status content does not depend on the sheet having a height', async () => {
+  // The payment methods sheet only sets min/max height, where a `flex: 1`
+  // message box collapses to nothing and the sheet looks blank.
+  mockCreateSetupIntent.mockRejectedValueOnce(new Error('nope'));
+  const { getByText } = render(<AddCardModal embedded onBack={jest.fn()} />);
+
+  let box: any = await waitFor(() =>
+    getByText("We couldn't open the secure card form. Please try again.")
+  );
+  while (box && box.props.accessibilityRole !== 'alert') box = box.parent;
+  expect(box).toBeTruthy();
+  expect(StyleSheet.flatten(box.props.style).flex).toBeUndefined();
 });
