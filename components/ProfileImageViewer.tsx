@@ -360,7 +360,7 @@ const styles = StyleSheet.create({
     shadowRadius: 24,
   },
   centerOverlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 12,

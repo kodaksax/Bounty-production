@@ -49,7 +49,7 @@ jest.mock('react-native', () => {
     Platform: { OS: 'ios', select: (o: Record<string, unknown>) => o.ios ?? o.default },
     StyleSheet: {
       create: (s: unknown) => s,
-      absoluteFillObject: { position: 'absolute' },
+      absoluteFill: { position: 'absolute' },
       flatten: (s: unknown) =>
         Object.assign({}, ...([] as unknown[]).concat(s).flat(Infinity).filter(Boolean)),
     },

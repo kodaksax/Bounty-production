@@ -110,7 +110,7 @@ const styles = StyleSheet.create({
   title: { fontSize: 18, fontWeight: '700' },
   body: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-around', padding: 16, gap: 16 },
   donut: { width: SIZE, height: SIZE },
-  center: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center' },
+  center: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
   total: { fontSize: 32, fontWeight: '800' },
   legend: { gap: 8 },
   legendRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },

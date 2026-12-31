@@ -183,7 +183,7 @@ function makeStyles(t: AppTheme) {
   return StyleSheet.create({
     root: { flex: 1, justifyContent: 'flex-end' },
     // Black in both themes, like every other scrim (components/ui/app-modal.tsx).
-    scrim: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.5)' },
+    scrim: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.5)' },
     sheet: {
       maxHeight: '88%',
       backgroundColor: t.surface,

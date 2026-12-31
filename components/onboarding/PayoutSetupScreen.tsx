@@ -378,7 +378,7 @@ function makeStyles(t: AppTheme) {
     // pairing, so it stays Stripe-colored rather than taking our accent.
     stripeMark: { backgroundColor: '#635BFF', marginLeft: -MARK_OVERLAP / 2 },
     markJoinWrap: {
-      ...StyleSheet.absoluteFillObject,
+      ...StyleSheet.absoluteFill,
       alignItems: 'center',
       justifyContent: 'center',
     },
@@ -439,7 +439,7 @@ function makeStyles(t: AppTheme) {
     // Scrims stay black in both themes, matching components/ui/app-modal.tsx:
     // they dim whatever is behind them, so theme.overlay (a 5-10% button tint)
     // would be nearly invisible here.
-    scrim: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.45)' },
+    scrim: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.45)' },
     sheet: {
       position: 'absolute',
       left: 0,

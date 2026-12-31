@@ -861,7 +861,7 @@ function makeStyles(p: CardPalette) {
       borderRadius: 5,
     },
     nodesRow: {
-      ...StyleSheet.absoluteFillObject,
+      ...StyleSheet.absoluteFill,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',

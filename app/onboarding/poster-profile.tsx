@@ -377,7 +377,7 @@ function makeStyles(theme: AppTheme) {
       borderRadius: AVATAR_SIZE / 2,
     },
     avatarBusy: {
-      ...StyleSheet.absoluteFillObject,
+      ...StyleSheet.absoluteFill,
       borderRadius: AVATAR_SIZE / 2,
       backgroundColor: theme.overlay,
       alignItems: 'center',

@@ -1,3 +1,6 @@
+// Side-effect stylesheet imports (app/_layout.tsx imports global.css for NativeWind).
+declare module '*.css';
+
 declare module '@opentelemetry/sdk-node';
 declare module '@opentelemetry/auto-instrumentations-node';
 declare module '@opentelemetry/exporter-trace-otlp-http';
