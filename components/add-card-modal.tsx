@@ -416,7 +416,7 @@ export function AddCardModal({ onBack, onSave, embedded = false, usePaymentEleme
           </View>
         )}
         {statusError ? (
-          <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 40 }} accessibilityRole="alert">
+          <View style={[embedded ? null : { flex: 1 }, { justifyContent: 'center', alignItems: 'center', padding: 40 }]} accessibilityRole="alert">
             <MaterialIcons name="error-outline" size={36} color={theme.error} />
             <Text style={{ color: theme.text, marginTop: 16, fontSize: 16, textAlign: 'center' }}>
               {statusError}
@@ -433,7 +433,7 @@ export function AddCardModal({ onBack, onSave, embedded = false, usePaymentEleme
             ) : null}
           </View>
         ) : (
-          <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 40 }}>
+          <View style={[embedded ? null : { flex: 1 }, { justifyContent: 'center', alignItems: 'center', padding: 40 }]}>
             <ActivityIndicator size="large" color={theme.primary} />
             <Text style={{ color: theme.textSecondary, marginTop: 16, fontSize: 16 }}>
               Preparing secure payment form...
@@ -463,7 +463,7 @@ export function AddCardModal({ onBack, onSave, embedded = false, usePaymentEleme
 
     if (embedded) {
       return (
-        <View style={[embeddedStyles.container, { flex: 1, backgroundColor: theme.background }]}>
+        <View style={[embeddedStyles.container, { backgroundColor: theme.background }]}>
           <View style={embeddedStyles.navBar}>
             <TouchableOpacity onPress={onBack} style={embeddedStyles.backButton} accessibilityRole="button" accessibilityLabel="Back">
               <MaterialIcons name="arrow-back" size={22} color={theme.text} />
@@ -472,7 +472,7 @@ export function AddCardModal({ onBack, onSave, embedded = false, usePaymentEleme
             <View style={{ width: 44 }} />
           </View>
           <ScrollView
-            style={{ flex: 1 }}
+            style={embeddedStyles.scroll}
             contentContainerStyle={{ paddingBottom: bottomInset }}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
@@ -532,7 +532,7 @@ export function AddCardModal({ onBack, onSave, embedded = false, usePaymentEleme
   if (embedded) {
     // Render inline when embedded inside another modal
     return (
-      <View style={[embeddedStyles.container, { flex: 1, backgroundColor: theme.background }]}>
+      <View style={[embeddedStyles.container, { backgroundColor: theme.background }]}>
         <View style={embeddedStyles.navBar}>
           <TouchableOpacity onPress={onBack} style={embeddedStyles.backButton} accessibilityRole="button" accessibilityLabel="Back">
             <MaterialIcons name="arrow-back" size={22} color={theme.text} />
@@ -541,7 +541,7 @@ export function AddCardModal({ onBack, onSave, embedded = false, usePaymentEleme
           <View style={{ width: 44 }} />
         </View>
 
-        <ScrollView style={{ flex: 1 }} contentContainerStyle={[styles.contentContainer, { paddingBottom: 40 + bottomInset }]} keyboardShouldPersistTaps="handled">
+        <ScrollView style={embeddedStyles.scroll} contentContainerStyle={[styles.contentContainer, { paddingBottom: 40 + bottomInset }]} keyboardShouldPersistTaps="handled">
           <Text style={styles.instructions}>Enter your card details. Data updates as you type.</Text>
 
           <View style={styles.previewCard}>
@@ -811,7 +811,11 @@ export function AddCardModal({ onBack, onSave, embedded = false, usePaymentEleme
 }
 
 const embeddedStyles = StyleSheet.create({
-  container: { paddingBottom: 24 },
+  // The host sheet has no fixed height (only min/max), so `flex: 1` in here
+  // resolves to zero height and hides the form. Size to the content instead,
+  // and shrink to scroll once the sheet reaches its maxHeight.
+  container: { flexShrink: 1, paddingBottom: 24 },
+  scroll: { flexGrow: 0, flexShrink: 1 },
   navBar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20, paddingVertical: 12 },
   backButton: { padding: 8, minWidth: 44, minHeight: 44, justifyContent: 'center', alignItems: 'center' },
   // Color applied inline from theme at each call site.

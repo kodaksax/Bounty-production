@@ -9,7 +9,7 @@
  */
 
 import React from 'react';
-import { render, waitFor } from '@testing-library/react-native';
+import { act, render, waitFor } from '@testing-library/react-native';
 import type { Bounty } from '../../lib/services/database.types';
 
 let mockStashed: string | null = 'true';
@@ -97,6 +97,54 @@ describe('stashed tab — other layouts (default)', () => {
     expect(flatten(tab.props.style).height).toBeLessThan(LARGE_TAB_HEIGHT);
     expect(utils.UNSAFE_queryAllByType('BlurView' as never)).toHaveLength(1);
     expect(utils.queryByText(/Your bount/)).toBeNull();
+  });
+});
+
+describe('onCoverChange (#1209)', () => {
+  /** Measures the overlay, then the card block, as the device's layout pass would. */
+  function layOut(utils: ReturnType<typeof render>, height: number) {
+    const measured = () =>
+      utils.UNSAFE_root.findAll(
+        (node: any) => typeof node.type === 'string' && typeof node.props.onLayout === 'function'
+      );
+    act(() => measured()[0].props.onLayout({ nativeEvent: { layout: { width: 390 } } }));
+    act(() => measured()[1].props.onLayout({ nativeEvent: { layout: { height } } }));
+  }
+
+  async function renderShowing(onCoverChange: jest.Mock, topInset = 0) {
+    mockStashed = null;
+    const utils = render(
+      <MyBountyProgressCarousel
+        items={[item(1)]}
+        onPressItem={jest.fn()}
+        onCoverChange={onCoverChange}
+        topInset={topInset}
+      />
+    );
+    await waitFor(() => expect(onCoverChange).toHaveBeenCalled());
+    return utils;
+  }
+
+  it('reports the bottom of the showing cards, below the top inset', async () => {
+    const onCoverChange = jest.fn();
+    const utils = await renderShowing(onCoverChange, 47);
+    layOut(utils, 176);
+    expect(onCoverChange).toHaveBeenLastCalledWith(223);
+  });
+
+  it('reports nothing covered while the cards are stashed', async () => {
+    const onCoverChange = jest.fn();
+    const utils = await renderTab({ onCoverChange });
+    layOut(utils, 176);
+    expect(onCoverChange).toHaveBeenLastCalledWith(0);
+  });
+
+  it('reports nothing covered once the carousel unmounts', async () => {
+    const onCoverChange = jest.fn();
+    const utils = await renderShowing(onCoverChange);
+    layOut(utils, 176);
+    utils.unmount();
+    expect(onCoverChange).toHaveBeenLastCalledWith(0);
   });
 });
 

@@ -114,6 +114,11 @@ The job:
   in the job summary _before_ publishing, and the resulting update group JSON (update IDs, resolved
   runtime version, manifest links) in the summary and as a 90-day-retention build artifact
   _after_.
+- Uploads the update's source maps to Sentry after publishing (`scripts/upload-ota-sourcemaps.js`),
+  so its stack traces are readable. Needs the `SENTRY_AUTH_TOKEN` GitHub secret (the EAS environment
+  variable of the same name covers native builds only). If the secret is missing or the upload fails,
+  the run shows a warning or error but the publish stands. `npm run update:production` does the same
+  when `SENTRY_AUTH_TOKEN` is set in your shell.
 - Runs under `concurrency: { group: eas-update-production, cancel-in-progress: false }`, so two
   publishes can't race each other.
 
