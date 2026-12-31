@@ -91,7 +91,6 @@ function hiredThread() {
     loading: false,
     error: null,
     refresh: jest.fn(),
-    otherJobs: [],
   };
 }
 

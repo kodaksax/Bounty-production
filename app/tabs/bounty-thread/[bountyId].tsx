@@ -70,7 +70,6 @@ import { bountyHoldsUnreleasedEscrow, isPhase2Bounty, isV3Bounty } from '../../.
 import { useWallet } from '../../../lib/wallet-context';
 import { ChatDetailScreen, type ChatTimelineItem } from '../chat-detail-screen';
 import { withAlpha } from '../../../lib/utils';
-import { JOB_CHAT_COPY } from '../../../lib/utils/job-chat-copy';
 import { showToast } from '../../../lib/toast';
 import { bountyService } from '../../../lib/services/bounty-service';
 import { inferThreadRole, parseThreadRole } from '../../../lib/utils/bounty-thread-role';
@@ -704,31 +703,6 @@ function BountyThreadScreen() {
         when={bounty.status === 'open' || isWorking ? describeJobWhen(bounty) : null}
         onOpenJob={openWorkspace}
       />
-      {thread.otherJobs.length > 0 && counterpart ? (
-        <View style={s.otherJobs} testID="thread-other-jobs">
-          <Text style={s.otherJobsHeading}>
-            {JOB_CHAT_COPY.otherJobsWith(otherFirst, thread.otherJobs.length)}
-          </Text>
-          {thread.otherJobs.map(job => (
-            <TouchableOpacity
-              key={job.bountyId}
-              style={s.otherJobRow}
-              accessibilityRole="link"
-              accessibilityLabel={JOB_CHAT_COPY.openOtherJob(job.title)}
-              onPress={() => {
-                const params: Record<string, string> = { bountyId: job.bountyId, role: job.role };
-                if (job.role === 'poster') params.with = counterpart.id;
-                router.push({ pathname: '/tabs/bounty-thread/[bountyId]', params } as never);
-              }}
-            >
-              <Text style={s.otherJobTitle} numberOfLines={3}>
-                {job.title}
-              </Text>
-              <MaterialIcons name="chevron-right" size={24} color={theme.primaryLight} />
-            </TouchableOpacity>
-          ))}
-        </View>
-      ) : null}
       <View style={s.bannerTop}>
         {stageView ? (
           // The job page's "what's happening" sentence for this stage
@@ -946,19 +920,6 @@ function makeStyles(t: AppTheme) {
       gap: 8,
       paddingHorizontal: 16,
     },
-    otherJobs: { paddingHorizontal: 16, gap: 4 },
-    otherJobsHeading: { color: t.textSecondary, fontSize: 15, fontWeight: '600' },
-    otherJobRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 8,
-      minHeight: 48,
-      paddingHorizontal: 12,
-      paddingVertical: 8,
-      borderRadius: 12,
-      backgroundColor: t.surfaceSecondary,
-    },
-    otherJobTitle: { flex: 1, color: t.primaryLight, fontSize: 17, fontWeight: '600' },
     bannerText: { flex: 1, color: t.text, fontSize: 15, fontWeight: '600' },
     // Loading bar where the stage line goes, one line of text tall.
     bannerLoading: { flex: 1, height: 16, borderRadius: 6, backgroundColor: t.surfaceSecondary },

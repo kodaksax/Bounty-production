@@ -5,7 +5,7 @@
  * by a 195x422 CSS px viewport at device scale 2).
  *
  *   hunter 16 + poster 08 share 2 live jobs (tap, dry cleaning):
- *     - the tap job's thread, with "Your other job with …"
+ *     - the tap job's thread
  *     - the combined view: "Choose which job this is about", then the
  *       "Which job is this about?" question after typing and pressing Send
  *   hunter 01 + poster 12 share 1 live job (dry cleaning):
@@ -72,7 +72,7 @@ async function shot(page, size, name) {
   await page.screenshot({ path: path.join(out, file) });
   const small = await page.evaluate(() => {
     const res = [];
-    for (const el of document.querySelectorAll('[data-testid^="chat-job"], [data-testid="thread-other-jobs"] *')) {
+    for (const el of document.querySelectorAll('[data-testid^="chat-job"]')) {
       const r = el.getBoundingClientRect();
       const fs = parseFloat(getComputedStyle(el).fontSize);
       if (el.childElementCount === 0 && el.textContent.trim() && fs < 14) res.push(`${el.textContent.trim()} (${fs}px)`);
@@ -95,8 +95,8 @@ try {
 
       await page.goto(`${BASE}/tabs/bounty-thread/${S08_TAP}?role=hunter`, { waitUntil: 'networkidle' });
       await dismissSheets(page);
-      await page.waitForSelector('[data-testid="thread-other-jobs"]', { timeout: 30000 });
-      await shot(page, size, '01-job-thread-other-job-link');
+      await page.waitForSelector('[data-testid="thread-stage-line"]', { timeout: 30000 });
+      await shot(page, size, '01-job-thread');
 
       await page.goto(`${BASE}/tabs/messenger/user/${POSTER_08}`, { waitUntil: 'networkidle' });
       await dismissSheets(page);

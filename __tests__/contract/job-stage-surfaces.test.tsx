@@ -464,7 +464,6 @@ function threadFor(f: Fixture, b: Bounty, sub: CompletionSubmission | null, side
     loading: false,
     error: null,
     refresh: jest.fn(),
-    otherJobs: [],
   };
 }
 

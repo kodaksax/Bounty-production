@@ -26,6 +26,4 @@ it('uses no jargon in any state', () => {
 it('says which job, in plain words', () => {
   expect(JOB_CHAT_COPY.about('Rake leaves')).toBe('About: Rake leaves');
   expect(JOB_CHAT_COPY.whichJob).toBe('Which job is this about?');
-  expect(JOB_CHAT_COPY.otherJobsWith('Lee', 1)).toBe('Your other job with Lee');
-  expect(JOB_CHAT_COPY.otherJobsWith('Lee', 2)).toBe('Your other jobs with Lee');
 });

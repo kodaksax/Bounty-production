@@ -1,8 +1,7 @@
 /**
  * Thread per job (Whole-Job Test 2026-11-24): a job's chat is that job's own
  * thread. "Message Ana" opens THIS job's thread (never the pair's oldest
- * conversation), "Job ›" opens this job, and "Your other job with Ana ›"
- * opens the other job's own thread.
+ * conversation), and "Job ›" opens this job.
  */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import React from 'react';
@@ -94,7 +93,6 @@ function hiredThread(over: Record<string, unknown> = {}) {
     loading: false,
     error: null,
     refresh: jest.fn(),
-    otherJobs: [],
     ...over,
   };
 }
@@ -119,34 +117,6 @@ it('"Job ›" opens this job', () => {
   render(<BountyThreadRoute />);
   fireEvent.press(screen.getByLabelText('Open the job'));
   expect(mockPush).toHaveBeenCalledWith({ pathname: '/postings/[bountyId]', params: { bountyId: 'tap' } });
-});
-
-it('"Your other job with Ana ›" opens the other job’s own thread', () => {
-  mockThread = hiredThread({ otherJobs: [{ bountyId: 'dry', title: 'Pick up my dry cleaning', role: 'poster' }] });
-  render(<BountyThreadRoute />);
-  expect(screen.getByText('Your other job with Ana')).toBeTruthy();
-  fireEvent.press(screen.getByLabelText('Open the conversation about Pick up my dry cleaning'));
-  expect(mockPush).toHaveBeenCalledWith({
-    pathname: '/tabs/bounty-thread/[bountyId]',
-    params: { bountyId: 'dry', role: 'poster', with: 'h1' },
-  });
-});
-
-it('a helper’s link to another job opens it on the helper side', () => {
-  mockParams = { bountyId: 'tap', role: 'hunter' };
-  mockThread = hiredThread({ otherJobs: [{ bountyId: 'dry', title: 'Pick up my dry cleaning', role: 'hunter' }] });
-  render(<BountyThreadRoute />);
-  fireEvent.press(screen.getByLabelText('Open the conversation about Pick up my dry cleaning'));
-  expect(mockPush).toHaveBeenCalledWith({
-    pathname: '/tabs/bounty-thread/[bountyId]',
-    params: { bountyId: 'dry', role: 'hunter' },
-  });
-});
-
-it('with no other jobs, no link', () => {
-  mockThread = hiredThread();
-  render(<BountyThreadRoute />);
-  expect(screen.queryByTestId('thread-other-jobs')).toBeNull();
 });
 
 // ── Whole-Job Test rerun (2026-11-29) ─────────────────────────────────────
