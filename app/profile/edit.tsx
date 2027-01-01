@@ -6,6 +6,7 @@ import { useAuthProfile } from "hooks/useAuthProfile";
 import { useNormalizedProfile } from "hooks/useNormalizedProfile";
 import { AuthProfile, authProfileService } from "lib/services/auth-profile-service";
 import { describeProfileSaveError } from "../../lib/utils/profile-save-error";
+import { describeProfileContactBlock, findProfileContactInfo } from "../../lib/utils/profile-contact-rules";
 import { getCurrentUserId } from "lib/utils/data-utils";
 import React, { useRef, useState, useMemo } from 'react';
 import {
@@ -304,6 +305,20 @@ export default function EditProfileScreen() {
       // (userProfileService) that is never seeded from Supabase and resets
       // on every app relaunch, so edits to these fields were silently lost.
       // Route them through the same real write as username/about/avatar.
+      // No phone numbers, emails or links in public fields; the server
+      // refuses them too (20270101120000). Only fields that changed are
+      // checked, as on the server, so an older bio never blocks other edits.
+      const contact = findProfileContactInfo({
+        about: formData.bio !== initialData.bio ? formData.bio : null,
+        display_name: formData.name !== initialData.name ? formData.name : null,
+        location: formData.location !== initialData.location ? formData.location : null,
+        skills: formData.skillsets !== initialData.skillsets ? skillsets : null,
+      });
+      if (contact.fields.length > 0) {
+        setSaveError(describeProfileContactBlock(contact.kinds, contact.fields));
+        return;
+      }
+
       const authUpdateData: Partial<Omit<AuthProfile, 'id' | 'created_at'>> = {
         username: formData.username,
         about: formData.bio,
