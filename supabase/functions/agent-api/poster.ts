@@ -105,6 +105,8 @@ function money(n: unknown): number | null {
   return Number.isFinite(v) ? v : null
 }
 
+// Async so a missing sign-in comes back as a rejected promise, like every other failure.
+// deno-lint-ignore require-await
 export async function runPosterTool(name: string, args: Record<string, unknown>, ctx: CallContext, deps: AgentDeps): Promise<Record<string, unknown>> {
   const token = needAuth(ctx)
   if (name === 'list_my_bounties') return listMine(token, deps)
