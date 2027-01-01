@@ -121,6 +121,29 @@ export function isDefinitiveRefundFailure(err: { type?: string; statusCode?: num
     err.statusCode !== 409 && err.statusCode !== 429
 }
 
+/**
+ * Why an admin's return-to-card was refused, in words for the admin. null for
+ * an error that isn't a refusal. In every case nothing moved.
+ */
+export function adminCardRefundRefusal(
+  err: { code?: string | null; message?: string | null } | null | undefined
+): { error: string; code: string; status: number } | null {
+  const msg = String(err?.message ?? '')
+  if (err?.code === 'PGRST202' || err?.code === '42883') {
+    return { error: "Return to card isn't set up on this server yet. Nothing was moved.", code: 'card_refund_unavailable', status: 503 }
+  }
+  if (/account_not_active/.test(msg)) {
+    return { error: 'This account is suspended or banned, so money can’t be returned from here. Nothing was moved.', code: 'card_refund_not_available', status: 409 }
+  }
+  if (/frozen/i.test(msg)) {
+    return { error: 'This balance is frozen while a payment dispute is open. Nothing was moved.', code: 'balance_frozen', status: 409 }
+  }
+  if (/nothing_to_refund|refund_exceeds_unspent/.test(msg)) {
+    return { error: 'The unspent amount has changed. Nothing was moved. Reload this user and check again.', code: 'refund_exceeds_unspent', status: 409 }
+  }
+  return null
+}
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 export function isUuid(v: unknown): v is string {
   return typeof v === 'string' && UUID_RE.test(v)

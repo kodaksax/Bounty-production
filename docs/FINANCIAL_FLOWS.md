@@ -99,6 +99,12 @@ the wallet; an unknown outcome stays pending for the `charge.refunded` /
 older than 180 days open a `support_cases` row (`kind = 'wallet_card_refund'`)
 instead. Not offered to suspended or banned accounts.
 
+Self-serve is off, so people contact support and an admin sends it from Admin
+→ the user's page → "Return to card" (`POST /wallet/admin/refund-to-card`,
+same limits and code). `admin_begin_wallet_card_refund` writes the
+`wallet_card_refund` row in `admin_action_log` in the transaction that
+reserves the money. Older deposits are reported to the admin, not returned.
+
 **Reconciliation.** `SELECT * FROM wallet_withdrawable_reconciliation() WHERE drift <> 0 OR NOT bounds_ok;`
 compares each `withdrawable_balance` with opening (backfill) + releases +
 withdrawable adjustments + earned money returned − earned money spent −

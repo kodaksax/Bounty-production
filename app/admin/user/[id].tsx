@@ -18,6 +18,7 @@ import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { AdminHeader } from '../../../components/admin/AdminHeader';
 import { errorMessage, useAdminSheet, type SheetTargetRow } from '../../../components/admin/ConfirmSheet';
 import { AdminEmailTypoNote } from '../../../components/admin/AdminEmailTypoNote';
+import { AdminReturnToCard } from '../../../components/admin/AdminReturnToCard';
 import { AdminStatusBadge } from '../../../components/admin/AdminStatusBadge';
 import { AdminSupportTickets } from '../../../components/admin/AdminSupportTickets';
 import {
@@ -104,6 +105,18 @@ export default function AdminUserDetailScreen() {
   useEffect(() => {
     void loadUser();
   }, [loadUser]);
+
+  // Re-reads the balance without the full-page loading state, which would
+  // unmount the section that asked for it.
+  const refreshUser = useCallback(() => {
+    if (!id) return;
+    adminDataClient
+      .fetchAdminUserById(id)
+      .then((data) => {
+        if (data) setUser(data);
+      })
+      .catch(() => {});
+  }, [id]);
 
   const submitWarning = useCallback(
     async (violationType: ViolationType, reasonLabel: string) => {
@@ -373,6 +386,7 @@ export default function AdminUserDetailScreen() {
                 : "Couldn't check earnings."}
             </Text>
           ) : null}
+          <AdminReturnToCard userId={user.id} username={user.username} onReturned={refreshUser} />
         </AdminSection>
 
         {/* ── Related records — the screen used to have none of these ─── */}
