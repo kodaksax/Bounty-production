@@ -46,12 +46,15 @@ import {
     CARD_REFUND_WINDOW_DAYS,
     WALLET_CARD_REFUND_PURPOSE,
     SELF_REFUND_OFF_MESSAGE,
+    adminCardRefundRefusal,
     cashOutAvailable,
     isDefinitiveRefundFailure,
+    isUuid,
     refundableToCard,
     selfServeCardRefundEnabled,
 } from '../_shared/wallet-balances.ts';
 import { openSupportCase } from '../_shared/support-cases.ts';
+import { requireAdmin } from '../_shared/admin-auth.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -663,6 +666,28 @@ Deno.serve(async (req: Request) => {
         });
       }
 
+      // GET /wallet/admin/refundable?userId= — what the admin button can send.
+      if (req.method === 'GET' && subPath === '/admin/refundable') {
+        const admin = await requireAdmin(supabase as any, authHeader);
+        if (!admin.ok) return jsonResponse(admin.body, admin.status);
+        const target = url.searchParams.get('userId');
+        if (!isUuid(target)) return jsonResponse(errorPayload('A user is required.', 'invalid_request'), 400);
+        const [{ data: p, error: pErr }, { data: held, error: heldErr }] = await Promise.all([
+          supabase
+            .from('profiles')
+            .select('balance, withdrawable_balance, balance_on_hold, balance_frozen, account_status')
+            .eq('id', target)
+            .maybeSingle(),
+          supabase.rpc('wallet_uncleared_earnings_hold', { p_user_id: target }),
+        ]);
+        if (pErr || heldErr || !p) {
+          console.error('[wallet/admin/refundable] read failed', { target, code: pErr?.code ?? heldErr?.code });
+          return jsonResponse(errorPayload("Couldn't read this user's wallet.", 'wallet_unavailable', true), 503);
+        }
+        const frozen = (p as any).balance_frozen === true;
+        return jsonResponse({ refundableToCard: frozen ? 0 : refundableToCard(p as any, Number(held ?? 0) || 0) });
+      }
+
       // POST /wallet/refund-to-card — "Return unspent money to my card".
       //
       // Body: { amount?: number } (dollars; omitted = all of it). The SQL
@@ -676,18 +701,36 @@ Deno.serve(async (req: Request) => {
       // idempotency keys are per row, so a retried request cannot refund twice.
       // Deposits older than CARD_REFUND_WINDOW_DAYS are not refunded here; the
       // response reports that amount and a support case is opened for it.
-      if (req.method === 'POST' && subPath === '/refund-to-card') {
+      //
+      // POST /wallet/admin/refund-to-card — the same refund, run by an admin
+      // for someone who asked support. Body: { userId, amount, reason }, all
+      // required. Same limits; admin_begin_wallet_card_refund writes the audit
+      // row in the transaction that reserves the money, so nothing moves
+      // unrecorded. Self-serve being off does not affect it.
+      const adminCardRefund = subPath === '/admin/refund-to-card';
+      if (req.method === 'POST' && (subPath === '/refund-to-card' || adminCardRefund)) {
         // Self-serve refunds are off by default (see selfServeCardRefundEnabled).
         // Nothing is reserved, debited or sent to Stripe on this path.
-        if (!selfServeCardRefundEnabled(Deno.env.get('WALLET_SELF_REFUND_ENABLED'))) {
+        if (!adminCardRefund && !selfServeCardRefundEnabled(Deno.env.get('WALLET_SELF_REFUND_ENABLED'))) {
           return jsonResponse(errorPayload(SELF_REFUND_OFF_MESSAGE, 'card_refund_via_support'), 403);
         }
-        let body: { amount?: unknown } = {};
+        if (adminCardRefund) {
+          const admin = await requireAdmin(supabase as any, authHeader);
+          if (!admin.ok) return jsonResponse(admin.body, admin.status);
+        }
+        let body: { amount?: unknown; userId?: unknown; reason?: unknown } = {};
         try {
           body = await req.json();
         } catch {
           body = {};
         }
+        body = body ?? {};
+        const reason = typeof body.reason === 'string' ? body.reason.trim().slice(0, 500) : '';
+        if (adminCardRefund && (!isUuid(body.userId) || body.amount == null || !reason)) {
+          return jsonResponse(errorPayload('A user, an amount and a reason are required.', 'invalid_request'), 400);
+        }
+        // Whose money it is: the caller, or the user the admin named.
+        const refundUserId = adminCardRefund ? String(body.userId) : userId;
         const requested = body.amount == null ? null : Number(body.amount);
         if (
           requested !== null &&
@@ -704,13 +747,25 @@ Deno.serve(async (req: Request) => {
           );
         }
 
-        const { data: plan, error: planErr } = await supabase.rpc('begin_wallet_card_refund', {
-          p_user_id: userId,
-          p_amount: requested,
-          p_window_days: CARD_REFUND_WINDOW_DAYS,
-        });
+        const { data: plan, error: planErr } = adminCardRefund
+          ? await supabase.rpc('admin_begin_wallet_card_refund', {
+              p_admin_id: userId,
+              p_user_id: refundUserId,
+              p_amount: requested,
+              p_reason: reason,
+              p_window_days: CARD_REFUND_WINDOW_DAYS,
+            })
+          : await supabase.rpc('begin_wallet_card_refund', {
+              p_user_id: refundUserId,
+              p_amount: requested,
+              p_window_days: CARD_REFUND_WINDOW_DAYS,
+            });
         if (planErr) {
           const msg = String(planErr.message ?? '');
+          const adminRefusal = adminCardRefund ? adminCardRefundRefusal(planErr) : null;
+          if (adminRefusal) {
+            return jsonResponse(errorPayload(adminRefusal.error, adminRefusal.code), adminRefusal.status);
+          }
           if (/account_not_active/.test(msg)) {
             return jsonResponse(
               errorPayload('Returning money to your card is not available on this account. Please contact support.', 'card_refund_not_available'),
@@ -732,7 +787,7 @@ Deno.serve(async (req: Request) => {
               400
             );
           }
-          console.error('[wallet/refund-to-card] begin_wallet_card_refund failed', { userId, error: planErr });
+          console.error('[wallet/refund-to-card] begin_wallet_card_refund failed', { userId: refundUserId, error: planErr });
           return jsonResponse(errorPayload('Could not start the refund. Nothing was charged or moved.', 'card_refund_failed', true), 500);
         }
 
@@ -754,7 +809,7 @@ Deno.serve(async (req: Request) => {
                 payment_intent: a.payment_intent_id,
                 amount: Math.round(amount * 100),
                 reason: 'requested_by_customer',
-                metadata: { purpose: WALLET_CARD_REFUND_PURPOSE, wallet_tx_id: a.tx_id, user_id: userId },
+                metadata: { purpose: WALLET_CARD_REFUND_PURPOSE, wallet_tx_id: a.tx_id, user_id: refundUserId, ...(adminCardRefund ? { admin_user_id: userId } : {}) },
               },
               { idempotencyKey: `wallet_card_refund_${a.tx_id}` }
             );
@@ -767,7 +822,7 @@ Deno.serve(async (req: Request) => {
               // The refund exists; the charge.refunded / refund.* webhook
               // settles the row with the same function.
               console.error('[wallet/refund-to-card] settle failed after Stripe refund — webhook will settle', {
-                userId,
+                userId: refundUserId,
                 transactionId: a.tx_id,
                 refundId: refund.id,
                 error: settleErr,
@@ -787,13 +842,13 @@ Deno.serve(async (req: Request) => {
               });
               if (failErr) {
                 console.error('[wallet/refund-to-card] CRITICAL could not return a refused refund to the wallet', {
-                  userId,
+                  userId: refundUserId,
                   transactionId: a.tx_id,
                   error: failErr,
                 });
               }
               console.warn('[wallet/refund-to-card] Stripe refused the refund', {
-                userId,
+                userId: refundUserId,
                 transactionId: a.tx_id,
                 type: e.type,
                 code: e.code,
@@ -803,7 +858,7 @@ Deno.serve(async (req: Request) => {
               // Unknown outcome: the refund may exist. Leave the row pending
               // (money stays reserved) for the webhook or reconciliation.
               console.error('[wallet/refund-to-card] CRITICAL refund outcome unknown — row left pending', {
-                userId,
+                userId: refundUserId,
                 transactionId: a.tx_id,
                 type: e.type,
                 message: e.message,
@@ -814,30 +869,31 @@ Deno.serve(async (req: Request) => {
         }
 
         let supportCaseId: string | null = null;
-        if (supportAmount > 0) {
+        // An admin is already handling it and is told the amount; no new case.
+        if (supportAmount > 0 && !adminCardRefund) {
           try {
             const opened = await openSupportCase(supabase, supabaseUrl, serviceRoleKey, {
               kind: 'wallet_card_refund',
               channel: 'system',
-              posterId: userId,
+              posterId: refundUserId,
               bountyId: null,
               summary:
                 `The user asked to return unspent wallet money to their card. $${supportAmount.toFixed(2)} ` +
                 `comes from deposits older than ${CARD_REFUND_WINDOW_DAYS} days (or not from a card deposit) ` +
                 'and was not refunded automatically. It is still in their wallet.',
               metadata: { support_amount: supportAmount, requested: (plan as any)?.requested ?? null },
-              dedupeKey: `wallet_card_refund:${userId}:${new Date().toISOString().slice(0, 10)}`,
+              dedupeKey: `wallet_card_refund:${refundUserId}:${new Date().toISOString().slice(0, 10)}`,
             });
             supportCaseId = opened.id;
           } catch (caseErr) {
-            console.error('[wallet/refund-to-card] could not open the support case', { userId, caseErr });
+            console.error('[wallet/refund-to-card] could not open the support case', { userId: refundUserId, caseErr });
           }
         }
 
         const { data: after } = await supabase
           .from('profiles')
           .select('balance, withdrawable_balance')
-          .eq('id', userId)
+          .eq('id', refundUserId)
           .maybeSingle();
 
         const sum = (status: string) =>
