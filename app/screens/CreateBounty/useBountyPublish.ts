@@ -1,4 +1,5 @@
 import type { BountyDraft } from 'app/hooks/useBountyDraft';
+import { getEmailCodeGateState, isEmailCodeRequiredError, openEmailCodeSheet } from 'lib/services/email-code-gate';
 import {
   BountyRollbackFailedError,
   describePublishError,
@@ -250,6 +251,11 @@ export function useBountyPublish(params: UseBountyPublishParams) {
       });
 
       if (!canPostBounties) {
+        // A new email account confirms with a code (email-code-gate): the same
+        // refusal the server gives, so onError opens the code sheet.
+        if (getEmailCodeGateState().required) {
+          throw new Error('email_code_required: Confirm your email to continue.');
+        }
         throw new Error(
           'Please verify your email address before posting bounties. Check your inbox for the verification link.'
         );
@@ -577,6 +583,16 @@ export function useBountyPublish(params: UseBountyPublishParams) {
       // after a fast local failure (e.g. the email-verification check) with no
       // error and no spinner — presenting as a dead Post Bounty button.
       onError: error => {
+        // The server refused because this new account has not confirmed its
+        // email with a code yet: open the code sheet, and post once it is done.
+        if (isEmailCodeRequiredError(error)) {
+          const waitingDraft = publishDraftRef.current;
+          openEmailCodeSheet(() => {
+            publishDraftRef.current = waitingDraft;
+            submit();
+          });
+          return;
+        }
         // General, fixed copy only — the raw error is for the log line below,
         // never the poster (see getBountyPublishError).
         const userError = describePublishError(error);

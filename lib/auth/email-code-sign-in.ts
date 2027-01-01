@@ -16,7 +16,12 @@ import { analyticsService } from '../services/analytics-service';
 import { supabase } from '../supabase';
 
 /** Where the code request started. Kept small so it groups in analytics. */
-export type EmailCodeSource = 'signup_existing_account' | 'sign_in_form';
+export type EmailCodeSource =
+  | 'signup_existing_account'
+  | 'sign_in_form'
+  // A signed-in new account confirming its address before posting or offering
+  // (lib/services/email-code-gate.ts).
+  | 'confirm_email';
 
 export const EMAIL_CODE_METHOD = 'email_otp';
 

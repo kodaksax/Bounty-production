@@ -7,6 +7,7 @@ import { MaterialIcons } from '@expo/vector-icons';
 import React, { useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { resendVerification } from '../../lib/services/auth-service';
+import { openEmailCodeSheet } from '../../lib/services/email-code-gate';
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext';
 import type { AppTheme } from '../../lib/themes/types';
 import { withAlpha } from '../../lib/utils';
@@ -14,9 +15,17 @@ import { withAlpha } from '../../lib/utils';
 interface EmailVerificationBannerProps {
   email?: string;
   onDismiss?: () => void;
+  /** A new email account that confirms with an emailed code (email-code-gate), not a link. */
+  needsEmailCode?: boolean;
 }
 
-export function EmailVerificationBanner({ email, onDismiss }: EmailVerificationBannerProps) {
+export const EMAIL_CODE_BANNER_COPY = {
+  title: 'Confirm your email to post jobs',
+  subtitle: 'We email you a 6-digit code. It takes a minute, and you only do it once.',
+  action: 'Get a code',
+};
+
+export function EmailVerificationBanner({ email, onDismiss, needsEmailCode = false }: EmailVerificationBannerProps) {
   const { theme } = useAppThemeContext();
   const styles = React.useMemo(() => makeStyles(theme), [theme]);
   const [isResending, setIsResending] = useState(false);
@@ -48,6 +57,25 @@ export function EmailVerificationBanner({ email, onDismiss }: EmailVerificationB
   };
 
   if (isDismissed) return null;
+
+  if (needsEmailCode) {
+    return (
+      <View style={styles.container} testID="email-code-banner">
+        <View style={styles.content}>
+          <View style={styles.iconContainer}>
+            <MaterialIcons name="mark-email-unread" size={24} color={theme.warningText} />
+          </View>
+          <View style={styles.textContainer}>
+            <Text style={styles.title}>{EMAIL_CODE_BANNER_COPY.title}</Text>
+            <Text style={styles.subtitle}>{EMAIL_CODE_BANNER_COPY.subtitle}</Text>
+            <TouchableOpacity accessibilityRole="button" onPress={() => openEmailCodeSheet()} style={styles.resendButton}>
+              <Text style={styles.resendText}>{EMAIL_CODE_BANNER_COPY.action}</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </View>
+    );
+  }
 
   return (
     <View style={styles.container}>

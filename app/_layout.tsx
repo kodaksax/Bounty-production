@@ -3,6 +3,7 @@
 import '../lib/navigation/install-navigation-guard';
 import { ApplicationAlertBanner } from '../components/applications/application-alert-banner';
 import { AppToastHost } from '../components/ui/app-toast';
+import { EmailCodeSheetHost } from '../components/email-code-sheet';
 import { AppVersionGate } from '../components/app-version/app-version-gate';
 import { FirstLaunchUpdateGate } from '../components/launch/first-launch-update-gate';
 import { LaunchRouteReporter } from '../components/launch/launch-route-reporter';
@@ -250,6 +251,7 @@ const LayoutContent = () => {
                               </Stack>
                               <ApplicationAlertBanner />
                               <AppToastHost />
+                              <EmailCodeSheetHost />
                             </AppColumn>
                           </ProfileImageViewerProvider>
                         </ApplicationAlertsProvider>
