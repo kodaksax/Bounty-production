@@ -78,6 +78,7 @@ import {
   releaseRoute,
 } from '../_shared/web-release.ts'
 import { proofFiles, signPrivateProof } from '../_shared/proof-files.ts'
+import { refuseConnectedApp } from '../_shared/connected-app.ts'
 
 const DEFAULT_ALLOWED_ORIGINS = ['https://www.bountyfinder.net', 'https://bountyfinder.net']
 const ACTIVE_DISPUTE_STATUSES = ['open', 'under_review', 'stripe_dispute']
@@ -114,6 +115,8 @@ Deno.serve(async (req: Request) => {
     new Response(JSON.stringify(data), { status, headers: { ...cors, 'Content-Type': 'application/json' } })
 
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors })
+  const refusedApp = refuseConnectedApp(req, cors)
+  if (refusedApp) return refusedApp
 
   const url = new URL(req.url)
   const parts = url.pathname.split('/web-account')

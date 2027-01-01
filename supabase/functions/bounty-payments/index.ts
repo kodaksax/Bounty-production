@@ -53,6 +53,7 @@ import {
   type PriorV3ReleaseTransfer,
   type TransferLike,
 } from '../_shared/v3-release-transfer.ts';
+import { refuseConnectedApp } from '../_shared/connected-app.ts';
 
 declare const Deno: any;
 
@@ -258,6 +259,8 @@ Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
+  const refusedApp = refuseConnectedApp(req, corsHeaders);
+  if (refusedApp) return refusedApp;
 
   const requestId = req.headers.get('x-request-id')?.slice(0, 120) || generateRequestId();
   const reply = (data: Record<string, unknown>, status = 200) =>

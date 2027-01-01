@@ -23,6 +23,7 @@ import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supa
 import Stripe from 'npm:stripe@14';
 import { ensureSolePaymentMethodDefault } from '../_shared/sole-payment-method-default.ts';
 import { checkMoneyInAllowed, isPaymentsMoneyInRoute } from '../_shared/account-gate.ts';
+import { refuseConnectedApp } from '../_shared/connected-app.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -268,6 +269,8 @@ Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
+  const refusedApp = refuseConnectedApp(req, corsHeaders);
+  if (refusedApp) return refusedApp;
 
   const requestId = req.headers.get('x-request-id')?.slice(0, 120) || generateRequestId();
   const reply = (data: Record<string, unknown>, status = 200) =>

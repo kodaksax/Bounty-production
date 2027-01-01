@@ -43,6 +43,7 @@ import { writePayoutAudit } from '../_shared/payout-audit.ts';
 import { requireAdmin } from '../_shared/admin-auth.ts';
 import { bearerToken, secretMatches } from '../_shared/secret-compare.ts';
 import { mapWithConcurrency, STRIPE_READ_CONCURRENCY } from '../_shared/bounded-reads.ts';
+import { refuseConnectedApp } from '../_shared/connected-app.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -659,6 +660,8 @@ Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
+  const refusedApp = refuseConnectedApp(req, corsHeaders);
+  if (refusedApp) return refusedApp;
   if (req.method !== 'POST') {
     return jsonResponse({ error: 'Method not allowed' }, 405);
   }

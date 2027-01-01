@@ -52,6 +52,7 @@ import {
     selfServeCardRefundEnabled,
 } from '../_shared/wallet-balances.ts';
 import { openSupportCase } from '../_shared/support-cases.ts';
+import { refuseConnectedApp } from '../_shared/connected-app.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -143,6 +144,8 @@ Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
+  const refusedApp = refuseConnectedApp(req, corsHeaders);
+  if (refusedApp) return refusedApp;
 
   // Single outer try/catch ensures ALL errors—including those thrown by the
   // authentication step—are caught and returned as a JSON response instead of
