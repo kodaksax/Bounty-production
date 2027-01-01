@@ -460,3 +460,37 @@ describe('resolveNotificationDeepLink: admin_nudge (operator reminder, OPS-03)',
     expect(supportsActionSheet({ type: 'admin_nudge', data: payload('poster_unopened_offers') })).toBe(false);
   });
 });
+
+// "Ready to hire <helper>?" after a job chat goes quiet (fn_remind_hire_in_app).
+describe('resolveNotificationDeepLink: hire_in_app_reminder', () => {
+  const base = { bountyId: 'job-1', conversationId: 'conv-1' };
+
+  test('is a marketplace notice', () => {
+    expect(categoryForNotificationType('hire_in_app_reminder')).toBe('marketplace');
+  });
+
+  test('opens the poster job page, where offers are accepted', () => {
+    expect(
+      resolveNotificationDeepLink({ type: 'hire_in_app_reminder', data: { ...base, role: 'poster', hasOffer: false } })
+    ).toEqual({ kind: 'route', path: '/postings/job-1' });
+    expect(
+      resolveNotificationDeepLink({ type: 'hire_in_app_reminder', data: { ...base, role: 'poster', hasOffer: true } })
+    ).toEqual({ kind: 'route', path: '/postings/job-1' });
+  });
+
+  test('opens the helper chat when their offer is waiting', () => {
+    expect(
+      resolveNotificationDeepLink({ type: 'hire_in_app_reminder', data: { ...base, role: 'helper', hasOffer: true } })
+    ).toEqual({ kind: 'conversation', conversationId: 'conv-1' });
+  });
+
+  test('opens the job page with the offer button when the helper has no offer yet', () => {
+    expect(
+      resolveNotificationDeepLink({ type: 'hire_in_app_reminder', data: { ...base, role: 'helper', hasOffer: false } })
+    ).toEqual({ kind: 'route', path: '/bounty/job-1?source=notification' });
+  });
+
+  test('offers no Accept / Decline sheet', () => {
+    expect(supportsActionSheet({ type: 'hire_in_app_reminder', data: { ...base, role: 'poster' } })).toBe(false);
+  });
+});
