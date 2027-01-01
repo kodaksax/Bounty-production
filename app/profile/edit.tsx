@@ -5,6 +5,7 @@ import { useRouter } from "expo-router";
 import { useAuthProfile } from "hooks/useAuthProfile";
 import { useNormalizedProfile } from "hooks/useNormalizedProfile";
 import { AuthProfile, authProfileService } from "lib/services/auth-profile-service";
+import { checkBio } from "../../lib/utils/bio-contact-rules";
 import { describeProfileSaveError } from "../../lib/utils/profile-save-error";
 import { getCurrentUserId } from "lib/utils/data-utils";
 import React, { useRef, useState, useMemo } from 'react';
@@ -276,6 +277,8 @@ export default function EditProfileScreen() {
     return false; // Let default behavior happen
   }, true);
 
+  const bioError = useMemo(() => checkBio(formData.bio), [formData.bio]);
+
   const handleSave = async () => {
     // `avatarUrl`/`bannerUrl` only change inside each upload hook's
     // `onUploaded` callback, which fires once the upload finishes. Saving
@@ -284,6 +287,12 @@ export default function EditProfileScreen() {
     // form just closes as if it saved successfully.
     if (avatarUpload.isUploading || avatarUpload.isPicking || bannerUpload.isUploading || bannerUpload.isPicking) {
       Alert.alert('Upload in Progress', 'Please wait for your photo to finish uploading before saving.');
+      return;
+    }
+
+    if (bioError) {
+      setSaveError(bioError);
+      setDismissedError(false);
       return;
     }
 
@@ -559,6 +568,9 @@ export default function EditProfileScreen() {
               <Text style={styles.characterCounter}>
                 {bioLength}/{maxBioLength}
               </Text>
+              {bioError && (
+                <Text style={styles.fieldError} accessibilityLiveRegion="polite">{bioError}</Text>
+              )}
             </View>
           </View>
 
@@ -728,6 +740,11 @@ function makeStyles(theme: AppTheme) {
       flex: 1,
       color: "#ffffff",
       fontSize: 14,
+    },
+    fieldError: {
+      color: theme.errorText,
+      fontSize: 13,
+      marginTop: 4,
     },
     keyboardAvoidingView: {
       flex: 1,

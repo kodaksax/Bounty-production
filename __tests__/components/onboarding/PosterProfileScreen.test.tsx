@@ -98,6 +98,20 @@ describe('onboarding poster profile step', () => {
     expect(mockUpdateData).not.toHaveBeenCalled();
   });
 
+  it('does not continue with contact details in the bio, and says why', () => {
+    const { getByLabelText, getByText, queryByText } = render(<PosterProfileScreen />);
+    fireEvent.changeText(getByLabelText('Short bio'), 'Text me 415-555-0123');
+    expect(getByText(/Remove the phone number from your bio/)).toBeTruthy();
+    fireEvent.press(getByLabelText('Continue'));
+    expect(mockUpdateData).not.toHaveBeenCalled();
+    expect(mockPush).not.toHaveBeenCalled();
+
+    fireEvent.changeText(getByLabelText('Short bio'), 'Dog owner');
+    expect(queryByText(/from your bio/)).toBeNull();
+    fireEvent.press(getByLabelText('Continue'));
+    expect(mockPush).toHaveBeenCalledWith('/onboarding/founder-note');
+  });
+
   it('skips without writing anything to the draft', () => {
     const { getByLabelText } = render(<PosterProfileScreen />);
     fireEvent.changeText(getByLabelText('Name'), 'Half typ');
