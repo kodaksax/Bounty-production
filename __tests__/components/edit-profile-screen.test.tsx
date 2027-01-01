@@ -311,6 +311,26 @@ describe('EditProfileScreen', () => {
       expect(saveButton?.props.disabled).toBe(false);
     });
 
+    it('does not save a bio with contact details, and says why', () => {
+      const { useNormalizedProfile } = require('../../hooks/useNormalizedProfile');
+      const { useAuthProfile } = require('../../hooks/useAuthProfile');
+      const updateProfile = jest.fn().mockResolvedValue(null);
+      useAuthProfile.mockReturnValue({ profile: null, updateProfile });
+      useNormalizedProfile.mockReturnValue({ profile: mockProfile, loading: false, error: null });
+
+      const { getByPlaceholderText, getByText, getAllByText } = render(<EditProfileScreen />);
+      const bioInput = getByPlaceholderText('Tell others about yourself...');
+      fireEvent.changeText(bioInput, 'Email sam (at) gmail (dot) com');
+      fireEvent.press(getByText('Save'));
+      expect(updateProfile).not.toHaveBeenCalled();
+      // Under the field and in the banner.
+      expect(getAllByText(/Remove the email address from your bio/)).toHaveLength(2);
+
+      fireEvent.changeText(bioInput, 'Ten years of yard work');
+      fireEvent.press(getByText('Save'));
+      expect(updateProfile).toHaveBeenCalledWith(expect.objectContaining({ about: 'Ten years of yard work' }));
+    });
+
     it('should enforce bio character limit of 160', () => {
       const { useNormalizedProfile } = require('../../hooks/useNormalizedProfile');
       useNormalizedProfile.mockReturnValue({

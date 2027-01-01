@@ -55,6 +55,12 @@ function listWords(words: string[]): string {
   return `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`;
 }
 
+/** "the phone number and email address", or "contact details" when none are known. */
+export function listContactKinds(kinds: ChatContactKind[]): string {
+  const ordered = KIND_ORDER.filter((k) => kinds.includes(k));
+  return ordered.length === 0 ? 'contact details' : `the ${listWords(ordered.map((k) => WORDS[k]))}`;
+}
+
 /** True when the kinds are only phone and email (the original rule's wording applies). */
 export function isContactOnly(kinds: ChatContactKind[]): boolean {
   return kinds.length > 0 && kinds.every((k) => k === 'phone' || k === 'email');
@@ -63,13 +69,10 @@ export function isContactOnly(kinds: ChatContactKind[]): boolean {
 /** "Remove the phone number and email address. …" */
 export function describeChatContactBlock(kinds: ChatContactKind[]): string {
   const ordered = KIND_ORDER.filter((k) => kinds.includes(k));
-  const what = ordered.length === 0
-    ? 'contact details'
-    : `the ${listWords(ordered.map((k) => WORDS[k]))}`;
   const opensUp = ordered.length === 0 || isContactOnly(ordered)
     ? 'You can share contact details'
     : 'You can share contact details, links, photos and files';
-  return `Remove ${what} to send this. ${opensUp} once the poster has hired someone and the job's money is held, so the job stays protected.`;
+  return `Remove ${listContactKinds(ordered)} to send this. ${opensUp} once the poster has hired someone and the job's money is held, so the job stays protected.`;
 }
 
 /** True when a send failed because of the server's chat contact rule. */

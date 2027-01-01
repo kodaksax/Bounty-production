@@ -5,6 +5,7 @@
  */
 import { getAccountStatusErrorMessage } from './account-status-errors';
 import { normalizeError } from './app-error';
+import { describeBioRefusal } from './bio-contact-rules';
 
 export const PROFILE_SAVE_COPY = {
   usernameTaken: 'That username is taken. Choose another one.',
@@ -19,6 +20,8 @@ export function describeProfileSaveError(error: unknown): string {
   if (String(e?.code ?? '') === '23505' && text.includes('username')) {
     return PROFILE_SAVE_COPY.usernameTaken;
   }
+  const bioRefusal = describeBioRefusal(error);
+  if (bioRefusal) return bioRefusal;
   const accountStatus = getAccountStatusErrorMessage(error);
   if (accountStatus) return accountStatus.message;
   if (normalizeError(error, { kind: 'write' }).category === 'network') {

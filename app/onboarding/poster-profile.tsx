@@ -45,6 +45,7 @@ import { avatarService } from '../../lib/services/avatar-service';
 import { useAppThemeContext } from '../../lib/themes/AppThemeContext';
 import { palette } from '../../lib/themes/colors';
 import type { AppTheme } from '../../lib/themes/types';
+import { checkBio } from '../../lib/utils/bio-contact-rules';
 
 const NEXT_STEP = '/onboarding/founder-note' as const;
 export const POSTER_BIO_MAX_LENGTH = 160;
@@ -94,7 +95,8 @@ export default function PosterProfileScreen() {
   const trimmedName = name.trim();
   const trimmedBio = bio.trim();
   const hasInput = trimmedName.length > 0 || trimmedBio.length > 0 || avatarUrl.length > 0;
-  const canContinue = hasInput && !uploading;
+  const bioError = useMemo(() => checkBio(trimmedBio), [trimmedBio]);
+  const canContinue = hasInput && !uploading && !bioError;
 
   const pickAvatar = async () => {
     if (uploading) return;
@@ -276,6 +278,11 @@ export default function PosterProfileScreen() {
             textAlignVertical="top"
             accessibilityLabel="Short bio"
           />
+          {bioError && (
+            <Text style={styles.fieldError} accessibilityLiveRegion="polite">
+              {bioError}
+            </Text>
+          )}
         </KeyboardAwareScrollView>
 
         <View style={styles.actionContainer}>
@@ -443,6 +450,11 @@ function makeStyles(theme: AppTheme) {
       fontSize: 16,
       paddingHorizontal: 14,
       paddingVertical: 14,
+    },
+    fieldError: {
+      color: theme.errorText,
+      fontSize: 13,
+      marginTop: 6,
     },
     bioInput: {
       minHeight: 72,
