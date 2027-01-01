@@ -50,6 +50,9 @@ describe('supabase/config.toml verify_jwt declarations', () => {
     'process-analytics-person',
     'email-inbound',
     'lifecycle-email-events',
+    // Public marketing links and the n8n marketing workflow.
+    'go',
+    'marketing-brief',
   ])('%s is reachable without a user JWT', fn => {
     expect(declaredVerifyJwt(fn)).toBe('false');
   });
