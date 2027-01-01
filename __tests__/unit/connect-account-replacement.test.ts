@@ -142,6 +142,7 @@ function replacementHarness() {
       if (specifier.includes('payout-state')) return require('../../supabase/functions/_shared/payout-state');
       if (specifier.includes('failed-payout-reversal')) return require('../../supabase/functions/_shared/failed-payout-reversal');
       if (specifier.includes('withdrawal-guard')) return require('../../supabase/functions/_shared/withdrawal-guard');
+      if (specifier.includes('connected-app')) return require('../../supabase/functions/_shared/connected-app');
       return {};
     },
     Deno: {
