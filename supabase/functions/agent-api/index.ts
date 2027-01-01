@@ -8,8 +8,13 @@
 //   /agent-api/v1/...              the same tools as REST (see /openapi.json)
 //   GET  /agent-api/llms.txt       plain-text guide for agents
 //
-// Phase 1 (this function): find bounties, view one, check a draft, get the
-// checkout link that publishes it, check its status. No sign-in.
+// Phase 1: find bounties, view one, check a draft, get the checkout link that
+// publishes it, check its status. No sign-in.
+// Phase 2: a poster who signed in to Bounty (Supabase Auth OAuth 2.1 server,
+// approved on Bounty's consent page) can list their bounties, see applicants
+// and decline one. Calls are forwarded to poster-web with the person's own
+// token, so ownership and row security decide. Hiring and confirming done move
+// money, so they come back as links to bountyfinder.net/manage (poster.ts).
 //
 // What this function never does:
 //   * charge or move money. create_checkout_link calls bounty-checkout, which
@@ -28,6 +33,7 @@
 //   AGENT_API_PUBLIC_URL      public base URL (default <SUPABASE_URL>/functions/v1/agent-api)
 //   AGENT_BOUNTY_PAGE_BASE    per-bounty page base (default the share-bounty function)
 //   AGENT_API_ALLOWED_ORIGINS extra browser origins for /mcp, comma-separated
+//   WEB_MANAGE_BASE           poster dashboard base (default https://www.bountyfinder.net/manage/)
 
 declare const Deno: any
 
@@ -37,6 +43,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import Stripe from 'npm:stripe@14'
 import {
   AgentFailure,
+  type AgentAuth,
   type AgentDeps,
   type PostDraft,
   RateLimiter,
@@ -55,6 +62,7 @@ import {
   SUPPORTED_VERSIONS,
 } from './logic.ts'
 import { geocodePlace } from './geocode.ts'
+import { agentManageLink, authChallenge, jwtClaims, protectedResourceMetadata } from './poster.ts'
 import { capture } from '../_shared/posthog-capture.ts'
 
 const DB_TIMEOUT_MS = 8000
@@ -77,6 +85,7 @@ function corsHeaders(origin: string | null): Record<string, string> {
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
     'Access-Control-Allow-Headers':
       'content-type, accept, authorization, mcp-protocol-version, mcp-method, mcp-name, mcp-session-id, last-event-id',
+    'Access-Control-Expose-Headers': 'WWW-Authenticate, Retry-After',
     'Access-Control-Max-Age': '86400',
     Vary: 'Origin',
   }
@@ -95,6 +104,20 @@ function buildDeps(env: { supabaseUrl: string; anonKey: string; serviceKey: stri
   const functionsBase = `${env.supabaseUrl.replace(/\/$/, '')}/functions/v1`
   const pageBase = (Deno.env.get('AGENT_BOUNTY_PAGE_BASE') ?? `${functionsBase}/share-bounty/`).replace(/\/?$/, '/')
   const stripe = env.stripeKey ? new Stripe(env.stripeKey, { apiVersion: '2023-10-16', httpClient: Stripe.createFetchHttpClient() }) : null
+
+  // Signed-in poster calls: the person's own token, never the service role.
+  const callPoster = async (path: string, token: string, init: RequestInit = { method: 'GET' }) => {
+    const res = await withTimeout(
+      fetch(`${functionsBase}/poster-web${path}`, {
+        ...init,
+        headers: { ...(init.headers ?? {}), apikey: env.anonKey, Authorization: `Bearer ${token}` },
+      }),
+      20_000
+    )
+    const body = await res.json().catch(() => ({}))
+    return { ok: res.ok, status: res.status, body }
+  }
+  const manageBase = Deno.env.get('WEB_MANAGE_BASE') ?? null
 
   const callCheckout = async (path: string, init: RequestInit) => {
     const res = await withTimeout(
@@ -167,7 +190,31 @@ function buildDeps(env: { supabaseUrl: string; anonKey: string; serviceKey: stri
       callCheckout('', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
     checkoutStatus: (pendingId) => callCheckout(`/status?pending_bounty_id=${encodeURIComponent(pendingId)}`, { method: 'GET' }),
     bountyUrl: (id) => `${pageBase}${encodeURIComponent(id)}`,
+    posterList: (token) => callPoster('/bounties', token),
+    posterBounty: (token, id) => callPoster(`/bounties/${encodeURIComponent(id)}`, token),
+    posterDecline: (token, requestId) =>
+      callPoster(`/requests/${encodeURIComponent(requestId)}/decline`, token, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }),
+    manageLink: (p) => agentManageLink(manageBase, p),
   }
+}
+
+/**
+ * Reads a Bearer token and verifies it with Supabase Auth. No header (or the
+ * public anon key) is an anonymous caller. A token Auth rejects is "invalid",
+ * which the caller answers with 401 so the MCP client signs in again.
+ */
+async function resolveAuth(req: Request, supabaseUrl: string, serviceKey: string, anonKey: string): Promise<{ user: AgentAuth | null; invalid: boolean }> {
+  const header = req.headers.get('Authorization') ?? ''
+  if (!/^Bearer\s+/i.test(header)) return { user: null, invalid: false }
+  const token = header.replace(/^Bearer\s+/i, '').trim()
+  if (!token || token === anonKey || token.startsWith('sb_publishable_')) return { user: null, invalid: false }
+  const claims = jwtClaims(token)
+  if (claims.role === 'anon') return { user: null, invalid: false }
+  const admin = createClient(supabaseUrl, serviceKey, { auth: { autoRefreshToken: false, persistSession: false } })
+  const { data, error } = (await withTimeout(admin.auth.getUser(token))) as any
+  if (error || !data?.user?.id) return { user: null, invalid: true }
+  const clientId = typeof claims.client_id === 'string' ? claims.client_id.slice(0, 64) : null
+  return { user: { token, userId: data.user.id, clientId }, invalid: false }
 }
 
 function recordCall(tool: string, transport: 'mcp' | 'rest', client: string | null, ok: boolean, code?: string) {
@@ -206,8 +253,13 @@ Deno.serve(async (req: Request) => {
   if (req.method === 'GET' && path === '/llms.txt') {
     return new Response(llmsTxt(publicBase), { headers: { ...cors, 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'public, max-age=3600' } })
   }
+  if (req.method === 'GET' && (path === '/.well-known/oauth-protected-resource' || path === '/.well-known/oauth-protected-resource/mcp')) {
+    return new Response(JSON.stringify(protectedResourceMetadata(publicBase, supabaseUrl)), {
+      headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=3600' },
+    })
+  }
   if (req.method === 'GET' && path === '/openapi.json') {
-    return new Response(JSON.stringify(openApiDocument(publicBase)), { headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=3600' } })
+    return new Response(JSON.stringify(openApiDocument(publicBase, `${supabaseUrl.replace(/\/$/, '')}/auth/v1`)), { headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=3600' } })
   }
   if (req.method === 'GET' && path === '/') {
     return json(
@@ -218,6 +270,7 @@ Deno.serve(async (req: Request) => {
         mcp_protocol_versions: SUPPORTED_VERSIONS,
         openapi: `${publicBase}/openapi.json`,
         llms_txt: `${publicBase}/llms.txt`,
+        oauth_protected_resource: `${publicBase}/.well-known/oauth-protected-resource`,
         tools: TOOL_NAMES,
       },
       200,
@@ -235,6 +288,18 @@ Deno.serve(async (req: Request) => {
     })
   const ipKey = clientIp ?? 'unknown'
 
+  // Sign-in (phase 2). Only a request that carries a Bearer token is checked.
+  let auth: { user: AgentAuth | null; invalid: boolean } = { user: null, invalid: false }
+  if (path === '/mcp' || path.startsWith('/v1/')) {
+    try {
+      auth = await resolveAuth(req, supabaseUrl, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, Deno.env.get('SUPABASE_ANON_KEY')!)
+    } catch (err: any) {
+      console.error('[agent-api] sign-in check failed', { message: err?.message })
+      return json({ error: { code: 'unavailable', message: 'Bounty could not check the sign-in just now.', fix: 'Try again in a minute.', retryable: true } }, 503, cors)
+    }
+  }
+  const signInHeaders = (error?: 'invalid_token') => ({ 'WWW-Authenticate': authChallenge(publicBase, error) })
+
   // ── MCP ──
   if (path === '/mcp') {
     if (!originAllowed(origin, extraOrigins)) {
@@ -246,6 +311,9 @@ Deno.serve(async (req: Request) => {
     }
     const raw = await req.text()
     if (raw.length > 64_000) return json({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Request too large.' } }, 413, cors)
+    if (auth.invalid) {
+      return json({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'The Bounty sign-in is expired or not valid. Sign in again.' } }, 401, { ...cors, ...signInHeaders('invalid_token') })
+    }
 
     let peek: any = null
     try {
@@ -274,7 +342,7 @@ Deno.serve(async (req: Request) => {
     }
 
     try {
-      const answer = await handleMcpPost(raw, (n) => req.headers.get(n), deps(), uaClient)
+      const answer = await handleMcpPost(raw, (n) => req.headers.get(n), deps(), uaClient, { user: auth.user, challenge: authChallenge(publicBase) })
       if (peek?.method === 'tools/call') {
         const r = (answer.body as any)?.result
         recordCall(String(peek?.params?.name ?? ''), 'mcp', peek?.params?._meta?.['io.modelcontextprotocol/clientInfo']?.name ?? uaClient, r?.isError === false, r?.structuredContent?.error?.code)
@@ -308,14 +376,17 @@ Deno.serve(async (req: Request) => {
       return json({ error: { code: 'rate_limited', message: 'Too many requests.', fix: `Wait ${wait} seconds.`, retryable: true } }, 429, { ...cors, 'Retry-After': String(wait) })
     }
     const client = cleanClient(req.headers.get('X-Agent-Client')) ?? uaClient
+    if (auth.invalid) {
+      return json({ error: { code: 'sign_in_expired', message: 'The Bounty sign-in is expired or not valid.', fix: 'Sign in to Bounty again.' } }, 401, { ...cors, ...signInHeaders('invalid_token') })
+    }
     try {
-      const data = await runTool(route.tool, route.args, { transport: 'rest', client }, deps())
+      const data = await runTool(route.tool, route.args, { transport: 'rest', client, auth: auth.user }, deps())
       recordCall(route.tool, 'rest', client, true)
       return json(data, 200, cors)
     } catch (err: any) {
       if (err instanceof AgentFailure) {
         recordCall(route.tool, 'rest', client, false, err.error.code)
-        return json({ error: err.error }, err.httpStatus, cors)
+        return json({ error: err.error }, err.httpStatus, { ...cors, ...(err.httpStatus === 401 ? signInHeaders() : {}) })
       }
       console.error('[agent-api] rest failure', { tool: route.tool, message: err?.message })
       recordCall(route.tool, 'rest', client, false, 'internal_error')

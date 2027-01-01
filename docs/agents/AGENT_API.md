@@ -28,6 +28,44 @@ Every answer is structured, with `next_actions`. Errors carry `code`, `message`,
 `fix` and `retryable`. On MCP, tool failures come back as results with
 `isError: true` so the model can read the fix.
 
+## Phase 2 tools (signed-in poster)
+
+| Tool | REST | Writes? |
+|---|---|---|
+| `list_my_bounties` | `GET /v1/me/bounties` | no |
+| `get_my_bounty` | `GET /v1/me/bounties/{id}` | no (poster-web stamps `poster_interacted_at` on pending requests, as the website does) |
+| `decline_applicant` | `POST /v1/me/requests/{request_id}/decline` | one `bounty_requests` row to `rejected`, through poster-web as the user |
+
+- **Sign-in:** OAuth 2.1 with Supabase Auth as the authorization server. The
+  function publishes RFC 9728 metadata at
+  `/.well-known/oauth-protected-resource` and answers a signed-out call to a
+  sign-in tool with HTTP 401 and `WWW-Authenticate: Bearer
+  resource_metadata="…"`, which tells an MCP client to run the sign-in and
+  retry. A token that Supabase Auth rejects gets 401 `invalid_token`.
+- **Acts as the person:** every call goes to `poster-web` with the person's
+  own token, so the same ownership checks and row security apply as on
+  bountyfinder.net/manage. The service role is never used for these tools.
+- **No money moves:** hiring (can charge a saved card) and confirming work
+  done (releases the helper's payment) are not tools. `get_my_bounty` returns
+  a `hire_url` for each pending applicant on an open task and a
+  `confirm_done_url` when the helper reports the work done. Both open the
+  poster dashboard, which signs the person in; links carry ids and tags only.
+- Applicants are returned without their account id or photo. Applicant
+  messages and work reports are labelled as user-written data.
+
+### Turning sign-in on (owner steps, production)
+
+1. Supabase dashboard > Authentication > OAuth Server: enable it, set the
+   authorization path to the consent page on bountyfinder.net (for example
+   `/oauth/consent`), and allow dynamic client registration so Claude and
+   ChatGPT can register themselves.
+2. Publish the consent page on bountyfinder.net (Bounty-landing-page repo).
+   It calls `supabase.auth.oauth.getAuthorizationDetails`, then
+   `approveAuthorization` or `denyAuthorization`.
+3. Finish the server-side review of what tokens issued to third-party apps
+   may do, agreed with the owner, before step 1 goes live.
+4. Set `WEB_MANAGE_BASE` on agent-api only if the dashboard moves.
+
 ## Protocol
 
 - Dual-era: answers the 2026-07-28 per-request `_meta` form (and checks the

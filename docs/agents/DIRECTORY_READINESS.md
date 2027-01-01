@@ -45,6 +45,11 @@ guidelines (developers.openai.com/plugins/deploy/app-review,
    Takoma Park on Saturday for $45".
 7. **OpenAI business verification** for Bounty Inc.
 
+8. **Sign-in for the phase 2 tools.** Both directories test signed-in tools
+   with a reviewer account. Needs the OAuth server on (AGENT_API.md, "Turning
+   sign-in on"), a demo poster account without two-step sign-in, and a test
+   bounty with an applicant on it. The public tools work without it.
+
 ## Open questions for review
 
 - **ChatGPT and checkout links.** OpenAI's guidelines say a plugin may not
