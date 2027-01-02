@@ -37,9 +37,9 @@ export interface TaskTemplate {
 // did on 2026-12-23): avoid "data entry", "pay for my order", "receive
 // packages for", "remote work" and the like, which flag a listing.
 export const TASK_TEMPLATES: TaskTemplate[] = [
-  { id: 'trash_run', title: 'Take my trash to the dump', category: 'labor', amount: 30, icon: 'delete', detailExample: 'Take bags and bins from my home to the dump or curb. Tell helpers how many bags and when they can come.' },
-  { id: 'junk_removal', title: 'Haul away my junk', category: 'labor', amount: 80, icon: 'delete-sweep', detailExample: 'Haul away a few pieces of old furniture or boxes from my home. List the items and which floor they\'re on.' },
-  { id: 'yard_work', title: 'Do my yard work', category: 'labor', amount: 50, icon: 'grass', detailExample: 'Rake leaves, weed beds or tidy the yard. Tell helpers roughly how big the yard is and what tools you have.' },
+  { id: 'trash_run', title: 'Take my trash to the dump', category: 'labor', amount: 30, icon: 'delete', detailExample: 'About 6 bags and 2 bins need to go from my home to the dump this week. Any weekday afternoon works.' },
+  { id: 'junk_removal', title: 'Haul away my junk', category: 'labor', amount: 80, icon: 'delete-sweep', detailExample: 'An old couch and a few boxes need to go from my first floor. The driveway is clear for a truck.' },
+  { id: 'yard_work', title: 'Do my yard work', category: 'labor', amount: 50, icon: 'grass', detailExample: 'Rake leaves and weed two flower beds in a small front yard. I have a rake and bags you can use.' },
   { id: 'help_move_in', title: 'Help me move in', category: 'labor', amount: 90, icon: 'local-shipping', detailExample: 'Carry boxes and a couch up 2 flights, Saturday 10am to 1pm' },
   { id: 'clean_home', title: 'Clean my place', category: 'labor', amount: 80, icon: 'cleaning-services', detailExample: 'Clean a 1-bedroom apartment, kitchen and bathroom included, Friday afternoon' },
   { id: 'paint_room', title: 'Paint a room', category: 'labor', amount: 120, icon: 'format-paint', detailExample: 'One 10x12 bedroom, paint and rollers provided, Saturday 9am to 3pm' },
