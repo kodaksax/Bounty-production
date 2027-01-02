@@ -120,7 +120,7 @@ export function supportsActionSheet(ctx: NotificationDeepLinkContext, notificati
     return false;
   }
   // A reminder opens the screen it is about; Accept / Decline would be wrong.
-  if (ctx.type === 'admin_nudge') {
+  if (ctx.type === 'admin_nudge' || ctx.type === 'hire_in_app_reminder') {
     return false;
   }
   // A support reply is read and answered in the support conversation itself.
@@ -163,6 +163,19 @@ export function resolveNotificationDeepLink(ctx: NotificationDeepLinkContext): D
       // applicant management screen (where Accept/Decline live), not the
       // public bounty view -- same reasoning as the quality nudge above.
       if (ctx.type === 'application_pending_reminder' && bountyId) {
+        return { kind: 'route', path: `/postings/${bountyId}` };
+      }
+      // "Ready to hire <helper>?" after a quiet job chat: the poster's job
+      // page, where offers are accepted. The helper's chat when they have an
+      // offer waiting (ask to be hired), else the job page with the offer
+      // button.
+      if (ctx.type === 'hire_in_app_reminder' && bountyId) {
+        if (data.role === 'helper') {
+          if (data.hasOffer === true && typeof data.conversationId === 'string') {
+            return { kind: 'conversation', conversationId: data.conversationId };
+          }
+          return { kind: 'route', path: `/bounty/${bountyId}?source=notification` };
+        }
         return { kind: 'route', path: `/postings/${bountyId}` };
       }
       // "The time you set for <job> has passed. Change the time or take it

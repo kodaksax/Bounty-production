@@ -680,6 +680,8 @@ export type NotificationType =
   | 'bounty_nearby'
   | 'bounty_expiry'
   | 'rehire_invite'
+  /** Poster and helper: their job chat went quiet for a day with nobody hired (fn_remind_hire_in_app), once per chat. data.role is 'poster' or 'helper', data.hasOffer says whether the helper has an offer waiting, data.conversationId is the chat. */
+  | 'hire_in_app_reminder'
   /** Poster-facing: their bounty is missing information hunters look for, or has gotten little response. */
   | 'bounty_quality_nudge'
   /** Poster-facing: their in-person bounty has no location, so no hunter can ever be matched to it. Sent once by fn_escalate_stale_bounty_liquidity. */

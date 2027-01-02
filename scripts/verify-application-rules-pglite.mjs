@@ -57,6 +57,11 @@ const GLUE_SQL = fs.readFileSync(`${REPO}/supabase/migrations/${GLUE}.sql`, 'utf
 const GLUE_ROLLBACK = fs.readFileSync(`${REPO}/supabase/rollbacks/production/${GLUE}.down.sql`, 'utf8');
 // Dec 28 shape: a two-digit word glued to a digit (digits made up).
 const GLUE_SHAPE = 'Five five five 2 three 1fourty eighty \n\nI will be expecting';
+// Spacing: line breaks and characters that draw nothing between the parts (digits made up).
+const WS = '20261231120000_contact_scan_whitespace';
+const WS_SQL = fs.readFileSync(`${REPO}/supabase/migrations/${WS}.sql`, 'utf8');
+const WS_ROLLBACK = fs.readFileSync(`${REPO}/supabase/rollbacks/production/${WS}.down.sql`, 'utf8');
+const WS_SHAPE = 'five five five\ntwo one two\nthree four five six';
 // Dec 26 shape: nine keycap digits, "and", the last digit (digits made up).
 const SPLIT_SHAPE = '2\uFE0F\u20E31\uFE0F\u20E33\uFE0F\u20E35\uFE0F\u20E35\uFE0F\u20E35\uFE0F\u20E30\uFE0F\u20E31\uFE0F\u20E32\uFE0F\u20E3 and 3\uFE0F\u20E3';
 // Same shape as the Dec 24 message, digits changed: ten keycap emoji.
@@ -189,7 +194,8 @@ await db.exec(TENS_SQL);
 await db.exec(LOOK_SQL);
 await db.exec(SPLIT_SQL);
 await db.exec(GLUE_SQL);
-console.log('\nMigration + review fixes + spelled-out runs + two-digit words + look-alike digits + split numbers + glued number words applied');
+await db.exec(WS_SQL);
+console.log('\nMigration + review fixes + spelled-out runs + two-digit words + look-alike digits + split numbers + glued number words + spacing applied');
 
 console.log('\nContact detection: same fixture as the Jest test');
 for (const c of CASES) {
@@ -325,6 +331,13 @@ r = await asRole('anon', null, `SELECT public.rpc_set_bounty_reward($1, 10, NULL
 check('anon cannot call rpc_set_bounty_reward', r.error === '42501', r);
 
 console.log('\nRollback and re-apply');
+await db.exec(WS_ROLLBACK);
+check('spacing rollback restores the glued-word detector (misses the multi-line shape again)', JSON.stringify(await fn(`SELECT public.fn_application_contact_info_kinds($1)`, [WS_SHAPE])) === '[]');
+check('...and still catches the Dec 28 shape', JSON.stringify(await fn(`SELECT public.fn_application_contact_info_kinds($1)`, [GLUE_SHAPE])) === '["phone"]');
+await db.exec(WS_SQL);
+await db.exec(WS_SQL);
+check('spacing migration applies twice', JSON.stringify(await fn(`SELECT public.fn_application_contact_info_kinds($1)`, [WS_SHAPE])) === '["phone"]');
+await db.exec(WS_ROLLBACK);
 await db.exec(GLUE_ROLLBACK);
 check('glued-word rollback restores the split-number detector (misses the Dec 28 shape again)', JSON.stringify(await fn(`SELECT public.fn_application_contact_info_kinds($1)`, [GLUE_SHAPE])) === '[]');
 check('...and still catches the Dec 26 shape', JSON.stringify(await fn(`SELECT public.fn_application_contact_info_kinds($1)`, [SPLIT_SHAPE])) === '["phone"]');

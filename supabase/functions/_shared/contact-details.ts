@@ -65,6 +65,32 @@ export function foldDigitLookalikes(text: string): string {
     .replace(/[\u06F0-\u06F9]/g, (c) => String(c.charCodeAt(0) - 0x06f0));
 }
 
+/**
+ * Characters that draw nothing: soft hyphen, combining grapheme joiner, Arabic
+ * letter mark, Hangul fillers, Khmer and Mongolian format marks, zero-width
+ * spaces and joiners, direction marks and embeddings, word joiner and
+ * invisible operators, variation selectors, byte-order mark. Kept in step
+ * with the SQL detector (20261231120000).
+ */
+const INVISIBLE_CHARS = /[\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u202A-\u202E\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\uFFA0]/g;
+
+/** Removes characters that draw nothing (see INVISIBLE_CHARS). Call it after NFKC. */
+export function stripInvisibleChars(text: string): string {
+  return String(text ?? '').replace(INVISIBLE_CHARS, '');
+}
+
+/**
+ * Spacing for contact detection (20261231120000): removes characters that
+ * draw nothing and turns every run of whitespace (line breaks, tabs,
+ * no-break and other Unicode spaces) into one space, so text laid out over
+ * several lines reads the same as on one line. Call it after NFKC and
+ * foldDigitLookalikes. Shared with lib/utils/application-message-rules.ts and
+ * the SQL detector.
+ */
+export function foldContactSpacing(text: string): string {
+  return stripInvisibleChars(text).replace(/[\s\u0085]+/g, ' ');
+}
+
 // A phone number split into parts (20261227120000). On Dec 26 an account sent
 // nine keycap digits, the word "and", then the last digit, and every check let
 // it through because each one wants the ten digits in one run. Two to four
@@ -226,7 +252,7 @@ function isDateLike(text: string): boolean {
  */
 export function findContactDetails(text: string): ContactDetailKind[] {
   if (!text) return [];
-  const normalized = stripOfficial(foldDigitLookalikes(text.normalize('NFKC')).replace(/[’‘]/g, "'").toLowerCase())
+  const normalized = stripOfficial(stripInvisibleChars(foldDigitLookalikes(text.normalize('NFKC'))).replace(/[’‘]/g, "'").toLowerCase())
     // Links are judged elsewhere; their path digits are not phone numbers.
     .replace(/\b(?:https?:\/\/|www\.)[^\s<>]+/g, ' ');
   const kinds = new Set<ContactDetailKind>();

@@ -233,6 +233,11 @@
       "grants": { "anon": [], "authenticated": [] },
       "required_triggers": []
     },
+    "hire_in_app_reminder_ledger": {
+      "policies": [],
+      "grants": { "anon": [], "authenticated": [] },
+      "required_triggers": []
+    },
     "outreach_leads": {
       "policies": [],
       "grants": { "anon": [], "authenticated": [] },
@@ -840,6 +845,7 @@
     { "signature": "fn_remind_pending_hunter_ratings()", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "fn_email_code_required(uuid)", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "fn_require_email_code_before_insert()", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
+    { "signature": "fn_remind_hire_in_app()", "forbid_execute": ["anon", "authenticated", "PUBLIC"] },
     { "signature": "fn_close_dispute_hold(integer,text)", "forbid_execute": ["anon", "PUBLIC"] },
     { "signature": "can_read_private_media(text)", "forbid_execute": ["anon", "PUBLIC"], "require_execute": ["authenticated"] },
     { "signature": "invite_past_helper(uuid,uuid)", "forbid_execute": ["anon", "PUBLIC"], "require_execute": ["authenticated"] },

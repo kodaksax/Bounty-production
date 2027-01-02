@@ -27,6 +27,7 @@ jest.mock('expo-clipboard', () => ({ setStringAsync: jest.fn() }));
 
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 import { ChatContactBlockedError, describeChatContactBlock } from 'lib/utils/chat-contact-rules';
+import { NewChatLimitError, describeNewChatLimit } from 'lib/utils/chat-new-chat-limit';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { useMessages, CHAT_CLOSED_MESSAGE } = require('hooks/useMessages');
 
@@ -58,6 +59,25 @@ describe('useMessages when the chat contact rule refuses a send', () => {
     expect(result.current.error).toBe(describeChatContactBlock(['phone']));
     expect(mockTrackEvent).toHaveBeenCalledWith('message_send_failed', {
       reason: 'contact_blocked',
+      is_retry: false,
+    });
+  });
+
+  // The daily new-chat limit before a first hire (20261231130000) is refused
+  // again until the next day, so it is handled like the contact rule.
+  it('removes the bubble and explains the daily new-chat limit', async () => {
+    mockSendMessage.mockRejectedValue(new NewChatLimitError(3));
+    const { result } = await renderReady();
+
+    let sent: boolean | undefined;
+    await act(async () => { sent = await result.current.sendMessage('Hi, are you free Saturday?'); });
+
+    expect(sent).toBe(false);
+    expect(result.current.messages).toEqual([]);
+    expect(result.current.error).toBe(describeNewChatLimit(3));
+    expect(result.current.error).not.toMatch(/try again/i);
+    expect(mockTrackEvent).toHaveBeenCalledWith('message_send_failed', {
+      reason: 'new_chat_limit',
       is_retry: false,
     });
   });
