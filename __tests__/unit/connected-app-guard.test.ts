@@ -7,7 +7,7 @@
  * refund or pay out, by admin tools, and by the Data API for anything but
  * reads and declining an applicant:
  *   supabase/functions/_shared/connected-app.ts
- *   supabase/migrations/20270101120000_connected_app_tokens_read_only.sql
+ *   supabase/migrations/20270102100000_connected_app_tokens_read_only.sql
  *
  * The pre-request SQL was also run against Postgres 16 (see the PR): ordinary
  * tokens pass, app tokens may GET and PATCH /bounty_requests, and are refused
@@ -111,7 +111,7 @@ describe('admin tools refuse app tokens, even on an admin account', () => {
 });
 
 describe('Data API: app tokens are read-only apart from declining', () => {
-  const SQL = read('supabase/migrations/20270101120000_connected_app_tokens_read_only.sql');
+  const SQL = read('supabase/migrations/20270102100000_connected_app_tokens_read_only.sql');
 
   it('registers the pre-request check with PostgREST', () => {
     expect(SQL).toContain("ALTER ROLE authenticator SET pgrst.db_pre_request = 'public.fn_pgrst_pre_request';");

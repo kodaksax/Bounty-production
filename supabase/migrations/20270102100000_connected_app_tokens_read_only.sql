@@ -44,7 +44,7 @@ END;
 $$;
 
 COMMENT ON FUNCTION public.fn_request_client_id() IS
-  'The OAuth client_id of the app a request''s token was issued to, or NULL for ordinary sign-ins. See 20270101120000.';
+  'The OAuth client_id of the app a request''s token was issued to, or NULL for ordinary sign-ins. See 20270102100000.';
 
 CREATE OR REPLACE FUNCTION public.fn_pgrst_pre_request()
 RETURNS void
@@ -81,7 +81,7 @@ END;
 $$;
 
 COMMENT ON FUNCTION public.fn_pgrst_pre_request() IS
-  'PostgREST pre-request check: tokens issued to connected apps (client_id claim) may only read, and decline applicants. See 20270101120000.';
+  'PostgREST pre-request check: tokens issued to connected apps (client_id claim) may only read, and decline applicants. See 20270102100000.';
 
 REVOKE ALL ON FUNCTION public.fn_request_client_id() FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.fn_pgrst_pre_request() FROM PUBLIC;

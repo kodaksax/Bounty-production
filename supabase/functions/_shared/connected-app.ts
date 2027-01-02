@@ -7,7 +7,7 @@
 // person in the Bounty app or at bountyfinder.net. So every edge function that
 // can charge, hold or pay out calls refuseConnectedApp() before anything else,
 // and the Data API refuses app-token writes in a pre-request check
-// (migration 20270101120000_connected_app_tokens_read_only.sql).
+// (migration 20270102100000_connected_app_tokens_read_only.sql).
 //
 // The claim is read without verifying the signature, which is safe for a
 // refusal: a forged token carrying client_id is refused here, and one without
