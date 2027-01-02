@@ -31,15 +31,15 @@ export interface TaskTemplate {
 // against the median paid price of real posts where there were enough
 // (trash $30, assembly $40, repairs $35); StepPay shows them as an editable,
 // pre-filled amount. junk_removal was added on 2027-01-02 as one of the
-// three starter jobs (STARTER_TEMPLATES below); its $80 is a placeholder.
+// three starter jobs (STARTER_TEMPLATES below).
 //
 // Titles and examples must pass moderation_scan_content with no signal (all
 // did on 2026-12-23): avoid "data entry", "pay for my order", "receive
 // packages for", "remote work" and the like, which flag a listing.
 export const TASK_TEMPLATES: TaskTemplate[] = [
-  { id: 'trash_run', title: 'Take my trash to the dump', category: 'labor', amount: 30, icon: 'delete', detailExample: 'Three bags and an old chair by the curb, Monday after 1pm' },
-  { id: 'junk_removal', title: 'Haul away my junk', category: 'labor', amount: 80, icon: 'delete-sweep', detailExample: 'An old mattress and a few boxes from my garage, Saturday morning' },
-  { id: 'yard_work', title: 'Do my yard work', category: 'labor', amount: 50, icon: 'grass', detailExample: 'Mow a small front lawn and bag the clippings, Saturday morning' },
+  { id: 'trash_run', title: 'Take my trash to the dump', category: 'labor', amount: 30, icon: 'delete', detailExample: 'Take bags and bins from my home to the dump or curb. Tell helpers how many bags and when they can come.' },
+  { id: 'junk_removal', title: 'Haul away my junk', category: 'labor', amount: 80, icon: 'delete-sweep', detailExample: 'Haul away a few pieces of old furniture or boxes from my home. List the items and which floor they\'re on.' },
+  { id: 'yard_work', title: 'Do my yard work', category: 'labor', amount: 50, icon: 'grass', detailExample: 'Rake leaves, weed beds or tidy the yard. Tell helpers roughly how big the yard is and what tools you have.' },
   { id: 'help_move_in', title: 'Help me move in', category: 'labor', amount: 90, icon: 'local-shipping', detailExample: 'Carry boxes and a couch up 2 flights, Saturday 10am to 1pm' },
   { id: 'clean_home', title: 'Clean my place', category: 'labor', amount: 80, icon: 'cleaning-services', detailExample: 'Clean a 1-bedroom apartment, kitchen and bathroom included, Friday afternoon' },
   { id: 'paint_room', title: 'Paint a room', category: 'labor', amount: 120, icon: 'format-paint', detailExample: 'One 10x12 bedroom, paint and rollers provided, Saturday 9am to 3pm' },
@@ -57,11 +57,11 @@ export const TASK_TEMPLATES: TaskTemplate[] = [
  * fields are still empty (poster drop-off audit, Dec 2 to Jan 1: 7 of 25 left
  * the composer before typing a word, and the full list sits below the card).
  *
- * PLACEHOLDER COPY: Bounty Marketing writes the final titles and examples.
- * Prices stay inside the ranges on the website's DMV pages the owner approved
- * on 2027-01-01 (trash runs $25-40, junk haul-away $60-150). Yard work's $50
- * is the existing template price; Marketing sets it. Re-run titles and
- * examples through moderation_scan_content before shipping new copy.
+ * Examples are Bounty Marketing's copy (2027-01-02); titles unchanged. Prices
+ * stay inside the ranges on the website's DMV pages the owner approved on
+ * 2027-01-01 (trash runs $25-40, junk haul-away $60-150); yard work stays $50.
+ * Re-run titles and examples through moderation_scan_content before shipping
+ * new copy.
  */
 export const STARTER_TEMPLATE_IDS = ['trash_run', 'junk_removal', 'yard_work'] as const;
 
