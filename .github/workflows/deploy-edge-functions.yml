@@ -11,11 +11,11 @@ name: Deploy Supabase Edge Functions
 # audit session to notice drift.
 #
 # Scope: only the function directories that live in this repo
-# (supabase/functions/*, excluding _shared and non-directories). The four
-# functions with no git history (workflow-tracker, signed-image-proxy,
-# stripe-setup, stripe-worker — see docs/withdrawals project memory on
-# "shadow edge functions") are deliberately untouched by this workflow, same
-# as by scripts/deploy-functions.js today.
+# (supabase/functions/*, excluding _shared and non-directories). Live
+# functions with no source here (at the end of 2026: marketing-metrics,
+# signed-image-proxy, stripe-setup, stripe-worker) are untouched by this
+# workflow, same as by scripts/deploy-functions.js; the last step lists them
+# on every deploy.
 
 on:
   push:

@@ -377,3 +377,17 @@ verify_jwt = true
 
 [functions.send-notification-email]
 verify_jwt = true
+
+# Marketing functions that were live before their source was in this repo.
+# Settings match what production runs today. go is a public link in social
+# posts; marketing-brief is called by the n8n marketing workflow, sends no
+# Supabase JWT, and checks its own shared key.
+[functions.go]
+verify_jwt = false
+
+[functions.marketing-brief]
+verify_jwt = false
+
+# Placeholder that returns sample data and stores nothing. Kept as deployed.
+[functions.workflow-tracker]
+verify_jwt = true
