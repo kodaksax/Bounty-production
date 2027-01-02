@@ -23,6 +23,8 @@ export const NOTIFICATION_TYPE_CATEGORY: Record<NotificationType, NotificationCa
   bounty_expiry: 'marketplace',
   // "<poster> posted a job like last time" (#1317, invite_past_helper).
   rehire_invite: 'marketplace',
+  // "Ready to hire <helper>?" after a job chat goes quiet (fn_remind_hire_in_app).
+  hire_in_app_reminder: 'marketplace',
   review_needed: 'marketplace',
   bounty_quality_nudge: 'marketplace',
   bounty_location_nudge: 'marketplace',
