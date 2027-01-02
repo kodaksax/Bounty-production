@@ -79,6 +79,20 @@ describe('write-time account signals match the sweep', () => {
   });
 });
 
+describe('pushes see the hold at insert', () => {
+  test('the scan trigger sorts before the push triggers (AFTER triggers fire in name order)', () => {
+    const scan = 'moderation_scan_bounty';
+    for (const push of [
+      'trg_bounties_notify_radius_matched',
+      'trg_bounties_notify_service_area',
+      'trg_bounties_notify_zip_matched',
+    ]) {
+      expect(scan < push).toBe(true);
+    }
+    expect(migration).toMatch(/moderation_scan_bounty runs before trg_bounties_notify_\*/);
+  });
+});
+
 describe('grants, transaction and rollback', () => {
   test('helpers are closed to the app roles', () => {
     for (const fn of ['fn_poster_has_track_record(uuid)', 'moderation_scan_new_poster(uuid)']) {

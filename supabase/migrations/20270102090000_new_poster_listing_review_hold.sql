@@ -36,6 +36,14 @@
 --      the hold applies the moment it is posted. run_moderation_sweep is
 --      unchanged and keeps re-applying them.
 --
+-- Pushes and emails: every path that tells helpers about a listing (radius,
+-- ZIP and service-area pushes at insert, the liquidity escalation, the closure
+-- digest) already asks fn_bounty_distribution_gate, which refuses a flagged
+-- listing. At insert this relies on AFTER triggers firing in name order:
+-- moderation_scan_bounty runs before trg_bounties_notify_*, so the pushes see
+-- the hold. Keep that order if any of these triggers is renamed. The only
+-- email sent at insert goes to the poster.
+--
 -- moderation_apply_signals and trg_moderation_scan_bounty below are
 -- production's definitions as of 2027-01-02 (matched by md5 of
 -- pg_get_functiondef), changed only where marked "review hold".

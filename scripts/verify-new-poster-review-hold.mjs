@@ -209,6 +209,19 @@ check('helpers are not callable by app roles',
            OR has_function_privilege('anon', 'public.moderation_scan_new_poster(uuid)', 'execute')
            OR has_function_privilege('authenticated', 'public.moderation_scan_new_poster(uuid)', 'execute');`) === 'f');
 
+// Stands in for the push triggers (trg_bounties_notify_*): an AFTER INSERT
+// trigger whose name sorts after moderation_scan_bounty records what the
+// distribution gate would see when it runs.
+psql(`CREATE TABLE public.push_probe (bounty_id uuid, held boolean);
+      CREATE FUNCTION public.trg_probe() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        INSERT INTO public.push_probe SELECT NEW.id, EXISTS (
+          SELECT 1 FROM public.bounty_moderation m WHERE m.bounty_id = NEW.id AND m.state = 'flagged');
+        RETURN NULL;
+      END $$;
+      CREATE TRIGGER trg_bounties_notify_radius_matched AFTER INSERT ON public.bounties
+        FOR EACH ROW EXECUTE FUNCTION public.trg_probe();`);
+
 console.log('\n-- the hold');
 {
   const b = post(U.fresh, JOB_PITCH[0], JOB_PITCH[1], 60);
@@ -224,6 +237,8 @@ console.log('\n-- the hold');
     one(`SELECT count(*) || ':' || max(threshold_key) FROM public.moderation_alerts WHERE bounty_id = '${b}';`) === '1:signal_score_new_poster');
   check('held: the event records the hold',
     one(`SELECT (metadata->>'review_hold') || ':' || (reason LIKE 'review hold: %') FROM public.bounty_moderation_events WHERE bounty_id = '${b}' AND to_state = 'flagged';`) === 'true:true');
+  check('held: a push trigger that runs after it at insert already sees the hold',
+    one(`SELECT held FROM public.push_probe WHERE bounty_id = '${b}';`) === 't');
   check('held: the listing row itself is untouched (still open)',
     one(`SELECT status FROM public.bounties WHERE id = '${b}';`) === 'open');
 }
