@@ -92,6 +92,8 @@ import {
   releaseRoute,
 } from '../_shared/web-release.ts'
 
+import { CONNECTED_APP_ERROR_CODE, connectedAppClientId } from '../_shared/connected-app.ts'
+
 const DEFAULT_ORIGINS = ['https://www.bountyfinder.net', 'https://bountyfinder.net']
 
 function corsFor(req: Request): Record<string, string> {
@@ -148,6 +150,13 @@ Deno.serve(async (req: Request) => {
 
   const path = new URL(req.url).pathname.split('/poster-web')[1]?.replace(/\/$/, '') ?? ''
   const seg = path.split('/').filter(Boolean)
+
+  // A connected app (an AI assistant the poster signed in through OAuth) may
+  // read and decline an applicant, nothing else: hiring, confirming done and
+  // publishing a held post can charge or release money (_shared/connected-app.ts).
+  if (connectedAppClientId(authHeader) && req.method !== 'GET' && !(seg[0] === 'requests' && seg[2] === 'decline')) {
+    return reply({ error: 'Apps connected to your Bounty account can’t do this. Open Bounty to finish it.', code: CONNECTED_APP_ERROR_CODE }, 403)
+  }
 
   try {
     // ── GET /bounties ───────────────────────────────────────────────────

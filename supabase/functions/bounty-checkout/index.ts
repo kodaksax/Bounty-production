@@ -65,6 +65,7 @@ import {
   shortfallIdempotencyKey,
 } from './logic.ts'
 import { resolveCustomerPlan } from './customer-plan.ts'
+import { refuseConnectedApp } from '../_shared/connected-app.ts'
 
 // The public website calls this from a browser, so CORS has to allow its
 // origin. Prefer an explicit allowlist (BOUNTY_CHECKOUT_ALLOWED_ORIGINS,
@@ -401,6 +402,8 @@ Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders })
   }
+  const refusedApp = refuseConnectedApp(req, corsHeaders)
+  if (refusedApp) return refusedApp
 
   const url = new URL(req.url)
   const pathParts = url.pathname.split('/bounty-checkout')

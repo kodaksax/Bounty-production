@@ -58,6 +58,7 @@ import {
   AccountOperationBlockedError,
   withdrawalAccountMatches,
 } from '../_shared/connect-account-operations.ts';
+import { refuseConnectedApp } from '../_shared/connected-app.ts';
 
 // stripe@14's bundled types for Balance.InstantAvailable omit `net_available`,
 // even though the live API returns it (see
@@ -1679,6 +1680,10 @@ interface WithdrawalGuardContext {
 }
 
 Deno.serve(async (req: Request) => {
+  if (req.method !== 'OPTIONS') {
+    const refusedApp = refuseConnectedApp(req, corsHeaders);
+    if (refusedApp) return refusedApp;
+  }
   const guard: WithdrawalGuardContext = { supabase: null, attemptId: null };
   let response: Response | undefined;
   try {

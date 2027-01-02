@@ -21,6 +21,8 @@
  * Constant-time secret comparison lives in ./secret-compare.ts.
  */
 
+import { CONNECTED_APP_ERROR_CODE, connectedAppClientId } from './connected-app.ts';
+
 // ── admin decision ──────────────────────────────────────────────────────────
 
 export type AdminVerdict = 'ok' | 'not_admin' | 'mfa_required';
@@ -117,6 +119,11 @@ export async function requireAdmin(
     return { ok: false, status: 401, body: { error: 'Missing or invalid authorization header' } };
   }
   const token = authHeader.slice(7);
+  // Admin tools are never open to a connected app (an AI assistant signed in
+  // through OAuth), even on an admin's account. See ./connected-app.ts.
+  if (connectedAppClientId(authHeader)) {
+    return { ok: false, status: 403, body: { error: 'Apps connected to a Bounty account can’t use admin tools.', code: CONNECTED_APP_ERROR_CODE } };
+  }
   const {
     data: { user },
     error: authError,

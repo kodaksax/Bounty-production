@@ -5,6 +5,7 @@
 //   GET  /completion/ready?bountyId=<uuid>  the two people on the job only
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { refuseConnectedApp } from '../_shared/connected-app.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -32,6 +33,8 @@ Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders })
   }
+  const refusedApp = refuseConnectedApp(req, corsHeaders)
+  if (refusedApp) return refusedApp
 
   const url = new URL(req.url)
   const pathParts = url.pathname.split('/completion')

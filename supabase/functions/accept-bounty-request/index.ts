@@ -12,6 +12,7 @@ import {
   type AcceptFundingResult,
   type FundingStripe,
 } from './logic.ts';
+import { refuseConnectedApp } from '../_shared/connected-app.ts';
 
 // Edge Function: accept-bounty-request
 // POST body: { request_id: string, allow_card_charge?: boolean }
@@ -489,6 +490,8 @@ const handleRequest = async (req: Request): Promise<Response> => {
 
 serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
+  const refusedApp = refuseConnectedApp(req, corsHeaders);
+  if (refusedApp) return refusedApp;
   const response = await handleRequest(req);
   for (const [name, value] of Object.entries(corsHeaders)) response.headers.set(name, value);
   return response;
