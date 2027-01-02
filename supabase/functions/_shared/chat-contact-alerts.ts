@@ -145,7 +145,7 @@ export function contactKindsByMessage(messages: ChatMessageRow[]): Map<string, C
         kinds = unique([...kinds, ...together.filter(k => !alone.includes(k))]);
       }
     }
-    // A number sent in small pieces (20270101120000): the
+    // A number sent in small pieces (20270102110000): the
     // sender's number-only messages from the last 60 minutes, read as one run
     // of digits ending in this one. Mirrors fn_chat_number_pieces_phone.
     if (!kinds.includes('phone') && message.sender_id && message.conversation_id) {

@@ -3,7 +3,7 @@
  * profile fields (about, display name, location, skills).
  *
  * The server enforces it (trigger trg_profiles_contact_in_public_fields,
- * migration 20270101120000): a save that puts one of them into a field that
+ * migration 20270102110000): a save that puts one of them into a field that
  * changed is refused with 'profile_contact_info'. This module is the app's
  * copy of the detection, so the editor can explain before saving, and the
  * copy for the server's refusal. Detection is the chat rule's

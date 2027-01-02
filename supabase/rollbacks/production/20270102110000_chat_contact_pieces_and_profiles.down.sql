@@ -1,4 +1,4 @@
--- Rollback for 20270101120000_chat_contact_pieces_and_profiles.sql
+-- Rollback for 20270102110000_chat_contact_pieces_and_profiles.sql
 -- Restores fn_messages_contact_before_escrow as 20261227210000 defined it and
 -- fn_chat_contact_info_kinds as 20261218130000 defined it, and removes the
 -- profile trigger and the helper functions this migration added.

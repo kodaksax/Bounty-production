@@ -306,7 +306,7 @@ export default function EditProfileScreen() {
       // on every app relaunch, so edits to these fields were silently lost.
       // Route them through the same real write as username/about/avatar.
       // No phone numbers, emails or links in public fields; the server
-      // refuses them too (20270101120000). Only fields that changed are
+      // refuses them too (20270102110000). Only fields that changed are
       // checked, as on the server, so an older bio never blocks other edits.
       const contact = findProfileContactInfo({
         about: formData.bio !== initialData.bio ? formData.bio : null,

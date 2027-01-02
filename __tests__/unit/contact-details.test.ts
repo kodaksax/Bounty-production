@@ -282,7 +282,7 @@ describe('contactKindsByMessage', () => {
     ]).size).toBe(0);
   });
 
-  // 20270101120000: small pieces with chat lines in between. Digits made up.
+  // 20270102110000: small pieces with chat lines in between. Digits made up.
   it('flags a number sent one or two digits at a time, past the 4-message window', () => {
     const parts = [KEY('21'), 'sounds good', KEY('35'), 'ok', KEY('55'), KEY('01'), KEY('23')];
     const kinds = contactKindsByMessage(parts.map((t, i) => msg(`m${i}`, POSTER, 'c1', t, at(i * 5))));
@@ -371,7 +371,7 @@ describe('raiseChatContactAlerts', () => {
   });
 });
 
-describe('numberOnlyDigits and numberPiecesCompletePhone (20270101120000)', () => {
+describe('numberOnlyDigits and numberPiecesCompletePhone (20270102110000)', () => {
   it.each([
     ['55', '55'], [KEY('55'), '55'], ['5 5', '55'], ['(213)', '213'], ['\u24F9\u24F9', '55'], ['\u277A', '5'],
     ['\uFF15\uFF15', '55'], ['five five', '55'], ['eighty one', '81'], ['twelve', '12'], ['5fourty', '540'],

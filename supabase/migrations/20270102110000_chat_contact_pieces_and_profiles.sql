@@ -1,6 +1,6 @@
 -- Migration: contact details sent one or two digits at a time, and on profiles
 -- Date: 2027-01-01
--- Rollback: supabase/rollbacks/production/20270101120000_chat_contact_pieces_and_profiles.down.sql
+-- Rollback: supabase/rollbacks/production/20270102110000_chat_contact_pieces_and_profiles.down.sql
 --
 -- WHY
 --   Widens the chat contact rule (20261218130000 and follow-ups) to numbers
@@ -95,7 +95,7 @@ END;
 $$;
 
 COMMENT ON FUNCTION public.fn_contact_number_only_digits(text) IS
-  'Digits of a message that is only a number (digits, look-alike digits, number words, separators), else NULL. Used to read a phone number sent in pieces (20270101120000). Internal.';
+  'Digits of a message that is only a number (digits, look-alike digits, number words, separators), else NULL. Used to read a phone number sent in pieces (20270102110000). Internal.';
 
 REVOKE ALL ON FUNCTION public.fn_contact_number_only_digits(text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.fn_contact_number_only_digits(text) TO service_role;
@@ -151,7 +151,7 @@ END;
 $$;
 
 COMMENT ON FUNCTION public.fn_chat_number_pieces_phone(uuid, uuid, uuid, timestamptz, text) IS
-  'True when this message, after the sender''s number-only messages in the conversation from the last 60 minutes, completes a 10-digit (or 1 + 10) US phone number. Internal (20270101120000).';
+  'True when this message, after the sender''s number-only messages in the conversation from the last 60 minutes, completes a 10-digit (or 1 + 10) US phone number. Internal (20270102110000).';
 
 REVOKE ALL ON FUNCTION public.fn_chat_number_pieces_phone(uuid, uuid, uuid, timestamptz, text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.fn_chat_number_pieces_phone(uuid, uuid, uuid, timestamptz, text) TO service_role;
@@ -227,7 +227,7 @@ BEGIN
       );
     END IF;
   END IF;
-  -- A number sent in small pieces (20270101120000): number-only messages
+  -- A number sent in small pieces (20270102110000): number-only messages
   -- from the last 60 minutes are read as one run of digits ending in this
   -- message.
   IF NOT ('phone' = ANY (v_kinds))
@@ -256,7 +256,7 @@ END;
 $$;
 
 COMMENT ON FUNCTION public.fn_messages_contact_before_escrow() IS
-  'BEFORE INSERT/UPDATE OF text, media_url, attachment_url on messages: refuses phone numbers, email addresses, links and attachments unless fn_chat_contact_allowed. See 20261218130000, 20261219120000, 20261227210000 (a number spread over several messages) and 20270101120000 (a number sent one or two digits at a time).';
+  'BEFORE INSERT/UPDATE OF text, media_url, attachment_url on messages: refuses phone numbers, email addresses, links and attachments unless fn_chat_contact_allowed. See 20261218130000, 20261219120000, 20261227210000 (a number spread over several messages) and 20270102110000 (a number sent one or two digits at a time).';
 
 REVOKE ALL ON FUNCTION public.fn_messages_contact_before_escrow() FROM PUBLIC, anon, authenticated;
 
@@ -277,7 +277,7 @@ BEGIN
   END IF;
   v_text := regexp_replace(p_text, 'support@bountyfinder\.app', ' ', 'gi');
   v_text := regexp_replace(v_text, '(?:\+?1[ .()-]*)?\(?949\)?[ .()-]*370[ .()-]*0909', ' ', 'g');
-  -- Double circled and negative circled digits (20270101120000), which NFKC
+  -- Double circled and negative circled digits (20270102110000), which NFKC
   -- and the detector's own look-alike list leave alone.
   v_text := replace(v_text, '⓾', '10');
   FOR i IN 11..20 LOOP
@@ -293,7 +293,7 @@ END;
 $$;
 
 COMMENT ON FUNCTION public.fn_chat_contact_info_kinds(text) IS
-  'Phone/email found in a chat message or profile field (fn_application_contact_info_kinds minus links and Bounty''s own support contact; double circled digits folded, 20270101120000). Internal.';
+  'Phone/email found in a chat message or profile field (fn_application_contact_info_kinds minus links and Bounty''s own support contact; double circled digits folded, 20270102110000). Internal.';
 
 REVOKE ALL ON FUNCTION public.fn_chat_contact_info_kinds(text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.fn_chat_contact_info_kinds(text) TO service_role;
@@ -320,7 +320,7 @@ END;
 $$;
 
 COMMENT ON FUNCTION public.fn_profile_field_contact_kinds(text) IS
-  'Phone, email and link in one public profile field (Bounty''s own support contact and sites allowed). Internal (20270101120000).';
+  'Phone, email and link in one public profile field (Bounty''s own support contact and sites allowed). Internal (20270102110000).';
 
 REVOKE ALL ON FUNCTION public.fn_profile_field_contact_kinds(text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.fn_profile_field_contact_kinds(text) TO service_role;
@@ -378,7 +378,7 @@ END;
 $$;
 
 COMMENT ON FUNCTION public.fn_profiles_contact_in_public_fields() IS
-  'BEFORE INSERT/UPDATE OF about, display_name, location, skills on profiles: refuses a phone number, email address or link in a public profile field (20270101120000). DETAIL lists the kinds, HINT the fields. Admin fixes can set bounty.allow_profile_contact = on.';
+  'BEFORE INSERT/UPDATE OF about, display_name, location, skills on profiles: refuses a phone number, email address or link in a public profile field (20270102110000). DETAIL lists the kinds, HINT the fields. Admin fixes can set bounty.allow_profile_contact = on.';
 
 REVOKE ALL ON FUNCTION public.fn_profiles_contact_in_public_fields() FROM PUBLIC, anon, authenticated;
 

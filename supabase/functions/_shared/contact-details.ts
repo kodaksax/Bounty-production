@@ -63,7 +63,7 @@ export function foldDigitLookalikes(text: string): string {
     })
     .replace(/[\u0660-\u0669]/g, (c) => String(c.charCodeAt(0) - 0x0660))
     .replace(/[\u06F0-\u06F9]/g, (c) => String(c.charCodeAt(0) - 0x06f0))
-    // Double circled and negative circled digits (20270101120000).
+    // Double circled and negative circled digits (20270102110000).
     .replace(/\u24FE/g, '10')
     .replace(/[\u24EB-\u24F4]/g, (c) => String(c.charCodeAt(0) - 0x24eb + 11))
     .replace(/[\u24F5-\u24FD]/g, (c) => String(c.charCodeAt(0) - 0x24f5 + 1))
@@ -253,7 +253,7 @@ export function findContactDetails(text: string): ContactDetailKind[] {
   return [...kinds];
 }
 
-// ─── A number sent in small pieces (20270101120000) ─────────────────────────
+// ─── A number sent in small pieces (20270102110000) ─────────────────────────
 // Mirrors fn_contact_number_only_digits and fn_chat_number_pieces_phone.
 
 const PIECE_ONES: Record<string, string> = {

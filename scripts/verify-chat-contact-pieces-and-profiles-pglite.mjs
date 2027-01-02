@@ -1,6 +1,6 @@
 /* scripts/verify-chat-contact-pieces-and-profiles-pglite.mjs
  *
- * Runs 20270101120000_chat_contact_pieces_and_profiles.sql (and its rollback)
+ * Runs 20270102110000_chat_contact_pieces_and_profiles.sql (and its rollback)
  * on in-process PostgreSQL (PGlite), on top of the chat contact block
  * (20261218130000, 20261218130100, 20261219120000, 20261227210000), with the
  * newest contact detector and money-held predicate from git. Phone numbers are
@@ -33,7 +33,7 @@ const DETECTOR_FILE = [
 ].find((f) => fs.existsSync(`${REPO}/supabase/migrations/${f}`));
 const DETECTOR = extract(DETECTOR_FILE, 'fn_application_contact_info_kinds');
 const FUNDING_HELD = extract('20261002180000_bounty_funding_status_read_model.sql', 'fn_bounty_funding_held');
-const THIS = '20270101120000_chat_contact_pieces_and_profiles';
+const THIS = '20270102110000_chat_contact_pieces_and_profiles';
 const THIS_SQL = mig(THIS);
 const THIS_ROLLBACK = down(THIS);
 
