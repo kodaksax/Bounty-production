@@ -62,7 +62,12 @@ export function foldDigitLookalikes(text: string): string {
       return String(n);
     })
     .replace(/[\u0660-\u0669]/g, (c) => String(c.charCodeAt(0) - 0x0660))
-    .replace(/[\u06F0-\u06F9]/g, (c) => String(c.charCodeAt(0) - 0x06f0));
+    .replace(/[\u06F0-\u06F9]/g, (c) => String(c.charCodeAt(0) - 0x06f0))
+    // Double circled and negative circled digits (20270102110000).
+    .replace(/\u24FE/g, '10')
+    .replace(/[\u24EB-\u24F4]/g, (c) => String(c.charCodeAt(0) - 0x24eb + 11))
+    .replace(/[\u24F5-\u24FD]/g, (c) => String(c.charCodeAt(0) - 0x24f5 + 1))
+    .replace(/\u24FF/g, '0');
 }
 
 /**
@@ -272,4 +277,51 @@ export function findContactDetails(text: string): ContactDetailKind[] {
   if (!isDateLike(normalized) && (hasPhone(normalized) || hasSplitPhone(normalized))) kinds.add('phone');
 
   return [...kinds];
+}
+
+// ─── A number sent in small pieces (20270102110000) ─────────────────────────
+// Mirrors fn_contact_number_only_digits and fn_chat_number_pieces_phone.
+
+const PIECE_ONES: Record<string, string> = {
+  zero: '0', one: '1', two: '2', three: '3', four: '4', five: '5', six: '6', seven: '7', eight: '8', nine: '9',
+};
+const PIECE_ONES_RE = new RegExp(`\\b(${Object.keys(PIECE_ONES).join('|')})\\b`, 'g');
+
+/**
+ * The digits of a message that is only a number (digits, look-alike digits,
+ * number words, spaces and punctuation), or null when it says anything else.
+ */
+export function numberOnlyDigits(text: string | null | undefined): string | null {
+  if (!text || !text.trim()) return null;
+  let v = foldDigitLookalikes(String(text).normalize('NFKC').replace(/[\u200B-\u200F\u2028\u2029\u2060\uFEFF\u00AD]/g, ''))
+    .toLowerCase()
+    .replace(/(\d)([a-z])/g, '$1 $2')
+    .replace(/([a-z])(\d)/g, '$1 $2');
+  v = twoDigitWords(v).replace(PIECE_ONES_RE, (w) => PIECE_ONES[w]);
+  if (/\p{L}/u.test(v)) return null;
+  const digits = v.replace(/\D/g, '');
+  return digits === '' ? null : digits;
+}
+
+/** How far back, and how many of the sender's messages, the pieces rule reads. */
+export const NUMBER_PIECES_WINDOW_MS = 60 * 60_000;
+export const NUMBER_PIECES_MESSAGES = 20;
+
+/**
+ * True when `current` (a number-only message's digits), after the digits of
+ * the sender's earlier number-only messages (oldest first), ends a US phone
+ * number: 10 digits, or 11 starting with 1, area code and exchange 2-9. At
+ * least one earlier piece must be involved.
+ */
+export function numberPiecesCompletePhone(earlier: string[], current: string | null): boolean {
+  if (!current || current.length > 11) return false;
+  let tail = current;
+  for (let i = earlier.length - 1; i >= 0; i--) {
+    tail = earlier[i] + tail;
+    if (tail.length > 11) return false;
+    if ((tail.length === 10 && /^[2-9]\d\d[2-9]/.test(tail)) || (tail.length === 11 && /^1[2-9]\d\d[2-9]/.test(tail))) {
+      return true;
+    }
+  }
+  return false;
 }

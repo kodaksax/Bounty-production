@@ -2,6 +2,8 @@ import { SUPPORT_EMAIL, SUPPORT_PHONE } from '../../lib/constants/support';
 import { detectOffPlatformRisk } from '../../lib/utils/off-platform-risk';
 import {
   findContactDetails,
+  numberOnlyDigits,
+  numberPiecesCompletePhone,
   OFFICIAL_SUPPORT_EMAIL,
   OFFICIAL_SUPPORT_PHONE_DIGITS,
 } from '../../supabase/functions/_shared/contact-details';
@@ -264,18 +266,38 @@ describe('contactKindsByMessage', () => {
     expect(contactKindsByMessage([msg('a', POSTER, 'c1', 'sam57', at(1)), msg('b', POSTER, 'c1', '@gmail.com', at(2))]).get('b')).toEqual(['email']);
   });
 
-  it('does not join pieces from other senders, other chats, more than 30 minutes back or past 4 messages', () => {
+  it('does not join pieces from other senders, other chats, more than 60 minutes back, or text past 4 messages', () => {
     expect(contactKindsByMessage([msg('a', POSTER, 'c1', '213555', at(1)), msg('b', HELPER, 'c1', '0123', at(2))]).size).toBe(0);
     expect(contactKindsByMessage([msg('a', POSTER, 'c1', '213555', at(1)), msg('b', POSTER, 'c2', '0123', at(2))]).size).toBe(0);
     expect(contactKindsByMessage([
-      msg('a', POSTER, 'c1', '213555', '2026-12-27T02:00:00.000Z'),
+      msg('a', POSTER, 'c1', '213555', '2026-12-27T01:30:00.000Z'),
       msg('b', POSTER, 'c1', '0123', '2026-12-27T02:45:00.000Z'),
     ]).size).toBe(0);
+    // A piece that also says something ("call 213") is only read within the
+    // last 4 messages; number-only pieces are read further (below).
+    expect(contactKindsByMessage([
+      msg('a', POSTER, 'c1', 'call 213', at(1)),
+      ...['ok', 'see you', 'thanks', 'bye'].map((t, i) => msg(`f${i}`, POSTER, 'c1', t, at(2 + i))),
+      msg('b', POSTER, 'c1', '5550123', at(9)),
+    ]).size).toBe(0);
+  });
+
+  // 20270102110000: small pieces with chat lines in between. Digits made up.
+  it('flags a number sent one or two digits at a time, past the 4-message window', () => {
+    const parts = [KEY('21'), 'sounds good', KEY('35'), 'ok', KEY('55'), KEY('01'), KEY('23')];
+    const kinds = contactKindsByMessage(parts.map((t, i) => msg(`m${i}`, POSTER, 'c1', t, at(i * 5))));
+    expect([...kinds.entries()]).toEqual([['m6', ['phone']]]);
+    const single = contactKindsByMessage([...'2135550123'].map((d, i) => msg(`d${i}`, POSTER, 'c1', KEY(d), at(i))));
+    expect([...single.keys()]).toEqual(['d9']);
     expect(contactKindsByMessage([
       msg('a', POSTER, 'c1', '213555', at(1)),
       ...['ok', 'see you', 'thanks', 'bye'].map((t, i) => msg(`f${i}`, POSTER, 'c1', t, at(2 + i))),
       msg('b', POSTER, 'c1', '0123', at(9)),
-    ]).size).toBe(0);
+    ]).get('b')).toEqual(['phone']);
+  });
+
+  it('leaves short number answers alone', () => {
+    expect(contactKindsByMessage(['3', '2', '4', '10', '20', '45', '$60'].map((t, i) => msg(`n${i}`, POSTER, 'c1', t, at(i)))).size).toBe(0);
   });
 
   it('leaves everyday messages in a row alone, and an old number does not flag a new message', () => {
@@ -346,5 +368,32 @@ describe('raiseChatContactAlerts', () => {
       conversations: async () => { throw new Error('network'); },
     });
     expect((await raiseChatContactAlerts(thrown.client, { now })).error).toContain('network');
+  });
+});
+
+describe('numberOnlyDigits and numberPiecesCompletePhone (20270102110000)', () => {
+  it.each([
+    ['55', '55'], [KEY('55'), '55'], ['5 5', '55'], ['(213)', '213'], ['\u24F9\u24F9', '55'], ['\u277A', '5'],
+    ['\uFF15\uFF15', '55'], ['five five', '55'], ['eighty one', '81'], ['twelve', '12'], ['5fourty', '540'],
+    ['55 \u{1F44D}', '55'], ['$60', '60'],
+  ])('reads %j as %s', (text, digits) => {
+    expect(numberOnlyDigits(text)).toBe(digits);
+  });
+
+  it.each(['ok 55', 'call me', '\u{1F44D}', '', '   '])('is null for %j', (text) => {
+    expect(numberOnlyDigits(text)).toBeNull();
+  });
+
+  it('finds a US number that the last piece completes', () => {
+    expect(numberPiecesCompletePhone(['21', '35', '55', '01'], '23')).toBe(true);
+    expect(numberPiecesCompletePhone(['7', '21', '35', '55', '01'], '23')).toBe(true);
+    expect(numberPiecesCompletePhone(['1', '21', '35', '55', '01'], '23')).toBe(true);
+    expect(numberPiecesCompletePhone(['01', '23', '45', '67'], '89')).toBe(false);
+    expect(numberPiecesCompletePhone([], '2135550123')).toBe(false);
+    expect(numberPiecesCompletePhone(['21', '35'], null)).toBe(false);
+  });
+
+  it('reads double circled digits in one message too', () => {
+    expect(findContactDetails('\u24F6\u24F5\u24F7\u24F9\u24F9\u24F9\u24FF\u24F5\u24F6\u24F7')).toEqual(['phone']);
   });
 });

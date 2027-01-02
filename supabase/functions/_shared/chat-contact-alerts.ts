@@ -28,7 +28,14 @@
 //
 // Never fatal: every failure is returned in `error` and the sweep goes on.
 
-import { findContactDetails, type ContactDetailKind } from './contact-details.ts';
+import {
+  findContactDetails,
+  numberOnlyDigits,
+  numberPiecesCompletePhone,
+  NUMBER_PIECES_MESSAGES,
+  NUMBER_PIECES_WINDOW_MS,
+  type ContactDetailKind,
+} from './contact-details.ts';
 
 export interface ChatMessageRow {
   id: string;
@@ -136,6 +143,21 @@ export function contactKindsByMessage(messages: ChatMessageRow[]): Map<string, C
         const alone = findContactDetails(prev);
         const together = findContactDetails(`${prev} ${message.text}`);
         kinds = unique([...kinds, ...together.filter(k => !alone.includes(k))]);
+      }
+    }
+    // A number sent in small pieces (20270102110000): the
+    // sender's number-only messages from the last 60 minutes, read as one run
+    // of digits ending in this one. Mirrors fn_chat_number_pieces_phone.
+    if (!kinds.includes('phone') && message.sender_id && message.conversation_id) {
+      const current = numberOnlyDigits(message.text);
+      if (current) {
+        const at = Date.parse(message.created_at);
+        const pieces = before
+          .filter(m => at - Date.parse(m.created_at) <= NUMBER_PIECES_WINDOW_MS)
+          .slice(-NUMBER_PIECES_MESSAGES)
+          .map(m => numberOnlyDigits(m.text))
+          .filter((d): d is string => d !== null);
+        if (numberPiecesCompletePhone(pieces, current)) kinds = unique([...kinds, 'phone']);
       }
     }
     before.push(message);

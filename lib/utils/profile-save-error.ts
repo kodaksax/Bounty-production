@@ -5,6 +5,7 @@
  */
 import { getAccountStatusErrorMessage } from './account-status-errors';
 import { normalizeError } from './app-error';
+import { describeProfileContactRefusal, isProfileContactRefusal } from './profile-contact-rules';
 
 export const PROFILE_SAVE_COPY = {
   usernameTaken: 'That username is taken. Choose another one.',
@@ -19,6 +20,8 @@ export function describeProfileSaveError(error: unknown): string {
   if (String(e?.code ?? '') === '23505' && text.includes('username')) {
     return PROFILE_SAVE_COPY.usernameTaken;
   }
+  // A phone number, email or link in a public field (20270102110000).
+  if (isProfileContactRefusal(error)) return describeProfileContactRefusal(error);
   const accountStatus = getAccountStatusErrorMessage(error);
   if (accountStatus) return accountStatus.message;
   if (normalizeError(error, { kind: 'write' }).category === 'network') {
