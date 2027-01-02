@@ -73,6 +73,6 @@ Deno.serve(async (req) => {
     return new Response(JSON.stringify({error:'Not found'}), {status:404, headers:{'Content-Type':'application/json'}});
   } catch (err) {
     console.error(err);
-    return new Response(JSON.stringify({error: String(err)}), {status:500, headers:{'Content-Type':'application/json'}});
+    return new Response(JSON.stringify({error: 'Internal error'}), {status:500, headers:{'Content-Type':'application/json'}});
   }
 });
