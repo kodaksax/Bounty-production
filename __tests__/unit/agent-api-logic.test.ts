@@ -78,6 +78,19 @@ function makeDeps(over: Partial<AgentDeps> = {}): AgentDeps & { calls: any[] } {
     },
     checkoutStatus: async () => ({ ok: true, status: 200, body: { state: 'pending', submission_status: 'pending_payment' } }),
     bountyUrl: (id) => `https://bounty.test/b/${id}`,
+    posterList: async (token) => {
+      calls.push(['posterList', token]);
+      return { ok: true, status: 200, body: { bounties: [], held_posts: [] } };
+    },
+    posterBounty: async (token, id) => {
+      calls.push(['posterBounty', token, id]);
+      return { ok: false, status: 404, body: { error: 'We couldn’t find that bounty on your account.', code: 'not_found' } };
+    },
+    posterDecline: async (token, id) => {
+      calls.push(['posterDecline', token, id]);
+      return { ok: true, status: 200, body: { outcome: 'declined', ok: true, message: 'Declined.' } };
+    },
+    manageLink: (p) => `https://manage.test/?bounty=${p.bountyId ?? ''}&applicant=${p.requestId ?? ''}&view=${p.view ?? ''}&c=${p.campaign}`,
     ...over,
   };
   return deps;
@@ -185,7 +198,9 @@ describe('tools', () => {
       expect(typeof t.annotations.openWorldHint).toBe('boolean');
     }
     const writes = TOOLS.filter((t) => !t.annotations.readOnlyHint).map((t) => t.name);
-    expect(writes).toEqual(['create_checkout_link']);
+    expect(writes).toEqual(['create_checkout_link', 'decline_applicant']);
+    // The one tool that changes someone else's state says so.
+    expect(TOOLS.find((t) => t.name === 'decline_applicant')!.annotations.destructiveHint).toBe(true);
   });
 
   it('search geocodes a place and asks for one more row to know about a next page', async () => {
