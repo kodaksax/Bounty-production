@@ -30,7 +30,7 @@ import { BlockedTapCapture } from './BlockedTapCapture';
 import { StepProgressRow, useStepEntrance } from './QuickStepLayout';
 import { SuggestionPlaceholder } from './SuggestionPlaceholder';
 import { withAlpha } from '../../../../lib/utils';
-import { findTaskTemplateByTitle, TASK_TEMPLATES, type TaskTemplate } from './taskTemplates';
+import { findTaskTemplateByTitle, STARTER_TEMPLATES, TASK_TEMPLATES, type TaskTemplate } from './taskTemplates';
 import { isOwnTemplateExample, isTemplateExample, validateTaskDetail, wordsMissing } from './taskDetails';
 import { applyWhenChip, detailFollowingTitle, selectedWhenChip, WHEN_CHIPS, type WhenChip } from './whenChips';
 import {
@@ -181,6 +181,10 @@ export function StepTask({ draft, onUpdate, onNext, onTemplateAdvance, onFieldFo
   const detail = draft.description || '';
   const detailLength = detail.trim().length;
   const detailError = validateTaskDetail(draft);
+  // A brand-new, empty step 1 opens on three ready-made jobs instead of a
+  // blank box (taskTemplates.ts STARTER_TEMPLATES). They go away once the
+  // poster types anything, and the full list below the card always stays.
+  const showStarters = isEmpty && detailLength === 0;
   // Still exactly a template's example: shown with its "Example" label and
   // selected on focus. Under its own template's title that passes Next
   // (ownExample); anywhere else it blocks Next (blockingExample).
@@ -437,7 +441,7 @@ export function StepTask({ draft, onUpdate, onNext, onTemplateAdvance, onFieldFo
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [templateTapSeq, draft.title, draft.description]);
 
-  const handleTemplate = (template: TaskTemplate) => {
+  const handleTemplate = (template: TaskTemplate, surface: 'starter' | 'list' = 'list') => {
     if (pendingAdvanceRef.current || advancedRef.current) return;
     onFieldFocus?.('template');
     // Only into an empty field, or over another template's untouched example:
@@ -477,6 +481,7 @@ export function StepTask({ draft, onUpdate, onNext, onTemplateAdvance, onFieldFo
       category: template.category,
       method: 'template',
       template_id: template.id,
+      template_surface: surface,
       composer_screen: composerScreen,
     });
     analyticsService.trackEvent('post_chip_tapped', {
@@ -484,6 +489,7 @@ export function StepTask({ draft, onUpdate, onNext, onTemplateAdvance, onFieldFo
       chip_id: template.id,
       category: template.category,
       amount: template.amount,
+      template_surface: surface,
       composer_screen: composerScreen,
     });
     if (advance) return;
@@ -609,6 +615,32 @@ export function StepTask({ draft, onUpdate, onNext, onTemplateAdvance, onFieldFo
 
         {/* Raised card overlapping the hero's bottom edge */}
         <View style={styles.card} onLayout={handleCardLayout} testID="step-task-card">
+          {showStarters ? (
+            <View style={styles.starters} testID="step-task-starters">
+              <Text style={styles.startersTitle}>Start with one of these</Text>
+              {STARTER_TEMPLATES.map((template) => (
+                <TouchableOpacity
+                  key={template.id}
+                  testID={`step-task-starter-${template.id}`}
+                  onPress={() => handleTemplate(template, 'starter')}
+                  activeOpacity={0.7}
+                  style={styles.starterRow}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${template.title}, suggested $${template.amount}`}
+                  accessibilityHint="Fills in the task, details and price. You can change any of it."
+                >
+                  <View style={styles.rowIcon}>
+                    <MaterialIcons name={template.icon} size={18} color={theme.primaryLight} />
+                  </View>
+                  <Text style={styles.rowTitle} numberOfLines={1}>
+                    {template.title}
+                  </Text>
+                  <Text style={styles.rowAmount}>${template.amount}</Text>
+                </TouchableOpacity>
+              ))}
+              <Text style={styles.startersOr}>Or say what you need in your own words</Text>
+            </View>
+          ) : null}
           <View onLayout={fieldLayout('title')} testID="step-task-title-block">
             <TextInput
               ref={titleInputRef}
@@ -725,7 +757,10 @@ export function StepTask({ draft, onUpdate, onNext, onTemplateAdvance, onFieldFo
         </View>
 
         <View style={styles.list}>
-          {TASK_TEMPLATES.map((template, index) => (
+          {(showStarters
+            ? TASK_TEMPLATES.filter((t) => !STARTER_TEMPLATES.includes(t))
+            : TASK_TEMPLATES
+          ).map((template, index) => (
             <TouchableOpacity
               key={template.id}
               onPress={() => handleTemplate(template)}
@@ -975,6 +1010,29 @@ function makeStyles(theme: AppTheme, scale: number) {
       textDecorationLine: 'underline',
     },
     list: { marginHorizontal: 20 },
+    starters: { marginBottom: 14 },
+    startersTitle: {
+      fontSize: 15,
+      fontWeight: '700',
+      color: theme.text,
+      marginBottom: 6,
+    },
+    starterRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingVertical: 10,
+      paddingHorizontal: 10,
+      marginBottom: 8,
+      borderRadius: 14,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: theme.border,
+    },
+    startersOr: {
+      marginTop: 6,
+      fontSize: 13,
+      fontWeight: '600',
+      color: theme.textSecondary,
+    },
     row: {
       flexDirection: 'row',
       alignItems: 'center',

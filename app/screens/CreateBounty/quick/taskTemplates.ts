@@ -30,14 +30,16 @@ export interface TaskTemplate {
 // template_id analytics stay comparable. Prices are rough anchors, checked
 // against the median paid price of real posts where there were enough
 // (trash $30, assembly $40, repairs $35); StepPay shows them as an editable,
-// pre-filled amount.
+// pre-filled amount. junk_removal was added on 2027-01-02 as one of the
+// three starter jobs (STARTER_TEMPLATES below).
 //
 // Titles and examples must pass moderation_scan_content with no signal (all
 // did on 2026-12-23): avoid "data entry", "pay for my order", "receive
 // packages for", "remote work" and the like, which flag a listing.
 export const TASK_TEMPLATES: TaskTemplate[] = [
-  { id: 'trash_run', title: 'Take my trash to the dump', category: 'labor', amount: 30, icon: 'delete', detailExample: 'Three bags and an old chair by the curb, Monday after 1pm' },
-  { id: 'yard_work', title: 'Do my yard work', category: 'labor', amount: 50, icon: 'grass', detailExample: 'Mow a small front lawn and bag the clippings, Saturday morning' },
+  { id: 'trash_run', title: 'Take my trash to the dump', category: 'labor', amount: 30, icon: 'delete', detailExample: 'About 6 bags and 2 bins need to go from my home to the dump this week. Any weekday afternoon works.' },
+  { id: 'junk_removal', title: 'Haul away my junk', category: 'labor', amount: 80, icon: 'delete-sweep', detailExample: 'An old couch and a few boxes need to go from my first floor. The driveway is clear for a truck.' },
+  { id: 'yard_work', title: 'Do my yard work', category: 'labor', amount: 50, icon: 'grass', detailExample: 'Rake leaves and weed two flower beds in a small front yard. I have a rake and bags you can use.' },
   { id: 'help_move_in', title: 'Help me move in', category: 'labor', amount: 90, icon: 'local-shipping', detailExample: 'Carry boxes and a couch up 2 flights, Saturday 10am to 1pm' },
   { id: 'clean_home', title: 'Clean my place', category: 'labor', amount: 80, icon: 'cleaning-services', detailExample: 'Clean a 1-bedroom apartment, kitchen and bathroom included, Friday afternoon' },
   { id: 'paint_room', title: 'Paint a room', category: 'labor', amount: 120, icon: 'format-paint', detailExample: 'One 10x12 bedroom, paint and rollers provided, Saturday 9am to 3pm' },
@@ -49,6 +51,25 @@ export const TASK_TEMPLATES: TaskTemplate[] = [
   // Done remotely: the tap sets the job to Online, so the Where step asks for no address.
   { id: 'online_task', title: 'Help me with an online task', category: 'tech', amount: 30, icon: 'laptop', detailExample: 'Type 100 receipts into a spreadsheet I share, done remotely by Friday', workType: 'online' },
 ];
+
+/**
+ * The three jobs a new poster sees first, at the top of step 1, while both
+ * fields are still empty (poster drop-off audit, Dec 2 to Jan 1: 7 of 25 left
+ * the composer before typing a word, and the full list sits below the card).
+ *
+ * Examples are Bounty Marketing's copy (2027-01-02); titles unchanged. Prices
+ * stay inside the ranges on the website's DMV pages the owner approved on
+ * 2027-01-01 (trash runs $25-40, junk haul-away $60-150); yard work stays $50.
+ * Re-run titles and examples through moderation_scan_content before shipping
+ * new copy.
+ */
+export const STARTER_TEMPLATE_IDS = ['trash_run', 'junk_removal', 'yard_work'] as const;
+
+export const STARTER_TEMPLATES: TaskTemplate[] = STARTER_TEMPLATE_IDS.map((id) => {
+  const template = TASK_TEMPLATES.find((t) => t.id === id);
+  if (!template) throw new Error(`Starter template ${id} is missing from TASK_TEMPLATES`);
+  return template;
+});
 
 /** The template this title came from, derived so it survives drafts and Back. */
 export function findTaskTemplateByTitle(title: string | undefined | null): TaskTemplate | undefined {

@@ -180,8 +180,11 @@ describe('StepTask template tap (SBA-03)', () => {
     const { getAllByLabelText } = renderStep();
     const rows = getAllByLabelText(/, suggested \$\d+$/).map((r: any) => r.props.accessibilityLabel);
     expect(rows).toEqual([
-      // #1314: the jobs people post, in the owner's order.
+      // #1314: the jobs people post, in the owner's order. On an empty step 1
+      // the first three are the starter jobs at the top of the card
+      // (STARTER_TEMPLATES); junk haul-away was added for them.
       'Take my trash to the dump, suggested $30',
+      'Haul away my junk, suggested $80',
       'Do my yard work, suggested $50',
       'Help me move in, suggested $90',
       'Clean my place, suggested $80',
