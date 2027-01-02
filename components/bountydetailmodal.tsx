@@ -23,6 +23,8 @@ import {
 } from "react-native"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 import { useAuthContext } from "../hooks/use-auth-context"
+import { useEmailCodeRequired } from "../hooks/use-email-code-gate"
+import { isEmailCodeRequiredError, openEmailCodeSheet } from "../lib/services/email-code-gate"
 import { useNormalizedProfile } from '../hooks/useNormalizedProfile'
 import { formatExactAddress, useBountyExactLocation } from '../hooks/useBountyExactLocation'
 import { formatPublicLocation } from '../lib/utils/public-location'
@@ -150,6 +152,7 @@ function withServerRow(
 export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateToChat, origin }: BountyDetailModalProps) {
   const router = useRouter()
   const { isEmailVerified, session } = useAuthContext()
+  const needsEmailCode = useEmailCodeRequired()
   const currentUserId = session?.user?.id ?? null
   const { triggerHaptic } = useHapticFeedback()
   const { theme } = useAppThemeContext()
@@ -545,6 +548,14 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
       })
     }
 
+    // A new email account confirms its address with a code first
+    // (lib/services/email-code-gate); then they tap to offer again.
+    if (needsEmailCode) {
+      claimFailed('not_eligible')
+      openEmailCodeSheet()
+      return
+    }
+
     // Email verification gate: Block applying if email is not verified
     if (!isEmailVerified) {
       claimFailed('not_eligible')
@@ -723,6 +734,11 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
      * through" sent them round Check, "didn't go through", Retry, forever.
      */
     function handleApplyFailure(error: unknown, code?: string | null) {
+      if (isEmailCodeRequiredError(error)) {
+        claimFailed('not_eligible', code)
+        openEmailCodeSheet()
+        return
+      }
       const failure = classifyApplyFailure(error, code)
       const text = typeof error === 'string' ? error : (error as { message?: string } | null)?.message ?? ''
       claimFailed(
@@ -834,7 +850,7 @@ export function BountyDetailModal({ bounty: initialBounty, onClose, onNavigateTo
       is_onboarding_demo: false,
     })
     const refused =
-      !isEmailVerified || !currentUserId || !bounty.id ||
+      !isEmailVerified || needsEmailCode || !currentUserId || !bounty.id ||
       bounty.status === 'in_progress' || bounty.status === 'completed'
     if (refused) {
       void handleApplyForBounty()

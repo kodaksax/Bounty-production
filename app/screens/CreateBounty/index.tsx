@@ -31,6 +31,7 @@ import { useBountyPublish } from 'app/screens/CreateBounty/useBountyPublish';
 import { bountyService } from 'app/services/bountyService';
 import { ErrorBanner } from 'components/error-banner';
 import { EmailVerificationBanner } from 'components/ui/email-verification-banner';
+import { openEmailCodeSheet } from 'lib/services/email-code-gate';
 import { useAuthContext } from 'hooks/use-auth-context';
 import { useAcquisitionQuestion } from 'hooks/useAcquisitionQuestion';
 import { useEmailVerification } from 'hooks/use-email-verification';
@@ -278,7 +279,7 @@ export function CreateBountyFlow({
   const { createEscrow, balance } = useWallet();
   const { paymentMethods } = useStripe();
   const { theme } = useAppThemeContext();
-  const { isEmailVerified, canPostBounties, userEmail } = useEmailVerification();
+  const { isEmailVerified, canPostBounties, userEmail, needsEmailCode } = useEmailVerification();
   // In the tab shell's pager, step 1's status-bar tint slides with this
   // page, so it may be up while the flow is preloaded beside the current
   // tab (it is off-screen then). Anywhere else it must wait for isActive.
@@ -654,6 +655,12 @@ export function CreateBountyFlow({
     const currentDraft = withoutPastSchedule(draft);
     const publishDraft = { ...currentDraft, ...payment, ...publishScheduleFromChip(currentDraft) };
     publishedDraftRef.current = publishDraft;
+    // A new email account confirms its address with a code first; the post
+    // goes out as soon as the code is accepted (lib/services/email-code-gate).
+    if (needsEmailCode) {
+      openEmailCodeSheet(() => handlePublish(publishDraft));
+      return;
+    }
     // handlePublish is synchronous: deferred-funding eligibility is prefetched
     // when the amount is chosen, precisely so the tap does not wait on a
     // round-trip before showing either the funding gate or the submit spinner.
@@ -1152,7 +1159,7 @@ export function CreateBountyFlow({
           paddingTop: !postedBountyId && currentStep === 1 && isEmailVerified ? 0 : topInset,
         }}
       >
-        {!isEmailVerified && <EmailVerificationBanner email={userEmail} />}
+        {!isEmailVerified && <EmailVerificationBanner email={userEmail} needsEmailCode={needsEmailCode} />}
 
         <StepDirectionContext.Provider value={stepDirection}>
           <View className="flex-1">

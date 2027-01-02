@@ -15,6 +15,8 @@ import { BountyDetailHeader } from '../../../components/bounty-detail-header';
 import { BusyLabel } from '../../../components/ui/loading';
 import { BountyDetailSkeleton } from '../../../components/ui/skeleton-loaders';
 import { useAuthContext } from '../../../hooks/use-auth-context';
+import { useEmailCodeRequired } from '../../../hooks/use-email-code-gate';
+import { isEmailCodeRequiredError, openEmailCodeSheet } from '../../../lib/services/email-code-gate';
 import { useAuthProfile } from '../../../hooks/useAuthProfile';
 import { useNormalizedProfile } from '../../../hooks/useNormalizedProfile';
 import { useSafeBack } from '../../../hooks/useSafeBack';
@@ -74,6 +76,7 @@ export default function PublicBountyDetail() {
   const { theme } = useAppThemeContext();
   const s = useMemo(() => makeStyles(theme), [theme]);
   const { session, isEmailVerified, isLoading: isAuthLoading, isAuthStale } = useAuthContext();
+  const needsEmailCode = useEmailCodeRequired();
   const currentUserId = session?.user?.id ?? null;
   const signedOut = !isAuthLoading && !currentUserId && !isAuthStale;
   const { profile: authProfile } = useAuthProfile();
@@ -339,6 +342,14 @@ export default function PublicBountyDetail() {
       is_onboarding_demo: false,
     });
 
+    // A new email account confirms its address with a code first
+    // (lib/services/email-code-gate); then they tap Make an offer again.
+    if (needsEmailCode) {
+      claimFailed('not_eligible');
+      openEmailCodeSheet();
+      return;
+    }
+
     if (!isEmailVerified) {
       claimFailed('not_eligible');
       // Offer the fix in place — an "OK"-only alert left the hunter with no
@@ -422,6 +433,12 @@ export default function PublicBountyDetail() {
    * closed sheet loses the pitch).
    */
   const handleApplyFailure = (error: unknown, code?: string | null) => {
+    if (isEmailCodeRequiredError(error)) {
+      claimFailed('not_eligible', code);
+      setShowPitchModal(false);
+      openEmailCodeSheet();
+      return;
+    }
     const failure = classifyApplyFailure(error, code);
     const text = typeof error === 'string' ? error : (error as { message?: string } | null)?.message ?? '';
     claimFailed(
